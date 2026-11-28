@@ -98,7 +98,7 @@ Example with Google and Azure:
 
 | Provider | Env vars needed |
 |----------|----------------|
-| `resend` (default) | `RESEND_API_KEY`, `RESEND_FROM` |
+| `resend` (default) | `RESEND_API_KEY` and the sender under **Site Admin → System Health → Email sender**. `RESEND_FROM` is an optional fallback |
 | `smtp` | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` |
 
 Set `EMAIL_PROVIDER=smtp` to switch.

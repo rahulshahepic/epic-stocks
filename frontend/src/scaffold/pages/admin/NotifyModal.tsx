@@ -1,7 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { api } from '../../../api.ts'
 import type { TestNotifyResult } from '../../../api.ts'
-import { useConfig } from '../../hooks/useConfig.ts'
 import { useAppContext } from '../../contexts/AppContext.tsx'
 import ModalPortal from '../../components/ModalPortal.tsx'
 
@@ -17,7 +16,16 @@ export function NotifyModal({ user, onClose, onSent, onError }: {
   onSent: () => void
   onError: (message: string) => void
 }) {
-  const config = useConfig()
+  const [sender, setSender] = useState<string | null>(null)
+  useEffect(() => {
+    let active = true
+    api.adminEmailSender().then(status => {
+      if (active) setSender(status.from)
+    }).catch(() => {
+      if (active) setSender('')
+    })
+    return () => { active = false }
+  }, [])
   const { notifyTemplates } = useAppContext()
   const firstKey = Object.keys(notifyTemplates)[0] ?? 'custom'
   const [template, setTemplate] = useState(firstKey)
@@ -49,7 +57,7 @@ export function NotifyModal({ user, onClose, onSent, onError }: {
               Notify — {user.userName}
             </h3>
             <p className="text-xs text-cs-text-2">
-              Email from: {config?.resend_from || <span className="text-red-500">RESEND_FROM not set</span>}
+              Email from: {sender === null ? 'Loading…' : sender || <span className="text-cs-muted">Check Site Admin → System Health</span>}
             </p>
           </div>
           <button

@@ -9,7 +9,7 @@ import os
 import re
 from datetime import datetime, timedelta, timezone
 
-from scaffold import sensitive_reports
+from scaffold import email_settings, sensitive_reports
 from scaffold.models import ErrorLog, SystemMetric
 from scaffold.oauth import admin_actions, admin_requests
 from scaffold.oauth.scopes import ADMIN_READ, ADMIN_WRITE, ADMIN_REPORT_SENSITIVE
@@ -32,6 +32,17 @@ def _integer(args: dict, name: str, default: int, low: int, high: int) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
         raise ValueError(f"{name} must be an integer from {low} to {high}")
     return value
+
+
+def _email_sender(ctx: ToolContext, args: dict) -> dict:
+    return email_settings.sender_status(ctx.db)
+
+
+register(Tool(
+    name="admin_email_sender", title="Read the outgoing email sender",
+    description="Read the outgoing email sender, provider, and configuration status for this environment.",
+    input_schema=object_schema({}), scope=ADMIN_READ, handler=_email_sender,
+))
 
 
 def _deployment(ctx: ToolContext, args: dict) -> dict:
@@ -964,6 +975,12 @@ for name, title, description, schema, required, handler, destructive in (
      "Request that flexible loan payoff be turned on or off for every account; it changes computed figures on every dashboard." + _WIDENING,
      {"active": {"type": "boolean"}, "reason": _REASON}, ["active"],
      _request(admin_requests.SET_FLEXIBLE_PAYOFF), True),
+    ("admin_request_email_sender", "Request a change to the email sender",
+     "Request a new display name and From address for all outgoing Resend email in this environment. "
+     "Use a sender on a domain verified in Resend. The request must be approved before taking effect." + _WIDENING,
+     {"display_name": {"type": "string", "maxLength": email_settings.MAX_DISPLAY_NAME},
+      "email_address": {"type": "string", "maxLength": email_settings.MAX_EMAIL_ADDRESS}, "reason": _REASON},
+     ["display_name", "email_address"], _request(admin_requests.SET_EMAIL_SENDER), False),
     ("admin_request_content_admin", "Request content admin for an account",
      "Request that an account become a content admin, able to edit the company content tables." + _WIDENING,
      {"account_email": _EMAIL, "reason": _REASON}, ["account_email"],

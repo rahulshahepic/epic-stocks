@@ -1,10 +1,9 @@
-import os
+from scaffold.email_settings import provider_name
 
 
 def get_email_provider():
     """Return the configured email provider based on EMAIL_PROVIDER env var."""
-    provider = os.getenv("EMAIL_PROVIDER", "resend").lower()
-    if provider == "smtp":
+    if provider_name() == "smtp":
         from .smtp import SmtpEmailProvider
         return SmtpEmailProvider()
     from .resend import ResendEmailProvider

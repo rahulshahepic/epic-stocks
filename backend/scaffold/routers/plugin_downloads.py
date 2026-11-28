@@ -150,5 +150,5 @@ def admin_plugin(admin: User = Depends(get_admin_user)):
             "production" if origin == PRODUCTION else origin.removeprefix("https://"))
     display_site = site.title() if site in {"staging", "production"} else site
     return archive("admin", f"epic-stocks-{site.replace('.', '-')}-admin",
-                   f"Epic Stocks {display_site} Admin — diagnostics only",
+                   f"Epic Stocks {display_site} Admin — site operations and diagnostics",
                    f"{origin}/admin-mcp")

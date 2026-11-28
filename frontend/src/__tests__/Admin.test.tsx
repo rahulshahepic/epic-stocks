@@ -26,6 +26,10 @@ function mockFetch(responses: Record<string, unknown>) {
     // Default: return empty arrays for list endpoints
     if (url.includes('/api/admin/metrics')) return new Response('[]', { status: 200, headers: { 'Content-Type': 'application/json' } })
     if (url.includes('/api/admin/deployment-status')) return new Response(JSON.stringify(DEPLOYMENT_STATUS), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    if (url.includes('/api/admin/email-sender')) return Response.json({
+      environment: 'staging', provider: 'resend', configured: false,
+      source: 'unset', from: '', display_name: '', email_address: '',
+    })
     if (url.includes('/api/admin/edge-summary')) return new Response(JSON.stringify(EDGE_UNCONFIGURED), { status: 200, headers: { 'Content-Type': 'application/json' } })
     if (url.includes('/api/admin/db-tables')) return new Response('[]', { status: 200, headers: { 'Content-Type': 'application/json' } })
     if (url.includes('/api/admin/errors')) return new Response('[]', { status: 200, headers: { 'Content-Type': 'application/json' } })
@@ -130,7 +134,7 @@ describe('Admin', () => {
     })
     renderPage('#health')
 
-    expect(await screen.findByRole('status')).toHaveTextContent('Job failed; retrying')
+    expect(await screen.findByText('Job failed; retrying')).toHaveAttribute('role', 'status')
     expect(screen.getByText('Admin digest')).toBeInTheDocument()
     expect(screen.getByText('Failed last check')).toBeInTheDocument()
     expect(screen.getByText('UTC day 2026-10-17')).toBeInTheDocument()

@@ -1154,6 +1154,8 @@ The admin MCP advertises `admin:read`, `admin:write` and `admin:reports:sensitiv
 | `admin_request_unblock_email` | *Widening.* Let a blocked address sign in again |
 | `admin_request_unblock_invite_sending` | *Widening.* Let an account send invitations again |
 | `admin_request_end_maintenance` | *Widening.* Turn maintenance mode off |
+| `admin_email_sender` | Read the current outgoing sender and provider for the connected environment |
+| `admin_request_email_sender` | Request a new Resend display name and From address. Uses the same approval flow as other site-wide changes |
 | `admin_request_flexible_payoff` | *Widening.* Turn flexible loan payoff on or off. Both directions are requests because the switch changes computed figures on every dashboard |
 | `admin_request_content_admin` | *Widening.* Make an account a content admin |
 | `admin_approve_request` | Approve and carry out a pending request with the code from your push devices |
@@ -1305,7 +1307,7 @@ The backend creates `data/vesting.db` (SQLite) automatically on first run. The d
 | `VAPID_PRIVATE_KEY` | No | Required for push notifications. **Auto-generated on production deploy.** |
 | `EMAIL_PROVIDER` | No | `resend` (default) or `smtp` |
 | `RESEND_API_KEY` | No | Enables email notifications via Resend |
-| `RESEND_FROM` | No | Sender address for emails (e.g. `Epic Stocks <noreply@yourdomain.com>`) |
+| `RESEND_FROM` | No | Bootstrap sender address for Resend. The setting saved in Site Admin takes precedence |
 | `SMTP_HOST` | No | SMTP server hostname (when `EMAIL_PROVIDER=smtp`) |
 | `SMTP_PORT` | No | SMTP port, default 587 |
 | `SMTP_USER` | No | SMTP username |
@@ -1403,7 +1405,7 @@ Set secrets as GitHub Actions variables — the deploy workflow writes `.env` au
 | `VPS_USER` | Secret | SSH username on the VPS |
 | `ADMIN_EMAIL` | Secret | Semicolon-delimited admin email(s) |
 | `RESEND_API_KEY` | Secret | Resend email API key |
-| `RESEND_FROM` | Secret | Sender address for transactional email |
+| `RESEND_FROM` | Variable | Optional legacy Resend sender until this environment saves its sender in Site Admin |
 | `OIDC_PROVIDERS` | Secret | JSON array of OIDC provider configs |
 | `ACME_EMAIL` | Variable | Email for Let's Encrypt certificate notifications |
 | `DIAGNOSTICS_CF_ZONE_ID` | Variable | Optional Cloudflare zone for WAF summaries, configured per environment |
@@ -1417,6 +1419,14 @@ Set secrets as GitHub Actions variables — the deploy workflow writes `.env` au
 | `DB_POOL_SIZE` / `DB_MAX_OVERFLOW` | Variable | Optional PostgreSQL connection limits on the VPS; default to `10` / `20` in the deploy workflow. Size against Postgres `max_connections` when changing them. |
 
 Cryptographic secrets (JWT, encryption key, VAPID keys, Postgres password) are generated on the server on first deploy and stored in `/opt/epic-stocks/.secrets/`. They never appear in GitHub.
+
+#### Outgoing email sender
+
+Open **Site Admin → System Health → Email sender** on the environment you want to edit. Set its display name and From address and save. The next outgoing Resend email uses the saved sender without a deploy. Staging and production can use the same verified Resend domain with different addresses, such as `noreply-staging@epic-stocks.com` and `noreply@epic-stocks.com`. Keep the Resend API key in Actions secrets.
+
+The environment's admin MCP can read the active sender with `admin_email_sender`. Use `admin_request_email_sender` to request a change, then approve it in Site Admin → AI Connections or with `admin_approve_request` and the one-time push code.
+
+![Email sender settings in Site Admin on mobile](screenshots/admin-email-sender-light-mobile.png)
 
 #### What the deploy workflow does
 

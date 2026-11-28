@@ -45,6 +45,18 @@ def _run(db: Session, actor: Actor, action: str, target_type: str | None, target
     return result
 
 
+def set_email_sender(db: Session, actor: Actor, display_name: str, email_address: str, *, expected_from: str):
+    from scaffold import email_settings
+
+    def change():
+        _, after = email_settings.set_sender(db, display_name, email_address, expected_from=expected_from)
+        status = email_settings.sender_status(db)
+        db.commit()
+        return status, after
+
+    return _run(db, actor, "set_email_sender", "setting", None, {"resend_from": expected_from}, change)
+
+
 def set_report_status(db: Session, actor: Actor, report_id: int, status: str):
     from scaffold.models import UserReport
 

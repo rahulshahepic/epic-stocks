@@ -16,6 +16,7 @@ import { DeploymentHealth } from './admin/DeploymentHealth.tsx'
 import { EdgeTraffic } from './admin/EdgeTraffic.tsx'
 import { Backups } from './admin/Backups.tsx'
 import { DatabaseTables } from './admin/DatabaseTables.tsx'
+import { EmailSender } from './admin/EmailSender.tsx'
 import { EmailLookup } from './admin/EmailLookup.tsx'
 import { UsersSection } from './admin/UsersSection.tsx'
 import { BlockedEmails } from './admin/BlockedEmails.tsx'
@@ -29,7 +30,7 @@ import type {
 } from '../../api.ts'
 
 const categories = [
-  { hash: '#health', label: 'System Health', description: 'Deployments, scheduled jobs, Cloudflare and database size' },
+  { hash: '#health', label: 'System Health', description: 'Deployments, email sender, scheduled jobs, Cloudflare and database size' },
   { hash: '#support', label: 'Reports & Errors', description: 'Problem reports, error logs and import diagnostics' },
   { hash: '#users', label: 'Users & Access', description: 'Accounts, content admin roles and blocked emails' },
   { hash: '#ai-connections', label: 'AI Connections', description: 'Connector settings, approval requests, directory reviewer accounts and internal test users' },
@@ -186,6 +187,7 @@ export default function Admin() {
 
         {active?.hash === '#health' && <>
           <DeploymentHealth />
+          <EmailSender />
           <SystemHealth stats={stats} metrics={metrics} metricHours={metricHours} onWindowChange={setMetricHours} />
           <EdgeTraffic />
           <DatabaseTables dbTables={dbTables} />

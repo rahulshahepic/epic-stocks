@@ -829,6 +829,7 @@ def status():
 def client_config(request: Request):
     from app.staging_demo import staging_demo_enabled
     from scaffold.email_sender import email_configured
+    from scaffold.email_settings import resend_from
     from scaffold.epic_mode import is_epic_mode
     from scaffold.oauth.settings import mcp_enabled
     return {
@@ -836,7 +837,7 @@ def client_config(request: Request):
         "email_notifications_available": email_configured(),
         # Only the admin page displays this, and this endpoint takes no auth,
         # so the deployment's sending address is not handed to every visitor.
-        "resend_from": os.environ.get("RESEND_FROM", "") if _is_admin_request(request) else "",
+        "resend_from": resend_from() if _is_admin_request(request) else "",
 
         "epic_mode": is_epic_mode(),
         # Whether to offer AI connections in Settings at all. Instructions for

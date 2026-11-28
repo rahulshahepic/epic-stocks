@@ -326,7 +326,7 @@ These are the only values that need to be set in GitHub. Cryptographic secrets (
 | `VPS_USER` | Secret | SSH username on the VPS |
 | `ADMIN_EMAIL` | Secret | Semicolon-delimited admin email(s) |
 | `RESEND_API_KEY` | Secret | Resend email API key |
-| `RESEND_FROM` | Secret | Sender address for transactional email |
+| `RESEND_FROM` | Variable | Optional fallback for Resend before a sender is saved in Site Admin |
 | `OIDC_PROVIDERS` | Secret | JSON array of OIDC provider configs (see README for format) |
 | `ACME_EMAIL` | Variable | Email for Let's Encrypt certificate notifications |
 | `DIAGNOSTICS_CF_ZONE_ID` | Variable | Optional Cloudflare zone ID for this environment's WAF summary |
@@ -344,6 +344,12 @@ These are the only values that need to be set in GitHub. Cryptographic secrets (
 | `APP_ENV` | Variable | Optional override for the app, frontend and collector environment. Defaults by ref: `main` → `production`; every other ref, including feature-branch manual dispatches → `staging`. `staging` enables the amber icon, PWA name, banner and Admin label. Local Compose defaults to `production`. |
 | `DB_POOL_SIZE` / `DB_MAX_OVERFLOW` | Variable | Optional VPS pool limits. Defaults to `10` / `20` per app process when not set. |
 
+
+### Set the Resend sender
+
+Open **Site Admin → System Health → Email sender** in each deployment and save its display name and From address. The app stores this setting in the deployment database and uses it on the next send, including scheduled jobs. Until it is saved, the app uses the existing `RESEND_FROM` value. Both environments can send from the same verified Resend domain with different addresses and separate API keys. After saving each sender, verify it using a test notification to an email-enabled admin account. A syntactically valid sender still needs a verified domain and a key allowed to send from it.
+
+Use `admin_email_sender` to check the connected environment over MCP. `admin_request_email_sender` requires `admin:write` and queues the change for approval through Site Admin → AI Connections or `admin_approve_request` with a push code.
 
 ### Multi-app network
 

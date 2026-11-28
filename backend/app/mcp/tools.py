@@ -14,11 +14,12 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from sqlalchemy.orm import Session
+from starlette.requests import Request
 
 from scaffold.financial_notice import FINANCIAL_NOTICE
 from scaffold.oauth.resource import Connector
 from scaffold.auth import get_admin_emails
-from scaffold.oauth.scopes import ADMIN_SCOPES
+from scaffold.oauth.scopes import ADMIN_OPERATE, ADMIN_SCOPES, ADMIN_WRITE
 
 
 @dataclass
@@ -29,6 +30,7 @@ class ToolContext:
     db: Session
     extra_content: list[dict] = field(default_factory=list)
     active_user: Any = None
+    request: Request | None = None
 
     @property
     def user(self):
@@ -79,6 +81,10 @@ def register(tool: Tool) -> Tool:
     return tool
 
 
+def granted_tool_scope(needed: str | None, granted: list[str]) -> bool:
+    return needed is None or needed in granted or (needed == ADMIN_WRITE and ADMIN_OPERATE in granted)
+
+
 def visible_to(connector: Connector) -> list[Tool]:
     """Only the tools this connection was actually granted.
 
@@ -89,7 +95,7 @@ def visible_to(connector: Connector) -> list[Tool]:
     from scaffold.synthetic_accounts import is_staging
     from scaffold.reviewers import identity as reviewer_identity
     return [t for t in REGISTRY.values()
-            if (t.scope is None or t.scope in connector.scopes)
+            if granted_tool_scope(t.scope, connector.scopes)
             and (not t.staging_only or (is_staging() and not reviewer_identity(connector.user)))
             and (t.scope not in ADMIN_SCOPES or admin)]
 

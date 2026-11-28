@@ -406,7 +406,7 @@ register(Tool(
 #                 the browser. These tools read text strangers wrote, and the
 #                 model never sees the code unless the person gives it.
 # Deleting accounts, key rotation, backups, re-enabling someone's email after
-# they unsubscribed, and the Epic mode switch stay in the browser only.
+# they unsubscribed, and the Epic mode switch require direct operator access.
 # Each write goes through a scaffold/oauth/admin_actions.py (or admin_requests)
 # function shared with the admin page, which journals intent before acting.
 
@@ -630,13 +630,12 @@ def _disable_rule(ctx: ToolContext, args: dict) -> dict:
 
 def _pause(ctx: ToolContext, args: dict) -> dict:
     if args.get("confirm") is not True:
-        raise ValueError("Set confirm to true. Pausing stops every AI connection, this one included, "
-                         "until an admin turns them back on in More → Site Admin → AI Connections.")
+        raise ValueError("Set confirm to true. Pausing stops AI connections until an admin resumes them "
+                         "through Site Admin or an existing direct operator connection.")
     admin_actions.set_connections_enabled(ctx.db, _actor(ctx), False)
     return {**_identity(), "ai_connections_enabled": False,
-            "effect": "Every MCP call, including this connection's next one, now gets 503. "
-                      "Nothing is disconnected; turning the switch back on restores them.",
-            "undo": "Admin → AI Connections → Turn on (browser only)"}
+            "effect": "AI connections are paused. Direct operators retain access to the resume tool.",
+            "undo": "Use admin_set_ai_connections_enabled with enabled=true, or turn on AI connections in Site Admin."}
 
 
 _APPROVAL_STEP = ("Ask the admin for the 8-digit code sent to their push devices and call "
@@ -932,7 +931,7 @@ for name, title, description, schema, required, handler, destructive in (
      "Switch one OAuth redirect rule off. New registrations through it are refused at once, and existing connections from its host end at their next token refresh unless another enabled rule covers the host. Turning it back on needs admin approval.",
      {"rule_id": _ID}, ["rule_id"], _disable_rule, True),
     ("admin_pause_ai_connections", "Pause all AI connections",
-     "Turn the AI connections master switch off. Every MCP call, this connection's included, then gets 503 until an admin turns it back on in the browser. Nothing is disconnected. Requires confirm: true.",
+     "Pause AI connections. Resume from Site Admin or with an existing direct operator connection. Requires confirm: true.",
      {"confirm": {"type": "boolean"}}, ["confirm"], _pause, True),
     ("admin_revoke_connection", "Revoke one AI connection",
      "Revoke one live connection by id from admin_list_connections. Call without confirm to preview it (account, client, scopes, and a warning if it is this connection); call again with the returned confirm value to revoke. Its access and refresh tokens stop working at once; other connections stay live.",

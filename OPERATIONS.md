@@ -345,11 +345,15 @@ These are the only values that need to be set in GitHub. Cryptographic secrets (
 | `DB_POOL_SIZE` / `DB_MAX_OVERFLOW` | Variable | Optional VPS pool limits. Defaults to `10` / `20` per app process when not set. |
 
 
+### Direct admin MCP operations
+
+Grant `admin:operate` explicitly on a trusted admin connection to operate Site Admin and Content Admin over MCP without an in-app approval or push code for each action. This includes global content editing, backup settings and operations, account management, connector access policy, sender settings, and encryption rotation. Previously granted scopes retain their original permissions. Private report material requires `admin:reports:sensitive` as well. The Admin MCP still verifies current site-admin membership and records the tool call and each administrative write. After pausing AI connections, already authorized operator connections can still resume access, including after a token refresh.
+
 ### Set the Resend sender
 
 Open **Site Admin → System Health → Email sender** in each deployment and save its display name and From address. The app stores this setting in the deployment database and uses it on the next send, including scheduled jobs. Until it is saved, the app uses the existing `RESEND_FROM` value. Both environments can send from the same verified Resend domain with different addresses and separate API keys. After saving each sender, verify it using a test notification to an email-enabled admin account. A syntactically valid sender still needs a verified domain and a key allowed to send from it.
 
-Use `admin_email_sender` to check the connected environment over MCP. `admin_request_email_sender` requires `admin:write` and queues the change for approval through Site Admin → AI Connections or `admin_approve_request` with a push code.
+Use `admin_email_sender` to check the connected environment over MCP. `admin_set_email_sender` applies directly with `admin:operate`. `admin_request_email_sender` requires `admin:write` and queues the change for approval through Site Admin → AI Connections or `admin_approve_request` with a push code.
 
 ### Multi-app network
 

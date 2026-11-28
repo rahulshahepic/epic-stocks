@@ -434,6 +434,22 @@ test.describe('Screenshots', () => {
     await shoot(page, 'admin-dark-mobile')
   })
 
+  test('admin email sender - light - mobile', async ({ page }) => {
+    await page.route('**/api/admin/email-sender', route => route.fulfill({ json: {
+      environment: 'staging', provider: 'resend',
+      from: 'Epic Stocks (Staging) <noreply-staging@example.com>',
+      display_name: 'Epic Stocks (Staging)', email_address: 'noreply-staging@example.com',
+      source: 'admin', configured: true,
+    } }))
+    await authedPage(page, MOBILE, 'light')
+    await page.goto('/admin#health')
+    const panel = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Email sender', exact: true }) })
+    await expect(panel.getByRole('textbox', { name: 'From address' })).toHaveValue('noreply-staging@example.com')
+    await panel.scrollIntoViewIfNeeded()
+    await panel.screenshot({ path: `${OUT}/admin-email-sender-light-mobile.png`,
+      style: '.sticky.top-0, nav[aria-label="Mobile navigation"] { visibility: hidden !important; }' })
+  })
+
   for (const theme of ['light', 'dark'] as const) {
     test(`admin backups - ${theme} - mobile`, async ({ page }) => {
       await page.route('**/api/admin/backups', route => route.fulfill({ json: backupStatus }))

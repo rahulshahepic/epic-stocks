@@ -38,13 +38,15 @@ UNBLOCK_EMAIL = "unblock_email"
 UNBLOCK_SENDING = "unblock_invite_sending"
 END_MAINTENANCE = "end_maintenance"
 SET_FLEXIBLE_PAYOFF = "set_flexible_payoff"
+SET_EMAIL_SENDER = "set_email_sender"
 GRANT_CONTENT_ADMIN = "grant_content_admin"
 PURGE_REPORT_MATERIAL = "purge_report_material"
 ACTIONS = (ADD_RULE, ENABLE_RULE, UNBLOCK_EMAIL, UNBLOCK_SENDING, END_MAINTENANCE,
-           SET_FLEXIBLE_PAYOFF, GRANT_CONTENT_ADMIN, RESUME_ONBOARDING, REVIEWER_ACCESS, TEST_USER_ACCESS, PURGE_REPORT_MATERIAL)
+           SET_FLEXIBLE_PAYOFF, SET_EMAIL_SENDER, GRANT_CONTENT_ADMIN, RESUME_ONBOARDING,
+           REVIEWER_ACCESS, TEST_USER_ACCESS, PURGE_REPORT_MATERIAL)
 TARGET_TYPES = {REVIEWER_ACCESS: "reviewer", TEST_USER_ACCESS: "test_user", RESUME_ONBOARDING: "setting", ADD_RULE: "redirect_rule", ENABLE_RULE: "redirect_rule",
                 UNBLOCK_EMAIL: "blocked_email", UNBLOCK_SENDING: "user",
-                END_MAINTENANCE: "setting", SET_FLEXIBLE_PAYOFF: "setting",
+                END_MAINTENANCE: "setting", SET_FLEXIBLE_PAYOFF: "setting", SET_EMAIL_SENDER: "setting",
                 GRANT_CONTENT_ADMIN: "user", PURGE_REPORT_MATERIAL: "report"}
 
 PENDING, APPROVED, REJECTED, EXPIRED, FAILED, CANCELLED = (
@@ -129,6 +131,7 @@ CONSEQUENCES = {
     END_MAINTENANCE: "Every user can reach their data and make changes again.",
     SET_FLEXIBLE_PAYOFF: ("Changes how loan payoffs are sized for every account, which changes "
                           "computed figures on every dashboard."),
+    SET_EMAIL_SENDER: "Changes the From name and address of all outgoing Resend mail in this environment.",
     GRANT_CONTENT_ADMIN: "This account can edit the company content tables every user's schedule starts from.",
 }
 
@@ -155,6 +158,8 @@ def describe(row: AdminActionRequest) -> str:
         return f"Let {payload['email']} send invitations again"
     if row.action == END_MAINTENANCE:
         return "End maintenance mode"
+    if row.action == SET_EMAIL_SENDER:
+        return f"Change email sender to {payload['new_from']}"
     if row.action == SET_FLEXIBLE_PAYOFF:
         return f"Turn flexible loan payoff {'on' if payload['active'] else 'off'}"
     if row.action == GRANT_CONTENT_ADMIN:
@@ -251,6 +256,13 @@ def _validate(db: Session, action: str, args: dict) -> dict:
         if not is_maintenance_active():
             raise ValueError("Maintenance mode is not on")
         return {}
+    if action == SET_EMAIL_SENDER:
+        from scaffold import email_settings
+
+        display_name, email_address = args.get("display_name"), args.get("email_address")
+        sender = email_settings.validate_sender(display_name, email_address)
+        return {"display_name": display_name, "email_address": email_address, "new_from": sender,
+                "expected_from": email_settings.sender_status(db)["from"]}
     if action == SET_FLEXIBLE_PAYOFF:
         active = args.get("active")
         if not isinstance(active, bool):
@@ -439,6 +451,12 @@ def _apply(db: Session, row: AdminActionRequest) -> tuple[str, dict | None, dict
             raise ValueError("Maintenance mode is no longer on")
         db.execute(_sql("UPDATE system_settings SET value = 'false' WHERE key = 'maintenance_active'"))
         return "Maintenance mode ended", {"maintenance": True}, {"maintenance": False}
+    if row.action == SET_EMAIL_SENDER:
+        from scaffold import email_settings
+
+        before, after = email_settings.set_sender(
+            db, payload["display_name"], payload["email_address"], expected_from=payload["expected_from"])
+        return "Email sender saved", before, after
     if row.action == SET_FLEXIBLE_PAYOFF:
         settings = db.query(GrantProgramSettings).filter(GrantProgramSettings.id == 1).one_or_none()
         if settings is None:

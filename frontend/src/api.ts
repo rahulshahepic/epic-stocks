@@ -716,6 +716,9 @@ export const api = {
 
   // Admin
   adminStats: () => apiFetch<AdminStats>('/api/admin/stats'),
+  adminEmailSender: () => apiFetch<EmailSenderStatus>('/api/admin/email-sender'),
+  adminSetEmailSender: (body: { display_name: string; email_address: string; expected_from: string }) =>
+    put<EmailSenderStatus>('/api/admin/email-sender', body),
   adminDeploymentStatus: () => apiFetch<DeploymentStatus>('/api/admin/deployment-status'),
   adminEdgeSummary: () => apiFetch<EdgeSummary>('/api/admin/edge-summary'),
   adminBackupStatus: () => apiFetch<BackupStatus>('/api/admin/backups'),
@@ -936,6 +939,16 @@ export interface AdminStats {
   cpu_percent: number | null
   ram_used_mb: number | null
   ram_total_mb: number | null
+}
+
+export interface EmailSenderStatus {
+  environment: string
+  provider: 'resend' | 'smtp'
+  from: string
+  display_name: string
+  email_address: string
+  source: 'admin' | 'deployment' | 'unset'
+  configured: boolean
 }
 
 export interface DeploymentStatus {

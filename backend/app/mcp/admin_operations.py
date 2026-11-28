@@ -9,6 +9,7 @@ import schemas
 from app.content_service import load_content
 from app.routers import content
 from scaffold import reviewers, test_users
+from scaffold.maintenance import is_maintenance_active
 from scaffold.oauth import admin_actions, admin_requests
 from scaffold.oauth.scopes import ADMIN_OPERATE, ADMIN_REPORT_SENSITIVE
 from scaffold.routers import admin, backups
@@ -106,6 +107,8 @@ def _existing(operation):
 
 def _content(operation, key=None):
     def handler(ctx, **args):
+        if is_maintenance_active():
+            raise ValueError("Content writes are paused during maintenance.")
         if key and "id" in args:
             args[key] = args.pop("id")
         return operation(**args, _admin=ctx.user, db=ctx.db)

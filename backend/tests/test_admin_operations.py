@@ -145,3 +145,14 @@ def test_operator_notification_uses_explicit_user_and_existing_preferences(clien
     assert sent["push_sent"] == 0
     assert not sent["email_sent"]
     assert "disabled" in sent["email_skipped_reason"]
+
+
+def test_content_writes_respect_maintenance_mode(client):
+    _, call = _admin_session(client, OPERATOR)
+    call("admin_set_maintenance", {"active": True})
+    try:
+        assert "paused during maintenance" in call("admin_create_loan_rate", {"body": {
+            "loan_kind": "interest", "year": 2047, "rate": 0.043,
+        }}, ok=False)
+    finally:
+        call("admin_set_maintenance", {"active": False})

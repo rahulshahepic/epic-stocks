@@ -1739,134 +1739,130 @@ def rotation_restore(admin: User = Depends(get_admin_user), db: Session = Depend
 
 @router.post("/rotate-key")
 def rotate_key(admin: User = Depends(get_admin_user), db: Session = Depends(get_db)):
-    """Rotate the master encryption key.
-
-    Generates a fresh master key, re-wraps every user's per-user key, runs a
-    smoke test, and persists the new key to system_settings (encrypted by the
-    KEY_ENCRYPTION_KEY).  All replicas pick up the new key automatically within
-    crypto._RELOAD_TTL seconds — no restart or env-var update required.
-
-    Streams SSE events so the admin can watch progress in real time.  On any
-    failure the DB is rolled back and maintenance mode is cleared before the
-    error event is emitted.
-    """
+    """Rotate the master encryption key, streaming progress for the browser."""
     def event_stream():
-        import scaffold.crypto as crypto_module
-        import database as _db_module
-        from scaffold.rotate_master_key import encrypt_user_key as _wrap, decrypt_user_key as _unwrap
+        for event in key_rotation_events(db):
+            yield f"data: {json.dumps(event)}\n\n"
 
-        def sse(step: str, msg: str) -> str:
-            return f"data: {json.dumps({'step': step, 'msg': msg})}\n\n"
+    return StreamingResponse(event_stream(), media_type="text/event-stream")
 
-        if not crypto_module.encryption_enabled():
-            yield sse("error", "Encryption is not enabled (KEY_ENCRYPTION_KEY not set)")
-            return
-        old_master = crypto_module.ENCRYPTION_MASTER_KEY
 
-        # Acquire PostgreSQL advisory lock to prevent concurrent rotations across replicas.
-        # SQLite (test environment) skips this.
-        lock_acquired = False
-        if not _db_module._is_sqlite:
-            try:
-                lock_acquired = db.execute(
-                    text("SELECT pg_try_advisory_lock(:k)"), {"k": _ROTATION_LOCK_KEY}
-                ).scalar()
-                if not lock_acquired:
-                    yield sse("error", "Another rotation is already in progress on another instance")
-                    return
-            except Exception as exc:
-                logger.warning("Advisory lock unavailable: %s", exc)
+def key_rotation_events(db: Session):
+    """Re-wrap and verify user keys, preserving the snapshot/rollback protocol."""
+    import scaffold.crypto as crypto_module
+    import database as _db_module
+    from scaffold.rotate_master_key import encrypt_user_key as _wrap, decrypt_user_key as _unwrap
 
-        # --- 1. Snapshot (persisted to DB so a crash doesn't lose old keys) ---
-        rows = db.execute(
-            text("SELECT id, encrypted_key FROM users WHERE encrypted_key IS NOT NULL")
-        ).fetchall()
-        snapshot: dict[int, str] = {r[0]: r[1] for r in rows}
-        _write_snapshot(db, snapshot)
-        yield sse("snapshot", f"Snapshotted {len(snapshot)} user key(s) to DB")
+    def event(step: str, msg: str) -> dict:
+        return {"step": step, "msg": msg}
 
-        new_master = secrets.token_hex(32)
+    if not crypto_module.encryption_enabled():
+        yield event("error", "Encryption is not enabled (KEY_ENCRYPTION_KEY not set)")
+        return
+    old_master = crypto_module.ENCRYPTION_MASTER_KEY
 
-        # --- 2. Enable maintenance (financial tables are encrypted; reads/writes
-        #        would fail mid-rotation — users table is not encrypted so login
-        #        still works during this window) ----------------------------
-        set_maintenance(db, True)
-        yield sse("maintenance", "Maintenance mode ON")
-
-        error_msg: str | None = None
+    # Acquire PostgreSQL advisory lock to prevent concurrent rotations across replicas.
+    # SQLite (test environment) skips this.
+    lock_acquired = False
+    if not _db_module._is_sqlite:
         try:
-            # --- 3. Re-wrap all user keys ---------------------------------
-            new_wrapped: dict[int, str] = {}
-            for uid, enc_key in snapshot.items():
-                raw = _unwrap(enc_key, old_master)
-                new_wrapped[uid] = _wrap(raw, new_master)
+            lock_acquired = db.execute(
+                text("SELECT pg_try_advisory_lock(:k)"), {"k": _ROTATION_LOCK_KEY}
+            ).scalar()
+            if not lock_acquired:
+                yield event("error", "Another rotation is already in progress on another instance")
+                return
+        except Exception as exc:
+            logger.warning("Advisory lock unavailable: %s", exc)
 
-            yield sse("rotating", f"Re-wrapped {len(new_wrapped)} user key(s)")
+    # --- 1. Snapshot (persisted to DB so a crash doesn't lose old keys) ---
+    rows = db.execute(
+        text("SELECT id, encrypted_key FROM users WHERE encrypted_key IS NOT NULL")
+    ).fetchall()
+    snapshot: dict[int, str] = {r[0]: r[1] for r in rows}
+    _write_snapshot(db, snapshot)
+    yield event("snapshot", f"Snapshotted {len(snapshot)} user key(s) to DB")
 
-            # Write to DB
-            for uid, new_enc in new_wrapped.items():
+    new_master = secrets.token_hex(32)
+
+    # --- 2. Enable maintenance (financial tables are encrypted; reads/writes
+    #        would fail mid-rotation — users table is not encrypted so login
+    #        still works during this window) ----------------------------
+    set_maintenance(db, True)
+    yield event("maintenance", "Maintenance mode ON")
+
+    error_msg: str | None = None
+    try:
+        # --- 3. Re-wrap all user keys ---------------------------------
+        new_wrapped: dict[int, str] = {}
+        for uid, enc_key in snapshot.items():
+            raw = _unwrap(enc_key, old_master)
+            new_wrapped[uid] = _wrap(raw, new_master)
+
+        yield event("rotating", f"Re-wrapped {len(new_wrapped)} user key(s)")
+
+        # Write to DB
+        for uid, new_enc in new_wrapped.items():
+            db.execute(
+                text("UPDATE users SET encrypted_key = :k WHERE id = :id"),
+                {"k": new_enc, "id": uid},
+            )
+        db.commit()
+
+        # --- 4. Smoke test -------------------------------------------
+        for new_enc in new_wrapped.values():
+            _unwrap(new_enc, new_master)  # raises InvalidTag on failure
+
+        yield event("smoke", "All user keys verified")
+
+        # --- 5. Persist new master key to system_settings -------------
+        crypto_module.update_master_key(new_master, db)
+        db.commit()
+        yield event("persist", "New key saved to DB — all replicas will reload automatically")
+
+    except Exception as exc:
+        error_msg = str(exc)
+        yield event("rollback", "Rolling back changes...")
+        try:
+            for uid, old_enc in snapshot.items():
                 db.execute(
                     text("UPDATE users SET encrypted_key = :k WHERE id = :id"),
-                    {"k": new_enc, "id": uid},
+                    {"k": old_enc, "id": uid},
                 )
             db.commit()
-
-            # --- 4. Smoke test -------------------------------------------
-            for new_enc in new_wrapped.values():
-                _unwrap(new_enc, new_master)  # raises InvalidTag on failure
-
-            yield sse("smoke", "All user keys verified")
-
-            # --- 5. Persist new master key to system_settings -------------
-            crypto_module.update_master_key(new_master, db)
-            db.commit()
-            yield sse("persist", "New key saved to DB — all replicas will reload automatically")
-
-        except Exception as exc:
-            error_msg = str(exc)
-            yield sse("rollback", "Rolling back changes...")
+        except Exception:
+            pass
+    finally:
+        set_maintenance(db, False)
+        _delete_snapshot(db)
+        # Release the advisory lock explicitly so it doesn't persist on the pooled connection
+        if lock_acquired and not _db_module._is_sqlite:
             try:
-                for uid, old_enc in snapshot.items():
-                    db.execute(
-                        text("UPDATE users SET encrypted_key = :k WHERE id = :id"),
-                        {"k": old_enc, "id": uid},
-                    )
+                db.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": _ROTATION_LOCK_KEY})
                 db.commit()
             except Exception:
                 pass
-        finally:
-            set_maintenance(db, False)
-            _delete_snapshot(db)
-            # Release the advisory lock explicitly so it doesn't persist on the pooled connection
-            if lock_acquired and not _db_module._is_sqlite:
-                try:
-                    db.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": _ROTATION_LOCK_KEY})
-                    db.commit()
-                except Exception:
-                    pass
 
-        if error_msg:
-            yield sse("error", error_msg)
-            # Notify all admins of the failure
-            try:
-                from scaffold.email_sender import send_email, email_configured, app_url
-                from scaffold.auth import get_admin_emails
-                if email_configured():
-                    subject = "Key rotation failed — manual intervention may be required"
-                    body = (
-                        f"Key rotation failed with error:\n\n{error_msg}\n\n"
-                        "The database was rolled back automatically. If the app is still in "
-                        "maintenance mode, log in to the admin panel and restore from the "
-                        f"snapshot or disable maintenance manually.\n\n{app_url()}/admin#maintenance"
-                    )
-                    for email in get_admin_emails():
-                        send_email(email, subject, body)
-            except Exception:
-                pass
-        else:
-            yield sse("done", "Rotation complete. New key is live on all replicas.")
-
-    return StreamingResponse(event_stream(), media_type="text/event-stream")
+    if error_msg:
+        yield event("error", error_msg)
+        # Notify all admins of the failure
+        try:
+            from scaffold.email_sender import send_email, email_configured, app_url
+            from scaffold.auth import get_admin_emails
+            if email_configured():
+                subject = "Key rotation failed — manual intervention may be required"
+                body = (
+                    f"Key rotation failed with error:\n\n{error_msg}\n\n"
+                    "The database was rolled back automatically. If the app is still in "
+                    "maintenance mode, log in to the admin panel and restore from the "
+                    f"snapshot or disable maintenance manually.\n\n{app_url()}/admin#maintenance"
+                )
+                for email in get_admin_emails():
+                    send_email(email, subject, body)
+        except Exception:
+            pass
+    else:
+        yield event("done", "Rotation complete. New key is live on all replicas.")
 
 
 @router.get('/onboarding-funnel')

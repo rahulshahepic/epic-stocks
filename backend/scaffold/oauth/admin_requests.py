@@ -390,38 +390,37 @@ def _not_pending(db: Session, request_id: int):
     raise NotPending(f"This request is already {row.status}")
 
 
-def _apply(db: Session, row: AdminActionRequest) -> tuple[str, dict | None, dict | None]:
+def _apply(db: Session, action: str, payload: dict) -> tuple[str, dict | None, dict | None]:
     """Carry out an approved request without committing, so the claim, the
     change and the request's final status commit together. Returns (outcome
     text, before, after) for the journal. Raises on failure."""
     from sqlalchemy import text as _sql
     from scaffold.models import BlockedEmail, GrantProgramSettings, InviteSendingBlock, User
 
-    payload = json.loads(row.payload)
-    if row.action == REVIEWER_ACCESS:
+    if action == REVIEWER_ACCESS:
         from scaffold.reviewers import grant_access
         result = grant_access(db, payload)
         return "Reviewer access granted", None, result
-    if row.action == TEST_USER_ACCESS:
+    if action == TEST_USER_ACCESS:
         from scaffold.test_users import grant_access
         result = grant_access(db, payload)
         return "Test user access granted", None, result
-    if row.action == PURGE_REPORT_MATERIAL:
+    if action == PURGE_REPORT_MATERIAL:
         from scaffold.sensitive_reports import erase_material
         report_id = payload["report_id"]
         removed = erase_material(db, report_id)
         return "Sensitive report material removed", {"present": removed}, {"present": False}
-    if row.action == RESUME_ONBOARDING:
+    if action == RESUME_ONBOARDING:
         from scaffold.onboarding import paused, set_paused
         if not paused(db):
             raise ValueError('Onboarding measurement is no longer paused')
         set_paused(db, False, commit=False)
         return 'Optional onboarding measurement resumed', {'collection_paused': True}, {'collection_paused': False}
-    if row.action == ADD_RULE:
+    if action == ADD_RULE:
         kind, pattern = normalize_rule(payload["pattern"], payload["match_type"])
         rule = add_redirect_rule(db, payload["label"], kind, pattern, commit=False)
         return f"Added {kind} rule {pattern}", None, rule_state(rule)
-    if row.action == ENABLE_RULE:
+    if action == ENABLE_RULE:
         rule = db.get(OAuthRedirectHost, payload["rule_id"])
         if rule is None:
             raise ValueError("That rule no longer exists")
@@ -430,14 +429,14 @@ def _apply(db: Session, row: AdminActionRequest) -> tuple[str, dict | None, dict
         return f"Switched {rule.pattern} on", before, rule_state(rule)
     # The rest re-check current state, so a request that went stale (already
     # unblocked, maintenance already off) fails rather than acting twice.
-    if row.action == UNBLOCK_EMAIL:
+    if action == UNBLOCK_EMAIL:
         entry = db.get(BlockedEmail, payload["block_id"])
         if entry is None:
             raise ValueError("That address is no longer blocked")
         db.delete(entry)
         return (f"Unblocked {payload['email']}", {"id": entry.id, "email": entry.email, "blocked": True},
                 {"id": entry.id, "email": entry.email, "blocked": False})
-    if row.action == UNBLOCK_SENDING:
+    if action == UNBLOCK_SENDING:
         block = db.query(InviteSendingBlock).filter(InviteSendingBlock.user_id == payload["user_id"]).first()
         if block is None:
             raise ValueError("That account is no longer blocked from sending")
@@ -445,19 +444,19 @@ def _apply(db: Session, row: AdminActionRequest) -> tuple[str, dict | None, dict
         state = {"id": payload["user_id"], "email": payload["email"]}
         return (f"{payload['email']} can send invitations again", {**state, "sending_blocked": True},
                 {**state, "sending_blocked": False})
-    if row.action == END_MAINTENANCE:
+    if action == END_MAINTENANCE:
         current = db.execute(_sql("SELECT value FROM system_settings WHERE key = 'maintenance_active'")).scalar()
         if current != "true":
             raise ValueError("Maintenance mode is no longer on")
         db.execute(_sql("UPDATE system_settings SET value = 'false' WHERE key = 'maintenance_active'"))
         return "Maintenance mode ended", {"maintenance": True}, {"maintenance": False}
-    if row.action == SET_EMAIL_SENDER:
+    if action == SET_EMAIL_SENDER:
         from scaffold import email_settings
 
         before, after = email_settings.set_sender(
             db, payload["display_name"], payload["email_address"], expected_from=payload["expected_from"])
         return "Email sender saved", before, after
-    if row.action == SET_FLEXIBLE_PAYOFF:
+    if action == SET_FLEXIBLE_PAYOFF:
         settings = db.query(GrantProgramSettings).filter(GrantProgramSettings.id == 1).one_or_none()
         if settings is None:
             settings = GrantProgramSettings(id=1, flexible_payoff_enabled=False)
@@ -468,7 +467,7 @@ def _apply(db: Session, row: AdminActionRequest) -> tuple[str, dict | None, dict
         settings.flexible_payoff_enabled = payload["active"]
         return (f"Flexible loan payoff {'on' if payload['active'] else 'off'}", before,
                 {"flexible_payoff": payload["active"]})
-    if row.action == GRANT_CONTENT_ADMIN:
+    if action == GRANT_CONTENT_ADMIN:
         user = db.get(User, payload["user_id"])
         if user is None:
             raise ValueError("That account no longer exists")
@@ -480,7 +479,7 @@ def _apply(db: Session, row: AdminActionRequest) -> tuple[str, dict | None, dict
         before = {**state, "content_admin": False}
         user.is_content_admin = 1
         return f"{user.email} is a content admin", before, {**state, "content_admin": True}
-    raise ValueError(f"Unknown action '{row.action}'")
+    raise ValueError(f"Unknown action '{action}'")
 
 
 def _after_commit(action: str) -> None:
@@ -488,6 +487,20 @@ def _after_commit(action: str) -> None:
     if action == END_MAINTENANCE:
         from scaffold import maintenance
         maintenance._cache = None
+
+
+def apply_direct(db: Session, action: str, args: dict, actor: admin_actions.Actor):
+    """Apply the same validated change as an approval, under direct operator consent."""
+    payload = _validate(db, action, args)
+
+    def change():
+        outcome, _, after = _apply(db, action, payload)
+        db.commit()
+        return {"outcome": outcome, "result": after}, after
+
+    result = admin_actions._run(db, actor, action, TARGET_TYPES[action], _target_id(payload), None, change)
+    _after_commit(action)
+    return result
 
 
 def decide(db: Session, request_id: int, *, approve: bool, admin_email: str,
@@ -530,7 +543,7 @@ def decide(db: Session, request_id: int, *, approve: bool, admin_email: str,
             return _not_pending(db, request_id)
         row = db.get(AdminActionRequest, request_id)
         db.refresh(row)
-        outcome, before, after = _apply(db, row)
+        outcome, before, after = _apply(db, row.action, payload)
         row.outcome = outcome
         db.commit()
     except NotPending:

@@ -164,6 +164,16 @@ describe('AiConnectionsSection', () => {
     expect(screen.getByText(/Update salary, bonuses/)).toBeInTheDocument()
   })
 
+  it('shows that direct admin operators can make changes', async () => {
+    vi.spyOn(api, 'getAiConnections').mockResolvedValue([{
+      id: 1, client_name: 'Operator', created_at: null, last_used_at: null,
+      scopes: ['admin:read', 'admin:operate'],
+    }])
+    render(<AiConnectionsSection />)
+    expect(await screen.findByText('Operate Site Admin and Content Admin directly')).toBeInTheDocument()
+    expect(screen.getByText('can make changes')).toBeInTheDocument()
+  })
+
   it('does not mark a read-only connection', async () => {
     vi.spyOn(api, 'getAiConnections').mockResolvedValue([{
       id: 1, client_name: 'Claude', created_at: null, last_used_at: null,

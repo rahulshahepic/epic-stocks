@@ -125,7 +125,7 @@ def _page(title: str, body: str) -> str:
 
 
 # Permissions a person must tick themselves, even when the client asks for them.
-NEVER_PRESELECTED = frozenset({scope_defs.ADMIN_WRITE, scope_defs.ADMIN_REPORT_SENSITIVE})
+NEVER_PRESELECTED = frozenset({scope_defs.ADMIN_WRITE, scope_defs.ADMIN_REPORT_SENSITIVE, scope_defs.ADMIN_OPERATE})
 
 
 def render_consent(*, client_name: str, redirect_origin: str, account_email: str,
@@ -155,7 +155,7 @@ def render_consent(*, client_name: str, redirect_origin: str, account_email: str
                f'<button type="button" data-select="none" aria-label="Clear all {title.lower()} permissions">Clear all</button>'
                '</div>') + ('<p class="help">Editing equity also requires equity read access.</p>' if title == 'Equity' else '')
             + ('<p class="help">Changing settings also requires read access. Anything that would let '
-               'more assistants connect is filed as a request you approve in Admin, never done directly.</p>'
+               'more assistants connect requires a request unless you separately grant direct operations access.</p>'
                if title == 'Diagnostics' else '')
             + f'{choices}</fieldset>'
         )
@@ -198,11 +198,17 @@ if (form) {
       equityRead.setCustomValidity('To edit equity, also select Read your equity.');
     }
     const adminRead = choices.find(input => input.value === 'admin:read');
+    const directAdmin = selected.has('admin:operate');
     const sensitiveReports = selected.has('admin:reports:sensitive');
-    if ((selected.has('admin:write') || sensitiveReports) && !selected.has('admin:read')) {
+    if ((selected.has('admin:write') || directAdmin || sensitiveReports) && !selected.has('admin:read')) {
       adminRead.setCustomValidity('To select additional diagnostic permissions, also select read access.');
     }
-    if (sensitiveReports) {
+    if (directAdmin) {
+      summary.textContent = 'This connection can operate Site Admin and Content Admin directly, ' +
+        'including deleting data and changing access, without a separate in-app approval. ' +
+        (sensitiveReports ? 'It can also retrieve consented reports and original documents. ' : '') +
+        'Disconnect in Settings to revoke access.';
+    } else if (sensitiveReports) {
       summary.textContent = 'This connection can retrieve consented financial details and original import documents. ' +
         'Reads are audited. Disconnect in Settings to revoke access.';
     } else if (selected.has('admin:write')) {

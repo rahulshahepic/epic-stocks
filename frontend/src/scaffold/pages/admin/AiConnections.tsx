@@ -247,7 +247,7 @@ export function AiConnections({ onError }: { onError: (message: string) => void 
             {requests.map((entry) => (
               <li key={entry.id} id={`admin-request-${entry.id}`}
                 className={`rounded-md border p-2.5 ${highlightId === entry.id ? 'border-cs-brand ring-2 ring-cs-brand' : 'border-cs-border'}`}>
-                <p className="text-xs font-medium text-cs-text">
+                <p className="break-words text-xs font-medium text-cs-text">
                   {REQUEST_TITLES[entry.action] ?? entry.description}
                 </p>
                 <dl className="mt-1.5 grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5 text-xs">

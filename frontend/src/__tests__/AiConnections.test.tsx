@@ -191,6 +191,18 @@ describe('AiConnections', () => {
     expect(screen.queryByText('Allow a new redirect address')).not.toBeInTheDocument()
   })
 
+  it('shows the full proposed sender before an email change is approved', async () => {
+    const description = 'Change email sender to "Epic Stocks (Staging)" <noreply-staging@example.com>'
+    const request = {
+      ...PENDING, action: 'set_email_sender', description, label: null, match_type: null, pattern: null,
+      consequence: 'Changes the From name and address of all outgoing Resend mail in this environment.',
+    }
+    vi.spyOn(api, 'adminGetMcp').mockResolvedValue({ ...SETTINGS, requests: [request] })
+    render(<AiConnections onError={() => {}} />)
+    expect(await screen.findByText(description)).toBeVisible()
+    expect(screen.getByRole('button', { name: `Approve: ${description}` })).toBeEnabled()
+  })
+
   it('approves a request in the browser and moves it to history', async () => {
     vi.spyOn(api, 'adminGetMcp').mockResolvedValue({ ...SETTINGS, requests: [PENDING] })
     const decide = vi.spyOn(api, 'adminDecideMcpRequest').mockResolvedValue({

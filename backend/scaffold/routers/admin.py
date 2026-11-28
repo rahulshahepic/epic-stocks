@@ -15,7 +15,7 @@ from database import get_db
 from scaffold.models import User, Grant, Loan, Price, PushSubscription, BlockedEmail, ErrorLog, UserReport, EmailPreference, SystemMetric, SystemSettings, TipAcceptance, Invitation, InvitationOptOut, InviteSendingBlock
 from scaffold.auth import get_admin_user, get_admin_emails
 from scaffold.client_ip import UNKNOWN
-from scaffold import sensitive_reports
+from scaffold import email_settings, sensitive_reports
 from scaffold.maintenance import is_maintenance_active, set_maintenance
 from scaffold.epic_mode import is_epic_mode, set_epic_mode
 
@@ -707,9 +707,7 @@ def admin_test_notify(
     else:
         from scaffold.email_sender import send_email, email_configured, app_url
         if not email_configured():
-            import os
-            missing = [k for k in ("RESEND_API_KEY", "RESEND_FROM") if not os.getenv(k)]
-            email_skipped_reason = f"{' and '.join(missing)} not configured"
+            email_skipped_reason = "email provider or sender is not configured"
         else:
             try:
                 from html import escape as _esc
@@ -1096,6 +1094,30 @@ def _admin_action(call):
         return call(admin_actions)
     except admin_actions.NotFound as exc:
         raise HTTPException(404, str(exc).strip("'\"")) from None
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+
+
+class EmailSenderUpdate(BaseModel):
+    display_name: str = Field(max_length=email_settings.MAX_DISPLAY_NAME)
+    email_address: str = Field(max_length=email_settings.MAX_EMAIL_ADDRESS)
+    expected_from: str = Field(max_length=500)
+
+
+@router.get("/email-sender")
+def get_email_sender(admin: User = Depends(get_admin_user), db: Session = Depends(get_db)):
+    return email_settings.sender_status(db)
+
+
+@router.put("/email-sender")
+def put_email_sender(body: EmailSenderUpdate, admin: User = Depends(get_admin_user),
+                     db: Session = Depends(get_db)):
+    from scaffold.oauth import admin_actions
+
+    try:
+        return admin_actions.set_email_sender(db, _browser(admin), **body.model_dump())
+    except email_settings.SenderChanged as exc:
+        raise HTTPException(409, str(exc)) from None
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from None
 

@@ -91,7 +91,7 @@ def test_separate_discovery_consent_and_token_boundaries(client):
     data = client.get("/.well-known/oauth-protected-resource/mcp").json()
     admin = client.get("/.well-known/oauth-protected-resource/admin-mcp").json()
     assert data["scopes_supported"] and "admin:read" not in data["scopes_supported"]
-    assert admin["scopes_supported"] == ["admin:read", "admin:write", "admin:reports:sensitive"]
+    assert admin["scopes_supported"] == ["admin:read", "admin:write", "admin:reports:sensitive", "admin:operate"]
     assert admin["resource"].endswith("/admin-mcp")
     challenge = client.post("/admin-mcp", json={
         "jsonrpc": "2.0", "id": 1, "method": "ping",
@@ -560,16 +560,18 @@ def test_a_failure_after_the_change_rolls_the_change_back(client, db_session, mo
         filed = call("admin_request_redirect_rule", {"label": "Copilot", "pattern": uri})
         real = admin_requests._apply
 
-        def apply_then_crash(db, row):
-            real(db, row)
+        def apply_then_crash(db, action, payload):
+            real(db, action, payload)
             db.flush()
-            raise RuntimeError("database went away")
+            assert db.query(OAuthRedirectHost).filter(OAuthRedirectHost.pattern == uri).count() == 1
+            raise ValueError("Simulated failure after the write was flushed")
         monkeypatch.setattr(admin_requests, "_apply", apply_then_crash)
         client.post(f"/api/admin/mcp/requests/{filed['request']['id']}/approve")
     db_session.expire_all()
     assert db_session.query(OAuthRedirectHost).filter(OAuthRedirectHost.pattern == uri).count() == 0
     row = db_session.get(AdminActionRequest, filed["request"]["id"])
     assert row.status == "failed", "never left pending after a half-applied change"
+    assert row.outcome == "Simulated failure after the write was flushed"
     assert client.post("/oauth/register", json={"client_name": "Copilot", "redirect_uris": [uri]}).status_code == 400
 
 

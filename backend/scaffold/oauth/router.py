@@ -585,7 +585,8 @@ def token(request: Request, grant_type: str = Form(...),
           client_id: str | None = Form(None), code_verifier: str | None = Form(None),
           client_secret: str | None = Form(None), refresh_token: str | None = Form(None),
           resource: str | None = Form(None), db: Session = Depends(get_db)):
-    if not _enabled():
+    enabled = _enabled()
+    if not enabled and (not _admin(request) or grant_type != "refresh_token"):
         return _token_error("invalid_request", "AI connections are turned off", 404)
 
     check_rate_ip_shared(client_ip(request), "oauth_token", 600, 900)
@@ -602,6 +603,9 @@ def token(request: Request, grant_type: str = Form(...),
     elif grant_type == 'refresh_token' and refresh_token:
         row = db.query(OAuthGrant).filter_by(refresh_token=refresh_verifier(refresh_token)).first()
     user = db.get(User, row.user_id) if row else None
+    if not enabled and (row is None or not scope_defs.has_scope(row.scope, scope_defs.ADMIN_OPERATE)
+                        or user is None or not _is_site_admin(user)):
+        return _token_error("invalid_request", "AI connections are turned off", 404)
     guard = account_lock(db, user.id) if identity(user) else nullcontext()
     with guard:
         return _token_grant(db, request, grant_type, code, redirect_uri, client_id, code_verifier, presented_secret, refresh_token, reviewer_locked=identity(user))

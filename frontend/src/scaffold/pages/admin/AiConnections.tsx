@@ -97,7 +97,7 @@ export function AiConnections({ onError }: { onError: (message: string) => void 
 
       <div className="mt-3 rounded-md border border-cs-border bg-cs-raised p-3 text-xs">
         <p className="font-medium text-cs-text">Admin MCP</p>
-        <p className="mt-1 text-cs-muted">Download for this site, upload the ZIP in ChatGPT or Claude, then sign in as an admin. It contains diagnostics only; the account-data plugin is separate in Settings.</p>
+        <p className="mt-1 text-cs-muted">Download for this site, upload the ZIP in ChatGPT or Claude, then sign in as an admin. Choose diagnostics or direct admin operations when you connect.</p>
         <a href="/api/admin/ai/plugin"
           className="mt-3 inline-block rounded-md border border-cs-border-strong px-2.5 py-2 font-medium text-cs-text hover:bg-cs-base">
           Download admin MCP
@@ -108,8 +108,7 @@ export function AiConnections({ onError }: { onError: (message: string) => void 
         <div>
           <p className="text-xs font-medium text-cs-text">Allow AI connections</p>
           <p className="text-xs text-cs-muted">
-            Off, nobody can connect and existing connections stop working. It is a
-            pause, not a disconnect — turning it back on restores them.
+            Pausing suspends AI connections. An existing direct admin operator can still turn them back on.
           </p>
         </div>
         <button

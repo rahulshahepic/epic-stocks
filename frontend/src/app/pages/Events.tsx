@@ -1,3 +1,4 @@
+import { accountUsage } from '../productUsage.ts'
 import { DateInput } from '../../scaffold/components/ui/DateInput.tsx'
 import AnnualStockSummary from '../components/AnnualStockSummary.tsx'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -149,6 +150,10 @@ export default function Events() {
   const fetchEvents = useCallback(() => vid ? api.getSharedEvents(vid) : api.getEvents(), [vid])
   const fetchTaxSettings = useCallback(() => vid ? api.getSharedTaxSettings(vid) : api.getTaxSettings(), [vid])
   const { data: events, loading, reload } = useApiData<TimelineEvent[]>(fetchEvents)
+  const hasVesting = !loading && (events?.some(event => event.event_type === 'Vesting') ?? false)
+  useEffect(() => {
+    if (!vid && hasVesting) accountUsage('vesting')
+  }, [vid, hasVesting])
   const { data: taxSettings } = useApiData<TaxSettings>(fetchTaxSettings)
   useDataSync('sales', reload)
   const initialTypes = searchParams.get('types')?.split(',').filter(Boolean) ?? []

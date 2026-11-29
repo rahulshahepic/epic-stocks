@@ -742,3 +742,19 @@ class OnboardingDailyStat(Base):
     entrypoint: Mapped[str] = mapped_column(String(8), primary_key=True)
     metric: Mapped[str] = mapped_column(String(40), primary_key=True)
     count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+
+class ProductUsageDay(Base):
+    __tablename__ = 'product_usage_days'
+
+    user_id: Mapped[int] = mapped_column(ForeignKey('users.id', ondelete='CASCADE'), primary_key=True)
+    day: Mapped[date] = mapped_column(Date, primary_key=True, index=True)
+    job: Mapped[str] = mapped_column(String(24), primary_key=True)
+
+
+class ProductPublicUsageDay(Base):
+    __tablename__ = 'product_public_usage_days'
+
+    day: Mapped[date] = mapped_column(Date, primary_key=True)
+    event: Mapped[str] = mapped_column(String(32), primary_key=True)
+    count: Mapped[int] = mapped_column(Integer, nullable=False)

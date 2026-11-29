@@ -78,6 +78,12 @@ function mockFetch(...responses: unknown[]) {
     if (url.includes('/api/config')) {
       return new Response(JSON.stringify({}), { status: 200 })
     }
+    if (url.includes('/api/onboarding/')) {
+      return new Response(JSON.stringify({ token: null }), { status: 200 })
+    }
+    if (url.includes('/api/product-usage/public')) {
+      return new Response(null, { status: 204 })
+    }
     calls.push({ url, body: (init?.body as FormData) ?? null })
     const body = responses[Math.min(i, responses.length - 1)]
     i += 1
@@ -360,6 +366,14 @@ describe('Try — preview', () => {
     expect(JSON.parse(stashed as string)).toEqual(CLEAN.draft)
   })
 
+  it('explains that opting into linked measurement is separate from anonymous preview totals', () => {
+    mockFetch(CLEAN)
+    renderTry()
+    const choice = screen.getByRole('checkbox', { name: 'Help improve setup (optional)' })
+    expect(choice).not.toBeChecked()
+    expect(choice).toHaveAccessibleDescription(/Separate anonymous preview totals are counted either way/)
+  })
+
   it('counts the save press, carrying no payload with it', async () => {
     localStorage.setItem('onboarding_counts_v1', 'on')
     const calls = mockFetch(CLEAN)
@@ -374,7 +388,8 @@ describe('Try — preview', () => {
   })
 
   it('still navigates when the funnel count fails', async () => {
-    // Analyze succeeds, the ping 500s. Counting must never block the person.
+    // Analyze succeeds, the legacy ping 500s. Counting must never block the person.
+    localStorage.setItem('onboarding_counts_v1', 'on')
     mockFetch(CLEAN, new Response('nope', { status: 500 }))
     renderTry()
     await upload()

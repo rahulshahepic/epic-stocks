@@ -141,7 +141,8 @@ def test_only_confirmed_nonempty_writes_count_as_carryover(client, db_session):
     assert totals(db_session)['carryover'] == 0
     result = client.post('/api/changes/apply', json={'changes': changes, 'confirm': preview['confirm'], 'onboarding_token': token})
     assert result.status_code == 200, result.text
-    assert totals(db_session)['carryover'] == 1
+    assert totals(db_session)['carryover'] == totals(db_session)['new_account_saved'] == 1
+    assert totals(db_session)['existing_account_saved'] == 0
     assert call(db_session, m.saved, token, db_session.query(User).one())
     assert totals(db_session)['carryover'] == 1
 

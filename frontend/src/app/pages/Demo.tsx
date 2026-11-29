@@ -1,3 +1,4 @@
+import { publicUsage } from '../productUsage.ts'
 import { DateInput } from '../../scaffold/components/ui/DateInput.tsx'
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
@@ -56,6 +57,19 @@ export default function Demo() {
   const [simulation, setSimulation] = useState<DemoSimulation | null>(null)
   const [simulating, setSimulating] = useState(false)
   const worker = useRef<Worker | null>(null)
+  const countedOpen = useRef(false)
+  const countedExplore = useRef(false)
+  useEffect(() => {
+    if (countedOpen.current) return
+    countedOpen.current = true
+    publicUsage('demo_opened')
+  }, [])
+
+  function markExplored() {
+    if (countedExplore.current) return
+    countedExplore.current = true
+    publicUsage('demo_explored')
+  }
 
   useEffect(() => {
     const abort = new AbortController()
@@ -159,7 +173,7 @@ export default function Demo() {
         <Link to="/login" className="text-sm font-semibold text-cs-text">
           Epic Stocks Unofficial
         </Link>
-        <Link to="/try" className={button}>
+        <Link to="/try" className={button} onClick={() => publicUsage('demo_import_clicked')}>
           Use my own files →
         </Link>
       </header>
@@ -184,6 +198,7 @@ export default function Demo() {
             className={`${button} !px-2 text-left !text-xs sm:!text-sm ${profile === key ? 'border-cs-brand bg-cs-brand-subtle' : 'bg-cs-surface'}`}
             aria-pressed={profile === key}
             onClick={() => {
+              if (profile !== key) markExplored()
               invalidate()
               setProfile(key)
               setRequestedShares(undefined)
@@ -210,6 +225,7 @@ export default function Demo() {
             onChange={(e) => {
               const value = e.target.value
               if (!value || value < DEMO_DATE || value > '2042-12-31') return
+              if (value !== viewDate) markExplored()
               invalidate()
               if (tab === 'Retirement') setRetirementDate(value)
               else setAsOf(value)
@@ -231,7 +247,11 @@ export default function Demo() {
               key={t}
               aria-pressed={tab === t}
               className={`${button} ${tab === t ? 'bg-cs-brand-subtle border-cs-brand' : ''}`}
-              onClick={() => { if ((tab === 'Retirement') !== (t === 'Retirement')) invalidate(); setTab(t) }}
+              onClick={() => {
+                if (tab !== t) markExplored()
+                if ((tab === 'Retirement') !== (t === 'Retirement')) invalidate()
+                setTab(t)
+              }}
             >
               {t}
             </button>

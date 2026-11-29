@@ -6,6 +6,7 @@
  * carries the draft, which after signing up becomes the edits that add it to
  * the new account (/api/epic-import/changes, then /api/changes).
  */
+import { productMeasurementAllowed } from './productUsage.ts'
 import { api, apiFetch } from '../api.ts'
 import { claimMeasurement, measurementToken } from '../scaffold/onboarding.ts'
 import type {
@@ -78,7 +79,7 @@ export function pingSaveIntent(): void {
 }
 
 export function pingConverted(): void {
-  if (!measurementAllowed()) return
+  if (!measurementAllowed() || !productMeasurementAllowed()) return
   void apiFetch('/api/trial/converted', { method: 'POST' }).catch(() => {})
 }
 
@@ -131,8 +132,7 @@ export async function saveTrialDraft(draft: Record<string, unknown>): Promise<vo
     const preview = await api.previewChanges(additions)
     if (!preview.confirm) throw new Error('Your preview could not be confirmed. Import the files again to review it.')
     const token = await measurementToken()
-    if (token) await api.applyChanges(additions, preview.confirm, token)
-    else await api.applyChanges(additions, preview.confirm)
+    await api.applyChanges(additions, preview.confirm, token, productMeasurementAllowed())
     pingConverted()
   }
   const outcome = additions.length ? (changes.some(c => c.action !== 'create') ? 'partial' : 'saved') : changes.length ? 'review' : 'matched'

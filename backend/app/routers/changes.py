@@ -6,6 +6,7 @@ from schemas import InputModel
 from pydantic import Field
 from scaffold.auth import get_current_user
 from scaffold.models import User
+from app import product_usage as metrics
 from app.changes import ChangeError, apply_changes
 
 router = APIRouter(prefix="/api/changes", tags=["changes"])
@@ -15,6 +16,7 @@ class ChangeSet(InputModel):
     changes: list[dict]
     confirm: str | None = None
     onboarding_token: str | None = Field(default=None, max_length=48)
+    from_trial: bool = False
 
 
 def _run(body: ChangeSet, user: User, db: Session, confirm):
@@ -38,8 +40,11 @@ def apply(body: ChangeSet, request: Request, user: User = Depends(get_current_us
     result = _run(body, user, db, body.confirm)
     if body.onboarding_token:
         from scaffold import onboarding
-        if request.headers.get('dnt') == '1':
+        if not metrics.allowed(request):
             onboarding.safely(db, lambda: onboarding.forget(db, body.onboarding_token))
         elif body.changes:
             onboarding.safely(db, lambda: onboarding.saved(db, body.onboarding_token, user))
+    if (body.from_trial and result["applied"] and body.changes
+            and all(change.get('action') == 'create' for change in body.changes)):
+        metrics.record_public(db, request, metrics.PublicEvent.preview_data_saved)
     return result

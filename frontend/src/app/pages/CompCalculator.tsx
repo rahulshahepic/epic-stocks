@@ -1,3 +1,4 @@
+import { accountUsage } from '../productUsage.ts'
 import { DisclosureButton } from '../../scaffold/components/ui/Disclosure.tsx'
 import { DateInput } from '../../scaffold/components/ui/DateInput.tsx'
 import { finishPlanningSave, type PlanningSave } from '../hooks/planningSave.ts'
@@ -1139,6 +1140,11 @@ function CompCalculatorAccount() {
   const shownYear = selectedYear != null && rows.some(r => r.year === selectedYear)
     ? selectedYear
     : defaultYear
+
+  const hasComparison = !loading && !error && rows.length > 0
+  useEffect(() => {
+    if (!vid && hasComparison) accountUsage('compensation')
+  }, [vid, hasComparison])
 
   if (loading) return <p className="text-xs text-cs-muted">Loading…</p>
   if (error) return <p className="text-xs text-red-600 dark:text-red-400">Error: {error}</p>

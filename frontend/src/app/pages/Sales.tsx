@@ -1,3 +1,4 @@
+import { accountUsage } from '../productUsage.ts'
 import { reportDateErrors } from '../../scaffold/components/ui/dateValidation.ts'
 import { RecordListControls } from '../components/RecordListControls.tsx'
 import { useRecordList } from '../hooks/useRecordList.ts'
@@ -406,6 +407,7 @@ export default function Sales() {
           sale_date: form.date,
         })
         setEstimate(result)
+        if (!readOnly) accountUsage('exit_or_sale')
         if (inputMode === 'dollars') {
           setForm(f => ({ ...f, shares: result.shares_needed }))
         }

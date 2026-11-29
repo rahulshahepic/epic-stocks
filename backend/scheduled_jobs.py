@@ -146,7 +146,9 @@ def run_due(now: datetime | None = None) -> dict[str, str]:
             initialize_master_key(db)
             try:
                 from scaffold.onboarding import cleanup
+                from app.product_usage import cleanup as cleanup_product_usage
                 cleanup(db)
+                cleanup_product_usage(db)
                 cleanup_stamp = db.get(SystemSettings, 'onboarding_cleanup_last_at')
                 if cleanup_stamp is None:
                     db.add(SystemSettings(key='onboarding_cleanup_last_at', value=now.isoformat()))

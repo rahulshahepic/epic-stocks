@@ -1,10 +1,11 @@
 import { DateInput } from '../../scaffold/components/ui/DateInput.tsx'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import EurekaFileGuide from '../components/EurekaFileGuide.tsx'
 import StockFiles from '../components/StockFiles.tsx'
 import { Link, useNavigate } from 'react-router-dom'
 import MeasurementChoice from '../../scaffold/components/MeasurementChoice.tsx'
 import { resetMeasurement, measurementEvent } from '../../scaffold/onboarding.ts'
+import { publicUsage } from '../productUsage.ts'
 import type { PriceEntry } from '../../api.ts'
 import { trialAnalyze, stashTrialPayload, pingSaveIntent, type TrialAnalyzeResponse } from '../trialImport.ts'
 import type { TimelineEvent } from '../../api.ts'
@@ -212,7 +213,7 @@ function UploadStage({ csv, pdf, setCsv, setPdf, busy, error, onRun, allowAssist
         </button>
       </div>
 
-      <MeasurementChoice />
+      <MeasurementChoice preview />
       {error && (
         <div className="mt-3 rounded-md bg-red-50 p-3 dark:bg-red-900/30">
           <ReportableError message={error} source="import" documents={[csv, pdf]} workflow="Read files in the pre-sign-in preview" />
@@ -445,6 +446,12 @@ export default function Try() {
   const [saving, setSaving] = useState(false)
   const [repricing, setRepricing] = useState(false)
   const [pricedAt, setPricedAt] = useState<number | null>(null)
+  const countedLoad = useRef(false)
+  useEffect(() => {
+    if (countedLoad.current) return
+    countedLoad.current = true
+    publicUsage('preview_load')
+  }, [])
   useEffect(() => {
     let active = true
     void (async () => {
@@ -502,6 +509,7 @@ export default function Try() {
 
   async function saveAndSignUp() {
     if (!result) return
+    publicUsage('preview_save_clicked')
     setSaving(true)
     setError('')
     try {
@@ -518,6 +526,7 @@ export default function Try() {
       }
     } catch (e) {
       setSaving(false)
+      publicUsage('preview_save_failed')
       setFailedWorkflow('Save the pre-sign-in import preview')
       setError(e instanceof Error ? e.message : 'Could not save your preview. Your preview is still here; retry or import from your account.')
     }

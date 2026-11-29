@@ -531,8 +531,8 @@ export const api = {
 
   // Change sets: several edits previewed, then applied all or nothing.
   previewChanges: (changes: Change[]) => post<ChangeResult>('/api/changes/preview', { changes }),
-  applyChanges: (changes: Change[], confirm: string, onboardingToken?: string) =>
-    post<ChangeResult>('/api/changes/apply', { changes, confirm, ...(onboardingToken ? {onboarding_token: onboardingToken} : {}) }),
+  applyChanges: (changes: Change[], confirm: string, onboardingToken?: string, fromTrial = false) =>
+    post<ChangeResult>('/api/changes/apply', { changes, confirm, ...(onboardingToken ? {onboarding_token: onboardingToken} : {}), ...(fromTrial ? {from_trial: true} : {}) }),
   draftChanges: (draft: Record<string, unknown>) =>
     post<DraftChanges>('/api/epic-import/changes', { draft }),
   deleteGrant: (id: number) => del(`/api/grants/${id}`),

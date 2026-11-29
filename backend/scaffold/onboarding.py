@@ -19,7 +19,7 @@ MAX_ACTIVE = 10000
 PAUSED_KEY = 'onboarding_collection_paused'
 STAGES = ('starts', 'valid_files', 'reconciled', 'usable_position', 'source_checked_5min',
           'save_intent', 'authenticated', 'new_account', 'carryover', 'reminder_enabled',
-          'usable_le_60s', 'usable_le_300s', 'usable_gt_300s')
+          'usable_le_60s', 'usable_le_300s', 'usable_gt_300s', 'new_account_saved', 'existing_account_saved')
 ERRORS = ('format_errors', 'reconciliation_errors', 'processing_errors', 'carryover_errors')
 METRICS = (*STAGES, *ERRORS, 'retries')
 BITS = {name: 1 << i for i, name in enumerate(STAGES)}
@@ -238,6 +238,8 @@ def saved(db, token, user):
     if not hmac.compare_digest(row.claim_digest, owner_digest(row, principal_id)):
         return False
     _stage(db, row, 'carryover')
+    if row.entrypoint == 'trial':
+        _stage(db, row, 'new_account_saved' if _has(row, 'new_account') else 'existing_account_saved')
     return True
 
 
@@ -322,6 +324,7 @@ def report(db, days=30):
                         for (day, entrypoint), counts in cohorts.items()],
             'actions': actions,
             'definitions': {'denominator': 'Opted-in import attempts by server UTC start day, including failed and abandoned attempts; not unique people.',
+                            'signup_save_split': 'New and existing account saves are counted separately for trial attempts from the instrumentation release onward.',
                             'retries': 'Accepted increasing analysis sequence numbers after the first; duplicate or obsolete sequence numbers do not add counts.',
                             'carryover': 'Confirmed nonempty equity changes saved for the account bound to this attempt; sign-in alone is not carryover.',
                             'source_checked_5min': 'Usable preview acknowledged within 300 server-timed seconds with matching supplied source totals and no warnings/stale prices. This is evidence, not independently proven accuracy.',

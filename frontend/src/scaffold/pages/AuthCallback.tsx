@@ -1,3 +1,4 @@
+import { publicUsage } from '../../app/productUsage.ts'
 import { measurementEvent } from '../onboarding.ts'
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
@@ -76,6 +77,7 @@ export default function AuthCallback() {
       // every row it had, and the Import page can bring in the rest.
       const trialDraft = await takeStashedTrialPayload()
       if (!trialDraft && await platform.storage.get('trial_preview_expired')) {
+        publicUsage('preview_save_failed')
         await platform.storage.set('trial_carryover_result', 'expired')
         await platform.storage.remove('trial_preview_expired')
       }
@@ -83,6 +85,7 @@ export default function AuthCallback() {
         try {
           await saveTrialDraft(trialDraft)
         } catch {
+          publicUsage('preview_save_failed')
           void measurementEvent('carryover_failed')
           await platform.storage.set('trial_carryover_result', 'failed')
         }

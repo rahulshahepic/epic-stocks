@@ -1,3 +1,4 @@
+import { accountUsage } from '../productUsage.ts'
 import { DisclosureButton, DisclosureSummary } from '../../scaffold/components/ui/Disclosure.tsx'
 import { DateInput } from '../../scaffold/components/ui/DateInput.tsx'
 import { finishPlanningSave, type PlanningSave } from '../hooks/planningSave.ts'
@@ -918,6 +919,10 @@ function RetirementAccount() {
     setRunning(true)
     const version = editVersion.current
     const complete = (simulated: SimResult, baseline: SimResult | null) => {
+      if (userInitiated && !vid) {
+        accountUsage('retirement')
+        if (baseline) accountUsage('planned_expense')
+      }
       setLifeEventComparison(baseline ? { baseline, withEvents: simulated } : null)
       setCompletedRun({
         result: simulated,
@@ -962,7 +967,7 @@ function RetirementAccount() {
         finally { runTimer.current = null }
       }, 30)
     }
-  }, [params, retirementDate, spouseDOB, exitMode, exitPreviewLoading, exitError, legacyExitHeld, exitQuote])
+  }, [params, retirementDate, spouseDOB, exitMode, exitPreviewLoading, exitError, legacyExitHeld, exitQuote, vid])
 
   async function compareOneYearLater() {
     if (!completedRun || resultsStale || running) return
@@ -974,7 +979,10 @@ function RetirementAccount() {
     comparisonRequest.current = request
     setDateComparison(pending)
     const finish = (outcome: { result?: SimResult; exit?: number; error?: string }) => {
-      if (!request.signal.aborted) setDateComparison(current => current === pending ? { ...pending, ...outcome } : current)
+      if (!request.signal.aborted) {
+        if (!vid && outcome.result) accountUsage('retirement')
+        setDateComparison(current => current === pending ? { ...pending, ...outcome } : current)
+      }
     }
     try {
       const age = ageFromDOB(ownerDOB, date) ?? base.params.currentAge + 1

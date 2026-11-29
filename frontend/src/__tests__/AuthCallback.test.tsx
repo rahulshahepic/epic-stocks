@@ -174,7 +174,7 @@ describe('AuthCallback', () => {
     expect(draftChanges).toHaveBeenCalledWith(draft)
     // Only additions: an account that already had data keeps every row it had.
     expect(preview).toHaveBeenCalledWith([ADD_GRANT])
-    expect(apply).toHaveBeenCalledWith([ADD_GRANT], 'tok')
+    expect(apply).toHaveBeenCalledWith([ADD_GRANT], 'tok', undefined, true)
     expect(await platform.storage.get('trial_draft')).toBeNull()
   })
 

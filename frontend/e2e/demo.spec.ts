@@ -11,7 +11,12 @@ for (const theme of ['light', 'dark'] as const) {
           : { width: 1280, height: 900 }
       )
       const mutations: string[] = []
+      const publicEvents: unknown[] = []
       page.on('request', (r) => {
+        if (r.method() === 'POST' && new URL(r.url()).pathname === '/api/product-usage/public') {
+          publicEvents.push(r.postDataJSON())
+          return
+        }
         if (
           r.method() !== 'GET' &&
           r.url().includes('/api/') &&
@@ -92,8 +97,16 @@ for (const theme of ['light', 'dark'] as const) {
         false
       )
       expect(mutations).toEqual([])
+      expect(publicEvents).toEqual([{ event: 'demo_opened' }, { event: 'demo_explored' }])
       await page.getByRole('link', { name: /Use my own files/ }).click()
       await expect(page).toHaveURL(/\/try$/)
+      await expect.poll(() => publicEvents).toEqual([
+        { event: 'demo_opened' },
+        { event: 'demo_explored' },
+        { event: 'demo_import_clicked' },
+        { event: 'preview_load' },
+      ])
+      expect(mutations).toEqual([])
     })
   }
 }

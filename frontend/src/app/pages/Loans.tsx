@@ -1,8 +1,9 @@
+import { accountUsage } from '../productUsage.ts'
 import { reportDateErrors } from '../../scaffold/components/ui/dateValidation.ts'
 import { DateInput } from '../../scaffold/components/ui/DateInput.tsx'
 import { RecordListControls } from '../components/RecordListControls.tsx'
 import { useRecordList } from '../hooks/useRecordList.ts'
-import { Fragment, useCallback, useState } from 'react'
+import { Fragment, useCallback, useEffect, useState } from 'react'
 import { useIsMobile } from '../hooks/useIsMobile.ts'
 import { api, ConflictError } from '../../api.ts'
 import type { LoanEntry, LoanPayoffSuggestion, SaleEntry, TaxSettings } from '../../api.ts'
@@ -55,6 +56,10 @@ export default function Loans() {
 
   const fetchLoans = useCallback(() => vid ? api.getSharedLoans(vid) : api.getLoans(), [vid])
   const { data: loans, loading, reload } = useApiData<LoanEntry[]>(fetchLoans)
+  const hasLoans = !loading && !!loans?.length
+  useEffect(() => {
+    if (!readOnly && hasLoans) accountUsage('loans')
+  }, [readOnly, hasLoans])
   const fetchSales = useCallback(() => vid ? api.getSharedSales(vid) : api.getSales(), [vid])
   const { data: sales, reload: reloadSales } = useApiData<SaleEntry[]>(fetchSales)
   const fetchTaxSettings = useCallback(() => vid ? api.getSharedTaxSettings(vid) : api.getTaxSettings(), [vid])

@@ -12,6 +12,7 @@ from scaffold.auth import get_admin_user, get_current_user
 from scaffold.client_ip import client_ip
 from scaffold.models import User
 from scaffold.rate_limit import check_rate_ip_shared
+from scaffold.synthetic_accounts import requires_synthetic
 
 router = APIRouter(tags=['product usage'])
 
@@ -38,7 +39,8 @@ def public_signal(signal: PublicSignal, request: Request, db: Session = Depends(
 @router.post('/api/product-usage/account', status_code=204)
 def account_signal(signal: AccountSignal, request: Request, user: User = Depends(get_current_user),
                    db: Session = Depends(get_db)):
-    if metrics.allowed(request) and signal.job != metrics.Job.assistant:
+    # Telemetry never needs a financial workspace or its account lock.
+    if metrics.allowed(request) and not requires_synthetic() and signal.job != metrics.Job.assistant:
         metrics.record_job(db, user.id, signal.job)
     return Response(status_code=204)
 

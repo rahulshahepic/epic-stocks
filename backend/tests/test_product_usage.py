@@ -147,3 +147,17 @@ def test_product_usage_migration_records_coverage_and_is_reversible():
             module.downgrade()
         assert inspect(conn).get_table_names() == ['system_settings', 'users']
         assert conn.exec_driver_sql('SELECT value FROM system_settings').scalar_one() == 'keep'
+
+
+
+def test_product_usage_does_not_take_a_financial_workspace_lock(client, db_session, monkeypatch):
+    from scaffold.web_test_accounts import financial_path
+    from tests.conftest import register_user
+
+    assert not financial_path('/api/product-usage/public')
+    assert not financial_path('/api/product-usage/account')
+    register_user(client, 'staging-principal@example.test')
+    monkeypatch.setenv('APP_ENV', 'staging')
+    response = client.post('/api/product-usage/account', json={'job': 'position'})
+    assert response.status_code == 204
+    assert db_session.scalar(select(ProductUsageDay.user_id)) is None

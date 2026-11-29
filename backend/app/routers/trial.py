@@ -33,6 +33,7 @@ from app.core import compute_timeline, generate_all_events
 from services.vesting import core_grant
 from app.date_utils import to_date as _to_date
 from app.epic_import import build_skeleton, derive_draft, is_blocked, to_wizard_payload, validate_draft
+from app import product_usage as metrics
 from app.routers.epic_import import _PDF_MAGIC, _parse_files, _preview_rows, _read_upload, _summary
 
 logger = logging.getLogger(__name__)
@@ -152,7 +153,8 @@ def _analyze(
     # day one. 60 is ~16% of one core sustained in the worst case.
     check_rate_ip_shared(client_ip, "trial_analyze", max_calls=60, window_secs=300)
 
-    measure = measure_usage and request.headers.get("dnt") != "1"
+    metrics.record_public(db, request, metrics.PublicEvent.preview_start)
+    measure = measure_usage and metrics.allowed(request)
     started = monotonic()
     if measure:
         _bump(db, "import_starts")
@@ -257,10 +259,10 @@ def save_intent(request: Request, db: Session = Depends(get_db)):
 
 @router.post("/converted", status_code=204)
 def converted(request: Request, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    """A new account finished signing up carrying preview data with it."""
+    """A signed-in account reports a completed preview save."""
     from scaffold.rate_limit import check_rate
     check_rate(user.id, "trial_converted", max_calls=3, window_secs=3600)
-    if request.headers.get("dnt") != "1":
+    if metrics.allowed(request):
         _bump(db, "signups_from_trial")
     return Response(status_code=204)
 
@@ -271,5 +273,26 @@ def analyze(request: Request, share_csv: UploadFile | None = File(default=None),
             measure_usage: bool = Form(default=True), attempt_token: str | None = Form(default=None, max_length=48),
             attempt_sequence: int = Form(default=1, ge=1, le=500), db: Session = Depends(get_db)):
     from app.onboarding_measurement import analyze as observe
-    return observe(db, request, attempt_token, attempt_sequence, measure_usage,
-                   lambda: _analyze(request, share_csv, statement_pdf, current_price, measure_usage, db))
+    try:
+        result = observe(db, request, attempt_token, attempt_sequence, measure_usage,
+                         lambda: _analyze(request, share_csv, statement_pdf, current_price, measure_usage, db))
+    except Exception as exc:
+        if isinstance(exc, HTTPException) and exc.status_code == 429:
+            raise
+        event = (metrics.PublicEvent.preview_format_rejected
+                 if isinstance(exc, HTTPException) and exc.status_code in (400, 413, 422)
+                 else metrics.PublicEvent.preview_processing_error)
+        # An unexpectedly failed parser may have left its own transaction unusable.
+        db.rollback()
+        metrics.record_public(db, request, event)
+        raise
+    if not result.files_parsed:
+        outcome = metrics.PublicEvent.preview_format_rejected
+    elif result.blocked:
+        outcome = metrics.PublicEvent.preview_reconciliation_blocked
+    elif result.summary['grants'] > 0 and result.summary['prices'] > 0:
+        outcome = metrics.PublicEvent.preview_usable
+    else:
+        outcome = metrics.PublicEvent.preview_incomplete
+    metrics.record_public(db, request, metrics.PublicEvent.preview_computed, outcome)
+    return result

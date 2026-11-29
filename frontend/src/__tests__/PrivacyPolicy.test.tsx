@@ -4,13 +4,6 @@ import { MemoryRouter } from 'react-router-dom'
 import { AppProvider } from '../app/AppProvider.tsx'
 import PrivacyPolicy from '../scaffold/pages/PrivacyPolicy.tsx'
 
-/**
- * The privacy policy is a promise, and the only thing keeping it true is that
- * someone notices when the code stops matching it. These tests are that
- * someone: the app counts three anonymous daily totals for the /try funnel, so
- * the policy has to say so, and has to keep disclaiming everything it still
- * does not do.
- */
 function renderPolicy() {
   return render(
     <AppProvider>
@@ -22,7 +15,7 @@ function renderPolicy() {
 describe('Privacy policy', () => {
   it('discloses the anonymous daily counts the preview keeps', () => {
     renderPolicy()
-    expect(screen.getByText(/Import measurement is off until you opt in/i)).toBeInTheDocument()
+    expect(screen.getByText(/Linking import steps is off until you opt in/i)).toBeInTheDocument()
     expect(screen.getByText(/parse, preview, sign-in, confirmed save and reminder steps/i)).toBeInTheDocument()
   })
 
@@ -39,9 +32,9 @@ describe('Privacy policy', () => {
     expect(screen.getByText(/technically decrypt stored data/)).toBeInTheDocument()
   })
 
-  it('still rules out per-person tracking and third-party analytics', () => {
+  it('discloses bounded account-day reports and rules out third-party analytics', () => {
     renderPolicy()
-    expect(screen.getByText(/Per-person or cross-visit analytics profiles/i)).toBeInTheDocument()
+    expect(screen.getByText(/one marker per category per day for 90 days/i)).toBeInTheDocument()
     expect(screen.getByText(/third-party analytics services/i)).toBeInTheDocument()
   })
 

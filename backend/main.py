@@ -17,7 +17,7 @@ from starlette.responses import FileResponse
 import database
 
 from scaffold.routers import auth_router, admin, backups, notifications, push, unsubscribe, reports, plugin_downloads, mcp_setup, onboarding, reviewers, test_users, public_privacy
-from app.routers import demo, interest_checkpoints, changes, grants, loans, prices, events, flows, import_export, epic_import, sales, cache as cache_router, tips, content, sharing, trial
+from app.routers import demo, interest_checkpoints, changes, grants, loans, prices, events, flows, import_export, epic_import, sales, cache as cache_router, tips, content, sharing, trial, product_usage
 from app.routers.retirement import retirement_router, dashboard_prefs_router
 from scaffold.oauth import router as oauth_router
 from scaffold.oauth.router import well_known_router as oauth_well_known_router
@@ -775,6 +775,7 @@ _fastapi_app.include_router(flows.router)
 _fastapi_app.include_router(import_export.router)
 _fastapi_app.include_router(epic_import.router)
 _fastapi_app.include_router(trial.router)
+_fastapi_app.include_router(product_usage.router)
 _fastapi_app.include_router(onboarding.router)
 _fastapi_app.include_router(demo.router)
 _fastapi_app.include_router(changes.router)

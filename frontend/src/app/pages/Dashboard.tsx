@@ -1,3 +1,4 @@
+import { accountUsage } from '../productUsage.ts'
 import { DisclosureSummary } from '../../scaffold/components/ui/Disclosure.tsx'
 import { DateInput } from '../../scaffold/components/ui/DateInput.tsx'
 import ExitDateComparison from '../components/ExitDateComparison.tsx'
@@ -175,6 +176,7 @@ export default function Dashboard() {
   const { data: chartData, error: chartsError, reload: reloadCharts } = useApiData<DashboardChartsData & {viewId: number}>(fetchCharts)
   const charts = !chartsError && chartData?.viewId === (vid ?? 0) ? chartData : null
   const [exitBreakdownOpen, setExitBreakdownOpen] = useState(false)
+  const [exitSectionOpen, setExitSectionOpen] = useState(false)
   const [openBreakdowns, setOpenBreakdowns] = useState<Set<string>>(() => {
     try {
       const saved = localStorage.getItem('dashboard_openBreakdowns')
@@ -350,6 +352,17 @@ export default function Dashboard() {
     setDownloading(false)
   }
 
+  const hasPosition = snapshot?.account_empty === false
+  useEffect(() => {
+    if (!readOnly && hasPosition) accountUsage('position')
+  }, [readOnly, hasPosition])
+
+  const datedExit = exitPreview && exitPreview !== 'loading' && exitPreview.date === cardDate ? exitPreview : null
+  const hasExitResult = datedExit?.liquidation_net_cash != null
+  useEffect(() => {
+    if (!readOnly && exitSectionOpen && hasExitResult) accountUsage('exit_or_sale')
+  }, [readOnly, exitSectionOpen, hasExitResult])
+
   if (hash === '#annual-summary') return <Navigate to="/events#annual-summary" replace />
 
   if (dashLoading && !dash) {
@@ -387,7 +400,6 @@ export default function Dashboard() {
   const hasPrice = cv != null && cv.current_price !== null
   const totalValue = cv?.total_stock_value ?? null
   const outstandingPrincipal = snapshot?.outstanding_loan_balance ?? cv?.total_loan_principal ?? 0
-  const datedExit = exitPreview && exitPreview !== 'loading' && exitPreview.date === cardDate ? exitPreview : null
   const hasExitSection = hasPrice && showExitPreview
   const showExitFigure = hasExitSection && (datedExit !== null || exitPreview === 'loading')
 
@@ -649,7 +661,7 @@ export default function Dashboard() {
         <h2 id="dashboard-exit" className="text-xl font-semibold text-cs-text">If you leave</h2>
         {!showExitFigure && <p role="status" className="text-sm text-cs-muted">Estimated exit cash is unavailable for this date.</p>}
         <div id="exit-details" aria-live="polite" aria-atomic="true" className="scroll-mt-28 divide-y divide-cs-border rounded-xl border border-cs-border bg-cs-surface">
-          <details>
+          <details onToggle={event => setExitSectionOpen(event.currentTarget.open)}>
             <DisclosureSummary className="cursor-pointer px-4 py-3 text-sm font-semibold text-cs-text">Exit breakdown and earlier cash</DisclosureSummary>
             <div className="space-y-3 px-4 pb-4">
               {exitPreview === 'loading' ? (

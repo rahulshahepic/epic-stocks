@@ -82,15 +82,20 @@ const PrivacyDataCollected = (
     </Sub>
     <Sub title="Anonymous counts (no account needed)">
       <P>
-        Import measurement is off until you opt in on the upload form. If enabled, a random key in this tab joins an import attempt’s parse, preview, sign-in, confirmed save and reminder steps for up to 24 hours. The server stores only a hash of that key, stage flags, timing and fixed error categories. At sign-in it uses a per-attempt keyed digest to prevent another account claiming the same attempt; no account ID, email, IP, device details, file text, document fingerprint or financial values are kept in measurement tables. This is temporary attempt linkage, not a profile across visits or attempts.
-        Turning counting off stops future events and deletes the temporary key. Do Not Track is respected. Keys stop working after 24 hours and expired rows are deleted on the next scheduled cleanup (normally within 15 minutes). Anonymous daily start-day cohorts remain for 180 days; opting out does not subtract already aggregated counts. Admins and a separately consented admin AI connection can see aggregate reports and manage collection, never individual attempt keys. Legacy unlinked request totals are retained separately under the same aggregate retention limit.
+        Linking import steps is off until you opt in on the upload form. If enabled, a random key in this tab joins an import attempt’s parse, preview, sign-in, confirmed save and reminder steps for up to 24 hours. The server stores only a hash of that key, stage flags, timing and fixed error categories. At sign-in it uses a per-attempt keyed digest to prevent another account claiming the same attempt; no account ID, email, IP, device details, file text, document fingerprint or financial values are kept in measurement tables. This is temporary attempt linkage, not a profile across visits or attempts.
+        Turning optional linkage off stops linked measurement and deletes the temporary key. Do Not Track is respected. Keys stop working after 24 hours and expired rows are deleted on the next scheduled cleanup (normally within 15 minutes). Anonymous daily start-day cohorts remain for 180 days; opting out does not subtract already aggregated counts. Admins and a separately consented admin AI connection can see aggregate reports and manage collection, never individual attempt keys. Separate anonymous preview and demo counters record daily event totals for 180 days, including page opens, import attempts and outcomes. They honor Do Not Track and Global Privacy Control and contain no visitor keys.
 
+      </P>
+    </Sub>
+    <Sub title="Signed-in usage counts">
+      <P>
+        For product reporting we record a fixed feature category, UTC day and account ID when you get a result or use a core feature on your account. We retain at most one marker per category per day for 90 days and erase markers on account deletion. We honor Do Not Track and Global Privacy Control. Admin reports show totals only. The markers do not include financial figures, file contents, IPs or device identifiers.
       </P>
     </Sub>
     <Sub title="What we don't collect">
       <Ul>
         <li>Passwords (authentication is handled entirely by your identity provider)</li>
-        <li>Per-person or cross-visit analytics profiles, cross-site tracking, or third-party analytics services. Optional temporary attempt measurement is described above</li>
+        <li>Cross-site tracking or third-party analytics services</li>
         <li>The files you upload to the preview — they are read, computed from, and discarded; nothing from them is stored unless you sign up and save</li>
         <li>Cookies beyond the authentication session token</li>
         <li>Data from other users</li>
@@ -190,7 +195,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       viewerHiddenRoutes: new Set(['/import', '/wizard']),
       epicModeHiddenRoutes: new Set(['/import']),
       settingsSections: <AppSettingsSections />,
-      privacyLastUpdated: '2026-11-25',
+      privacyLastUpdated: '2026-11-29',
       privacyDataCollected: PrivacyDataCollected,
       privacyThirdParties: PrivacyThirdParties,
       notifyTemplates: NOTIFY_TEMPLATES,

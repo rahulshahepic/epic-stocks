@@ -1013,6 +1013,22 @@ def _onboarding_report(ctx: ToolContext, args: dict) -> dict:
             **onboarding_funnel(days=_integer(args, 'days', 30, 1, 180), admin=ctx.user, db=ctx.db)}
 
 
+
+def _product_usage_report(ctx: ToolContext, args: dict) -> dict:
+    from app.routers.product_usage import product_usage_report
+
+    days = _integer(args, 'days', 30, 1, 56)
+    return {**_identity(), **product_usage_report(days=days, admin=ctx.user, db=ctx.db)}
+
+
+register(Tool(name='admin_product_usage', title='Product usage and signup cohorts',
+    description='Read aggregate production or staging preview, demo, job and signup cohort counts. '
+                'Includes legacy preview request totals and linked opt-in onboarding attempts. '
+                'No individual account activity or financial data.',
+    input_schema=object_schema({'days': {'type': 'integer', 'minimum': 1, 'maximum': 56}}),
+    scope=ADMIN_READ, handler=_product_usage_report))
+
+
 def _onboarding_action(action):
     def handler(ctx: ToolContext, args: dict) -> dict:
         if args.get('confirm') is not True:

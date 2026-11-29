@@ -181,7 +181,8 @@ def dump_command(deploy_path):
     return ["docker", "compose", "--project-directory", str(deploy_path), "exec", "-T", "db",
             "pg_dump", "-U", "postgres", "-Fc",
             "--exclude-table-data=public.sensitive_reports",
-            "--exclude-table-data=public.sensitive_report_documents", "vesting"]
+            "--exclude-table-data=public.sensitive_report_documents",
+            "--exclude-table-data=public.product_usage_days", "vesting"]
 
 
 def encrypted_dump(cmd, recipient, dest):

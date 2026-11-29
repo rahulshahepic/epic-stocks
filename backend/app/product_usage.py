@@ -50,7 +50,7 @@ def now():
 
 
 def allowed(request):
-    return request.headers.get('dnt') != '1' and request.headers.get('sec-gpc') != '1'
+    return request is not None and request.headers.get('dnt') != '1' and request.headers.get('sec-gpc') != '1'
 
 
 def _insert(db, model):
@@ -164,6 +164,8 @@ def report(db, days: int = 30):
                          for week, signups in sorted(weeks.items())],
         'definitions': {
             'public_requests': 'Anonymous event totals. Reloads, retries and separate demo loads can count again.',
+            'preview_data_saved': 'Confirmed account writes attributed to the preview by the browser. '
+                                  'Use the linked opt-in trial counts for verified signup conversion.',
             'jobs': 'Distinct accounts with an observed result or core interaction; repeat means at least two UTC days in the window.',
             'signup_weeks': 'Monday UTC, last 56 signup days since collection began. Only mature accounts enter each window. '
                             'One day means one observed day of core activity, regardless of count or job.',
@@ -183,10 +185,9 @@ _MCP_JOBS = {
     'estimate_sale': Job.exit_or_sale,
 }
 _MCP_DATA = {
-    'get_dashboard': (Job.position, 'vested_shares'),
     'list_grants': (Job.vesting, 'grants'),
-    'list_events': (Job.vesting, 'events'),
     'list_loans': (Job.loans, 'loans'),
+    'get_compensation': (Job.compensation, 'entries'),
 }
 
 
@@ -202,7 +203,11 @@ def observe_mcp(db, request, user_id, name, payload):
         result_job, field = _MCP_DATA[name]
         if payload.get(field):
             job = result_job
+    elif name == 'get_dashboard' and payload.get('account_empty') is False:
+        job = Job.position
+    elif name == 'list_events' and any(event.get('event_type') == 'Vesting' for event in payload.get('events', ())):
+        job = Job.vesting
     if job:
         record_job(db, user_id, Job.assistant, job)
-    elif (name == 'apply_changes' and payload.get('applied')) or (name == 'get_compensation' and payload.get('entries')):
+    elif name == 'apply_changes' and payload.get('applied') and payload.get('changes'):
         record_job(db, user_id, Job.assistant)

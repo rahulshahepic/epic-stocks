@@ -352,7 +352,7 @@ export default function Dashboard() {
     setDownloading(false)
   }
 
-  const hasPosition = !!snapshot?.grant_holdings?.length
+  const hasPosition = snapshot?.account_empty === false
   useEffect(() => {
     if (!readOnly && hasPosition) accountUsage('position')
   }, [readOnly, hasPosition])

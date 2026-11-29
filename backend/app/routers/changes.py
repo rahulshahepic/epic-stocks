@@ -44,6 +44,7 @@ def apply(body: ChangeSet, request: Request, user: User = Depends(get_current_us
             onboarding.safely(db, lambda: onboarding.forget(db, body.onboarding_token))
         elif body.changes:
             onboarding.safely(db, lambda: onboarding.saved(db, body.onboarding_token, user))
-    if body.from_trial and result["applied"] and body.changes:
+    if (body.from_trial and result["applied"] and body.changes
+            and all(change.get('action') == 'create' for change in body.changes)):
         metrics.record_public(db, request, metrics.PublicEvent.preview_data_saved)
     return result

@@ -106,14 +106,20 @@ def test_assistant_generic_reads_and_preview_writes_are_not_core_results(db_sess
     clock(monkeypatch, 5)
     user = make_user(db, 3, 'assistant-user')
     request = SimpleNamespace(headers={})
+    usage.observe_mcp(db, None, user.id, 'run_retirement_simulation', {})
     usage.observe_mcp(db, request, user.id, 'get_account_context', {'environment': 'production'})
     usage.observe_mcp(db, request, user.id, 'list_loans', {'loans': []})
+    usage.observe_mcp(db, request, user.id, 'list_events', {'events': [{'event_type': 'Share Price'}]})
     usage.observe_mcp(db, request, user.id, 'apply_changes', {'applied': False})
     assert usage.report(db, 1)['jobs']['assistant']['accounts'] == 0
     usage.observe_mcp(db, request, user.id, 'run_retirement_simulation', {})
     usage.observe_mcp(db, request, user.id, 'run_retirement_simulation', {})
+    usage.observe_mcp(db, request, user.id, 'get_dashboard', {'account_empty': False, 'vested_shares': 0})
+    usage.observe_mcp(db, request, user.id, 'get_compensation', {'entries': [{'year': 2026}]})
+    usage.observe_mcp(db, request, user.id, 'list_events', {'events': [{'event_type': 'Vesting'}]})
     jobs = usage.report(db, 1)['jobs']
-    assert jobs['assistant'] == jobs['retirement'] == {'accounts': 1, 'repeat_accounts': 0}
+    for job in ('assistant', 'retirement', 'position', 'compensation', 'vesting'):
+        assert jobs[job] == {'accounts': 1, 'repeat_accounts': 0}
 
 
 def test_product_usage_migration_records_coverage_and_is_reversible():

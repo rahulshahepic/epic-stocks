@@ -366,6 +366,14 @@ describe('Try — preview', () => {
     expect(JSON.parse(stashed as string)).toEqual(CLEAN.draft)
   })
 
+  it('explains that opting into linked measurement is separate from anonymous preview totals', () => {
+    mockFetch(CLEAN)
+    renderTry()
+    const choice = screen.getByRole('checkbox', { name: 'Help improve setup (optional)' })
+    expect(choice).not.toBeChecked()
+    expect(choice).toHaveAccessibleDescription(/Separate anonymous preview totals are counted either way/)
+  })
+
   it('counts the save press, carrying no payload with it', async () => {
     localStorage.setItem('onboarding_counts_v1', 'on')
     const calls = mockFetch(CLEAN)

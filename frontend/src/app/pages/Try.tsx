@@ -213,7 +213,7 @@ function UploadStage({ csv, pdf, setCsv, setPdf, busy, error, onRun, allowAssist
         </button>
       </div>
 
-      <MeasurementChoice />
+      <MeasurementChoice preview />
       {error && (
         <div className="mt-3 rounded-md bg-red-50 p-3 dark:bg-red-900/30">
           <ReportableError message={error} source="import" documents={[csv, pdf]} workflow="Read files in the pre-sign-in preview" />

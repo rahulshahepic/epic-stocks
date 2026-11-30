@@ -16,6 +16,7 @@ from scaffold.client_ip import client_ip
 from scaffold.models import ReviewerAccount, User
 from scaffold.oauth import admin_actions
 from scaffold.rate_limit import check_rate_ip_shared, check_rate_shared
+from scaffold.synthetic_accounts import SyntheticAccountBusy
 
 router = APIRouter(tags=['Directory reviewers'])
 # Referrer-Policy is same-origin, not no-referrer: under no-referrer a
@@ -102,6 +103,8 @@ def access(body: Access, admin: User = Depends(get_admin_user), db: Session = De
         return result, result
     try:
         result = admin_actions._run(db, actor, 'reviewer_access', 'reviewer', body.reviewer_id, None, change)
+    except SyntheticAccountBusy:
+        raise
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from None
     from fastapi.responses import JSONResponse
@@ -164,5 +167,7 @@ def manage(db, reviewer_id, action, confirm, actor):
 def manage_http(reviewer_id: int, body: Manage, admin: User = Depends(get_admin_user), db: Session = Depends(get_db)):
     try:
         return manage(db, reviewer_id, body.action, body.confirm, admin_actions.Actor(via='browser', email=admin.email))
+    except SyntheticAccountBusy:
+        raise
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from None

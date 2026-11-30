@@ -572,9 +572,9 @@ it('keeps charts mounted and does not refetch them when the card date changes', 
   const chart = await screen.findByText('Loan Payments by Due Year')
   const chartFetchCount = () => vi.mocked(globalThis.fetch).mock.calls.filter(([input]) => String(input).includes('/api/dashboard/charts')).length
   expect(chartFetchCount()).toBe(1)
-  fireEvent.change(document.querySelector('input[type=date]')!, {target: {value: '2026-11-30'}})
+  fireEvent.change(document.querySelector('input[type=date]')!, {target: {value: '2025-06-15'}})
   expect(screen.getByText('Loan Payments by Due Year')).toBe(chart)
-  await waitFor(() => expect(screen.getByText('Value on Nov 30, 2026')).toBeInTheDocument())
+  await waitFor(() => expect(screen.getByText('Value on Jun 15, 2025')).toBeInTheDocument())
   expect(screen.getByText('Loan Payments by Due Year')).toBe(chart)
   expect(chartFetchCount()).toBe(1)
 })

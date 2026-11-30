@@ -18,17 +18,22 @@ test('directory reviewer: production-shaped login, persistent financial writes, 
   await expect(reviewer).toHaveURL(/\/$/)
   await reviewer.waitForLoadState('networkidle')
   await expect(reviewer.getByText('Loading...', { exact: true })).toHaveCount(0)
+  // The dashboard keeps reading (charts, tips) after networkidle, and each read
+  // holds the reviewer's shared account guard. Leave the page so those reads
+  // stop; a write that still meets one gets 409 + Retry-After and is retried.
+  await reviewer.goto('about:blank')
   const grants = await reviewer.request.get('/api/grants')
   expect(grants.ok()).toBeTruthy()
   expect((await grants.json()).length).toBeGreaterThan(0)
-  const saved = await reviewer.request.post('/api/prices', { data: { effective_date: '2043-01-01', price: 1000, is_estimate: true } })
-  expect(saved.status()).toBe(201)
+  await expect.poll(async () => {
+    const saved = await reviewer.request.post('/api/prices', { data: { effective_date: '2043-01-01', price: 1000, is_estimate: true } })
+    return saved.status()
+  }, { timeout: 15_000 }).toBe(201)
   expect((await (await reviewer.request.get('/api/prices')).json()).some((p: { effective_date: string }) => p.effective_date === '2043-01-01')).toBeTruthy()
   expect((await reviewer.request.get('/api/admin/reviewers')).status()).toBe(403)
   expect((await reviewer.request.get('/api/sharing')).status()).toBe(403)
   for (const account of accounts) {
-    // Initial dashboard reads hold a shared account guard. Deletion correctly
-    // refuses concurrent readers; retry only that explicit busy response.
+    // Deletion refuses concurrent readers with 409; retry only that response.
     await expect.poll(async () => {
       const response = await page.request.post(`/api/admin/reviewers/${account.id}/manage`, { data: { action: 'delete' } })
       if (response.status() === 409) return false

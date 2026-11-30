@@ -235,6 +235,26 @@ def test_distinct_reviewers_concurrent_guards_and_reset_refusal(db_session):
             manage(db_session, a['id'], 'reset', None, actor)
 
 
+def test_busy_reviewer_management_is_retryable_conflict_not_input_error(client, db_session, monkeypatch):
+    # A reviewer's own dashboard reads hold the shared guard. Admin management
+    # must answer 409 + Retry-After then, never a 400 that reads as bad input.
+    from scaffold.synthetic_accounts import account_lock
+    monkeypatch.setenv('ADMIN_EMAIL', 'owner@example.invalid')
+    register_user(client, 'owner@example.invalid')
+    info, _ = provision(db_session)
+    uid = db_session.get(ReviewerAccount, info['id']).user_id
+    with account_lock(db_session, uid, shared=True):
+        for body in ({'action': 'delete'}, {'action': 'reset'}):
+            response = client.post(f"/api/admin/reviewers/{info['id']}/manage", json=body)
+            assert response.status_code == 409, response.text
+            assert response.headers['retry-after'] == '1'
+    preview = client.post(f"/api/admin/reviewers/{info['id']}/manage", json={'action': 'delete'})
+    assert preview.status_code == 200, preview.text
+    applied = client.post(f"/api/admin/reviewers/{info['id']}/manage", json={'action': 'delete', 'confirm': preview.json()['confirm']})
+    assert applied.status_code == 200, applied.text
+    assert client.post(f"/api/admin/reviewers/{info['id']}/manage", json={'action': 'delete'}).status_code == 400
+
+
 def test_login_rate_limits_without_test_bypass(client, db_session, monkeypatch):
     info, raw = provision(db_session, scenario='empty')
     monkeypatch.delenv('E2E_TEST')

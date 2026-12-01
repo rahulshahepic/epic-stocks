@@ -7,7 +7,7 @@ import ImportEvidence from './ImportEvidence.tsx'
 import EurekaFileGuide from './EurekaFileGuide.tsx'
 import ChangeList from './ChangeList.tsx'
 import type { Change } from '../../api.ts'
-import FindingList, { ReportFindingsButton } from './FindingList.tsx'
+import FindingList, { ImportBlockerFeedback, ReportFindingsButton } from './FindingList.tsx'
 import { ReportableError } from '../../scaffold/components/ReportProblem.tsx'
 import StalePriceNotice from './StalePriceNotice.tsx'
 import { downloadText, epicImport, severityOf, type AnalyzeResponse } from '../epicImport.ts'
@@ -227,13 +227,15 @@ export default function EpicFileImport({ allowAssistant = false, onApplied }: { 
               : counts.errors > 0 ? 'text-amber-700 dark:text-amber-400'
                 : 'text-green-700 dark:text-green-400'}`}>
             {result.blocked
-              ? 'The statement does not add up to its own totals — some of it was misread.'
+              ? 'Epic Stocks couldn’t verify the totals in your document. Import stopped before saving any changes.'
               : counts.errors > 0
                 ? `${counts.errors} figure(s) do not agree between your two files.`
                 : result.changes.length || answered.length
                   ? 'You can preview these changes. Review anything that needs your input before saving.'
                   : 'No changes to preview.'}
           </p>
+
+          {result.blocked && <ImportBlockerFeedback findings={result.findings} blocked {...reviewInputs} />}
 
           {result.price_is_stale && pricedAt == null && <p className="text-sm text-cs-text-2">
             Share price in the files: {latestDate ? `${fmtPrice(latestPrice)} from ${fmtFullDate(latestDate)}` : 'unavailable'}. You can add this year’s announced price below.
@@ -257,9 +259,9 @@ export default function EpicFileImport({ allowAssistant = false, onApplied }: { 
             <ImportEvidence evidence={result.reconciliation} />
           </details>}
 
-          {(result.blocked || counts.errors > 0 || counts.warnings > 0) && (
+          {!result.blocked && (counts.errors > 0 || counts.warnings > 0) && (
             <p className="mt-2">
-              <ReportFindingsButton findings={result.findings} blocked={result.blocked} {...reviewInputs} />
+              <ReportFindingsButton findings={result.findings} {...reviewInputs} />
             </p>
           )}
 

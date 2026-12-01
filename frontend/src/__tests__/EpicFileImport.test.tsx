@@ -113,7 +113,10 @@ describe('EpicFileImport', () => {
     mockApi(BLOCKED)
     renderCard()
     await readFiles()
-    expect(await screen.findByText(/does not add up to its own totals/)).toBeInTheDocument()
+    expect(await screen.findByText(/Import stopped before saving any changes/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Report this import problem' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'open a GitHub issue' })).toHaveAttribute('href',
+      'https://github.com/rahulshahepic/epic-stocks/issues/new/choose')
     expect(screen.getByRole('button', { name: 'Copy prompt' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Review and save' })).not.toBeInTheDocument()
   })

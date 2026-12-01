@@ -5,6 +5,7 @@ from urllib.parse import urlencode
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import PlainTextResponse, RedirectResponse
 from pydantic import BaseModel
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from database import get_db
@@ -12,6 +13,7 @@ from scaffold.auth import get_current_user
 from scaffold.models import User
 
 logger = logging.getLogger(__name__)
+_CATEGORIES = ("invite", "notify", "announcement")
 
 router = APIRouter(prefix="/api/unsubscribe", tags=["unsubscribe"])
 
@@ -37,7 +39,7 @@ def _limit(request: Request, endpoint: str, max_calls: int, window_secs: int = 9
 class UnsubscribeRequest(BaseModel):
     token: str
     email: str
-    type: str  # 'invite' or 'notify'
+    type: str
 
 
 class UnsubscribeStatus(BaseModel):
@@ -55,7 +57,7 @@ def check_unsubscribe(token: str, email: str, type: str, request: Request,
 
     _limit(request, "unsubscribe_check", max_calls=120)
     email = email.lower().strip()
-    if type not in ("invite", "notify"):
+    if type not in _CATEGORIES:
         return UnsubscribeStatus(valid=False, email=email, type=type)
 
     if not verify_unsubscribe_token(token, email, type):
@@ -73,16 +75,13 @@ def process_unsubscribe(body: UnsubscribeRequest, request: Request,
 
     _limit(request, "unsubscribe_post", max_calls=120)
     email = body.email.lower().strip()
-    if body.type not in ("invite", "notify"):
+    if body.type not in _CATEGORIES:
         raise HTTPException(400, "Invalid unsubscribe type")
 
     if not verify_unsubscribe_token(body.token, email, body.type):
         raise HTTPException(403, "Invalid or expired unsubscribe link")
 
-    if body.type == "invite":
-        _unsubscribe_invitations(email, db)
-    elif body.type == "notify":
-        _unsubscribe_notifications(email, db)
+    _unsubscribe(email, body.type, db)
 
     return {"success": True, "email": email, "type": body.type}
 
@@ -109,16 +108,13 @@ def one_click_unsubscribe(token: str, email: str, type: str, request: Request,
 
     _limit(request, "unsubscribe_one_click", max_calls=120)
     email = email.lower().strip()
-    if type not in ("invite", "notify"):
+    if type not in _CATEGORIES:
         raise HTTPException(400, "Invalid unsubscribe type")
 
     if not verify_unsubscribe_token(token, email, type):
         raise HTTPException(403, "Invalid or expired unsubscribe link")
 
-    if type == "invite":
-        _unsubscribe_invitations(email, db)
-    else:
-        _unsubscribe_notifications(email, db)
+    _unsubscribe(email, type, db)
 
     # Nothing renders this; the client shows its own confirmation.
     return PlainTextResponse("Unsubscribed.")
@@ -157,17 +153,33 @@ def one_click_unsubscribe_page(token: str, email: str, type: str, request: Reque
 
 
 def _is_already_unsubscribed(email: str, category: str, db: Session) -> bool:
+    if category == "announcement":
+        return not db.query(User.id).filter(
+            func.lower(User.email) == email, User.announcement_email_enabled.is_(True),
+        ).first()
     if category == "invite":
         from scaffold.models import InvitationOptOut
         return db.query(InvitationOptOut).filter(InvitationOptOut.email == email).first() is not None
     elif category == "notify":
-        from scaffold.models import User, EmailPreference
+        from scaffold.models import EmailPreference
         user = db.query(User).filter(User.email == email).first()
         if not user:
             return False
         pref = db.query(EmailPreference).filter(EmailPreference.user_id == user.id).first()
         return pref is not None and pref.enabled == 0
     return False
+
+
+def _unsubscribe(email: str, category: str, db: Session):
+    if category == "invite":
+        _unsubscribe_invitations(email, db)
+    elif category == "notify":
+        _unsubscribe_notifications(email, db)
+    else:
+        db.query(User).filter(func.lower(User.email) == email).update(
+            {User.announcement_email_enabled: False}, synchronize_session=False,
+        )
+        db.commit()
 
 
 def _unsubscribe_invitations(email: str, db: Session):
@@ -210,10 +222,7 @@ def unsubscribe_self(
     Used when the HMAC link in an email has expired (e.g. after secret rotation).
     The user must be logged in; their session replaces the token as proof of identity.
     """
-    if type not in ("invite", "notify"):
+    if type not in _CATEGORIES:
         raise HTTPException(400, "Invalid unsubscribe type")
-    if type == "invite":
-        _unsubscribe_invitations(user.email.lower(), db)
-    else:
-        _unsubscribe_notifications(user.email.lower(), db)
+    _unsubscribe(user.email.lower(), type, db)
     return {"success": True, "email": user.email, "type": type}

@@ -17,6 +17,7 @@ import { EdgeTraffic } from './admin/EdgeTraffic.tsx'
 import { Backups } from './admin/Backups.tsx'
 import { DatabaseTables } from './admin/DatabaseTables.tsx'
 import { EmailSender } from './admin/EmailSender.tsx'
+import { EmailAnnouncements } from './admin/EmailAnnouncements.tsx'
 import { EmailLookup } from './admin/EmailLookup.tsx'
 import { UsersSection } from './admin/UsersSection.tsx'
 import { BlockedEmails } from './admin/BlockedEmails.tsx'
@@ -33,6 +34,7 @@ const categories = [
   { hash: '#health', label: 'System Health', description: 'Deployments, email sender, scheduled jobs, Cloudflare and database size' },
   { hash: '#support', label: 'Reports & Errors', description: 'Problem reports, error logs and import diagnostics' },
   { hash: '#users', label: 'Users & Access', description: 'Accounts, content admin roles and blocked emails' },
+  { hash: '#email', label: 'Email users', description: 'Draft, preview and send email announcements' },
   { hash: '#ai-connections', label: 'AI Connections', description: 'Connector settings, approval requests, directory reviewer accounts and internal test users' },
   { hash: '#usage', label: 'Usage', description: 'Account totals, onboarding metrics and Smart Tips' },
   { hash: '#maintenance', label: 'Maintenance & Backups', description: 'Backups, maintenance mode, key rotation and site-wide switches' },
@@ -205,6 +207,8 @@ export default function Admin() {
           <EmailLookup onChanged={load} onError={setError} />
           <BlockedEmails blocked={blocked} onChanged={load} onError={setError} />
         </>}
+
+        {active?.hash === '#email' && <EmailAnnouncements />}
 
         {active?.hash === '#ai-connections' && <>
           <AiConnections onError={setError} />

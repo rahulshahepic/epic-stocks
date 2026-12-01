@@ -215,6 +215,8 @@ def _request_view(row) -> dict:
     data["reason"] = _plain(data.get("reason"), admin_requests.MAX_REASON_LEN)
     data["client_name"] = _plain(data.get("client_name"), 120)
     data["untrusted_fields"] = ["reason", "client_name"]
+    if row.action == admin_requests.SEND_EMAIL_ANNOUNCEMENT:
+        data["untrusted_fields"] += ["proposed.subject", "proposed.body"]
     return data
 
 
@@ -980,6 +982,12 @@ for name, title, description, schema, required, handler, destructive in (
      {"display_name": {"type": "string", "maxLength": email_settings.MAX_DISPLAY_NAME},
       "email_address": {"type": "string", "maxLength": email_settings.MAX_EMAIL_ADDRESS}, "reason": _REASON},
      ["display_name", "email_address"], _request(admin_requests.SET_EMAIL_SENDER), False),
+    ("admin_request_email_announcement", "Request an approved email announcement",
+     "Queue an immutable preview for its opted-in audience after approval. To retry known failed deliveries, set retry=true and pass the latest preview's send_round as expected_round."
+     + _WIDENING,
+     {"announcement_id": _ID, "retry": {"type": "boolean"}, "expected_round": {"type": "integer", "minimum": 0}},
+     ["announcement_id"],
+     _request(admin_requests.SEND_EMAIL_ANNOUNCEMENT), True),
     ("admin_request_content_admin", "Request content admin for an account",
      "Request that an account become a content admin, able to edit the company content tables." + _WIDENING,
      {"account_email": _EMAIL, "reason": _REASON}, ["account_email"],
@@ -1128,3 +1136,64 @@ for _action in ('reset', 'revoke', 'delete'):
         description='Preview this action on one internal test user, ask for explicit confirmation, then repeat with the returned confirm token. Reset erases fictional modifications only; revocation invalidates all sessions and OAuth tokens; deletion removes this fictional identity and its data.',
         input_schema=object_schema({'test_user_id': _ID, 'confirm': _CONFIRM}, ['test_user_id']),
         scope=ADMIN_WRITE, handler=_test_user_manage(_action), read_only=False, destructive=True, idempotent=False))
+
+
+def _draft_announcement(ctx: ToolContext, args: dict) -> dict:
+    from scaffold.email_announcements import create
+
+    draft = create(ctx.db, actor=_actor(ctx), user_id=ctx.user.id, subject=args.get("subject"),
+                   body=args.get("body"), recipient_email=args.get("recipient_email"))
+    return {**_identity(), "announcement": draft, "untrusted_fields": ["announcement.subject", "announcement.body"]}
+
+
+def _read_announcement(ctx: ToolContext, args: dict) -> dict:
+    from scaffold.email_announcements import get, view
+
+    row = get(ctx.db, _id(args, "announcement_id"))
+    before_id = _id(args, "failure_before_id") if "failure_before_id" in args else None
+    return {**_identity(), "announcement": view(ctx.db, row, failure_before_id=before_id),
+            "untrusted_fields": ["announcement.subject", "announcement.body"]}
+
+
+def _list_announcements(ctx: ToolContext, args: dict) -> dict:
+    from scaffold.email_announcements import history
+
+    before_id = _id(args, "before_id") if "before_id" in args else None
+    return {**_identity(), "announcements": history(ctx.db, before_id), "untrusted_fields": ["announcements[].subject"]}
+
+
+def _test_announcement(ctx: ToolContext, args: dict) -> dict:
+    from scaffold.email_announcements import get, test_email
+
+    row = get(ctx.db, _id(args, "announcement_id"))
+    test_email(ctx.db, row, ctx.user, _actor(ctx))
+    return {**_identity(), "announcement_id": row.id, "accepted": True}
+
+
+register(Tool(
+    name="admin_draft_email_announcement", title="Draft and preview an email announcement",
+    description="Save an immutable subject, plain-text message, and audience snapshot. Omit recipient_email for all opted-in users. This does not send email.",
+    input_schema=object_schema({
+        "subject": {"type": "string", "minLength": 1, "maxLength": 160},
+        "body": {"type": "string", "minLength": 1, "maxLength": 10_000},
+        "recipient_email": _EMAIL,
+    }, ["subject", "body"]), scope=ADMIN_WRITE, handler=_draft_announcement,
+    read_only=False, destructive=False, idempotent=False,
+))
+register(Tool(
+    name="admin_get_email_announcement", title="Read an email announcement and its delivery counts",
+    description="Read the preview, delivery counts, and recipients with failed or uncertain sends. Pass next_failure_before_id back as failure_before_id for more. Accepted means the provider accepted the message.",
+    input_schema=object_schema({"announcement_id": _ID, "failure_before_id": _ID}, ["announcement_id"]),
+    scope=ADMIN_READ, handler=_read_announcement,
+))
+register(Tool(
+    name="admin_list_email_announcements", title="List recent email announcements",
+    description="List up to 20 drafts and sends. Pass before_id to page. No recipient list or message bodies.",
+    input_schema=object_schema({"before_id": _ID}), scope=ADMIN_READ, handler=_list_announcements,
+))
+register(Tool(
+    name="admin_test_email_announcement", title="Send an announcement test to yourself",
+    description="Send one test email only to the signed-in admin's address. No recipient deliveries are queued. Rate limited.",
+    input_schema=object_schema({"announcement_id": _ID}, ["announcement_id"]),
+    scope=ADMIN_WRITE, handler=_test_announcement, read_only=False, destructive=True, idempotent=False,
+))

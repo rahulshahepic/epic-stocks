@@ -17,6 +17,7 @@ from tests.test_oauth_server import code_from, pkce_pair
 ADMIN_TOOLS = {
     "admin_list_reviewers", "admin_list_test_users", "admin_product_usage", "admin_onboarding_funnel", "admin_email_sender", "admin_deployment_status", "admin_system_metrics", "admin_recent_errors", "admin_error_stack", "admin_host_diagnostics", "admin_scheduler_history", "admin_deploy_runs", "admin_edge_summary", "admin_ai_connections", "admin_ai_usage", "admin_user_reports", "admin_list_connections", "admin_audit_log", "admin_get_request"}
 ADMIN_WRITE_TOOLS = {
+    "admin_draft_email_announcement", "admin_request_email_announcement", "admin_test_email_announcement",
     "admin_request_reviewer_access", "admin_reset_reviewer", "admin_revoke_reviewer", "admin_delete_reviewer",
     "admin_request_test_user_access", "admin_reset_test_user", "admin_revoke_test_user", "admin_delete_test_user",
     "admin_pause_onboarding", "admin_cleanup_onboarding", "admin_request_resume_onboarding",
@@ -30,6 +31,7 @@ ADMIN_WRITE_TOOLS = {
     "admin_request_end_maintenance", "admin_request_flexible_payoff", "admin_request_content_admin",
     "admin_request_email_sender", "admin_send_approval_code", "admin_approve_request", "admin_reject_request", "admin_cancel_request",
 }
+ADMIN_TOOLS.update({"admin_get_email_announcement", "admin_list_email_announcements"})
 
 
 def test_admin_oauth_login_resumes_on_its_own_consent_page(client):

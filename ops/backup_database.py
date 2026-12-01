@@ -182,7 +182,9 @@ def dump_command(deploy_path):
             "pg_dump", "-U", "postgres", "-Fc",
             "--exclude-table-data=public.sensitive_reports",
             "--exclude-table-data=public.sensitive_report_documents",
-            "--exclude-table-data=public.product_usage_days", "vesting"]
+            "--exclude-table-data=public.product_usage_days",
+            "--exclude-table-data=public.email_announcements",
+            "--exclude-table-data=public.email_announcement_recipients", "vesting"]
 
 
 def encrypted_dump(cmd, recipient, dest):

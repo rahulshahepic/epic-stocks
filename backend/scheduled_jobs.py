@@ -172,6 +172,15 @@ def run_due(now: datetime | None = None) -> dict[str, str]:
             except Exception:
                 logger.exception("Scheduled %s job failed", name)
                 result[name] = "failed"
+        try:
+            from scaffold.email_announcements import dispatch
+
+            with database.SessionLocal() as db:
+                if dispatch(db):
+                    result["email_announcements"] = "completed"
+        except Exception:
+            logger.exception("Email announcement queue could not be processed")
+            result["email_announcements"] = "failed"
         return result
     except Exception:
         result["runner"] = "failed"

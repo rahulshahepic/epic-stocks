@@ -416,13 +416,17 @@ describe('Try — preview', () => {
     expect(screen.getByRole('button', { name: 'See my numbers' })).toBeDisabled()
   })
 
-  it('says a blocked read needs signup to repair, and still shows what it got', async () => {
+  it('offers a report and repair options for a blocked preview and still shows the finding', async () => {
     mockFetch(BLOCKED)
     renderTry()
     await upload()
 
-    expect(await screen.findByText(/doesn't add up to its own totals/)).toBeInTheDocument()
+    expect(await screen.findByText(/The preview may be incomplete/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Report this import problem' })).toBeInTheDocument()
+    const importerLink = screen.getByRole('link', { name: 'Epic Stocks importer code' })
+    expect(importerLink).toHaveAttribute('href', 'https://github.com/rahulshahepic/epic-stocks/tree/main/backend/app/epic_import')
+    expect(importerLink).toHaveAttribute('target', '_blank')
     expect(screen.getByText('C1')).toBeInTheDocument()
-    expect(screen.getByText(/Sign up to finish this on the Import page/)).toBeInTheDocument()
+    expect(screen.getByText(/sign up and use the Import page to try repairing the mismatch/)).toBeInTheDocument()
   })
 })

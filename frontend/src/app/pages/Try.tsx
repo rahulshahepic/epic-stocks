@@ -9,7 +9,7 @@ import { publicUsage } from '../productUsage.ts'
 import type { PriceEntry } from '../../api.ts'
 import { trialAnalyze, stashTrialPayload, pingSaveIntent, type TrialAnalyzeResponse } from '../trialImport.ts'
 import type { TimelineEvent } from '../../api.ts'
-import FindingList, { ReportFindingsButton } from '../components/FindingList.tsx'
+import FindingList, { ImportBlockerFeedback, ReportFindingsButton } from '../components/FindingList.tsx'
 import { ReportableError, ReportProblemLink } from '../../scaffold/components/ReportProblem.tsx'
 import StalePriceNotice from '../components/StalePriceNotice.tsx'
 import { StatCard } from '../components/StatCard.tsx'
@@ -648,18 +648,24 @@ export default function Try() {
           <Card>
             <p className={`text-xs font-medium ${result.blocked ? 'text-red-600 dark:text-red-400' : 'text-amber-700 dark:text-amber-400'}`}>
               {result.blocked
-                ? "The statement doesn't add up to its own totals — some of it was misread, so these figures are incomplete."
+                ? 'Epic Stocks couldn’t verify the totals in your document. The preview may be incomplete.'
                 : `${errors} figure(s) do not agree between your two files.`}
             </p>
+            {result.blocked && (
+              <ImportBlockerFeedback findings={result.findings} blocked documents={[csv, pdf]}
+                workflow={pricedAt == null ? 'Read files in the pre-sign-in preview' : `Preview using current price override: ${pricedAt}`} />
+            )}
             <FindingList findings={result.findings} />
             <p className="mt-3 text-xs text-cs-muted">
-              Sign up to finish this on the Import page — it can hand the mismatch to
-              your AI assistant to fix, and checks the answer the same way.
+              You can also sign up and use the Import page to try repairing the mismatch with
+              your AI assistant.
             </p>
-            <p className="mt-2">
-              <ReportFindingsButton findings={result.findings} blocked={result.blocked} documents={[csv, pdf]}
-                workflow={pricedAt == null ? 'Read files in the pre-sign-in preview' : `Preview using current price override: ${pricedAt}`} />
-            </p>
+            {!result.blocked && (
+              <p className="mt-2">
+                <ReportFindingsButton findings={result.findings} documents={[csv, pdf]}
+                  workflow={pricedAt == null ? 'Read files in the pre-sign-in preview' : `Preview using current price override: ${pricedAt}`} />
+              </p>
+            )}
           </Card>
         )}
 

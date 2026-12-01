@@ -990,7 +990,7 @@ The **Import** page also keeps the last 3 backup snapshots from previous imports
 
 - **A red error toast** carries a **Report** button.
 - **A crash** shows a recovery screen with **Reload** and **Report this**, instead of a blank page.
-- **An import that comes back with errors** offers **Report this import problem**.
+- **An import that comes back with errors** offers **Report this import problem**. If Epic Stocks cannot verify the totals in your document, that message also explains how to ask a coding agent to compare your document with the importer and suggest a fix through GitHub using a fictional example.
 
 Use a [public GitHub issue](https://github.com/rahulshahepic/epic-stocks/issues/new/choose) for general bugs and feature requests so you can follow progress. Keep financial figures, Epic share prices, documents and unredacted screenshots out of GitHub.
 
@@ -1003,6 +1003,8 @@ Choose **Send a private report** for account-specific problems or to report with
 | ![Report a problem](screenshots/report-light-mobile.png) | ![Report a problem Dark](screenshots/report-dark-mobile.png) |
 
 ![Selecting original import files for a private report](screenshots/report-import-files-mobile.png)
+
+![Reporting an import blocker from the preview](screenshots/try-import-blocker-light-mobile.png)
 
 ---
 

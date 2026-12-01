@@ -25,8 +25,9 @@ def upgrade():
     op.create_table(
         table,
         sa.Column("id", sa.Integer(), primary_key=True),
-        sa.Column("announcement_id", sa.ForeignKey("email_announcements.id", ondelete="CASCADE"), nullable=False),
-        sa.Column("user_id", sa.ForeignKey("users.id", ondelete="SET NULL")),
+        sa.Column("announcement_id", sa.Integer(),
+                  sa.ForeignKey("email_announcements.id", ondelete="CASCADE"), nullable=False),
+        sa.Column("user_id", sa.Integer(), sa.ForeignKey("users.id", ondelete="SET NULL")),
         sa.Column("email_fingerprint", sa.String(64)),
         sa.Column("status", sa.String(12), nullable=False),
         sa.Column("claimed_at", sa.DateTime(timezone=True)),

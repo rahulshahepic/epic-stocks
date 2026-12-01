@@ -1,4 +1,6 @@
 from datetime import timedelta
+from io import StringIO
+from pathlib import Path
 import re
 from unittest.mock import Mock
 from urllib.parse import parse_qs, urlsplit
@@ -169,3 +171,32 @@ def test_staging_does_not_queue_live_deliveries_and_interrupted_claims_are_not_r
     assert client.get(f"{URL}/{row['id']}").json()["counts"]["uncertain"] == 1
     assert client.post(url, json={"retry": True, "expected_round": 1}).status_code == 400
     configure_email.assert_not_called()
+
+
+def test_announcement_migration_compiles_for_postgresql_and_opts_out_existing_users():
+    from alembic.config import Config
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+    from alembic.script import ScriptDirectory
+    from sqlalchemy import create_engine, inspect
+
+    config = Config(Path(__file__).parents[1] / "alembic.ini")
+    migration = ScriptDirectory.from_config(config).get_revision("f8b4e2c9015d").module
+    sql = StringIO()
+    with Operations.context(MigrationContext.configure(
+        dialect_name="postgresql", opts={"as_sql": True, "output_buffer": sql},
+    )):
+        migration.upgrade()
+    assert "announcement_id INTEGER NOT NULL" in sql.getvalue()
+    assert "FOREIGN KEY(user_id) REFERENCES users (id) ON DELETE SET NULL" in sql.getvalue()
+
+    with create_engine("sqlite://").begin() as db:
+        db.exec_driver_sql("CREATE TABLE users (id INTEGER PRIMARY KEY)")
+        db.exec_driver_sql("INSERT INTO users VALUES (1)")
+        with Operations.context(MigrationContext.configure(db)):
+            migration.upgrade()
+        assert db.exec_driver_sql("SELECT announcement_email_enabled FROM users").scalar_one() == 0
+        assert set(inspect(db).get_table_names()) == {"users", "email_announcements", "email_announcement_recipients"}
+        with Operations.context(MigrationContext.configure(db)):
+            migration.downgrade()
+        assert inspect(db).get_table_names() == ["users"]

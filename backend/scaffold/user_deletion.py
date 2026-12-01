@@ -74,6 +74,7 @@ FINANCIAL_TABLES: list[tuple[str, str]] = [
 DELINKED_TABLES: list[tuple[str, list[str]]] = [
     ("error_logs", ["user_id"]),
     ("user_reports", ["user_id", "email", "user_agent", "client_log"]),
+    ("email_announcement_recipients", ["user_id", "email_fingerprint"]),
 ]
 
 
@@ -169,9 +170,6 @@ def _delete_user(db, user_id: int) -> None:
     delete_test_accounts(db, user_id=user_id)
     from scaffold.onboarding import delete_account_linkage
     delete_account_linkage(db, user_id)
-    db.execute(text(
-        "UPDATE email_announcement_recipients SET user_id = NULL, email_fingerprint = NULL WHERE user_id = :uid"
-    ), {"uid": user_id})
     _clear_self_references(db, user_id)
 
     db.execute(text(

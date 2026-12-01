@@ -96,6 +96,13 @@ def test_browser_approval_dispatches_only_the_previewed_opted_in_audience(client
         row.action for row in journal
     }
     assert all(DRAFT["body"] not in (row.after or "") for row in journal)
+    accepted = db_session.query(announcements.RECIPIENT).filter_by(status="accepted").one()
+    from scaffold.user_deletion import delete_user
+
+    delete_user(db_session, user.id)
+    db_session.commit()
+    assert accepted.user_id is None and accepted.email_fingerprint is None
+    assert accepted.status == "accepted"
 
 
 def test_failed_retry_does_not_resend_an_accepted_or_ambiguous_delivery(client, db_session, configure_email):

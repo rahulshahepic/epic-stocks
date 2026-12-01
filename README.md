@@ -729,6 +729,7 @@ Go to **Settings → Notifications** to configure.
 
   If you have enabled push anywhere before, a new device offers a **Turn on notifications for this device?** banner. "Don't ask again" stops the offer everywhere without unsubscribing any device that already works.
 - **Email** — enable the toggle. Enabled by default for new users. All notification emails include an unsubscribe link in the footer, and the `List-Unsubscribe` header that puts an Unsubscribe button in Gmail and Outlook next to the sender.
+- **Announcements** — opt in to occasional Epic Stocks updates and feedback requests under **Settings → Notifications**. You can turn announcements off there or use the unsubscribe link in an announcement. Account reminders use a separate preference.
 
 **Advance timing** — choose when to be notified: day-of (default), 3 days before, or 1 week before. This applies to both push and email.
 
@@ -1162,6 +1163,10 @@ Use `admin_set_email_sender` with the current From value reported by `admin_emai
 | `admin_request_end_maintenance` | *Widening.* Turn maintenance mode off |
 | `admin_email_sender` | Read the current outgoing sender and provider for the connected environment |
 | `admin_request_email_sender` | Request a new Resend display name and From address. Uses the same approval flow as other site-wide changes |
+| `admin_draft_email_announcement` | Preview the exact subject, message, From address, and opted-in audience without sending |
+| `admin_test_email_announcement` | Send a test copy to the connected administrator’s address |
+| `admin_request_email_announcement` | Request approval to send a previewed announcement or retry its failed deliveries |
+| `admin_get_email_announcement`, `admin_list_email_announcements` | Read a draft or check queued, accepted, skipped, failed, and uncertain deliveries |
 | `admin_request_flexible_payoff` | *Widening.* Turn flexible loan payoff on or off. Both directions are requests because the switch changes computed figures on every dashboard |
 | `admin_request_content_admin` | *Widening.* Make an account a content admin |
 | `admin_approve_request` | Approve and carry out a pending request with the code from your push devices |
@@ -1433,6 +1438,20 @@ Open **Site Admin → System Health → Email sender** on the environment you wa
 The environment's admin MCP can read the active sender with `admin_email_sender`. Use `admin_request_email_sender` to request a change, then approve it in Site Admin → AI Connections or with `admin_approve_request` and the one-time push code.
 
 ![Email sender settings in Site Admin on mobile](screenshots/admin-email-sender-light-mobile.png)
+
+### Send an email announcement
+
+Open **Site Admin → Email users**, write a subject and plain-text message, and choose all opted-in users or one opted-in user. **Preview email** saves the exact message and recipient snapshot. **Send me a test** goes only to your address. **Approve and send** queues the preview for the scheduled job, which runs every 15 minutes. Staging permits tests to the admin’s address only.
+
+Through Admin MCP, draft with `admin_draft_email_announcement`, optionally send yourself a test, then use `admin_request_email_announcement` and approve with `admin_approve_request` and your push code. You can also approve in Site Admin → AI Connections, which shows the draft and audience.
+
+To retry via MCP, read the announcement again and pass its `send_round` as `expected_round` with `retry: true`. The approval applies to that round of failed deliveries.
+
+Delivery rechecks consent and skips users who changed addresses, opted out, were blocked, or deleted their accounts after preview. Accepted means the email provider accepted a message. A retry can queue known failed deliveries, while deliveries with unknown acceptance are reported separately to avoid sending duplicate mail.
+
+![Email announcement preview on mobile](screenshots/admin-email-announcement-light-mobile.png)
+
+![Announcement opt-in under Notifications](screenshots/announcement-opt-in-light-mobile.png)
 
 #### What the deploy workflow does
 

@@ -87,7 +87,7 @@ export default function Unsubscribe() {
     }
   }
 
-  const typeLabel = type === 'invite' ? 'invitation' : 'notification'
+  const typeLabel = type === 'invite' ? 'invitation' : type === 'announcement' ? 'announcement' : 'notification'
 
   if (loading) {
     return (
@@ -112,9 +112,7 @@ export default function Unsubscribe() {
           <div className="mb-4 rounded-lg bg-green-50 p-4 text-sm text-green-800 dark:bg-green-900/30 dark:text-green-300">
             <p className="font-medium">You have been unsubscribed.</p>
             <p className="mt-1 text-xs text-green-600 dark:text-green-400">
-              {type === 'invite'
-                ? `${email} will no longer receive invitation emails from this service.`
-                : `${email} will no longer receive notification emails from this service.`}
+              {email} will no longer receive {typeLabel} emails from this service.
             </p>
           </div>
         )}
@@ -134,7 +132,7 @@ export default function Unsubscribe() {
             <p className="mb-4 text-xs text-cs-muted">
               {type === 'invite'
                 ? 'You will no longer receive invitation emails from users of this service. You can still be invited by entering a code manually.'
-                : 'You will no longer receive event notification emails. You can re-enable them in your account settings.'}
+                : `You will no longer receive ${typeLabel} emails. You can re-enable them in your account settings.`}
             </p>
             <button
               onClick={handleUnsubscribe}

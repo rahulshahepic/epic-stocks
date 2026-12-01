@@ -515,7 +515,7 @@ python3 ops/backup_database.py fetch --environment production --run latest --des
 
 `fetch` checks both files against the manifest's SHA-256s. Then:
 
-1. **New or rebuilt server:** run the Deploy workflow once so the server has the checkout, `.env`, containers and an empty, migrated database. Then stop the app: `ssh root@HOST 'cd /opt/epic-stocks && docker compose stop app'`.
+1. **Prepare the server.** On a new or rebuilt host, run Deploy once to provision the checkout, `.env`, containers and an empty database. Before restoring on any host, stop the app and the scheduled jobs: `ssh root@HOST 'systemctl stop epic-stocks-jobs.timer epic-stocks-jobs.service && cd /opt/epic-stocks && docker compose stop app'`.
 2. **Restore the secrets** (skip if the server's own `.secrets/` survived):
    `age -d -i epic-stocks-backup-key.txt restore/secrets.tar.age | ssh root@HOST 'tar -x -C /opt/epic-stocks/.secrets && chmod 600 /opt/epic-stocks/.secrets/*'`
 3. **Restore the database**, replacing what is there:
@@ -524,6 +524,7 @@ python3 ops/backup_database.py fetch --environment production --run latest --des
    `ssh root@HOST 'cd /opt/epic-stocks && docker compose run --rm --no-deps app python -m tombstone_reapply'`
    It re-deletes every restored account that was deleted after the backup was taken and prints how many; a non-zero exit means the marker file could not be read — fix that before opening the service, do not skip the step. (The app also applies the markers at startup, so step 5 is a backstop, not a substitute.)
    Off-site backups omit signed-in product usage markers. Before re-opening the site, restart signup-cohort coverage in the restored database with `UPDATE system_settings SET value = to_char(clock_timestamp() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS') || '+00:00' WHERE key = 'product_usage_started_at';` (using `psql` against the restored database). This keeps pre-restore signups out of the new cohort denominators. A report will still include restored anonymous request totals.
+   Scheduled off-site backups exclude announcement drafts and delivery rows. If the restored schema has announcement preferences, reset them with `UPDATE users SET announcement_email_enabled = false;` before restarting the app or the scheduler. A stale snapshot could otherwise restore consent withdrawn after the backup.
 5. **Re-run the Deploy workflow.** It keeps the restored `.secrets/` files, rewrites `.env` from them, runs `alembic upgrade head` (in case the backup predates a migration) and starts the app. The KEK comes from GitHub as always.
 6. **Verify:** `curl https://<domain>/api/health`, sign in, and check that a dashboard shows the expected figures (decryption works only if the KEK matches).
 
@@ -532,6 +533,8 @@ For a **scratch test restore**, restore into a separate database instead (`creat
 ### Hetzner snapshots (optional)
 
 Hetzner automated backups (server → **Backups**, ~20% of server cost, 7 daily) restore the whole machine fastest, but sit in the same account as the server. Take a manual snapshot before risky infrastructure changes.
+
+Keep the restored host isolated and stop `epic-stocks-jobs.timer` and `epic-stocks-jobs.service` before opening it to users or outbound mail. With the app stopped, apply the consent reset above and, if the campaign table is present, run `DELETE FROM email_announcements;`. This clears drafts and delivery rows through the foreign key. A draft or failed row restored from an old snapshot could already have been sent later. Re-run Deploy to restart the services after these steps.
 
 ### Reference deployment status
 

@@ -9,6 +9,18 @@ from scaffold.auth import get_current_user
 router = APIRouter(prefix="/api/notifications", tags=["notifications"])
 
 
+@router.get("/announcements")
+def get_announcement_pref(user: User = Depends(get_current_user)):
+    return {"enabled": user.announcement_email_enabled}
+
+
+@router.put("/announcements")
+def set_announcement_pref(enabled: bool, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    user.announcement_email_enabled = enabled
+    db.commit()
+    return {"enabled": enabled}
+
+
 @router.get("/email")
 def get_email_pref(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     pref = db.query(EmailPreference).filter(EmailPreference.user_id == user.id).first()

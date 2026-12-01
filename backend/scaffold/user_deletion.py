@@ -74,6 +74,7 @@ FINANCIAL_TABLES: list[tuple[str, str]] = [
 DELINKED_TABLES: list[tuple[str, list[str]]] = [
     ("error_logs", ["user_id"]),
     ("user_reports", ["user_id", "email", "user_agent", "client_log"]),
+    ("email_announcement_recipients", ["user_id", "email_fingerprint"]),
 ]
 
 

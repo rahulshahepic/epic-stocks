@@ -42,7 +42,7 @@ def _unsubscribe_secret() -> bytes:
 def generate_unsubscribe_token(email: str, category: str) -> str:
     """Generate an HMAC token for one-click unsubscribe.
 
-    category: 'invite' (invitation emails) or 'notify' (event notifications).
+    category: 'invite', 'notify' or 'announcement'.
     """
     msg = f"{email.lower().strip()}:{category}".encode()
     return hmac.new(_unsubscribe_secret(), msg, hashlib.sha256).hexdigest()
@@ -142,9 +142,13 @@ def email_configured() -> bool:
     return _provider_configured()
 
 
-def send_email(to_email: str, subject: str, body_text: str, body_html: str | None = None, *, headers: dict[str, str] | None = None) -> bool:
+def send_email(to_email: str, subject: str, body_text: str, body_html: str | None = None, *,
+               headers: dict[str, str] | None = None, expected_from: str | None = None) -> bool:
     from scaffold.providers.email import get_email_provider
-    return get_email_provider().send(to_email, subject, body_text, body_html, headers=headers)
+    provider = get_email_provider()
+    if expected_from is not None and provider.from_address != expected_from:
+        return False
+    return provider.send(to_email, subject, body_text, body_html, headers=headers)
 
 
 def build_event_email(events: list[dict], recipient_email: str = "") -> tuple[str, str, str, dict[str, str]]:

@@ -20,20 +20,18 @@ class SmtpEmailProvider:
     def is_configured(self) -> bool:
         return bool(self._host and self._from_addr)
 
-    def send(self, to: str, subject: str, text: str, html: str | None = None, *, headers: dict[str, str] | None = None) -> bool:
-        host = os.getenv("SMTP_HOST", "")
-        port = int(os.getenv("SMTP_PORT", "587"))
-        user = os.getenv("SMTP_USER", "")
-        password = os.getenv("SMTP_PASSWORD", "")
-        from_addr = os.getenv("SMTP_FROM", "")
+    @property
+    def from_address(self) -> str:
+        return self._from_addr
 
-        if not host or not from_addr:
+    def send(self, to: str, subject: str, text: str, html: str | None = None, *, headers: dict[str, str] | None = None) -> bool:
+        if not self.is_configured():
             logger.warning("SMTP_HOST or SMTP_FROM not set, skipping email")
             return False
 
         msg = MIMEMultipart("alternative")
         msg["Subject"] = subject
-        msg["From"] = from_addr
+        msg["From"] = self._from_addr
         msg["To"] = to
         if headers:
             for key, value in headers.items():
@@ -44,12 +42,12 @@ class SmtpEmailProvider:
 
         try:
             context = ssl.create_default_context()
-            with smtplib.SMTP(host, port) as server:
+            with smtplib.SMTP(self._host, self._port, timeout=10) as server:
                 server.ehlo()
                 server.starttls(context=context)
-                if user and password:
-                    server.login(user, password)
-                server.sendmail(from_addr, [to], msg.as_string())
+                if self._user and self._password:
+                    server.login(self._user, self._password)
+                server.sendmail(self._from_addr, [to], msg.as_string())
             return True
         except Exception:
             logger.exception("Failed to send email to %s via SMTP", to)

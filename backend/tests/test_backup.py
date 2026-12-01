@@ -37,6 +37,8 @@ def test_account_day_usage_is_excluded_from_backup_data():
     cmd = backup.dump_command(Path('/srv/epic-stocks'))
     assert '--exclude-table-data=public.product_usage_days' in cmd
     assert '--exclude-table=public.product_usage_days' not in cmd
+    assert '--exclude-table-data=public.email_announcements' in cmd
+    assert '--exclude-table-data=public.email_announcement_recipients' in cmd
 
 
 class FakeS3(BaseHTTPRequestHandler):

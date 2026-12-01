@@ -406,6 +406,49 @@ test.describe('Screenshots', () => {
     })
   }
 
+  test('admin email announcement preview - light - mobile', async ({ page }) => {
+    await authedPage(page, MOBILE, 'light')
+    const pref = await page.request.put(`${BASE}/api/notifications/announcements?enabled=true`, { data: {} })
+    expect(pref.ok()).toBe(true)
+    try {
+      await page.route('**/api/admin/email-announcements', async route => {
+        if (route.request().method() !== 'POST') return route.continue()
+        const response = await page.request.post(`${BASE}/api/admin/email-announcements`, {
+          data: route.request().postDataJSON(),
+        })
+        expect(response.ok()).toBe(true)
+        const preview = await response.json()
+        return route.fulfill({
+          response, json: { ...preview, from: 'Epic Stocks <noreply@example.com>', delivery_problem: null },
+        })
+      })
+      await page.goto('/admin#email')
+      await page.getByLabel('Subject').fill('Help me improve the Epic Stocks importer')
+      await page.getByLabel('Message').fill('If an import got stuck or a result looked wrong, please tell me where you got stuck. I built the importer around documents I have seen, and yours may be different.\n\nThanks,\nRahul')
+      await page.getByRole('button', { name: 'Preview email' }).click()
+      const preview = page.getByRole('heading', { name: 'Email preview', exact: true }).locator('..')
+      await expect(preview.getByText('1 recipient', { exact: true })).toBeVisible()
+      await preview.screenshot({
+        path: `${OUT}/admin-email-announcement-light-mobile.png`,
+        style: 'header.sticky, [aria-label="Mobile navigation"] { visibility: hidden !important; }',
+      })
+    } finally {
+      await page.request.put(`${BASE}/api/notifications/announcements?enabled=false`, { data: {} })
+    }
+  })
+
+  test('announcement opt-in - light - mobile', async ({ page }) => {
+    await authedPage(page, MOBILE, 'light')
+    await page.goto('/settings#notifications')
+    const preference = page.getByRole('checkbox', { name: 'Email me occasional Epic Stocks announcements' })
+    await expect(preference).toBeEnabled()
+    await expect(preference).not.toBeChecked()
+    await preference.locator('../..').screenshot({
+      path: `${OUT}/announcement-opt-in-light-mobile.png`,
+      style: 'header.sticky, [aria-label="Mobile navigation"] { visibility: hidden !important; }',
+    })
+  })
+
   for (const theme of ['light', 'dark'] as const) test(`trial metrics - ${theme} - mobile`, async ({page}) => {
     await authedPage(page, MOBILE, theme)
     await page.request.post(`${BASE}/api/trial/analyze`, {multipart: {share_csv: {name: 'fictional.csv', mimeType: 'text/csv', buffer: readFileSync(TRIAL_CSV)}}})

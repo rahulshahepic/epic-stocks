@@ -63,10 +63,10 @@ def test_browser_approval_dispatches_only_the_previewed_opted_in_audience(client
     assert client.put(PREF, params={"enabled": False}).status_code == 200
     register_user(client, "admin@example.com")
     approve = f"{URL}/{draft['id']}/approve"
-    response = client.post(approve, json={})
+    response = client.post(approve, json={"expected_round": 0})
     assert response.status_code == 200, response.text
     assert response.json()["counts"]["pending"] == 2
-    assert client.post(approve, json={}).status_code == 400
+    assert client.post(approve, json={"expected_round": 0}).status_code == 400
     assert announcements.dispatch(db_session, pause=0)
     assert not announcements.dispatch(db_session, pause=0)
     assert configure_email.call_count == 2
@@ -102,7 +102,7 @@ def test_failed_retry_does_not_resend_an_accepted_or_ambiguous_delivery(client, 
     register_user(client, "admin@example.com")
     row = client.post(URL, json=DRAFT).json()
     approve = f"{URL}/{row['id']}/approve"
-    assert client.post(approve, json={}).status_code == 200
+    assert client.post(approve, json={"expected_round": 0}).status_code == 200
     configure_email.side_effect = [True, False, TimeoutError()]
     assert announcements.dispatch(db_session, pause=0)
     result = client.get(f"{URL}/{row['id']}").json()
@@ -111,12 +111,18 @@ def test_failed_retry_does_not_resend_an_accepted_or_ambiguous_delivery(client, 
     assert [(item["email"], item["status"]) for item in result["delivery_issues"]] == [
         ("uncertain@example.com", "uncertain"), ("failed@example.com", "failed"),
     ]
-    assert client.post(approve, json={"retry": True}).json()["counts"]["pending"] == 1
-    configure_email.side_effect = None
+    assert client.post(approve, json={"retry": True, "expected_round": 1}).json()["counts"]["pending"] == 1
+    configure_email.side_effect = [False]
     assert announcements.dispatch(db_session, pause=0)
     assert [call.args[0] for call in configure_email.call_args_list] == [
         "accepted@example.com", "failed@example.com", "uncertain@example.com", "failed@example.com",
     ]
+    stale = client.post(approve, json={"retry": True, "expected_round": 1})
+    assert stale.status_code == 400 and "Refresh the preview" in stale.json()["detail"]
+    assert not announcements.dispatch(db_session, pause=0)
+    refreshed = client.get(f"{URL}/{row['id']}").json()
+    assert refreshed["send_round"] == 2
+    assert client.post(approve, json={"retry": True, "expected_round": 2}).json()["counts"]["pending"] == 1
 
 
 def test_mcp_draft_and_send_request_are_bound_and_need_approval(client, db_session, configure_email, monkeypatch):
@@ -151,15 +157,15 @@ def test_staging_does_not_queue_live_deliveries_and_interrupted_claims_are_not_r
     row = client.post(URL, json=DRAFT).json()
     assert "Staging" in row["delivery_problem"]
     url = f"{URL}/{row['id']}/approve"
-    assert client.post(url, json={}).status_code == 400
+    assert client.post(url, json={"expected_round": 0}).status_code == 400
     assert not announcements.dispatch(db_session, pause=0)
     monkeypatch.setenv("APP_ENV", "production")
-    assert client.post(url, json={}).status_code == 200
+    assert client.post(url, json={"expected_round": 0}).status_code == 200
     recipient = db_session.query(announcements.RECIPIENT).one()
     recipient.status = announcements.SENDING
     recipient.claimed_at = announcements._now() - timedelta(minutes=20)
     db_session.commit()
     assert announcements.dispatch(db_session, pause=0)
     assert client.get(f"{URL}/{row['id']}").json()["counts"]["uncertain"] == 1
-    assert client.post(url, json={"retry": True}).status_code == 400
+    assert client.post(url, json={"retry": True, "expected_round": 1}).status_code == 400
     configure_email.assert_not_called()

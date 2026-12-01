@@ -739,8 +739,8 @@ export const api = {
     post<EmailAnnouncement>('/api/admin/email-announcements', body),
   adminTestEmailAnnouncement: (id: number) =>
     post<{ accepted: boolean }>(`/api/admin/email-announcements/${id}/test`, {}),
-  adminApproveEmailAnnouncement: (id: number, retry: boolean) =>
-    post<EmailAnnouncement>(`/api/admin/email-announcements/${id}/approve`, { retry }),
+  adminApproveEmailAnnouncement: (id: number, retry: boolean, expectedRound: number) =>
+    post<EmailAnnouncement>(`/api/admin/email-announcements/${id}/approve`, { retry, expected_round: expectedRound }),
   adminDeploymentStatus: () => apiFetch<DeploymentStatus>('/api/admin/deployment-status'),
   adminEdgeSummary: () => apiFetch<EdgeSummary>('/api/admin/edge-summary'),
   adminBackupStatus: () => apiFetch<BackupStatus>('/api/admin/backups'),
@@ -979,6 +979,7 @@ export interface EmailAnnouncementSummary {
   from: string
   audience: 'all' | 'single'
   recipient_count: number
+  send_round: number
   status: 'draft' | 'pending' | 'complete'
   created_at: string
   approved_at: string | null

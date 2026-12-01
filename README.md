@@ -1445,6 +1445,8 @@ Open **Site Admin → Email users**, write a subject and plain-text message, and
 
 Through Admin MCP, draft with `admin_draft_email_announcement`, optionally send yourself a test, then use `admin_request_email_announcement` and approve with `admin_approve_request` and your push code. You can also approve in Site Admin → AI Connections, which shows the draft and audience.
 
+To retry via MCP, read the announcement again and pass its `send_round` as `expected_round` with `retry: true`. The approval applies to that round of failed deliveries.
+
 Delivery rechecks consent and skips users who changed addresses, opted out, were blocked, or deleted their accounts after preview. Accepted means the email provider accepted a message. A retry can queue known failed deliveries, while deliveries with unknown acceptance are reported separately to avoid sending duplicate mail.
 
 ![Email announcement preview on mobile](screenshots/admin-email-announcement-light-mobile.png)

@@ -1098,6 +1098,7 @@ class EmailAnnouncementDraft(BaseModel):
 
 class EmailAnnouncementApproval(BaseModel):
     retry: bool = False
+    expected_round: int = Field(ge=0, strict=True)
 
 
 @router.get("/email-announcements")
@@ -1142,7 +1143,7 @@ def approve_email_announcement(announcement_id: int, body: EmailAnnouncementAppr
 
     def apply(_):
         request, _ = admin_requests.file_request(
-            db, admin_requests.SEND_EMAIL_ANNOUNCEMENT, {"announcement_id": announcement_id, "retry": body.retry},
+            db, admin_requests.SEND_EMAIL_ANNOUNCEMENT, {"announcement_id": announcement_id, **body.model_dump()},
             reason=None, client_name=None, grant_id=None, actor_email=admin.email, via="browser",
         )
         result = admin_requests.decide(db, request.id, approve=True, admin_email=admin.email)

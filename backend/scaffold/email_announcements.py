@@ -98,6 +98,7 @@ def view(db: Session, row: EmailAnnouncement, *, include_body=True, failure_befo
         "from": row.sender,
         "audience": row.audience,
         "recipient_count": row.recipient_count,
+        "send_round": row.send_round,
         "created_at": row.created_at.isoformat(),
         "approved_at": row.approved_at.isoformat() if row.approved_at else None,
         "status": DRAFT if not row.approved_at else (
@@ -189,8 +190,10 @@ def test_email(db: Session, row: EmailAnnouncement, user: User, actor) -> None:
         raise ValueError("The email provider did not confirm acceptance of the test")
 
 
-def approval_payload(db: Session, announcement_id: int, retry: bool) -> dict:
+def approval_payload(db: Session, announcement_id: int, retry: bool, expected_round: int) -> dict:
     row = get(db, announcement_id)
+    if row.send_round != expected_round:
+        raise ValueError("Delivery status changed. Refresh the preview before approving")
     problem = _delivery_problem(db, row.sender)
     if problem:
         raise ValueError(problem)
@@ -214,7 +217,7 @@ def approval_payload(db: Session, announcement_id: int, retry: bool) -> dict:
 
 def queue(db: Session, payload: dict) -> None:
     row = db.scalar(select(EmailAnnouncement).where(EmailAnnouncement.id == payload["announcement_id"]).with_for_update())
-    if row is None or approval_payload(db, row.id, payload["retry"]) != payload:
+    if row is None or approval_payload(db, row.id, payload["retry"], payload["send_round"]) != payload:
         raise ValueError("The approved draft or audience changed; preview it again")
     origin = FAILED if payload["retry"] else DRAFT
     # A conditional update also protects SQLite, where FOR UPDATE is omitted.

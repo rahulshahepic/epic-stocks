@@ -983,9 +983,10 @@ for name, title, description, schema, required, handler, destructive in (
       "email_address": {"type": "string", "maxLength": email_settings.MAX_EMAIL_ADDRESS}, "reason": _REASON},
      ["display_name", "email_address"], _request(admin_requests.SET_EMAIL_SENDER), False),
     ("admin_request_email_announcement", "Request an approved email announcement",
-     "Queue an immutable preview for its opted-in audience after approval. Set retry=true only to retry known failed deliveries."
+     "Queue an immutable preview for its opted-in audience after approval. To retry known failed deliveries, set retry=true and pass the latest preview's send_round as expected_round."
      + _WIDENING,
-     {"announcement_id": _ID, "retry": {"type": "boolean"}}, ["announcement_id"],
+     {"announcement_id": _ID, "retry": {"type": "boolean"}, "expected_round": {"type": "integer", "minimum": 0}},
+     ["announcement_id"],
      _request(admin_requests.SEND_EMAIL_ANNOUNCEMENT), True),
     ("admin_request_content_admin", "Request content admin for an account",
      "Request that an account become a content admin, able to edit the company content tables." + _WIDENING,

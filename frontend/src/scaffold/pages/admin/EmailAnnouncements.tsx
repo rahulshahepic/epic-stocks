@@ -64,7 +64,7 @@ export function EmailAnnouncements() {
 
   function approve(row: EmailAnnouncement, retry: boolean) {
     void run(async () => {
-      show(await api.adminApproveEmailAnnouncement(row.id, retry))
+      show(await api.adminApproveEmailAnnouncement(row.id, retry, row.send_round))
       setNotice(retry ? 'Failed deliveries queued for retry.' : 'Email queued for the next scheduled run.')
     })
   }

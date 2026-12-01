@@ -275,7 +275,10 @@ def _validate(db: Session, action: str, args: dict) -> dict:
         retry = args.get("retry", False)
         if not isinstance(retry, bool):
             raise ValueError("retry must be true or false")
-        return approval_payload(db, _int_arg(args, "announcement_id", "from the draft preview"), retry)
+        expected_round = args.get("expected_round", None if retry else 0)
+        if isinstance(expected_round, bool) or not isinstance(expected_round, int) or expected_round < 0:
+            raise ValueError("expected_round must be the send_round shown in the preview")
+        return approval_payload(db, _int_arg(args, "announcement_id", "from the draft preview"), retry, expected_round)
     if action == SET_FLEXIBLE_PAYOFF:
         active = args.get("active")
         if not isinstance(active, bool):

@@ -9,6 +9,7 @@ afterEach(() => vi.restoreAllMocks())
 const preview: EmailAnnouncement = {
   id: 5, subject: 'Importer feedback', body: 'Please tell me where you got stuck.',
   from: 'Epic Stocks <noreply@example.com>', audience: 'single', recipient_count: 1,
+  send_round: 0,
   recipient_email: 'person@example.com', status: 'draft', created_at: '2026-12-01T12:00:00Z',
   approved_at: null, footer: 'Epic Stocks is an independent project.', delivery_problem: null,
   counts: { pending: 0, sending: 0, accepted: 0, skipped: 0, failed: 0, uncertain: 0 },
@@ -41,6 +42,6 @@ it('previews one recipient, tests separately, and queues only after explicit app
   expect(testEmail).toHaveBeenCalledWith(5)
   expect(approve).not.toHaveBeenCalled()
   await user.click(panel.getByRole('button', { name: 'Approve and send to 1' }))
-  expect(approve).toHaveBeenCalledWith(5, false)
+  expect(approve).toHaveBeenCalledWith(5, false, 0)
   expect(await screen.findByRole('heading', { name: 'Delivery status' })).toBeInTheDocument()
 })

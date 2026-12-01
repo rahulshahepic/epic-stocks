@@ -765,6 +765,34 @@ test.describe('Screenshots', () => {
     await shoot(page, 'try-preview-light-mobile', { fullPage: true })
   })
 
+  test('try preview import blocker - light - mobile', async ({ page }) => {
+    const response = await page.request.post(`${BASE}/api/trial/analyze`, {
+      multipart: {
+        share_csv: { name: 'fictional.csv', mimeType: 'text/csv', buffer: readFileSync(TRIAL_CSV) },
+        statement_pdf: { name: 'fictional.pdf', mimeType: 'application/pdf', buffer: readFileSync(TRIAL_PDF) },
+      },
+    })
+    expect(response.ok()).toBe(true)
+    const preview = await response.json()
+    await page.route('**/api/trial/analyze', route => route.fulfill({ json: {
+      ...preview,
+      blocked: true,
+      reconciles: false,
+      findings: [{
+        code: 'C1',
+        severity: 'error',
+        message: 'The loan balances read from the document do not match its reported subtotal.',
+      }],
+    } }))
+    await previewPage(page, MOBILE, 'light')
+    const blocker = page.getByText(/The preview may be incomplete/).locator('..')
+    await expect(blocker.getByRole('button', { name: 'Report this import problem' })).toBeVisible()
+    await blocker.screenshot({
+      path: `${OUT}/try-import-blocker-light-mobile.png`,
+      style: 'header.sticky { visibility: hidden !important; }',
+    })
+  })
+
   test('try preview dashboard - dark - mobile', async ({ page }) => {
     await previewPage(page, MOBILE, 'dark')
     await shoot(page, 'try-preview-dark-mobile', { fullPage: true })

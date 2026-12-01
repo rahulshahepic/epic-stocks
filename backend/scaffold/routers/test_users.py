@@ -16,6 +16,7 @@ from scaffold.client_ip import client_ip
 from scaffold.models import InternalTestAccount, User
 from scaffold.oauth import admin_actions
 from scaffold.rate_limit import check_rate_ip_shared, check_rate_shared
+from scaffold.synthetic_accounts import SyntheticAccountBusy
 
 router = APIRouter(tags=['Internal test users'])
 # Same-origin Referrer-Policy, as on the reviewer sign-in: under no-referrer
@@ -95,6 +96,8 @@ def access(body: Access, admin: User = Depends(get_admin_user), db: Session = De
         return result, result
     try:
         result = admin_actions._run(db, actor, 'test_user_access', 'test_user', body.test_user_id, None, change)
+    except SyntheticAccountBusy:
+        raise
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from None
     from fastapi.responses import JSONResponse
@@ -157,5 +160,7 @@ def manage(db, test_user_id, action, confirm, actor):
 def manage_http(test_user_id: int, body: Manage, admin: User = Depends(get_admin_user), db: Session = Depends(get_db)):
     try:
         return manage(db, test_user_id, body.action, body.confirm, admin_actions.Actor(via='browser', email=admin.email))
+    except SyntheticAccountBusy:
+        raise
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from None

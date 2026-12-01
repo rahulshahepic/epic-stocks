@@ -17,11 +17,13 @@ export function ImportBlockerFeedback(props: ComponentProps<typeof ReportFinding
       <p>
         If you’re comfortable sharing the document with your own AI coding agent, ask it to compare your
         document with the{' '}
-        <a className="font-medium text-cs-brand underline" href="https://github.com/rahulshahepic/epic-stocks/tree/staging/backend/app/epic_import">
+        <a className="font-medium text-cs-brand underline" target="_blank" rel="noopener noreferrer"
+          href="https://github.com/rahulshahepic/epic-stocks/tree/main/backend/app/epic_import">
           Epic Stocks importer code
         </a>
         . If it finds a mismatch, ask it to{' '}
-        <a className="font-medium text-cs-brand underline" href="https://github.com/rahulshahepic/epic-stocks/issues/new/choose">
+        <a className="font-medium text-cs-brand underline" target="_blank" rel="noopener noreferrer"
+          href="https://github.com/rahulshahepic/epic-stocks/issues/new/choose">
           open a GitHub issue
         </a>
         {' '}with a suggested fix and an example using made-up numbers. Keep original documents and

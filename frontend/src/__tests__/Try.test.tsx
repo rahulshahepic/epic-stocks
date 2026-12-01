@@ -423,8 +423,9 @@ describe('Try — preview', () => {
 
     expect(await screen.findByText(/The preview may be incomplete/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Report this import problem' })).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Epic Stocks importer code' })).toHaveAttribute('href',
-      'https://github.com/rahulshahepic/epic-stocks/tree/staging/backend/app/epic_import')
+    const importerLink = screen.getByRole('link', { name: 'Epic Stocks importer code' })
+    expect(importerLink).toHaveAttribute('href', 'https://github.com/rahulshahepic/epic-stocks/tree/main/backend/app/epic_import')
+    expect(importerLink).toHaveAttribute('target', '_blank')
     expect(screen.getByText('C1')).toBeInTheDocument()
     expect(screen.getByText(/sign up and use the Import page to try repairing the mismatch/)).toBeInTheDocument()
   })

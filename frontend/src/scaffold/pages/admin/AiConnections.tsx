@@ -255,6 +255,15 @@ export function AiConnections({ onError }: { onError: (message: string) => void 
                   {entry.pattern && (<><dt className="text-cs-muted">Address</dt><dd><code className="break-all font-mono text-cs-text">{entry.pattern}</code></dd></>)}
                 </dl>
                 {entry.consequence && <p className="mt-1.5 text-xs text-cs-text-2">{entry.consequence}</p>}
+                {entry.announcement && (
+                  <div className="mt-2 space-y-1 break-words rounded border border-cs-border bg-cs-raised p-2 text-sm">
+                    <p>{entry.announcement.retry ? 'Retrying' : 'Sending to'} {entry.announcement.recipient_count} recipients
+                      {entry.announcement.recipient_email ? ` · ${entry.announcement.recipient_email}` : ''}</p>
+                    <p>From {entry.announcement.sender}</p>
+                    <p className="font-medium">{entry.announcement.subject}</p>
+                    <p className="whitespace-pre-wrap">{entry.announcement.body}</p>
+                  </div>
+                )}
                 {entry.reason && (
                   <figure className="mt-1.5 rounded border border-dashed border-amber-400 bg-amber-50 px-2 py-1 dark:border-amber-500/50 dark:bg-amber-500/10">
                     <figcaption className="text-[10px] font-medium uppercase tracking-wide text-amber-800 dark:text-amber-300">

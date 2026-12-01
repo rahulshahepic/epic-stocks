@@ -39,15 +39,17 @@ UNBLOCK_SENDING = "unblock_invite_sending"
 END_MAINTENANCE = "end_maintenance"
 SET_FLEXIBLE_PAYOFF = "set_flexible_payoff"
 SET_EMAIL_SENDER = "set_email_sender"
+SEND_EMAIL_ANNOUNCEMENT = "send_email_announcement"
 GRANT_CONTENT_ADMIN = "grant_content_admin"
 PURGE_REPORT_MATERIAL = "purge_report_material"
 ACTIONS = (ADD_RULE, ENABLE_RULE, UNBLOCK_EMAIL, UNBLOCK_SENDING, END_MAINTENANCE,
-           SET_FLEXIBLE_PAYOFF, SET_EMAIL_SENDER, GRANT_CONTENT_ADMIN, RESUME_ONBOARDING,
+           SET_FLEXIBLE_PAYOFF, SET_EMAIL_SENDER, SEND_EMAIL_ANNOUNCEMENT, GRANT_CONTENT_ADMIN, RESUME_ONBOARDING,
            REVIEWER_ACCESS, TEST_USER_ACCESS, PURGE_REPORT_MATERIAL)
 TARGET_TYPES = {REVIEWER_ACCESS: "reviewer", TEST_USER_ACCESS: "test_user", RESUME_ONBOARDING: "setting", ADD_RULE: "redirect_rule", ENABLE_RULE: "redirect_rule",
                 UNBLOCK_EMAIL: "blocked_email", UNBLOCK_SENDING: "user",
                 END_MAINTENANCE: "setting", SET_FLEXIBLE_PAYOFF: "setting", SET_EMAIL_SENDER: "setting",
-                GRANT_CONTENT_ADMIN: "user", PURGE_REPORT_MATERIAL: "report"}
+                GRANT_CONTENT_ADMIN: "user", PURGE_REPORT_MATERIAL: "report",
+                SEND_EMAIL_ANNOUNCEMENT: "email_announcement"}
 
 PENDING, APPROVED, REJECTED, EXPIRED, FAILED, CANCELLED = (
     "pending", "approved", "rejected", "expired", "failed", "cancelled")
@@ -132,6 +134,7 @@ CONSEQUENCES = {
     SET_FLEXIBLE_PAYOFF: ("Changes how loan payoffs are sized for every account, which changes "
                           "computed figures on every dashboard."),
     SET_EMAIL_SENDER: "Changes the From name and address of all outgoing Resend mail in this environment.",
+    SEND_EMAIL_ANNOUNCEMENT: "Queues email for the approved audience. Opt-outs are checked again before sending.",
     GRANT_CONTENT_ADMIN: "This account can edit the company content tables every user's schedule starts from.",
 }
 
@@ -160,6 +163,9 @@ def describe(row: AdminActionRequest) -> str:
         return "End maintenance mode"
     if row.action == SET_EMAIL_SENDER:
         return f"Change email sender to {payload['new_from']}"
+    if row.action == SEND_EMAIL_ANNOUNCEMENT:
+        action = "Retry" if payload["retry"] else "Send"
+        return f"{action} announcement #{payload['announcement_id']} to {payload['recipient_count']} users"
     if row.action == SET_FLEXIBLE_PAYOFF:
         return f"Turn flexible loan payoff {'on' if payload['active'] else 'off'}"
     if row.action == GRANT_CONTENT_ADMIN:
@@ -187,7 +193,7 @@ def _int_arg(args: dict, name: str, hint: str) -> int:
 
 
 def _target_id(payload: dict) -> int | None:
-    for key in ("rule_id", "block_id", "user_id", "report_id"):
+    for key in ("rule_id", "block_id", "user_id", "report_id", "announcement_id"):
         if key in payload:
             return payload[key]
     return None
@@ -263,6 +269,13 @@ def _validate(db: Session, action: str, args: dict) -> dict:
         sender = email_settings.validate_sender(display_name, email_address)
         return {"display_name": display_name, "email_address": email_address, "new_from": sender,
                 "expected_from": email_settings.sender_status(db)["from"]}
+    if action == SEND_EMAIL_ANNOUNCEMENT:
+        from scaffold.email_announcements import approval_payload
+
+        retry = args.get("retry", False)
+        if not isinstance(retry, bool):
+            raise ValueError("retry must be true or false")
+        return approval_payload(db, _int_arg(args, "announcement_id", "from the draft preview"), retry)
     if action == SET_FLEXIBLE_PAYOFF:
         active = args.get("active")
         if not isinstance(active, bool):
@@ -275,7 +288,8 @@ def _validate(db: Session, action: str, args: dict) -> dict:
 
 
 def file_request(db: Session, action: str, args: dict, *, reason, client_name: str | None,
-                 grant_id: int | None, actor_email: str | None = None) -> tuple[AdminActionRequest, bool]:
+                 grant_id: int | None, actor_email: str | None = None,
+                 via: str = "mcp") -> tuple[AdminActionRequest, bool]:
     """Validate and queue a request. Returns (row, created). Raises ValueError."""
     expire_stale(db)
     if reason is not None and not isinstance(reason, str):
@@ -285,7 +299,7 @@ def file_request(db: Session, action: str, args: dict, *, reason, client_name: s
     # Intent first (fails closed), committed before the lock is taken, so the
     # journal's own commit cannot release the lock between check and insert.
     journal_id = admin_journal.begin(
-        db, via="mcp", action=f"request_{action}", actor_email=actor_email, grant_id=grant_id,
+        db, via=via, action=f"request_{action}", actor_email=actor_email, grant_id=grant_id,
         client_name=client_name, target_type=TARGET_TYPES[action], target_id=_target_id(payload),
     )
     try:
@@ -456,6 +470,14 @@ def _apply(db: Session, action: str, payload: dict) -> tuple[str, dict | None, d
         before, after = email_settings.set_sender(
             db, payload["display_name"], payload["email_address"], expected_from=payload["expected_from"])
         return "Email sender saved", before, after
+    if action == SEND_EMAIL_ANNOUNCEMENT:
+        from scaffold.email_announcements import queue
+
+        queue(db, payload)
+        return "Email announcement queued", None, {
+            "id": payload["announcement_id"], "recipient_count": payload["recipient_count"],
+            "retry": payload["retry"],
+        }
     if action == SET_FLEXIBLE_PAYOFF:
         settings = db.query(GrantProgramSettings).filter(GrantProgramSettings.id == 1).one_or_none()
         if settings is None:

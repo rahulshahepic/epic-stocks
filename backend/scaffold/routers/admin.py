@@ -915,6 +915,7 @@ class McpActionRequestOut(BaseModel):
     match_type: str | None = None
     pattern: str | None = None
     rule_id: int | None = None
+    announcement: dict | None = None
     reason: str | None
     status: str
     client_name: str | None
@@ -984,6 +985,8 @@ def _mcp_status(db: Session) -> McpStatus:
             **data, label=payload.get("label"),
             match_type=payload.get("match_type"),
             pattern=payload.get("pattern"), rule_id=payload.get("rule_id"),
+            announcement=payload if row.action == admin_requests.SEND_EMAIL_ANNOUNCEMENT
+            and row.status == admin_requests.PENDING else None,
             filed_by_client=grant.client_name if grant else None,
             filed_by_account=account.email if account else None,
             filed_connection_active=grant is not None,
@@ -1085,6 +1088,69 @@ def delete_mcp_host(host_id: int, admin: User = Depends(get_admin_user),
 def _browser(admin: User):
     from scaffold.oauth.admin_actions import Actor
     return Actor(via="browser", email=admin.email)
+
+
+class EmailAnnouncementDraft(BaseModel):
+    subject: str = Field(min_length=1, max_length=160)
+    body: str = Field(min_length=1, max_length=10_000)
+    recipient_email: str | None = Field(None, max_length=254)
+
+
+class EmailAnnouncementApproval(BaseModel):
+    retry: bool = False
+
+
+@router.get("/email-announcements")
+def list_email_announcements(before_id: int | None = None, admin: User = Depends(get_admin_user),
+                             db: Session = Depends(get_db)):
+    from scaffold.email_announcements import history
+
+    return history(db, before_id)
+
+
+@router.post("/email-announcements")
+def preview_email_announcement(body: EmailAnnouncementDraft, admin: User = Depends(get_admin_user),
+                               db: Session = Depends(get_db)):
+    from scaffold.email_announcements import create
+
+    return _admin_action(lambda _: create(db, actor=_browser(admin), user_id=admin.id, **body.model_dump()))
+
+
+@router.get("/email-announcements/{announcement_id}")
+def read_email_announcement(announcement_id: int, failure_before_id: int | None = None,
+                            admin: User = Depends(get_admin_user),
+                            db: Session = Depends(get_db)):
+    from scaffold.email_announcements import get, view
+
+    return _admin_action(lambda _: view(db, get(db, announcement_id), failure_before_id=failure_before_id))
+
+
+@router.post("/email-announcements/{announcement_id}/test")
+def test_email_announcement(announcement_id: int, admin: User = Depends(get_admin_user),
+                            db: Session = Depends(get_db)):
+    from scaffold.email_announcements import get, test_email
+
+    _admin_action(lambda _: test_email(db, get(db, announcement_id), admin, _browser(admin)))
+    return {"accepted": True}
+
+
+@router.post("/email-announcements/{announcement_id}/approve")
+def approve_email_announcement(announcement_id: int, body: EmailAnnouncementApproval,
+                               admin: User = Depends(get_admin_user), db: Session = Depends(get_db)):
+    from scaffold.email_announcements import get, view
+    from scaffold.oauth import admin_requests
+
+    def apply(_):
+        request, _ = admin_requests.file_request(
+            db, admin_requests.SEND_EMAIL_ANNOUNCEMENT, {"announcement_id": announcement_id, "retry": body.retry},
+            reason=None, client_name=None, grant_id=None, actor_email=admin.email, via="browser",
+        )
+        result = admin_requests.decide(db, request.id, approve=True, admin_email=admin.email)
+        if result.status != admin_requests.APPROVED:
+            raise ValueError(result.outcome or "Could not queue the email")
+        return view(db, get(db, announcement_id))
+
+    return _admin_action(apply)
 
 
 def _admin_action(call):

@@ -1,0 +1,165 @@
+from datetime import timedelta
+import re
+from unittest.mock import Mock
+from urllib.parse import parse_qs, urlsplit
+
+import pytest
+
+from scaffold import email_announcements as announcements
+from scaffold.models import BlockedEmail, EmailPreference, User
+from scaffold.oauth.models import AdminActionJournal
+from tests.conftest import register_user
+from tests.test_mcp_admin import WRITE, _admin_session
+
+URL = "/api/admin/email-announcements"
+PREF = "/api/notifications/announcements"
+DRAFT = {"subject": "Help improve the importer", "body": "What got in your way?\n\nThanks,\nRahul"}
+
+
+@pytest.fixture(autouse=True)
+def configure_email(monkeypatch):
+    monkeypatch.setenv("ADMIN_EMAIL", "admin@example.com")
+    monkeypatch.setenv("APP_ENV", "local")
+    monkeypatch.setenv("APP_URL", "https://example.com")
+    monkeypatch.setenv("EMAIL_PROVIDER", "resend")
+    monkeypatch.setenv("RESEND_API_KEY", "re_test_only")
+    monkeypatch.setenv("RESEND_FROM", "Epic Stocks <noreply@example.com>")
+    monkeypatch.setattr("scaffold.routers.auth_router._notify_admin_new_user", lambda *_: None)
+    send = Mock(return_value=True)
+    monkeypatch.setattr("scaffold.email_sender.send_email", send)
+    return send
+
+
+def _user(client, email, enabled=True):
+    register_user(client, email)
+    assert client.get(PREF).json() == {"enabled": False}
+    assert client.put(PREF, params={"enabled": enabled}).json() == {"enabled": enabled}
+
+
+def test_browser_approval_dispatches_only_the_previewed_opted_in_audience(client, db_session, configure_email):
+    assert client.post(URL, json=DRAFT).status_code == 401
+    _user(client, "stay@example.com")
+    assert client.post(URL, json=DRAFT).status_code == 403
+    _user(client, "leave@example.com")
+    _user(client, "never@example.com", False)
+    _user(client, "blocked@example.com")
+    db_session.add(BlockedEmail(email="blocked@example.com"))
+    db_session.commit()
+    _user(client, "synthetic@example.com")
+    db_session.query(User).filter_by(email="synthetic@example.com").update({"is_synthetic": True})
+    db_session.commit()
+    register_user(client, "admin@example.com")
+    assert client.post(URL, json={**DRAFT, "subject": "Hello\r\nBcc: X"}).status_code == 400
+    draft = client.post(URL, json=DRAFT).json()
+    assert draft["recipient_count"] == 2
+    assert draft["status"] == "draft" and draft["body"] == DRAFT["body"]
+    assert not announcements.dispatch(db_session, pause=0)
+    configure_email.assert_not_called()
+    assert client.post(f"{URL}/{draft['id']}/test", json={}).json() == {"accepted": True}
+    assert configure_email.call_args.args[:2] == ("admin@example.com", f"[Test] {DRAFT['subject']}")
+
+    _user(client, "late@example.com")
+    register_user(client, "leave@example.com")
+    assert client.put(PREF, params={"enabled": False}).status_code == 200
+    register_user(client, "admin@example.com")
+    approve = f"{URL}/{draft['id']}/approve"
+    response = client.post(approve, json={})
+    assert response.status_code == 200, response.text
+    assert response.json()["counts"]["pending"] == 2
+    assert client.post(approve, json={}).status_code == 400
+    assert announcements.dispatch(db_session, pause=0)
+    assert not announcements.dispatch(db_session, pause=0)
+    assert configure_email.call_count == 2
+    to, subject, message = configure_email.call_args.args
+    assert (to, subject) == ("stay@example.com", DRAFT["subject"])
+    assert message.startswith(DRAFT["body"])
+    headers = configure_email.call_args.kwargs["headers"]
+    assert headers["List-Unsubscribe-Post"] == "List-Unsubscribe=One-Click"
+    params = {k: v[0] for k, v in parse_qs(urlsplit(headers["List-Unsubscribe"].strip("<>")).query).items()}
+    assert params["type"] == "announcement"
+    final = client.get(f"{URL}/{draft['id']}").json()
+    assert (final["status"], final["counts"]["accepted"], final["counts"]["skipped"]) == ("complete", 1, 1)
+
+    user = db_session.query(User).filter_by(email=to).one()
+    db_session.query(EmailPreference).filter_by(user_id=user.id).update({"enabled": 1})
+    db_session.commit()
+    assert client.get("/api/unsubscribe", params=params).json()["already_unsubscribed"] is False
+    assert client.post("/api/unsubscribe/one-click", params=params).status_code == 200
+    assert client.get("/api/unsubscribe", params=params).json()["already_unsubscribed"] is True
+    db_session.expire_all()
+    assert user.announcement_email_enabled is False
+    assert db_session.query(EmailPreference).filter_by(user_id=user.id).one().enabled == 1
+    journal = db_session.query(AdminActionJournal).filter_by(target_type="email_announcement").all()
+    assert {"create_email_announcement", "test_email_announcement", "approve_send_email_announcement"} <= {
+        row.action for row in journal
+    }
+    assert all(DRAFT["body"] not in (row.after or "") for row in journal)
+
+
+def test_failed_retry_does_not_resend_an_accepted_or_ambiguous_delivery(client, db_session, configure_email):
+    for address in ("accepted@example.com", "failed@example.com", "uncertain@example.com"):
+        _user(client, address)
+    register_user(client, "admin@example.com")
+    row = client.post(URL, json=DRAFT).json()
+    approve = f"{URL}/{row['id']}/approve"
+    assert client.post(approve, json={}).status_code == 200
+    configure_email.side_effect = [True, False, TimeoutError()]
+    assert announcements.dispatch(db_session, pause=0)
+    result = client.get(f"{URL}/{row['id']}").json()
+    counts = result["counts"]
+    assert (counts["accepted"], counts["failed"], counts["uncertain"]) == (1, 1, 1)
+    assert [(item["email"], item["status"]) for item in result["delivery_issues"]] == [
+        ("uncertain@example.com", "uncertain"), ("failed@example.com", "failed"),
+    ]
+    assert client.post(approve, json={"retry": True}).json()["counts"]["pending"] == 1
+    configure_email.side_effect = None
+    assert announcements.dispatch(db_session, pause=0)
+    assert [call.args[0] for call in configure_email.call_args_list] == [
+        "accepted@example.com", "failed@example.com", "uncertain@example.com", "failed@example.com",
+    ]
+
+
+def test_mcp_draft_and_send_request_are_bound_and_need_approval(client, db_session, configure_email, monkeypatch):
+    push = Mock(return_value=["push"])
+    monkeypatch.setattr("scaffold.oauth.approval_delivery.deliver", push)
+    _user(client, "only@example.com")
+    _, call = _admin_session(client, WRITE)
+    draft = call("admin_draft_email_announcement", {**DRAFT, "recipient_email": "only@example.com"})["announcement"]
+    assert draft["recipient_count"] == 1 and draft["recipient_email"] == "only@example.com"
+    request = call("admin_request_email_announcement", {"announcement_id": draft["id"]})["request"]
+    assert request["status"] == "pending"
+    assert request["proposed"]["body"] == DRAFT["body"]
+    assert not announcements.dispatch(db_session, pause=0)
+    configure_email.assert_not_called()
+    code = re.search(r"Code: (\d{4}) (\d{4})", push.call_args.args[3])
+    assert code
+    assert "Code:" not in push.call_args.kwargs["email_body"]
+    response = call("admin_approve_request", {"request_id": request["id"], "code": "".join(code.groups())})
+    assert response["request"]["status"] == "approved"
+    status = call("admin_get_email_announcement", {"announcement_id": draft["id"]})["announcement"]
+    assert status["counts"]["pending"] == 1
+    assert announcements.dispatch(db_session, pause=0)
+    assert call("admin_list_email_announcements")["announcements"][0]["counts"]["accepted"] == 1
+
+
+def test_staging_does_not_queue_live_deliveries_and_interrupted_claims_are_not_retried(
+    client, db_session, monkeypatch, configure_email,
+):
+    _user(client, "person@example.com")
+    register_user(client, "admin@example.com")
+    monkeypatch.setenv("APP_ENV", "staging")
+    row = client.post(URL, json=DRAFT).json()
+    assert "Staging" in row["delivery_problem"]
+    url = f"{URL}/{row['id']}/approve"
+    assert client.post(url, json={}).status_code == 400
+    assert not announcements.dispatch(db_session, pause=0)
+    monkeypatch.setenv("APP_ENV", "production")
+    assert client.post(url, json={}).status_code == 200
+    recipient = db_session.query(announcements.RECIPIENT).one()
+    recipient.status = announcements.SENDING
+    recipient.claimed_at = announcements._now() - timedelta(minutes=20)
+    db_session.commit()
+    assert announcements.dispatch(db_session, pause=0)
+    assert client.get(f"{URL}/{row['id']}").json()["counts"]["uncertain"] == 1
+    assert client.post(url, json={"retry": True}).status_code == 400
+    configure_email.assert_not_called()

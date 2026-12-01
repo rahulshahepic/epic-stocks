@@ -114,6 +114,15 @@ export interface McpActionRequest {
   match_type?: string | null
   pattern?: string | null
   rule_id?: number | null
+  announcement?: {
+    announcement_id: number
+    subject: string
+    body: string
+    sender: string
+    recipient_count: number
+    recipient_email: string | null
+    retry: boolean
+  } | null
   reason: string | null
   status: 'pending' | 'approved' | 'rejected' | 'expired' | 'failed' | 'cancelled'
   client_name: string | null
@@ -623,6 +632,9 @@ export const api = {
   pushTest: () => post<{ sent: number }>('/api/push/test', {}),
 
   // Email notifications
+  getAnnouncementPref: () => apiFetch<{ enabled: boolean }>('/api/notifications/announcements'),
+  setAnnouncementPref: (enabled: boolean) =>
+    put<{ enabled: boolean }>(`/api/notifications/announcements?enabled=${enabled}`, {}),
   setAnnualSummaryPref: (enabled: boolean) => put<{ annual_summary_enabled: boolean }>(`/api/notifications/annual-summary?enabled=${enabled}`, {}),
   getEmailPref: () => apiFetch<{ enabled: boolean; advance_days: number; annual_summary_enabled?: boolean; offers_dismissed?: boolean }>('/api/notifications/email'),
   setEmailPref: (enabled: boolean) =>
@@ -719,6 +731,16 @@ export const api = {
   adminEmailSender: () => apiFetch<EmailSenderStatus>('/api/admin/email-sender'),
   adminSetEmailSender: (body: { display_name: string; email_address: string; expected_from: string }) =>
     put<EmailSenderStatus>('/api/admin/email-sender', body),
+  adminEmailAnnouncements: (beforeId?: number) =>
+    apiFetch<EmailAnnouncementSummary[]>(`/api/admin/email-announcements${beforeId ? `?before_id=${beforeId}` : ''}`),
+  adminEmailAnnouncement: (id: number, failureBeforeId?: number) =>
+    apiFetch<EmailAnnouncement>(`/api/admin/email-announcements/${id}${failureBeforeId ? `?failure_before_id=${failureBeforeId}` : ''}`),
+  adminPreviewEmailAnnouncement: (body: { subject: string; body: string; recipient_email?: string }) =>
+    post<EmailAnnouncement>('/api/admin/email-announcements', body),
+  adminTestEmailAnnouncement: (id: number) =>
+    post<{ accepted: boolean }>(`/api/admin/email-announcements/${id}/test`, {}),
+  adminApproveEmailAnnouncement: (id: number, retry: boolean, expectedRound: number) =>
+    post<EmailAnnouncement>(`/api/admin/email-announcements/${id}/approve`, { retry, expected_round: expectedRound }),
   adminDeploymentStatus: () => apiFetch<DeploymentStatus>('/api/admin/deployment-status'),
   adminEdgeSummary: () => apiFetch<EdgeSummary>('/api/admin/edge-summary'),
   adminBackupStatus: () => apiFetch<BackupStatus>('/api/admin/backups'),
@@ -949,6 +971,28 @@ export interface EmailSenderStatus {
   email_address: string
   source: 'admin' | 'deployment' | 'unset'
   configured: boolean
+}
+
+export interface EmailAnnouncementSummary {
+  id: number
+  subject: string
+  from: string
+  audience: 'all' | 'single'
+  recipient_count: number
+  send_round: number
+  status: 'draft' | 'pending' | 'complete'
+  created_at: string
+  approved_at: string | null
+  counts: Record<'pending' | 'sending' | 'accepted' | 'failed' | 'skipped' | 'uncertain', number>
+}
+
+export interface EmailAnnouncement extends EmailAnnouncementSummary {
+  body: string
+  footer: string
+  recipient_email?: string | null
+  delivery_problem: string | null
+  delivery_issues: { id: number; email: string | null; status: 'failed' | 'uncertain' }[]
+  next_failure_before_id: number | null
 }
 
 export interface DeploymentStatus {

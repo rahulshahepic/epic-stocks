@@ -35,6 +35,7 @@ class User(Base):
     is_content_admin: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
     last_notified_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     notification_offer_dismissed: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    announcement_email_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0", nullable=False)
     annual_summary_year: Mapped[int | None] = mapped_column(Integer, nullable=True)
     statement_reminder_year: Mapped[int | None] = mapped_column(Integer, nullable=True)
     price_reminder_year: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -288,6 +289,31 @@ class EmailPreference(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(timezone.utc))
 
     user: Mapped["User"] = relationship(back_populates="email_preference")
+
+
+class EmailAnnouncement(Base):
+    __tablename__ = "email_announcements"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    subject: Mapped[str] = mapped_column(String(160))
+    body: Mapped[str] = mapped_column(Text)
+    sender: Mapped[str] = mapped_column(String)
+    audience: Mapped[str] = mapped_column(String(8))
+    recipient_count: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    send_round: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+
+
+class EmailAnnouncementRecipient(Base):
+    __tablename__ = "email_announcement_recipients"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    announcement_id: Mapped[int] = mapped_column(ForeignKey("email_announcements.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
+    email_fingerprint: Mapped[str | None] = mapped_column(String(64))
+    status: Mapped[str] = mapped_column(String(12), index=True)
+    claimed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class Sale(Base):

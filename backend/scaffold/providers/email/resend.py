@@ -19,6 +19,10 @@ class ResendEmailProvider:
     def is_configured(self) -> bool:
         return bool(self._api_key and self._from_addr)
 
+    @property
+    def from_address(self) -> str:
+        return self._from_addr
+
     def send(self, to: str, subject: str, text: str, html: str | None = None, *, headers: dict[str, str] | None = None) -> bool:
         if not self.is_configured():
             logger.warning("Resend API key or sender is missing, skipping email")

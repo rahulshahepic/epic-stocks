@@ -10,6 +10,7 @@ interface UnsubscribeStatus {
   email: string
   type: string
   already_unsubscribed: boolean
+  email_notifications_enabled?: boolean | null
 }
 
 export default function Unsubscribe() {
@@ -23,6 +24,8 @@ export default function Unsubscribe() {
   const [loading, setLoading] = useState(true)
   const [processing, setProcessing] = useState(false)
   const [done, setDone] = useState(false)
+  const [keepEmail, setKeepEmail] = useState(true)
+  const [keepNotices, setKeepNotices] = useState(true)
   const [error, setError] = useState<string | null>(null)
   // Fallback: whether the user is logged in when their token is invalid
   const [isLoggedIn, setIsLoggedIn] = useState<boolean | null>(null)
@@ -37,7 +40,10 @@ export default function Unsubscribe() {
       .then(r => r.json())
       .then((data: UnsubscribeStatus) => {
         setStatus(data)
-        if (data.already_unsubscribed) setDone(true)
+        if (type === 'announcement') {
+          setKeepEmail(data.email_notifications_enabled === true)
+          setKeepNotices(!data.already_unsubscribed)
+        } else if (data.already_unsubscribed) setDone(true)
         if (!data.valid) {
           // Token expired — check if the user is already logged in so we can
           // offer a one-click authenticated unsubscribe instead.
@@ -54,7 +60,7 @@ export default function Unsubscribe() {
     try {
       const resp = await apiFetchRaw('/api/unsubscribe', {
         method: 'POST',
-        body: JSON.stringify({ token, email, type }),
+        body: JSON.stringify({ token, email, type, all_notifications: type === 'announcement' && !keepEmail }),
       })
       if (!resp.ok) {
         const body = await resp.json().catch(() => null)
@@ -87,7 +93,11 @@ export default function Unsubscribe() {
     }
   }
 
-  const typeLabel = type === 'invite' ? 'invitation' : type === 'announcement' ? 'announcement' : 'notification'
+  const noticeLink = type === 'announcement'
+  const typeLabel = type === 'invite' ? 'invitation' : noticeLink ? 'system-wide notice' : 'notification'
+  const canSave = status?.email_notifications_enabled === true && (
+    !keepEmail || (!status.already_unsubscribed && !keepNotices)
+  )
 
   if (loading) {
     return (
@@ -112,7 +122,9 @@ export default function Unsubscribe() {
           <div className="mb-4 rounded-lg bg-green-50 p-4 text-sm text-green-800 dark:bg-green-900/30 dark:text-green-300">
             <p className="font-medium">You have been unsubscribed.</p>
             <p className="mt-1 text-xs text-green-600 dark:text-green-400">
-              {email} will no longer receive {typeLabel} emails from this service.
+              {noticeLink && !keepEmail
+                ? 'All email notifications are off. You can turn them back on in Settings.'
+                : `${email} will no longer receive ${typeLabel} emails from this service.`}
             </p>
           </div>
         )}
@@ -124,7 +136,34 @@ export default function Unsubscribe() {
         )}
 
         {/* Token is valid — normal one-click unsubscribe */}
-        {status?.valid && !done && (
+        {status?.valid && !done && noticeLink && (
+          <Card pad="lg" className="space-y-3 text-left">
+            <h2 className="text-base font-semibold text-cs-text">Email preferences</h2>
+            <p className="break-words text-sm text-cs-text-2">{email}</p>
+            <label className="flex min-h-11 items-center gap-2 text-sm text-cs-text">
+              <input type="checkbox" checked={keepEmail}
+                disabled={processing || status.email_notifications_enabled !== true}
+                onChange={event => setKeepEmail(event.target.checked)} />
+              Email notifications
+            </label>
+            <label className="flex min-h-11 items-center gap-2 pl-5 text-sm text-cs-text">
+              <input type="checkbox" checked={keepEmail && keepNotices}
+                disabled={processing || !keepEmail || status.already_unsubscribed}
+                onChange={event => setKeepNotices(event.target.checked)} />
+              System-wide notices
+            </label>
+            <p className="text-sm text-cs-text-2">
+              Turn off email notifications to stop all notification emails. Turn off system-wide notices
+              to keep your other notification emails.
+            </p>
+            <button type="button" onClick={handleUnsubscribe} disabled={processing || !canSave}
+              className="min-h-11 w-full rounded-lg bg-cs-brand px-4 font-medium text-white disabled:opacity-50">
+              {processing ? 'Saving…' : 'Save preferences'}
+            </button>
+          </Card>
+        )}
+
+        {status?.valid && !done && !noticeLink && (
           <Card pad="lg" className="text-left">
             <p className="mb-3 text-sm text-cs-text-2">
               Unsubscribe <strong>{email}</strong> from {typeLabel} emails?
@@ -158,13 +197,15 @@ export default function Unsubscribe() {
                 <p className="mb-4 text-xs text-cs-muted">
                   You're logged in — you can still unsubscribe directly.
                 </p>
-                <button
+                {noticeLink ? <a href="/settings#notifications" className="text-sm font-medium text-cs-brand underline">
+                  Manage email notifications
+                </a> : <button
                   onClick={handleAuthUnsubscribe}
                   disabled={processing}
                   className="w-full rounded-lg bg-cs-brand px-4 py-2.5 text-sm font-medium text-white shadow-sm transition hover:bg-cs-brand-hover disabled:opacity-50"
                 >
                   {processing ? 'Processing…' : `Unsubscribe from ${typeLabel} emails`}
-                </button>
+                </button>}
               </>
             )}
             {isLoggedIn === false && (

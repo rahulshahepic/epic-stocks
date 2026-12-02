@@ -215,15 +215,21 @@ def test_announcement_migration_compiles_for_postgresql_and_opts_out_existing_us
         assert inspect(db).get_table_names() == ["users"]
 
 
-def test_notice_unsubscribe_link_can_disable_all_notification_email(client):
+def test_notice_unsubscribe_link_can_disable_all_notification_email(client, db_session):
     from scaffold.email_sender import generate_unsubscribe_token
 
     email = "member@example.com"
+    _user(client, "legacy@example.com")
+    legacy = db_session.query(User).filter_by(email="legacy@example.com").one()
+    legacy.email = "Member@example.com"
+    db_session.commit()
     _user(client, email)
     params = {"email": email, "type": "announcement", "token": generate_unsubscribe_token(email, "announcement")}
     assert client.get("/api/unsubscribe", params=params).json()["email_notifications_enabled"] is True
     assert client.post("/api/unsubscribe", json={**params, "all_notifications": True}).status_code == 200
     assert client.get("/api/notifications/email").json()["enabled"] is False
+    db_session.expire_all()
+    assert legacy.email_preference.enabled == 0
     assert client.get(PREF).json()["enabled"] is True
     assert client.get("/api/unsubscribe", params=params).json()["email_notifications_enabled"] is False
     assert client.put("/api/notifications/email", params={"enabled": True}).status_code == 200

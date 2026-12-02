@@ -5,7 +5,7 @@ from urllib.parse import urlencode
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import PlainTextResponse, RedirectResponse
 from pydantic import BaseModel
-from sqlalchemy import func
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from database import get_db
@@ -206,16 +206,11 @@ def _unsubscribe_invitations(email: str, db: Session):
 
 
 def _unsubscribe_notifications(email: str, db: Session):
-    """Disable email notifications for this user."""
-    user = db.query(User).filter(func.lower(User.email) == email).first()
-    if not user:
-        # User doesn't have an account — nothing to disable, but don't reveal that
-        return
-    pref = db.query(EmailPreference).filter(EmailPreference.user_id == user.id).first()
-    if pref:
-        pref.enabled = 0
-    else:
-        db.add(EmailPreference(user_id=user.id, enabled=0))
+    """Disable notifications for the address, including legacy case variants."""
+    user_ids = select(User.id).where(func.lower(User.email) == email)
+    db.query(EmailPreference).filter(EmailPreference.user_id.in_(user_ids)).update(
+        {EmailPreference.enabled: 0}, synchronize_session=False,
+    )
     db.commit()
 
 

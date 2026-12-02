@@ -293,7 +293,7 @@ export default function Settings() {
             {summarySaving && <p role="status" className="mt-2 text-xs text-cs-muted">Saving annual-summary preference…</p>}
             {summaryError && <p role="alert" className="mt-2 text-xs text-cs-text-2">Could not save the annual-summary preference. Try again.</p>}
           </>}
-          <AnnouncementPreference />
+          <AnnouncementPreference emailEnabled={emailEnabled} />
         </Card>
       )}
 

@@ -1,6 +1,6 @@
 # Privacy Policy
 
-**Last updated:** 2026-12-01
+**Last updated:** 2026-12-02
 
 Epic Stocks is open-source software that you or your organization self-host. This policy explains what data the application collects, how it's stored, and who can access it.
 
@@ -41,7 +41,7 @@ The Retirement Simulator and other personalisation features also save the follow
 - **Date of birth** — used by the Retirement Simulator to time Social Security claim eligibility and Medicare (age 65). Optional; only required to use age-based features.
 - **Retirement scenario inputs** — your saved retirement plan: total portfolio amounts, asset allocation, default/min spend, health-insurance estimate, refill tax drag, return scenario, simulation horizon, retirement date, your Social Security FRA monthly benefit and claim age, and (optionally, when you enable the spouse toggle) your spouse's date of birth, FRA monthly benefit, and claim age.
 - **Dashboard preferences** — your date mode, date range, and which dashboard sections you have expanded.
-- **Notification preferences** — whether email notifications are enabled, your advance-warning days setting, your registered Web Push subscriptions, per-inviter notification opt-ins on shared accounts, and whether you opted into email announcements.
+- **Notification preferences** — whether email notifications are enabled, your advance-warning days setting, your registered Web Push subscriptions, per-inviter notification opt-ins on shared accounts, and whether system-wide notices are enabled.
 - **Optimization tip acceptance** — which optimization tips you have accepted on the Dashboard, plus the savings estimate at the time of acceptance.
 
 ### Problem Reports (sent by you, only when you choose to)
@@ -143,7 +143,7 @@ You can invite others by email to view your financial data in read-only form. **
 
 **Invitation emails:** Invitation emails are sent via the configured email provider (Resend or SMTP). They contain only the inviter's display name, a one-time token/code, and a link. No financial data is included in the email. Each email includes an unsubscribe link — recipients can opt out of future invitation emails without needing an account.
 
-**Email announcements:** If you opt in, the configured email provider receives your address and the announcement. The app records the recipient account, a keyed address fingerprint, and the delivery status so the operator can review failures and avoid sending twice. Account deletion removes those links from the delivery record. You can unsubscribe from announcements independently of invitations and event notifications.
+**Email announcements:** If email notifications and system-wide notices are on, the configured email provider receives your address and the announcement. The app records the recipient account, a keyed address fingerprint, and the delivery status so the operator can review failures and avoid sending twice. Account deletion removes those links from the delivery record. You can unsubscribe from announcements independently of invitations and event notifications.
 
 **Unsubscribe:** Invitation, event notification and announcement emails include an unsubscribe link in the footer and RFC 8058 `List-Unsubscribe` headers for one-click unsubscribe in supporting email clients. No login is required. Invitation opt-outs are stored by email address. Notification and announcement opt-outs update the respective account preference.
 

@@ -408,7 +408,7 @@ test.describe('Screenshots', () => {
 
   test('admin email announcement preview - light - mobile', async ({ page }) => {
     await authedPage(page, MOBILE, 'light')
-    const pref = await page.request.put(`${BASE}/api/notifications/announcements?enabled=true`, { data: {} })
+    const pref = await page.request.put(`${BASE}/api/notifications/email?enabled=true`, { data: {} })
     expect(pref.ok()).toBe(true)
     try {
       await page.route('**/api/admin/email-announcements', async route => {
@@ -433,20 +433,49 @@ test.describe('Screenshots', () => {
         style: 'header.sticky, [aria-label="Mobile navigation"] { visibility: hidden !important; }',
       })
     } finally {
-      await page.request.put(`${BASE}/api/notifications/announcements?enabled=false`, { data: {} })
+      await page.request.put(`${BASE}/api/notifications/email?enabled=false`, { data: {} })
     }
   })
 
-  test('announcement opt-in - light - mobile', async ({ page }) => {
+  test('system-wide notices - light - mobile', async ({ page }) => {
     await authedPage(page, MOBILE, 'light')
+    await page.route('**/api/config', async route => {
+      const response = await route.fetch()
+      await route.fulfill({ response, json: { ...await response.json(), email_notifications_available: true } })
+    })
+    const pref = await page.request.put(`${BASE}/api/notifications/email?enabled=true`, { data: {} })
+    expect(pref.ok()).toBe(true)
     await page.goto('/settings#notifications')
-    const preference = page.getByRole('checkbox', { name: 'Email me occasional Epic Stocks announcements' })
+    const preference = page.getByRole('checkbox', { name: 'System-wide notices' })
     await expect(preference).toBeEnabled()
-    await expect(preference).not.toBeChecked()
+    await expect(preference).toBeChecked()
     await preference.locator('../..').screenshot({
-      path: `${OUT}/announcement-opt-in-light-mobile.png`,
+      path: `${OUT}/system-wide-notices-light-mobile.png`,
       style: 'header.sticky, [aria-label="Mobile navigation"] { visibility: hidden !important; }',
     })
+    await page.request.put(`${BASE}/api/notifications/email?enabled=false`, { data: {} })
+  })
+
+  test('system-wide notice unsubscribe choices - light - mobile', async ({ page }) => {
+    await page.setViewportSize(MOBILE)
+    await page.route('**/api/unsubscribe?*', route => route.fulfill({
+      json: { valid: true, email: 'reader@example.com', type: 'announcement',
+        already_unsubscribed: false, email_notifications_enabled: true },
+    }))
+    await page.goto('/unsubscribe?type=announcement&email=reader%40example.com&token=fixture')
+    const master = page.getByRole('checkbox', { name: 'Email notifications', exact: true })
+    const notices = page.getByRole('checkbox', { name: 'System-wide notices' })
+    await expect(master).toBeChecked()
+    await expect(notices).toBeChecked()
+    await expect(page.getByRole('button', { name: 'Save preferences' })).toBeDisabled()
+    await shoot(page, 'system-wide-notice-unsubscribe-light-mobile')
+    await master.uncheck()
+    await expect(notices).toBeDisabled()
+    await expect(page.getByRole('button', { name: 'Save preferences' })).toBeEnabled()
+    await master.check()
+    await notices.uncheck()
+    await expect(master).toBeChecked()
+    await expect(page.getByRole('button', { name: 'Save preferences' })).toBeEnabled()
   })
 
   for (const theme of ['light', 'dark'] as const) test(`trial metrics - ${theme} - mobile`, async ({page}) => {

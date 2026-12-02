@@ -5,12 +5,12 @@ from urllib.parse import urlencode
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import PlainTextResponse, RedirectResponse
 from pydantic import BaseModel
-from sqlalchemy import func
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from database import get_db
 from scaffold.auth import get_current_user
-from scaffold.models import User
+from scaffold.models import EmailPreference, User
 
 logger = logging.getLogger(__name__)
 _CATEGORIES = ("invite", "notify", "announcement")
@@ -40,6 +40,7 @@ class UnsubscribeRequest(BaseModel):
     token: str
     email: str
     type: str
+    all_notifications: bool = False
 
 
 class UnsubscribeStatus(BaseModel):
@@ -47,9 +48,10 @@ class UnsubscribeStatus(BaseModel):
     email: str
     type: str
     already_unsubscribed: bool = False
+    email_notifications_enabled: bool | None = None
 
 
-@router.get("", response_model=UnsubscribeStatus)
+@router.get("", response_model=UnsubscribeStatus, response_model_exclude_none=True)
 def check_unsubscribe(token: str, email: str, type: str, request: Request,
                       db: Session = Depends(get_db)):
     """Verify an unsubscribe token. No auth required."""
@@ -64,7 +66,13 @@ def check_unsubscribe(token: str, email: str, type: str, request: Request,
         return UnsubscribeStatus(valid=False, email=email, type=type)
 
     already = _is_already_unsubscribed(email, type, db)
-    return UnsubscribeStatus(valid=True, email=email, type=type, already_unsubscribed=already)
+    email_enabled = None
+    if type == "announcement":
+        email_enabled = db.query(EmailPreference.id).join(User, User.id == EmailPreference.user_id).filter(
+            func.lower(User.email) == email, EmailPreference.enabled == 1,
+        ).first() is not None
+    return UnsubscribeStatus(valid=True, email=email, type=type, already_unsubscribed=already,
+                             email_notifications_enabled=email_enabled)
 
 
 @router.post("")
@@ -77,11 +85,13 @@ def process_unsubscribe(body: UnsubscribeRequest, request: Request,
     email = body.email.lower().strip()
     if body.type not in _CATEGORIES:
         raise HTTPException(400, "Invalid unsubscribe type")
+    if body.all_notifications and body.type != "announcement":
+        raise HTTPException(400, "This link does not offer email notification preferences")
 
     if not verify_unsubscribe_token(body.token, email, body.type):
         raise HTTPException(403, "Invalid or expired unsubscribe link")
 
-    _unsubscribe(email, body.type, db)
+    _unsubscribe(email, "notify" if body.all_notifications else body.type, db)
 
     return {"success": True, "email": email, "type": body.type}
 
@@ -161,7 +171,6 @@ def _is_already_unsubscribed(email: str, category: str, db: Session) -> bool:
         from scaffold.models import InvitationOptOut
         return db.query(InvitationOptOut).filter(InvitationOptOut.email == email).first() is not None
     elif category == "notify":
-        from scaffold.models import EmailPreference
         user = db.query(User).filter(User.email == email).first()
         if not user:
             return False
@@ -197,17 +206,11 @@ def _unsubscribe_invitations(email: str, db: Session):
 
 
 def _unsubscribe_notifications(email: str, db: Session):
-    """Disable email notifications for this user."""
-    from scaffold.models import User, EmailPreference
-    user = db.query(User).filter(User.email == email).first()
-    if not user:
-        # User doesn't have an account — nothing to disable, but don't reveal that
-        return
-    pref = db.query(EmailPreference).filter(EmailPreference.user_id == user.id).first()
-    if pref:
-        pref.enabled = 0
-    else:
-        db.add(EmailPreference(user_id=user.id, enabled=0))
+    """Disable notifications for the address, including legacy case variants."""
+    user_ids = select(User.id).where(func.lower(User.email) == email)
+    db.query(EmailPreference).filter(EmailPreference.user_id.in_(user_ids)).update(
+        {EmailPreference.enabled: 0}, synchronize_session=False,
+    )
     db.commit()
 
 

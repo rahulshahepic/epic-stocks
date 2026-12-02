@@ -1,4 +1,4 @@
-"""Compose opted-in announcements and deliver only approved recipient snapshots."""
+"""Compose site-wide notices and deliver only approved recipient snapshots."""
 import hashlib
 import hmac
 import os
@@ -11,7 +11,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from scaffold import email_sender, email_settings
-from scaffold.models import BlockedEmail, EmailAnnouncement, EmailAnnouncementRecipient, User
+from scaffold.models import BlockedEmail, EmailAnnouncement, EmailAnnouncementRecipient, EmailPreference, User
 from scaffold.oauth import admin_journal
 from scaffold.rate_limit import check_rate_shared
 
@@ -35,7 +35,8 @@ def _fingerprint(email: str) -> str:
 
 
 def _eligible():
-    return select(User.id, User.email).where(
+    return select(User.id, User.email).join(EmailPreference, EmailPreference.user_id == User.id).where(
+        EmailPreference.enabled == 1,
         User.announcement_email_enabled.is_(True),
         User.is_synthetic.is_(False),
         User.email.contains("@"),
@@ -166,7 +167,7 @@ def create(db: Session, *, actor, user_id: int, subject, body, recipient_email=N
 
 def _body(row: EmailAnnouncement, to: str) -> str:
     url = email_sender.unsubscribe_url(to, "announcement")
-    footer = f"\n\nUnsubscribe from announcements: {url}" if url else ""
+    footer = f"\n\nManage email notifications or unsubscribe: {url}" if url else ""
     return f"{row.body}\n\n{email_sender.APP_DISCLAIMER}{footer}"
 
 

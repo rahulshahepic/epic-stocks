@@ -251,8 +251,10 @@ def test_notices_migration_defaults_on_for_existing_and_new_users():
     migration = ScriptDirectory.from_config(config).get_revision("a2e8c6f9041b").module
     with create_engine("sqlite://").begin() as db:
         db.exec_driver_sql("CREATE TABLE users (id INTEGER PRIMARY KEY, announcement_email_enabled BOOLEAN NOT NULL DEFAULT 0)")
-        db.exec_driver_sql("INSERT INTO users (id) VALUES (1)")
+        db.exec_driver_sql("CREATE TABLE email_announcement_recipients (user_id INTEGER)")
+        db.exec_driver_sql("INSERT INTO users (id) VALUES (1), (2)")
+        db.exec_driver_sql("INSERT INTO email_announcement_recipients (user_id) VALUES (2), (NULL)")
         with Operations.context(MigrationContext.configure(db)):
             migration.upgrade()
-        db.exec_driver_sql("INSERT INTO users (id) VALUES (2)")
-        assert db.exec_driver_sql("SELECT announcement_email_enabled FROM users ORDER BY id").scalars().all() == [1, 1]
+        db.exec_driver_sql("INSERT INTO users (id) VALUES (3)")
+        assert db.exec_driver_sql("SELECT announcement_email_enabled FROM users ORDER BY id").scalars().all() == [1, 0, 1]

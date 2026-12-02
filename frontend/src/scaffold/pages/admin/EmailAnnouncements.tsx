@@ -76,13 +76,15 @@ export function EmailAnnouncements() {
       <AdminSection title="Compose an announcement">
         <form onSubmit={compose} className="mt-3">
           <fieldset disabled={busy} className="space-y-3">
-            <label className="block">
-              Audience
-              <select className={FIELD} value={draft.audience} onChange={e => change('audience', e.target.value)}>
-                <option value="all">All opted-in users</option>
-                <option value="single">One opted-in user</option>
+            <div>
+              <label htmlFor="announcement-audience">Audience</label>
+              <select id="announcement-audience" aria-describedby="announcement-audience-help"
+                className={FIELD} value={draft.audience} onChange={e => change('audience', e.target.value)}>
+                <option value="all">All eligible users</option>
+                <option value="single">One eligible user</option>
               </select>
-            </label>
+              <p id="announcement-audience-help" className="mt-1 text-xs text-cs-text-2">Recipients must have email notifications and system-wide notices enabled.</p>
+            </div>
             {draft.audience === 'single' && <label className="block">
               Recipient email
               <input className={FIELD} type="email" maxLength={254} required value={draft.email}
@@ -108,7 +110,7 @@ export function EmailAnnouncements() {
       {preview && <AdminSection title={preview.status === 'draft' ? 'Email preview' : 'Delivery status'}>
         <div className="mt-3 space-y-3 break-words">
           <p>From {preview.from || 'sender unavailable'}</p>
-          <p>{preview.audience === 'all' ? 'All opted-in users' : 'One opted-in user'}</p>
+          <p>{preview.audience === 'all' ? 'All eligible users' : 'One eligible user'}</p>
           <p>{preview.recipient_count} {preview.recipient_count === 1 ? 'recipient' : 'recipients'}
             {preview.recipient_email ? ' · ' + preview.recipient_email : ''}</p>
           <div className="space-y-2 rounded-md border border-cs-border bg-cs-raised p-3">
@@ -118,6 +120,9 @@ export function EmailAnnouncements() {
             <p className="text-xs text-cs-text-2">Each recipient gets their own unsubscribe link.</p>
           </div>
           {preview.delivery_problem && <p>{preview.delivery_problem}</p>}
+          {preview.status === 'draft' && preview.recipient_count === 0 && (
+            <p>No eligible recipients in this preview. Create a fresh preview after changing the audience or notification settings.</p>
+          )}
           {preview.status !== 'draft' && (
             <dl className="grid grid-cols-2 gap-3 rounded-md border border-cs-border p-3 sm:grid-cols-3">
               {Object.entries(labels).map(([key, label]) => (
@@ -144,8 +149,8 @@ export function EmailAnnouncements() {
                 await api.adminTestEmailAnnouncement(preview.id)
                 setNotice('The provider accepted the test email to your address.')
               })}>Send me a test</button>
-              <button className={SEND} type="button" disabled={busy || !preview.recipient_count || !!preview.delivery_problem}
-                onClick={() => approve(preview, false)}>Approve and send to {preview.recipient_count}</button>
+              {preview.recipient_count > 0 && <button className={SEND} type="button" disabled={busy || !!preview.delivery_problem}
+                onClick={() => approve(preview, false)}>Approve and send to {preview.recipient_count}</button>}
             </> : (
               <button className={BUTTON} type="button" disabled={busy} onClick={() => open(preview.id)}>Refresh status</button>
             )}

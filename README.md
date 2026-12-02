@@ -728,8 +728,8 @@ Go to **Settings → Notifications** to configure.
   Settings tells you which of five situations this device is in: on, off (tap **Enable**), blocked (you declined before — only your device settings can undo that), not available, or, on an iPhone or iPad, *add the app to your home screen first* — iOS only allows notifications for an installed app, never for a tab in Safari.
 
   If you have enabled push anywhere before, a new device offers a **Turn on notifications for this device?** banner. "Don't ask again" stops the offer everywhere without unsubscribing any device that already works.
-- **Email** — enable the toggle. Enabled by default for new users. All notification emails include an unsubscribe link in the footer, and the `List-Unsubscribe` header that puts an Unsubscribe button in Gmail and Outlook next to the sender.
-- **Announcements** — opt in to occasional Epic Stocks updates and feedback requests under **Settings → Notifications**. You can turn announcements off there or use the unsubscribe link in an announcement. Account reminders use a separate preference.
+- **Email** — enable the toggle to receive notification emails. All notification emails include an unsubscribe link in the footer, and the `List-Unsubscribe` header that puts an Unsubscribe button in Gmail and Outlook next to the sender.
+- **System-wide notices** — included by default when email notifications are on. Under **Settings → Notifications**, uncheck **System-wide notices** to keep other notification emails. The link in each notice offers both choices.
 
 **Advance timing** — choose when to be notified: day-of (default), 3 days before, or 1 week before. This applies to both push and email.
 
@@ -1163,7 +1163,7 @@ Use `admin_set_email_sender` with the current From value reported by `admin_emai
 | `admin_request_end_maintenance` | *Widening.* Turn maintenance mode off |
 | `admin_email_sender` | Read the current outgoing sender and provider for the connected environment |
 | `admin_request_email_sender` | Request a new Resend display name and From address. Uses the same approval flow as other site-wide changes |
-| `admin_draft_email_announcement` | Preview the exact subject, message, From address, and opted-in audience without sending |
+| `admin_draft_email_announcement` | Preview the exact subject, message, From address, and eligible audience without sending |
 | `admin_test_email_announcement` | Send a test copy to the connected administrator’s address |
 | `admin_request_email_announcement` | Request approval to send a previewed announcement or retry its failed deliveries |
 | `admin_get_email_announcement`, `admin_list_email_announcements` | Read a draft or check queued, accepted, skipped, failed, and uncertain deliveries |
@@ -1441,7 +1441,7 @@ The environment's admin MCP can read the active sender with `admin_email_sender`
 
 ### Send an email announcement
 
-Open **Site Admin → Email users**, write a subject and plain-text message, and choose all opted-in users or one opted-in user. **Preview email** saves the exact message and recipient snapshot. **Send me a test** goes only to your address. **Approve and send** queues the preview for the scheduled job, which runs every 15 minutes. Staging permits tests to the admin’s address only.
+Open **Site Admin → Email users**, write a subject and plain-text message, and choose all eligible users or one eligible user. Eligibility requires email notifications and system-wide notices to be on. **Preview email** saves the exact message and recipient snapshot. **Send me a test** goes only to your address. **Approve and send** queues the preview for the scheduled job, which runs every 15 minutes. Staging permits tests to the admin’s address only.
 
 Through Admin MCP, draft with `admin_draft_email_announcement`, optionally send yourself a test, then use `admin_request_email_announcement` and approve with `admin_approve_request` and your push code. You can also approve in Site Admin → AI Connections, which shows the draft and audience.
 
@@ -1451,7 +1451,9 @@ Delivery rechecks consent and skips users who changed addresses, opted out, were
 
 ![Email announcement preview on mobile](screenshots/admin-email-announcement-light-mobile.png)
 
-![Announcement opt-in under Notifications](screenshots/announcement-opt-in-light-mobile.png)
+![System-wide notices under Notifications](screenshots/system-wide-notices-light-mobile.png)
+
+![Unsubscribe choices from a system-wide notice](screenshots/system-wide-notice-unsubscribe-light-mobile.png)
 
 #### What the deploy workflow does
 

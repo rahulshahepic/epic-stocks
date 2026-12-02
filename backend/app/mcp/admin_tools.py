@@ -983,7 +983,7 @@ for name, title, description, schema, required, handler, destructive in (
       "email_address": {"type": "string", "maxLength": email_settings.MAX_EMAIL_ADDRESS}, "reason": _REASON},
      ["display_name", "email_address"], _request(admin_requests.SET_EMAIL_SENDER), False),
     ("admin_request_email_announcement", "Request an approved email announcement",
-     "Queue an immutable preview for its opted-in audience after approval. To retry known failed deliveries, set retry=true and pass the latest preview's send_round as expected_round."
+     "Queue an immutable preview for its eligible audience after approval. To retry known failed deliveries, set retry=true and pass the latest preview's send_round as expected_round."
      + _WIDENING,
      {"announcement_id": _ID, "retry": {"type": "boolean"}, "expected_round": {"type": "integer", "minimum": 0}},
      ["announcement_id"],
@@ -1172,7 +1172,7 @@ def _test_announcement(ctx: ToolContext, args: dict) -> dict:
 
 register(Tool(
     name="admin_draft_email_announcement", title="Draft and preview an email announcement",
-    description="Save an immutable subject, plain-text message, and audience snapshot. Omit recipient_email for all opted-in users. This does not send email.",
+    description="Save an immutable subject, plain-text message, and audience snapshot. Omit recipient_email for users with email notifications and system-wide notices enabled. This does not send email.",
     input_schema=object_schema({
         "subject": {"type": "string", "minLength": 1, "maxLength": 160},
         "body": {"type": "string", "minLength": 1, "maxLength": 10_000},

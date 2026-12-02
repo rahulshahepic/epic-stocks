@@ -32,18 +32,22 @@ def configure_email(monkeypatch):
     return send
 
 
-def _user(client, email, enabled=True):
+def _user(client, email, enabled=True, *, notices=True):
     register_user(client, email)
-    assert client.get(PREF).json() == {"enabled": False}
-    assert client.put(PREF, params={"enabled": enabled}).json() == {"enabled": enabled}
+    assert client.get(PREF).json() == {"enabled": True}
+    assert client.put("/api/notifications/email", params={"enabled": enabled}).json()["enabled"] is enabled
+    if not notices:
+        assert client.put(PREF, params={"enabled": False}).json() == {"enabled": False}
 
 
-def test_browser_approval_dispatches_only_the_previewed_opted_in_audience(client, db_session, configure_email):
+def test_browser_approval_dispatches_only_the_previewed_eligible_audience(client, db_session, configure_email):
     assert client.post(URL, json=DRAFT).status_code == 401
     _user(client, "stay@example.com")
     assert client.post(URL, json=DRAFT).status_code == 403
     _user(client, "leave@example.com")
+    _user(client, "disable-email@example.com")
     _user(client, "never@example.com", False)
+    _user(client, "no-notices@example.com", notices=False)
     _user(client, "blocked@example.com")
     db_session.add(BlockedEmail(email="blocked@example.com"))
     db_session.commit()
@@ -53,7 +57,7 @@ def test_browser_approval_dispatches_only_the_previewed_opted_in_audience(client
     register_user(client, "admin@example.com")
     assert client.post(URL, json={**DRAFT, "subject": "Hello\r\nBcc: X"}).status_code == 400
     draft = client.post(URL, json=DRAFT).json()
-    assert draft["recipient_count"] == 2
+    assert draft["recipient_count"] == 3
     assert draft["status"] == "draft" and draft["body"] == DRAFT["body"]
     assert not announcements.dispatch(db_session, pause=0)
     configure_email.assert_not_called()
@@ -63,11 +67,13 @@ def test_browser_approval_dispatches_only_the_previewed_opted_in_audience(client
     _user(client, "late@example.com")
     register_user(client, "leave@example.com")
     assert client.put(PREF, params={"enabled": False}).status_code == 200
+    register_user(client, "disable-email@example.com")
+    assert client.put("/api/notifications/email", params={"enabled": False}).status_code == 200
     register_user(client, "admin@example.com")
     approve = f"{URL}/{draft['id']}/approve"
     response = client.post(approve, json={"expected_round": 0})
     assert response.status_code == 200, response.text
-    assert response.json()["counts"]["pending"] == 2
+    assert response.json()["counts"]["pending"] == 3
     assert client.post(approve, json={"expected_round": 0}).status_code == 400
     assert announcements.dispatch(db_session, pause=0)
     assert not announcements.dispatch(db_session, pause=0)
@@ -80,7 +86,7 @@ def test_browser_approval_dispatches_only_the_previewed_opted_in_audience(client
     params = {k: v[0] for k, v in parse_qs(urlsplit(headers["List-Unsubscribe"].strip("<>")).query).items()}
     assert params["type"] == "announcement"
     final = client.get(f"{URL}/{draft['id']}").json()
-    assert (final["status"], final["counts"]["accepted"], final["counts"]["skipped"]) == ("complete", 1, 1)
+    assert (final["status"], final["counts"]["accepted"], final["counts"]["skipped"]) == ("complete", 1, 2)
 
     user = db_session.query(User).filter_by(email=to).one()
     db_session.query(EmailPreference).filter_by(user_id=user.id).update({"enabled": 1})
@@ -207,3 +213,40 @@ def test_announcement_migration_compiles_for_postgresql_and_opts_out_existing_us
         with Operations.context(MigrationContext.configure(db)):
             migration.downgrade()
         assert inspect(db).get_table_names() == ["users"]
+
+
+def test_notice_unsubscribe_link_can_disable_all_notification_email(client):
+    from scaffold.email_sender import generate_unsubscribe_token
+
+    email = "member@example.com"
+    _user(client, email)
+    params = {"email": email, "type": "announcement", "token": generate_unsubscribe_token(email, "announcement")}
+    assert client.get("/api/unsubscribe", params=params).json()["email_notifications_enabled"] is True
+    assert client.post("/api/unsubscribe", json={**params, "all_notifications": True}).status_code == 200
+    assert client.get("/api/notifications/email").json()["enabled"] is False
+    assert client.get(PREF).json()["enabled"] is True
+    assert client.get("/api/unsubscribe", params=params).json()["email_notifications_enabled"] is False
+    assert client.put("/api/notifications/email", params={"enabled": True}).status_code == 200
+    assert client.post("/api/unsubscribe", json=params).status_code == 200
+    assert client.get("/api/notifications/email").json()["enabled"] is True
+    assert client.get(PREF).json()["enabled"] is False
+    invite = {**params, "type": "invite", "token": generate_unsubscribe_token(email, "invite")}
+    assert client.post("/api/unsubscribe", json={**invite, "all_notifications": True}).status_code == 400
+
+
+def test_notices_migration_defaults_on_for_existing_and_new_users():
+    from alembic.config import Config
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+    from alembic.script import ScriptDirectory
+    from sqlalchemy import create_engine
+
+    config = Config(Path(__file__).parents[1] / "alembic.ini")
+    migration = ScriptDirectory.from_config(config).get_revision("a2e8c6f9041b").module
+    with create_engine("sqlite://").begin() as db:
+        db.exec_driver_sql("CREATE TABLE users (id INTEGER PRIMARY KEY, announcement_email_enabled BOOLEAN NOT NULL DEFAULT 0)")
+        db.exec_driver_sql("INSERT INTO users (id) VALUES (1)")
+        with Operations.context(MigrationContext.configure(db)):
+            migration.upgrade()
+        db.exec_driver_sql("INSERT INTO users (id) VALUES (2)")
+        assert db.exec_driver_sql("SELECT announcement_email_enabled FROM users ORDER BY id").scalars().all() == [1, 1]

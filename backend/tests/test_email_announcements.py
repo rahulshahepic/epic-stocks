@@ -9,7 +9,8 @@ import pytest
 
 from scaffold import email_announcements as announcements
 from scaffold.models import BlockedEmail, EmailPreference, User
-from scaffold.oauth.models import AdminActionJournal
+from scaffold.oauth.models import AdminActionJournal, AdminActionRequest
+from scaffold.oauth.scopes import ADMIN_OPERATE, ADMIN_READ
 from tests.conftest import register_user
 from tests.test_mcp_admin import WRITE, _admin_session
 
@@ -161,6 +162,48 @@ def test_mcp_draft_and_send_request_are_bound_and_need_approval(client, db_sessi
     assert status["counts"]["pending"] == 1
     assert announcements.dispatch(db_session, pause=0)
     assert call("admin_list_email_announcements")["announcements"][0]["counts"]["accepted"] == 1
+
+
+def test_mcp_operator_confirms_saved_announcement_without_push(client, db_session, configure_email, monkeypatch):
+    push = Mock()
+    monkeypatch.setattr("scaffold.oauth.approval_delivery.deliver", push)
+    address = "only@example.com"
+    _user(client, address)
+    _, limited = _admin_session(client, WRITE)
+    draft = limited("admin_draft_email_announcement", {**DRAFT, "recipient_email": address})["announcement"]
+    args = {"announcement_id": draft["id"], "expected_round": draft["send_round"]}
+    tool = "admin_confirm_email_announcement"
+    assert "admin:operate" in limited(tool, {**args, "confirm": True}, ok=False)
+
+    _, call = _admin_session(client, [ADMIN_READ, ADMIN_OPERATE])
+    assert "confirm is required" in call(tool, args, ok=False)
+    assert "confirm=true" in call(tool, {**args, "confirm": False}, ok=False)
+    assert "confirm must be true or false" in call(tool, {**args, "confirm": "true"}, ok=False)
+    assert "Refresh the preview" in call(tool, {**args, "expected_round": 1, "confirm": True}, ok=False)
+    assert not announcements.dispatch(db_session, pause=0)
+    configure_email.assert_not_called()
+
+    approved = call(tool, {**args, "confirm": True})
+    assert approved["result"]["outcome"] == "Email announcement queued"
+    assert "Refresh the preview" in call(tool, {**args, "confirm": True}, ok=False)
+    assert db_session.query(AdminActionRequest).count() == 0
+    push.assert_not_called()
+    configure_email.assert_not_called()
+
+    configure_email.return_value = False
+    assert announcements.dispatch(db_session, pause=0)
+    preview = call("admin_get_email_announcement", {"announcement_id": draft["id"]})["announcement"]
+    assert preview["counts"]["failed"] == 1
+    call(tool, {**args, "retry": True, "expected_round": preview["send_round"], "confirm": True})
+    configure_email.return_value = True
+    assert announcements.dispatch(db_session, pause=0)
+    final = call("admin_get_email_announcement", {"announcement_id": draft["id"]})["announcement"]
+    assert final["counts"]["accepted"] == 1
+    assert [entry.args[0] for entry in configure_email.call_args_list] == [address, address]
+    push.assert_not_called()
+    assert db_session.query(AdminActionJournal).filter_by(
+        action="send_email_announcement", via="mcp", outcome="ok",
+    ).count() == 2
 
 
 def test_staging_does_not_queue_live_deliveries_and_interrupted_claims_are_not_retried(

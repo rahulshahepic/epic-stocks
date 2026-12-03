@@ -1128,6 +1128,8 @@ Admin → **AI Connections** controls whether people can connect an AI assistant
 
 The admin MCP advertises `admin:read`, `admin:write`, `admin:operate` and `admin:reports:sensitive`, has its own `/admin-oauth` issuer, and issues tokens bound to `/admin-mcp`. The account MCP never lists or calls admin tools; a token from either endpoint gets a 401 at the other. Previously granted diagnostic access on the shared `/mcp` flow must be reconnected at `/admin-mcp`.
 
+**Staging approval test.** With a staging admin connection that has `admin:write` or `admin:operate`, call `admin_start_approval_probe`. The tool response contains a public marker. The card shows a separate fake marker and an **Approve test** button. Keep the private marker out of the chat while testing visibility. Call `admin_approval_probe_status` with the public run ID before and after clicking. Starting another test replaces your previous test. The probe expires after ten minutes and only updates its own staging test record. Its widget proof tests host separation and is deliberately limited to the disposable probe.
+
 **Operating Site Admin and Content Admin from MCP.** When connecting a trusted operator client, select **Operate Site Admin and Content Admin directly** (`admin:operate`) along with `admin:read`. This one-time consent enables direct site settings, user/access management, backups, encryption operations, and Content Admin tools without an approval screen or push code for each change. Existing limited `admin:write` grants still have their original permissions. Private support material also requires its separate permission.
 
 Use `admin_set_email_sender` with the current From value reported by `admin_email_sender`. Use `admin_get_content` to read global content and get IDs for the Content Admin create, update and delete tools for grant templates, bonus variants, loan rates and refinances. `admin_update_grant_program_settings` updates the global grant program defaults. Writes affect the connected environment, so confirm the environment reported by the tool before operating on production.
@@ -1793,7 +1795,7 @@ Cross-origin requests are accepted only from the native shell origins (`capacito
 | GET | `/api/oauth/connections` | This account's live AI connections, for Settings |
 | DELETE | `/api/oauth/connections/{id}` | Disconnect. Deleting the grant row is the revocation — it takes effect on the next request |
 | GET | `/api/oauth/activity` | This account's last 50 connector events — tool names, outcomes and times, never figures |
-| POST | `/admin-mcp` | Admin diagnostic MCP. Separate OAuth issuer `/admin-oauth`, `admin:read` plus opt-in `admin:write`; no account tools or resources |
+| POST | `/admin-mcp` | Admin diagnostic MCP. Separate OAuth issuer `/admin-oauth`, `admin:read` plus opt-in `admin:write`; no account tools or resources. Staging also serves the approval test card |
 | POST | `/api/admin/mcp/requests/{id}/approve` | Admin: carry out a change an AI assistant filed (validation runs again) |
 | POST | `/api/admin/mcp/requests/{id}/reject` | Admin: discard a filed change |
 | GET | `/api/admin/mcp/journal` | Admin: the admin action journal, newest first (`limit`, `before_id`, `action`, `via`) |

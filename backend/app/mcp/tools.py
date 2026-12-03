@@ -31,6 +31,7 @@ class ToolContext:
     extra_content: list[dict] = field(default_factory=list)
     active_user: Any = None
     request: Request | None = None
+    result_meta: dict[str, Any] = field(default_factory=dict)
 
     @property
     def user(self):

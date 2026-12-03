@@ -1443,9 +1443,11 @@ The environment's admin MCP can read the active sender with `admin_email_sender`
 
 Open **Site Admin → Email users**, write a subject and plain-text message, and choose all eligible users or one eligible user. Eligibility requires email notifications and system-wide notices to be on. **Preview email** saves the exact message and recipient snapshot. **Send me a test** goes only to your address. **Approve and send** queues the preview for the scheduled job, which runs every 15 minutes. Staging permits tests to the admin’s address only.
 
-Through Admin MCP, draft with `admin_draft_email_announcement`, optionally send yourself a test, then use `admin_request_email_announcement` and approve with `admin_approve_request` and your push code. You can also approve in Site Admin → AI Connections, which shows the draft and audience.
+Through Admin MCP, draft with `admin_draft_email_announcement` and optionally send yourself a test. With the **Operate Site Admin and Content Admin directly** OAuth permission, review the subject, message, From address, and audience in chat. After you explicitly approve that preview, the assistant calls `admin_confirm_email_announcement` with `confirm: true` and the preview's `send_round` as `expected_round`. The send is queued without a push code. Check the counts with `admin_get_email_announcement`.
 
-To retry via MCP, read the announcement again and pass its `send_round` as `expected_round` with `retry: true`. The approval applies to that round of failed deliveries.
+Limited `admin:write` connections can use `admin_request_email_announcement` and approve with `admin_approve_request` and a push code or in Site Admin → AI Connections.
+
+To retry via MCP, read the announcement again, review the failed count, and approve the retry. Pass the current `send_round` as `expected_round` with `retry: true`. The approval applies to that round of failed deliveries.
 
 Delivery rechecks consent and skips users who changed addresses, opted out, were blocked, or deleted their accounts after preview. Accepted means the email provider accepted a message. A retry can queue known failed deliveries, while deliveries with unknown acceptance are reported separately to avoid sending duplicate mail.
 

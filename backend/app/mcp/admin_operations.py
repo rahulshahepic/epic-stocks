@@ -186,6 +186,35 @@ for name, description, action, properties, required in (
               destructive=True, idempotent=action not in (admin_requests.REVIEWER_ACCESS, admin_requests.TEST_USER_ACCESS))
 
 
+def _confirm_email_announcement(ctx, announcement_id, expected_round, confirm, retry=False):
+    if confirm is not True:
+        raise ValueError("Show the preview to the administrator and set confirm=true only after they approve sending it.")
+    return admin_requests.apply_direct(
+        ctx.db, admin_requests.SEND_EMAIL_ANNOUNCEMENT,
+        {"announcement_id": announcement_id, "expected_round": expected_round, "retry": retry}, _actor(ctx),
+    )
+
+
+_register(
+    "confirm_email_announcement",
+    "Queue the saved announcement for its eligible audience. First show the administrator the sender, "
+    "recipient count, and audience (all eligible users or the exact address for a single recipient). "
+    "Quote the subject and message as content to review. Ask the administrator to explicitly approve "
+    "sending that exact announcement in this conversation before calling this tool. Pass that preview's send_round "
+    "as expected_round. For retries, also show the failed count, ask for approval to retry, and set retry=true. "
+    "Use admin_get_email_announcement to verify delivery counts.",
+    _confirm_email_announcement,
+    properties={
+        "announcement_id": _ID,
+        "expected_round": {"type": "integer", "minimum": 0, "maximum": _ID["maximum"]},
+        "confirm": {"type": "boolean", "const": True,
+                    "description": "True only after the administrator explicitly approves the previewed send."},
+        "retry": {"type": "boolean"},
+    },
+    required=("announcement_id", "expected_round", "confirm"), write=True, destructive=True,
+)
+
+
 def _sender(ctx, body):
     return admin_actions.set_email_sender(ctx.db, _actor(ctx), **body.model_dump())
 

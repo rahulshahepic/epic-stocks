@@ -132,5 +132,5 @@ register(Tool(
     description="Use only from the staging approval card after the administrator clicks Approve test.",
     input_schema=object_schema({"run_id": _RUN_ID, "approval_proof": {"type": "string"}}, ["run_id", "approval_proof"]),
     scope=ADMIN_WRITE, handler=_approve, metadata={"ui": {"visibility": ["app"]}},
-    read_only=False, staging_only=True,
+    read_only=False, idempotent=False, staging_only=True,
 ))

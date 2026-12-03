@@ -1172,7 +1172,7 @@ def _test_announcement(ctx: ToolContext, args: dict) -> dict:
 
 register(Tool(
     name="admin_draft_email_announcement", title="Draft and preview an email announcement",
-    description="Save an immutable subject, plain-text message, and audience snapshot. Omit recipient_email for users with email notifications and system-wide notices enabled. This does not send email.",
+    description="Save an immutable subject, plain-text message, and audience snapshot. Omit recipient_email for users with email notifications and system-wide notices enabled. This does not send email. Show the preview and ask the administrator to approve sending. With admin:operate, use admin_confirm_email_announcement only after the administrator explicitly approves.",
     input_schema=object_schema({
         "subject": {"type": "string", "minLength": 1, "maxLength": 160},
         "body": {"type": "string", "minLength": 1, "maxLength": 10_000},

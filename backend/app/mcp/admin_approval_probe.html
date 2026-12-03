@@ -59,6 +59,7 @@
     test = data;
     marker.textContent = data.private_marker;
     status.textContent = 'Waiting for your approval.';
+    approve.textContent = 'Approve test';
     approve.disabled = false;
   }
 
@@ -81,11 +82,12 @@
   approve.addEventListener('click', async event => {
     if (!event.isTrusted || !test || approve.disabled) return;
     approve.disabled = true;
+    const { run_id, approval_proof } = test;
     try {
-      const { run_id, approval_proof } = test;
       const result = await request('tools/call', {
         name: 'admin_approve_approval_probe', arguments: { run_id, approval_proof },
       });
+      if (test?.run_id !== run_id) return;
       if (result?.isError) throw new Error('The test was declined. Check its status or start a new test.');
       const outcome = JSON.parse(result?.content?.[0]?.text ?? '{}');
       if (outcome.status !== 'approved' || outcome.run_id !== run_id) {
@@ -94,6 +96,7 @@
       status.textContent = 'Test approved.';
       approve.textContent = 'Approved';
     } catch (error) {
+      if (test?.run_id !== run_id) return;
       status.textContent = error.message;
       approve.disabled = false;
     }

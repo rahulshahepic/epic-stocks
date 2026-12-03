@@ -31,7 +31,7 @@ from scaffold.auth import get_admin_emails
 from scaffold.oauth.resource import Connector, require_connector
 from scaffold.oauth.settings import mcp_enabled
 from scaffold.rate_limit import check_rate_shared
-from . import admin_tools, admin_operations, comp_tools, equity_tools, import_tools, read_tools, ui_tools, retirement_tools, test_account_tools  # noqa: F401
+from . import admin_approval_probe, admin_tools, admin_operations, comp_tools, equity_tools, import_tools, read_tools, ui_tools, retirement_tools, test_account_tools  # noqa: F401
 from .ui_tools import RESOURCE_URIS, resource_contents, resource_descriptor
 from .retirement_tools import RETIREMENT_COMPARE_RESOURCE_URI, RETIREMENT_RESOURCE_URIS
 from .retirement_ui import retirement_resource_contents, retirement_resource_descriptor
@@ -183,9 +183,12 @@ def _dispatch(method: str, params: dict, request_id: Any, ctx: ToolContext, *, a
         asked = params.get("protocolVersion")
         version = asked if asked in SUPPORTED_PROTOCOL_VERSIONS else PROTOCOL_VERSION
         if admin:
+            capabilities = {"tools": {"listChanged": False}}
+            if admin_approval_probe.resource_available(connector):
+                capabilities["resources"] = {"listChanged": False}
             return _result(request_id, {
                 "protocolVersion": version,
-                "capabilities": {"tools": {"listChanged": False}},
+                "capabilities": capabilities,
                 "serverInfo": {"name": "epic-stocks-admin", "title": "Epic Stocks diagnostics", "version": "1"},
                 "instructions": (
                     "Site diagnostics and administration for this environment. "
@@ -278,7 +281,9 @@ def _dispatch(method: str, params: dict, request_id: Any, ctx: ToolContext, *, a
 
     if method == "resources/list":
         if admin:
-            return _result(request_id, {"resources": []})
+            resources = ([admin_approval_probe.resource_descriptor()]
+                         if admin_approval_probe.resource_available(connector) else [])
+            return _result(request_id, {"resources": resources})
         resources = []
         if "equity:read" in connector.scopes:
             resources.append(resource_descriptor())
@@ -291,9 +296,11 @@ def _dispatch(method: str, params: dict, request_id: Any, ctx: ToolContext, *, a
         return _result(request_id, {"resourceTemplates": []})
 
     if method == "resources/read":
-        if admin:
-            return _error(request_id, INVALID_PARAMS, "Unknown resource")
         uri = params.get("uri")
+        if admin:
+            if uri == admin_approval_probe.RESOURCE_URI and admin_approval_probe.resource_available(connector):
+                return _result(request_id, {"contents": [admin_approval_probe.resource_contents()]})
+            return _error(request_id, INVALID_PARAMS, "Unknown resource")
         if not isinstance(uri, str):
             return _error(request_id, INVALID_PARAMS, "A resource URI is required")
         if uri in RESOURCE_URIS:
@@ -372,6 +379,8 @@ def _call_tool(params: dict, request_id: Any, ctx: ToolContext, *, admin: bool =
                 result["content"].append({"type": "text", "text": FINANCIAL_NOTICE})
             if tool.output_schema is not None:
                 result["structuredContent"] = json.loads(result["content"][0]["text"])
+            if ctx.result_meta:
+                result["_meta"] = ctx.result_meta
             if is_staging() and not admin:
                 result.setdefault("_meta", {})["epic-stocks/environment"] = "staging-test-data"
                 if status:

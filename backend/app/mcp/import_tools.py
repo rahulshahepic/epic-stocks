@@ -2,8 +2,8 @@
 
 get_import_guide hands over how to read the documents people have, the fields
 each kind of row takes, the company schedule and loan rates as starting points,
-and what the account already holds. The edits themselves go through
-apply_changes (equity_tools.py), previewed and confirmed.
+and what the account already holds. Preview equity edits with apply_changes
+and use add_compensation for explicitly authorized cash bonus entries.
 """
 from scaffold.oauth.scopes import EQUITY_READ
 from .accounts import ACCOUNT_PROPERTY, resolve_account
@@ -52,13 +52,13 @@ def _get_import_guide(ctx: ToolContext, args: dict):
 
 register(Tool(
     name="get_import_guide",
-    title="How to enter equity from documents",
+    title="How to enter equity and cash bonuses from documents",
     description=(
-        "Read this before entering or correcting someone's equity from a purchase "
-        "agreement, loan statement, Eureka file, screenshot or memory: how to read "
-        "each document, the fields each row takes, the company vesting schedule and "
-        "loan rates as starting points, and what the account already holds. The "
-        "edits go through apply_changes."
+        "Read this before entering or correcting equity from a purchase agreement, "
+        "loan statement, Eureka file, screenshot or memory, or recording a cash bonus "
+        "from a DocuSign notice. The guide "
+        "covers document fields, existing equity records, and how to save equity "
+        "through apply_changes or an authorized cash bonus through add_compensation."
     ),
     input_schema=object_schema({"account": ACCOUNT_PROPERTY}),
     scope=EQUITY_READ,

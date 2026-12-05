@@ -17,7 +17,9 @@ account. It does not identify the assistant.
 ### Intake and assignment
 
 - An event names the PR to examine. A scheduled run looks for open PRs assigned
-  to Claude with a pending request, plus this routine's unfinished claims.
+  to Claude with a pending request, plus this routine's existing claims.
+  If the head changed since we cleared it, remove our stale `Ready to merge`
+  and wait for the new request.
   Check live GitHub state. Skip closed or draft PRs and branches outside the
   repository's feature and promotion flow.
 - A new claim requires exactly one assignment label, `Review: Claude`, plus
@@ -31,13 +33,15 @@ account. It does not identify the assistant.
   scheduled run. Never take over an established Codex or manual claim. A prior
   claim by this named routine is ours. Keep it through fixes, including on a
   legacy PR without routing labels. Require a current-head request for a new
-  review batch. An earlier verdict for the same head consumes duplicate events.
+  review batch. Deduplicate deliveries by request comment ID. The latest verdict
+  consumes earlier requests for that head. A later request can reopen review
+  on the same SHA.
 
 ### Claim and review
 
 - Wait for the head to be stable for two minutes. Recheck labels, current head,
   requests, claims and review threads. If another run of this routine reviewed
-  this head already or is actively reviewing it, stop. An earlier claim by
+  this request comment already or is actively reviewing it, stop. An earlier claim by
   another reviewer wins regardless of the event.
 - If unclaimed, post `Review claim: Claude (Claude review routine), head <full SHA>`
   on the first line and the session link on the next line. Re-read the

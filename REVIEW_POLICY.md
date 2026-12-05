@@ -42,8 +42,9 @@ threads again after a new push.
   unclaimed, report the delay. Rahul may explicitly reassign it. Preserve existing
   claims as this rule rolls out.
 - For a new promotion, use the authorship recorded on the carried feature PRs.
-  If they are all from one assistant, assign the other. For a mixed promotion,
-  assign one independent reviewer after checking the carried feature reviews.
+  If they are all from one assistant, assign the other. Otherwise, including
+  human-authored work, assign an independent reviewer after checking the
+  carried feature reviews. Request Rahul’s assignment if authorship is unclear.
   The independent reviewer of a mixed promotion verifies the promotion and its
   carried clearances. They do not replace the cross-review of each feature PR.
   If an open promotion already has a claimant, keep that claim through head
@@ -58,8 +59,10 @@ threads again after a new push.
 - **Claim the PR before reviewing.** Read the current head, conversation and
   labels from GitHub. For a new claim, require a valid assignment to your
   assistant, `Needs Review`, and a request from Rahul's account for the current
-  head. Ignore stale events and duplicate requests for the same head once
-  you have issued its verdict. If unclaimed, post a claim naming the reviewer,
+  head. Treat the request comment ID as the unit of deduplication. A verdict
+  consumes earlier requests for its head. A new request posted after the
+  verdict can reopen review on the same head. If unclaimed, post a claim
+  naming the reviewer,
   routine or session, and head SHA. Verify ownership before setting
   `Under Review`. Start claim and release comments with one of
   these lines and include the run or session link on the next line when available:
@@ -95,8 +98,9 @@ threads again after a new push.
 - **Clear the exact head.** The claimant posts a clearance naming the full
   head SHA and records the validation, resolves addressed threads, removes
   in-progress or blocking labels, and sets `Ready to merge`. Recheck the
-  head before merging. A new head invalidates the earlier clearance and
-  returns the PR to the claimant for re-review.
+  head before merging. A new head invalidates the earlier clearance. If the
+  claimant sees the change before a fresh request, they remove their stale
+  `Ready to merge` and wait for the current-head request.
 
 Only `@rahulshahepic` is a code owner. When a collaborator merges a PR, it must
 have a current approving code-owner review from that account, following the

@@ -6,7 +6,7 @@ import { addCalendarYears } from '../dateUtils.ts'
 // (events.py:66). `_build_interest_pool` (events.py:493) is referenced for context.
 
 import type { GrantEntry, LoanEntry, LoanPaymentEntry, PriceEntry, SaleEntry } from '../../api.ts'
-import { vestingOf } from '../vesting.ts'
+import { vestedBy, vestingOf } from '../vesting.ts'
 
 export interface CompInputs {
   loanPrincipal: number       // L: outstanding loan principal (avg over window)
@@ -215,6 +215,38 @@ export function priceRecordAt(prices: PriceEntry[], date: string): PriceEntry | 
     else break
   }
   return last
+}
+
+export interface AwardedShareComp {
+  amount: number
+  isProjected: boolean
+}
+
+/** Value non-year-end equity awards at vest, or at exercise for an 83(b) election. */
+export function awardedShareCompByYear(
+  grants: GrantEntry[],
+  prices: PriceEntry[],
+  exitDate: string | null,
+): Map<number, AwardedShareComp> {
+  const years = new Map<number, AwardedShareComp>()
+  for (const grant of grants) {
+    if (grant.price !== 0 || !['Catch-Up', 'Free', 'Developer Bonus Shares'].includes(grant.type)) continue
+    const awards = grant.election_83b
+      ? [{ date: grant.exercise_date, shares: exitDate ? vestedBy(grant, exitDate) : grant.shares }]
+      : vestingOf(grant)
+    for (const { date, shares } of awards) {
+      if (!date || shares <= 0 || (exitDate && date > exitDate)) continue
+      const price = priceRecordAt(prices, date)
+      if (!price || price.price <= 0) continue
+      const year = Number(date.slice(0, 4))
+      const existing = years.get(year)
+      years.set(year, {
+        amount: (existing?.amount ?? 0) + shares * price.price,
+        isProjected: !!(existing?.isProjected || price.is_estimate),
+      })
+    }
+  }
+  return years
 }
 
 /** Annualized appreciation rate over W years ending at `asOf`.

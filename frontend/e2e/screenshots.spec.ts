@@ -1217,6 +1217,9 @@ test.describe('Screenshots', () => {
     await page.goto(`${BASE}/comp-calculator`)
     await page.waitForLoadState('networkidle')
     await page.waitForTimeout(500)
+    // The loans paid off at the end of 2025 still participated in its repricing.
+    await expect(page.getByText('Loan principal (Dec 31, 2024)', { exact: true }).locator('..')).toContainText('$101,089')
+    await expect(page.getByText('Gain on principal', { exact: true }).locator('..')).toContainText('$13,479')
     await shoot(page, 'comp-calculator-light-mobile', { fullPage: true })
     const selectedComp = page.getByRole('region', { name: 'Selected year compensation' })
     await page.getByRole('button', { name: 'Pretax salary equivalent', exact: true }).click()

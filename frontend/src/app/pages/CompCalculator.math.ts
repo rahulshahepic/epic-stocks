@@ -136,8 +136,13 @@ export function unvestedPrincipalAt(
   return total
 }
 
+// The January 1 price change applies to the balance carried into that year.
+export function openingPrincipalDate(year: number): string {
+  return `${year - 1}-12-31`
+}
+
 /** Average principal adjusted for unvested shares over a W-year window.
- *  Each year's contribution = outstandingPrincipal − unvestedPrincipal. */
+ *  Each year's contribution uses its opening balance, less unvested principal. */
 export function averageAdjustedPrincipal(
   loans: LoanEntry[],
   payments: LoanPaymentEntry[],
@@ -151,7 +156,7 @@ export function averageAdjustedPrincipal(
   if (windowYears < 1) return 0
   let sum = 0
   for (let y = endYear - windowYears + 1; y <= endYear; y++) {
-    const yAsOf = `${y}-12-31`
+    const yAsOf = openingPrincipalDate(y)
     const raw = outstandingPrincipalAt(loans, payments, sales, yAsOf)
     const unvested = unvestedPrincipalAt(loans, payments, sales, grants, yAsOf, exitDate)
     sum += Math.max(0, raw - unvested)
@@ -177,7 +182,7 @@ export function averageAnnualInterest(
 }
 
 /** Average outstanding principal across the W-year window ending at `asOf`.
- *  Sample point: Dec 31 of each year in the window. */
+ *  Sample point: Dec 31 before each year in the window. */
 export function averageOutstandingPrincipal(
   loans: LoanEntry[],
   payments: LoanPaymentEntry[],
@@ -189,7 +194,7 @@ export function averageOutstandingPrincipal(
   if (windowYears < 1) return 0
   let sum = 0
   for (let y = endYear - windowYears + 1; y <= endYear; y++) {
-    sum += outstandingPrincipalAt(loans, payments, sales, `${y}-12-31`)
+    sum += outstandingPrincipalAt(loans, payments, sales, openingPrincipalDate(y))
   }
   return sum / windowYears
 }

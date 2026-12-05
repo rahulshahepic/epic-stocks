@@ -6,7 +6,7 @@ import { addCalendarYears } from '../dateUtils.ts'
 // (events.py:66). `_build_interest_pool` (events.py:493) is referenced for context.
 
 import type { GrantEntry, LoanEntry, LoanPaymentEntry, PriceEntry, SaleEntry } from '../../api.ts'
-import { vestingOf } from '../vesting.ts'
+import { vestedBy, vestingOf } from '../vesting.ts'
 
 export interface CompInputs {
   loanPrincipal: number       // L: outstanding loan principal (avg over window)
@@ -136,8 +136,13 @@ export function unvestedPrincipalAt(
   return total
 }
 
+// The January 1 price change applies to the balance carried into that year.
+export function openingPrincipalDate(year: number): string {
+  return `${year - 1}-12-31`
+}
+
 /** Average principal adjusted for unvested shares over a W-year window.
- *  Each year's contribution = outstandingPrincipal − unvestedPrincipal. */
+ *  Each year's contribution uses its opening balance, less unvested principal. */
 export function averageAdjustedPrincipal(
   loans: LoanEntry[],
   payments: LoanPaymentEntry[],
@@ -151,7 +156,7 @@ export function averageAdjustedPrincipal(
   if (windowYears < 1) return 0
   let sum = 0
   for (let y = endYear - windowYears + 1; y <= endYear; y++) {
-    const yAsOf = `${y}-12-31`
+    const yAsOf = openingPrincipalDate(y)
     const raw = outstandingPrincipalAt(loans, payments, sales, yAsOf)
     const unvested = unvestedPrincipalAt(loans, payments, sales, grants, yAsOf, exitDate)
     sum += Math.max(0, raw - unvested)
@@ -177,7 +182,7 @@ export function averageAnnualInterest(
 }
 
 /** Average outstanding principal across the W-year window ending at `asOf`.
- *  Sample point: Dec 31 of each year in the window. */
+ *  Sample point: Dec 31 before each year in the window. */
 export function averageOutstandingPrincipal(
   loans: LoanEntry[],
   payments: LoanPaymentEntry[],
@@ -189,7 +194,7 @@ export function averageOutstandingPrincipal(
   if (windowYears < 1) return 0
   let sum = 0
   for (let y = endYear - windowYears + 1; y <= endYear; y++) {
-    sum += outstandingPrincipalAt(loans, payments, sales, `${y}-12-31`)
+    sum += outstandingPrincipalAt(loans, payments, sales, openingPrincipalDate(y))
   }
   return sum / windowYears
 }
@@ -210,6 +215,38 @@ export function priceRecordAt(prices: PriceEntry[], date: string): PriceEntry | 
     else break
   }
   return last
+}
+
+export interface AwardedShareComp {
+  amount: number
+  isProjected: boolean
+}
+
+/** Value non-year-end equity awards at vest, or at exercise for an 83(b) election. */
+export function awardedShareCompByYear(
+  grants: GrantEntry[],
+  prices: PriceEntry[],
+  exitDate: string | null,
+): Map<number, AwardedShareComp> {
+  const years = new Map<number, AwardedShareComp>()
+  for (const grant of grants) {
+    if (grant.price !== 0 || !['Catch-Up', 'Free', 'Developer Bonus Shares'].includes(grant.type)) continue
+    const awards = grant.election_83b
+      ? [{ date: grant.exercise_date, shares: exitDate ? vestedBy(grant, exitDate) : grant.shares }]
+      : vestingOf(grant)
+    for (const { date, shares } of awards) {
+      if (!date || shares <= 0 || (exitDate && date > exitDate)) continue
+      const price = priceRecordAt(prices, date)
+      if (!price || price.price <= 0) continue
+      const year = Number(date.slice(0, 4))
+      const existing = years.get(year)
+      years.set(year, {
+        amount: (existing?.amount ?? 0) + shares * price.price,
+        isProjected: !!(existing?.isProjected || price.is_estimate),
+      })
+    }
+  }
+  return years
 }
 
 /** Annualized appreciation rate over W years ending at `asOf`.

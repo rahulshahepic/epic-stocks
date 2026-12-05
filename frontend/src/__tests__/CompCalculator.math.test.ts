@@ -9,6 +9,7 @@ import {
   priceAt,
   priceRecordAt,
   annualizedAppreciation,
+  awardedShareCompByYear,
   shiftYears,
   computeBase,
   computeWithDeduction,
@@ -207,18 +208,23 @@ describe('averageAnnualInterest', () => {
 })
 
 describe('averageOutstandingPrincipal', () => {
-  it('averages year-end principal across the window', () => {
+  it('averages the opening principal for each year in the window', () => {
     // loan 1 starts 2020 at $100, loan 2 starts 2023 at $200
     const loans = [
       loan({ id: 1, amount: 100, loan_year: 2020 }),
       loan({ id: 2, amount: 200, loan_year: 2023 }),
     ]
-    // 3-year window ending 2024: 2022=100, 2023=300, 2024=300 → avg ≈ 233.33
-    expect(averageOutstandingPrincipal(loans, [], [], '2024-12-31', 3)).toBeCloseTo(233.33, 1)
+    // Opening balances for 2022–2024: $100, $100, $300.
+    expect(averageOutstandingPrincipal(loans, [], [], '2024-12-31', 3)).toBeCloseTo(166.67, 1)
   })
-  it('1-year window equals year-end principal', () => {
-    const loans = [loan({ amount: 100, loan_year: 2020 })]
-    expect(averageOutstandingPrincipal(loans, [], [], '2024-12-31', 1)).toBe(100)
+  it('excludes loans drawn on or after January 1 from that year’s appreciation basis', () => {
+    const loans = [
+      loan({ id: 1, amount: 100, loan_year: 2025, disbursed_on: '2025-12-31' }),
+      loan({ id: 2, amount: 200, loan_year: 2026, disbursed_on: '2026-01-01' }),
+      loan({ id: 3, amount: 300, loan_year: 2026, disbursed_on: '2026-11-30' }),
+    ]
+    expect(averageOutstandingPrincipal(loans, [], [], '2026-12-31', 1)).toBe(100)
+    expect(averageOutstandingPrincipal(loans, [], [], '2027-12-31', 1)).toBe(600)
   })
 })
 
@@ -283,6 +289,37 @@ function grant(over: Partial<GrantEntry> = {}): GrantEntry {
     ...over,
   }
 }
+
+describe('awardedShareCompByYear', () => {
+  const prices: PriceEntry[] = [
+    { id: 1, version: 1, effective_date: '2025-01-01', price: 10 },
+    { id: 2, version: 1, effective_date: '2026-01-01', price: 20, is_estimate: true },
+  ]
+  const award = grant({
+    type: 'Catch-Up', price: 0, shares: 50, exercise_date: '2025-02-01', election_83b: false,
+    vesting: [{ date: '2025-12-31', shares: 20 }, { date: '2026-06-01', shares: 30 }],
+  })
+
+  it('values each qualifying tranche and skips year-end bonuses and purchased shares', () => {
+    const excluded = [
+      { ...award, type: 'Bonus' }, { ...award, type: 'Purchase' },
+      { ...award, type: 'Free', price: 10 },
+    ]
+    expect(awardedShareCompByYear([award, ...excluded], prices, null)).toEqual(new Map([
+      [2025, { amount: 200, isProjected: false }],
+      [2026, { amount: 600, isProjected: true }],
+    ]))
+    expect(awardedShareCompByYear([{ ...award, type: 'Free' }, { ...award, type: 'Developer Bonus Shares' }], prices, null).get(2025)?.amount).toBe(400)
+  })
+
+  it('uses the exercise price date for an 83(b) award and applies the exit cutoff', () => {
+    const elected = { ...award, election_83b: true }
+    expect(awardedShareCompByYear([elected], prices, null).get(2025)?.amount).toBe(500)
+    expect(awardedShareCompByYear([elected], prices, '2025-12-31').get(2025)?.amount).toBe(200)
+    expect(awardedShareCompByYear([award], prices, '2026-05-31').has(2026)).toBe(false)
+    expect(awardedShareCompByYear([award], prices.slice(1), null).has(2025)).toBe(false)
+  })
+})
 
 describe('unvestedPrincipalAt', () => {
   // Grant: 10,000 shares, 5 periods, vest_start 2021-03-01
@@ -364,9 +401,9 @@ describe('averageAdjustedPrincipal', () => {
   })
 
   it('averages adjusted values across the window', () => {
-    // 3-year window ending 2025; same unvested fraction each year
-    // Exit 2023-06-30 → all three years have 40% unvested: avg = $60,000
-    const adjusted = averageAdjustedPrincipal([l], [], [], [g], '2025-12-31', 3, '2023-06-30')
+    const later = loan({ id: 2, amount: 50000, loan_year: 2025, disbursed_on: '2025-06-01' })
+    // The later draw misses the opening cutoff, and 40% of each opening balance is unvested.
+    const adjusted = averageAdjustedPrincipal([l, later], [], [], [g], '2025-12-31', 3, '2023-06-30')
     expect(adjusted).toBeCloseTo(60000, 1)
   })
 

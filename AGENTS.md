@@ -13,7 +13,8 @@ approving or merging a pull request. It applies to all contributors and agents.
   session. Prefer the other assistant when one wrote the implementation.
 - Request review with `Needs Review` after the final push in each batch. On a
   claimed PR this asks the same reviewer to re-review. The claim survives
-  pushes and `Waiting for Changes`. The claimant owns review threads and the
+  pushes and `Waiting for Changes`. A subsequent run of the same review
+  routine can resume the claim. The claimant owns review threads and the
   `Under Review`, `Waiting for Changes`, and `Ready to merge` labels.
   A new reviewer needs a recorded release or Rahul-authorized handoff.
 - Merge an authorized feature PR into `staging` once the claiming reviewer

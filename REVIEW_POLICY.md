@@ -30,18 +30,23 @@ A new push requires checking the changed diff again.
   existing review conversation and leave their status in place.
 - **Claim the PR before reviewing.** Check the conversation, labels, and
   current head. If unclaimed, post a comment naming the reviewer, review
-  session (include a link or identifier when available), and head SHA, then
-  set `Under Review`. The GitHub login alone does not identify an assistant
-  session. If two sessions try to claim the same PR, the first valid claim in
-  the timeline wins. Confirm ownership before changing review status or
-  posting a verdict.
+  routine for an automated review or session for a manual review, and head
+  SHA, then set `Under Review`. Include the run or session link when available.
+  The GitHub login alone does not identify a reviewer. If two sessions try to
+  claim the same PR, the first valid claim in the timeline wins. Confirm
+  ownership before changing review status or posting a verdict.
 - **Keep the assignment through fixes.** The claim survives new commits,
   `Needs Review`, and `Waiting for Changes`. The implementer replies to
   outstanding findings and names the new head when asking for re-review.
   The claimant reviews the new head, resolves addressed threads, and
   controls `Under Review`, `Waiting for Changes`, and `Ready to merge`.
-  Other reviewers can share advisory findings in comments.
-- **Record an explicit handoff.** A different review session can take over
+  Other reviewers can share advisory findings in comments. A later run of the
+  same named review routine resumes the same claim once the earlier run has
+  finished or reached its configured timeout. Record which run is resuming,
+  then recheck the current head and outstanding threads. If the claimant is
+  unavailable, ask Rahul to authorize a handoff. A stale claim stays assigned
+  until the same routine resumes or an explicit handoff is recorded.
+- **Record an explicit handoff.** A different reviewer or routine can take over
   only after the claimant posts a release or Rahul authorizes a replacement.
   Record the handoff and new claim in the PR conversation before changing
   labels, resolving the prior reviewer's threads, or issuing a verdict.
@@ -81,8 +86,8 @@ has cleared the current head in the PR conversation and set `Ready to merge`.
 Every required CI check must pass, all review threads must be resolved, and
 `Under Review`, `Waiting for Changes`, and explicit holds must be clear.
 Continue through that merge and the promotion steps below in the same run
-without asking for another staging approval. If another agent already merged, verify the merged head and continue
-from the existing promotion PR instead of creating a duplicate.
+without asking for another staging approval. If another agent already merged,
+verify the merged head and continue from the existing promotion PR.
 
 A task-specific instruction to hold, review only, or open a PR only overrides
 this default. Review clearance alone does not authorize work outside that scope
@@ -119,7 +124,9 @@ that the paragraph above otherwise requires. It gives no permission to deploy.
 1. Opens a PR from `staging` to `main`, or reuses the one already open. Never
    open a second one, and never use a branch other than `staging` as the
    source; `require-staging-source` fails anything else. Request review using
-   the same claim and re-review rules as for feature PRs.
+   the same claim and re-review rules as for feature PRs. After each feature
+   merge advances its head, ask the promotion reviewer to re-review that head
+   with `Needs Review`.
 2. Subscribes to that PR's activity, so CI results and comments come back to
    the session instead of being polled for.
 3. Merges it with a merge commit (not squash or rebase, so `staging` and `main`

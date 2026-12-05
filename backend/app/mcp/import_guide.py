@@ -31,8 +31,8 @@ Steps 2–6 apply to equity records.
 For a cash bonus, follow the cash-bonus instructions in reading_documents.
 """
 
-READING_DOCUMENTS = """\
-An Epic cash bonus notice (including DocuSign):
+CASH_BONUS_NOTICE = """\
+For an Epic cash bonus notice (including DocuSign) the person supplies for import:
 - Record the gross cash bonus in Planning → Compensation Calculator. Use the
   actual payment date, not the issue or signature date. Ask the person to
   confirm any missing or ambiguous amount or payment date before saving.
@@ -45,7 +45,9 @@ An Epic cash bonus notice (including DocuSign):
   give the person the entry to add under Planning → Compensation Calculator.
 - If the same notice also documents shares, handle those separately as equity.
   Do not turn a share count or stock value into another cash bonus.
+"""
 
+READING_DOCUMENTS = CASH_BONUS_NOTICE + """
 An Epic stock purchase offer (Docusign "Employee Stock Purchase Agreement" and
 its pages):
 - grant: year from the title, type "Purchase", price = the per-share price in

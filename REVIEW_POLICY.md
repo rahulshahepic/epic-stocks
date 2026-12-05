@@ -13,25 +13,55 @@ hold off until told. A pushed branch with no PR is unfinished work that nobody
 can see, review or deploy. If the PR cannot be opened, say so and why — never
 stop at the push. Never open a feature PR against `main`.
 
-Every PR receives a review from ChatGPT/Codex or Claude before merging. Use a
-separate review session from the implementation session; when one assistant
-implemented the change, prefer the other assistant to review it. Review the
-current head SHA, relevant tests, and unresolved discussions, not just the PR
-description. Record the reviewer, head SHA, findings and validation in the PR.
-A new push requires checking the changed diff again.
+Every PR receives a review from ChatGPT/Codex or Claude in a separate review
+session before merging. Claude reviews Codex implementations and Codex reviews
+Claude implementations. Record the reviewer, full head SHA, findings and
+validation in the PR. Check the changed diff, relevant tests and unresolved
+threads again after a new push.
+
+### Assign the reviewer
+
+- For a feature PR, record `Implemented by: Codex` or `Implemented by: Claude`
+  on its own line in the PR description. Use the assistant that wrote the changes.
+  If both wrote changes, record both families and ask Rahul to assign a reviewer.
+  Rahul can assign either reviewer to human-authored work.
+- Before adding `Needs Review`, apply exactly one assignment label:
+  `Review: Claude` for Codex work or `Review: Codex` for Claude work. After
+  applying `Needs Review`, post a top-level comment with this first line:
+
+      Review request: <Claude or Codex>, head <full SHA>
+
+  The label makes the assignment visible and the comment wakes the reviewer once
+  the head and labels are ready. Both routines verify the live PR and ignore
+  requests from outside Rahul's authenticated account. GitHub's shared login
+  identifies the account, so use the recorded implementation and assignment to
+  distinguish the assistants.
+- An unclaimed PR with both assignment labels, no assignment, missing or
+  contradictory authorship, or an assignment to its implementer requires Rahul's
+  direction. A routine may skip it without posting. If a valid assignment goes
+  unclaimed, report the delay. Rahul may explicitly reassign it. Preserve existing
+  claims as this rule rolls out.
+- For a new promotion, use the authorship recorded on the carried feature PRs.
+  If they are all from one assistant, assign the other. For a mixed promotion,
+  assign one independent reviewer after checking the carried feature reviews.
+  The independent reviewer of a mixed promotion verifies the promotion and its
+  carried clearances. They do not replace the cross-review of each feature PR.
+  If an open promotion already has a claimant, keep that claim through head
+  changes and record the carried PRs and their authorship as they change.
 
 ### Review ownership and re-review
 
-- **Request review.** The implementer adds `Needs Review` once after opening
-  the PR at its final commit for that batch, and again after each round of
-  fixes. A push alone does not request review. If the label is unavailable,
-  request review in a comment. An existing claim makes this a request for
-  re-review by that reviewer. When a reviewer is active, follow up in the
-  existing review conversation and leave their status in place.
-- **Claim the PR before reviewing.** Check the conversation, labels, and
-  current head. If unclaimed, post a comment naming the reviewer, review
-  routine for an automated review or session for a manual review, and head
-  SHA, then set `Under Review`. Start claim and release comments with one of
+- **Request review.** The implementer adds `Needs Review` and posts the
+  exact-head review request after the final push for each review batch. Use the
+  current claimant on re-review. A push alone does not request review. The
+  implementer leaves the claimant's status labels and threads in place.
+- **Claim the PR before reviewing.** Read the current head, conversation and
+  labels from GitHub. For a new claim, require a valid assignment to your
+  assistant, `Needs Review`, and a request from Rahul's account for the current
+  head. Ignore stale events and duplicate requests for the same head once
+  you have issued its verdict. If unclaimed, post a claim naming the reviewer,
+  routine or session, and head SHA. Verify ownership before setting
+  `Under Review`. Start claim and release comments with one of
   these lines and include the run or session link on the next line when available:
 
       Review claim: <reviewer> (<routine name or manual session ID>), head <full SHA>
@@ -131,10 +161,10 @@ that the paragraph above otherwise requires. It gives no permission to deploy.
 
 1. Opens a PR from `staging` to `main`, or reuses the one already open. Never
    open a second one, and never use a branch other than `staging` as the
-   source; `require-staging-source` fails anything else. Request review using
-   the same claim and re-review rules as for feature PRs. After each feature
-   merge advances its head, ask the promotion reviewer to re-review that head
-   with `Needs Review`.
+   source; `require-staging-source` fails anything else. Record the carried
+   feature PRs and assign the reviewer using the promotion rule above. After
+   each feature merge advances its head, request re-review from the same
+   claimant using `Needs Review` and a comment with the new full head SHA.
 2. Subscribes to that PR's activity, so CI results and comments come back to
    the session instead of being polled for.
 3. Merges it with a merge commit (not squash or rebase, so `staging` and `main`

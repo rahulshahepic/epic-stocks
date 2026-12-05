@@ -41,6 +41,16 @@ def test_the_guide_explains_epic_purchase_paperwork(mcp):
     assert "current state" in docs
 
 
+def test_the_guide_routes_cash_bonus_notices_to_compensation(mcp):
+    guide = mcp.call("get_import_guide")
+    assert "cash-bonus instructions" in guide["start_here"]
+    cash_bonus = guide["reading_documents"].split("An Epic stock purchase offer", 1)[0]
+    assert "DocuSign" in cash_bonus and "gross cash bonus" in cash_bonus
+    assert "actual payment date" in cash_bonus
+    assert "get_compensation first" in cash_bonus and "already recorded" in cash_bonus
+    assert "explicitly asks" in cash_bonus and "add_compensation" in cash_bonus
+
+
 def test_the_guide_needs_only_read_access(client):
     register_user(client)
     reader = Mcp(client, scope=READ_ONLY)

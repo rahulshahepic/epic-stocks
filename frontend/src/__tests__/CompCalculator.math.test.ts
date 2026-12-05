@@ -207,18 +207,23 @@ describe('averageAnnualInterest', () => {
 })
 
 describe('averageOutstandingPrincipal', () => {
-  it('averages year-end principal across the window', () => {
+  it('averages the opening principal for each year in the window', () => {
     // loan 1 starts 2020 at $100, loan 2 starts 2023 at $200
     const loans = [
       loan({ id: 1, amount: 100, loan_year: 2020 }),
       loan({ id: 2, amount: 200, loan_year: 2023 }),
     ]
-    // 3-year window ending 2024: 2022=100, 2023=300, 2024=300 → avg ≈ 233.33
-    expect(averageOutstandingPrincipal(loans, [], [], '2024-12-31', 3)).toBeCloseTo(233.33, 1)
+    // Opening balances for 2022–2024: $100, $100, $300.
+    expect(averageOutstandingPrincipal(loans, [], [], '2024-12-31', 3)).toBeCloseTo(166.67, 1)
   })
-  it('1-year window equals year-end principal', () => {
-    const loans = [loan({ amount: 100, loan_year: 2020 })]
-    expect(averageOutstandingPrincipal(loans, [], [], '2024-12-31', 1)).toBe(100)
+  it('excludes loans drawn on or after January 1 from that year’s appreciation basis', () => {
+    const loans = [
+      loan({ id: 1, amount: 100, loan_year: 2025, disbursed_on: '2025-12-31' }),
+      loan({ id: 2, amount: 200, loan_year: 2026, disbursed_on: '2026-01-01' }),
+      loan({ id: 3, amount: 300, loan_year: 2026, disbursed_on: '2026-11-30' }),
+    ]
+    expect(averageOutstandingPrincipal(loans, [], [], '2026-12-31', 1)).toBe(100)
+    expect(averageOutstandingPrincipal(loans, [], [], '2027-12-31', 1)).toBe(600)
   })
 })
 
@@ -364,9 +369,9 @@ describe('averageAdjustedPrincipal', () => {
   })
 
   it('averages adjusted values across the window', () => {
-    // 3-year window ending 2025; same unvested fraction each year
-    // Exit 2023-06-30 → all three years have 40% unvested: avg = $60,000
-    const adjusted = averageAdjustedPrincipal([l], [], [], [g], '2025-12-31', 3, '2023-06-30')
+    const later = loan({ id: 2, amount: 50000, loan_year: 2025, disbursed_on: '2025-06-01' })
+    // The later draw misses the opening cutoff, and 40% of each opening balance is unvested.
+    const adjusted = averageAdjustedPrincipal([l, later], [], [], [g], '2025-12-31', 3, '2023-06-30')
     expect(adjusted).toBeCloseTo(60000, 1)
   })
 

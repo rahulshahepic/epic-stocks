@@ -31,10 +31,16 @@ A new push requires checking the changed diff again.
 - **Claim the PR before reviewing.** Check the conversation, labels, and
   current head. If unclaimed, post a comment naming the reviewer, review
   routine for an automated review or session for a manual review, and head
-  SHA, then set `Under Review`. Include the run or session link when available.
-  The GitHub login alone does not identify a reviewer. If two sessions try to
-  claim the same PR, the first valid claim in the timeline wins. Confirm
-  ownership before changing review status or posting a verdict.
+  SHA, then set `Under Review`. Start claim and release comments with one of
+  these lines and include the run or session link on the next line when available:
+
+      Review claim: <reviewer> (<routine name or manual session ID>), head <full SHA>
+      Review release: <reviewer> (<routine name or manual session ID>), head <full SHA>
+
+  Match the reviewer and routine name or manual session ID. Run links can
+  change, and the GitHub login alone does not identify a reviewer. If two
+  sessions try to claim the same PR, the first valid claim in the timeline
+  wins. Confirm ownership before changing review status or posting a verdict.
 - **Keep the assignment through fixes.** The claim survives new commits,
   `Needs Review`, and `Waiting for Changes`. The implementer replies to
   outstanding findings and names the new head when asking for re-review.
@@ -42,10 +48,12 @@ A new push requires checking the changed diff again.
   controls `Under Review`, `Waiting for Changes`, and `Ready to merge`.
   Other reviewers can share advisory findings in comments. A later run of the
   same named review routine resumes the same claim once the earlier run has
-  finished or reached its configured timeout. Record which run is resuming,
-  then recheck the current head and outstanding threads. If the claimant is
-  unavailable, ask Rahul to authorize a handoff. A stale claim stays assigned
-  until the same routine resumes or an explicit handoff is recorded.
+  finished or two hours pass with no review activity (review comments,
+  review-label changes, or thread updates). Record which run is resuming,
+  then recheck the current head and outstanding threads. If a routine
+  encounters another reviewer's stale claim, notify Rahul so he can authorize
+  a handoff. The claimant retains control of the labels and threads until the
+  same routine resumes or an explicit handoff is recorded.
 - **Record an explicit handoff.** A different reviewer or routine can take over
   only after the claimant posts a release or Rahul authorizes a replacement.
   Record the handoff and new claim in the PR conversation before changing

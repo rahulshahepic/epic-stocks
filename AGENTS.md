@@ -9,10 +9,11 @@ approving or merging a pull request. It applies to all contributors and agents.
 
 - Work on a feature branch and open a PR to `staging`; promote to `main` only
   from `staging`. Keep all required CI checks passing.
-- Have ChatGPT/Codex or Claude review the current head in a separate review
-  session. Prefer the other assistant when one wrote the implementation.
-- Request review with `Needs Review` after the final push in each batch. On a
-  claimed PR this asks the same reviewer to re-review. The claim survives
+- Record who implemented the feature PR. As Codex implementer, write
+  `Implemented by: Codex`, assign `Review: Claude`, and request review after
+  the final push. Claude implements with `Review: Codex`.
+- Add `Needs Review` and post the exact-head review request described in
+  REVIEW_POLICY.md. Direct re-review to the existing claimant. The claim survives
   pushes and `Waiting for Changes`. A subsequent run of the same review
   routine can resume the claim. The claimant owns review threads and the
   `Under Review`, `Waiting for Changes`, and `Ready to merge` labels.

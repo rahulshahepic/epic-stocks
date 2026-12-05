@@ -539,7 +539,7 @@ def test_every_admin_tool_survives_garbage_arguments(client):
     from app.mcp.tools import REGISTRY
     with patch.dict(os.environ, {"ADMIN_EMAIL": "admin@example.com"}):
         tokens, _ = _admin_session(client, [*WRITE, ADMIN_REPORT_SENSITIVE])
-        for name in sorted(n for n, t in REGISTRY.items() if t.scope in ADMIN_SCOPES and not t.staging_only):
+        for name in sorted(n for n, t in REGISTRY.items() if t.scope in ADMIN_SCOPES):
             if name in ("admin_deploy_runs", "admin_edge_summary", "admin_pause_ai_connections"):
                 continue  # network-backed, or covered by its own confirmation test
             for arguments in ({}, {"rule_id": "x", "report_id": [], "limit": "lots", "status": 5,

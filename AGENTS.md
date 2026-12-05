@@ -18,6 +18,11 @@ approving or merging a pull request. It applies to all contributors and agents.
   routine can resume the claim. The claimant owns review threads and the
   `Under Review`, `Waiting for Changes`, and `Ready to merge` labels.
   A new reviewer needs a recorded release or Rahul-authorized handoff.
+- Stay with a PR you implemented until it merges. Watch it for review
+  findings, CI and conflicts (Claude subscribes to its activity in the same
+  turn as the request). Fix findings, reply on each thread, push and request
+  re-review of the new head from the claimant. Leave the reviewer's threads
+  and status labels to the claimant.
 - Merge an authorized feature PR into `staging` once the claiming reviewer
   records clearance for the exact head SHA and sets `Ready to merge`, all
   required checks pass, and no open threads, active review labels, or holds

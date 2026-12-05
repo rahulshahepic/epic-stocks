@@ -75,8 +75,10 @@ threads again after a new push.
   sessions try to claim the same PR, the first valid claim in the timeline
   wins. Confirm ownership before changing review status or posting a verdict.
 - **Keep the assignment through fixes.** The claim survives new commits,
-  `Needs Review`, and `Waiting for Changes`. The implementer replies to
-  outstanding findings and names the new head when asking for re-review.
+  `Needs Review`, and `Waiting for Changes`. The implementer watches the PR
+  until it merges, replies to outstanding findings and names the new head
+  when asking for re-review. A Claude implementer subscribes to the PR's
+  activity in the same turn as its first review request.
   The claimant reviews the new head, resolves addressed threads, and
   controls `Under Review`, `Waiting for Changes`, and `Ready to merge`.
   Other reviewers can share advisory findings in comments. A later run of the

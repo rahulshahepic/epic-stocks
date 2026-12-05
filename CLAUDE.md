@@ -15,6 +15,15 @@ work nobody can see or review. For Claude implementation, include
 and post the exact-head review request from REVIEW_POLICY.md. On re-review,
 request the existing claimant and leave their labels and threads in place.
 
+**Watch your own PR until it merges.** After posting the review request,
+subscribe to the feature PR's activity in the same turn — this instruction is
+the request to watch it, so don't ask first. On a reviewer's findings, fix
+them, reply on each thread with the commit, push, and post a new exact-head
+review request to the same claimant; never resolve the reviewer's threads or
+change their status labels. Fix red CI and conflicts as they arrive. Once the
+claimant clears the current head and the gates below pass, merge and
+continue the promotion.
+
 **Carry implementation through staging.** Merge to `staging` once the
 claiming reviewer clears the exact head and sets `Ready to merge`, required CI
 passes, and review threads and holds are clear. Continue the staging-to-main process

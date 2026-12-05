@@ -1371,6 +1371,10 @@ test.describe('Screenshots', () => {
   test('retirement - light - mobile', async ({ page }) => {
     await authedPage(page, MOBILE, 'light')
     await seedRetirement(page)
+    const compensation = page.getByRole('group', { name: 'Planning', exact: true })
+      .getByRole('link', { name: 'Compensation Calculator', exact: true })
+    await expect(compensation).toHaveText('Compensation Calculator', { useInnerText: true })
+    await expect(compensation).toHaveAttribute('href', '/comp-calculator')
     await shoot(page, 'retirement-light-mobile', { fullPage: true })
     await page.getByText('Funding risk details', { exact: true }).click()
     await page.getByText('Funding risk details', { exact: true }).locator('..').screenshot({ path: `${OUT}/retirement-risk-details-light-mobile.png`, style: '.sticky,[aria-label="Mobile navigation"]{visibility:hidden!important}' })

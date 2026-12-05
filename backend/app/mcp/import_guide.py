@@ -26,9 +26,28 @@ START_HERE = """\
    talking_to_the_user. Ask one concrete question at a time.
 6. When they say yes, call apply_changes again with the same changes and the
    confirm token. Then read the account back and tell them where they stand.
+
+Steps 2–6 apply to equity records.
+For a cash bonus, follow the cash-bonus instructions in reading_documents.
 """
 
-READING_DOCUMENTS = """\
+CASH_BONUS_NOTICE = """\
+For an Epic cash bonus notice (including DocuSign) the person supplies for import:
+- Record the gross cash bonus in Planning → Compensation Calculator. Use the
+  actual payment date, not the issue or signature date. Ask the person to
+  confirm any missing or ambiguous amount or payment date before saving.
+- Call get_compensation first. Skip the payment if it is already recorded,
+  even if the note differs. Ask before adding a possible duplicate.
+- Show the amount and payment date. Only after the person explicitly asks
+  you to save it, call add_compensation with an entry of type "bonus",
+  amount in dollars and date in YYYY-MM-DD. This saves immediately. Read
+  get_compensation again to verify. If the compensation tools are unavailable,
+  give the person the entry to add under Planning → Compensation Calculator.
+- If the same notice also documents shares, handle those separately as equity.
+  Do not turn a share count or stock value into another cash bonus.
+"""
+
+READING_DOCUMENTS = CASH_BONUS_NOTICE + """
 An Epic stock purchase offer (Docusign "Employee Stock Purchase Agreement" and
 its pages):
 - grant: year from the title, type "Purchase", price = the per-share price in

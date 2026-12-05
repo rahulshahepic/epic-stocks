@@ -32,6 +32,7 @@ from scaffold.oauth.resource import Connector, require_connector
 from scaffold.oauth.settings import mcp_enabled
 from scaffold.rate_limit import check_rate_shared
 from . import admin_tools, admin_operations, comp_tools, equity_tools, import_tools, read_tools, ui_tools, retirement_tools, test_account_tools  # noqa: F401
+from .import_guide import CASH_BONUS_NOTICE
 from .ui_tools import RESOURCE_URIS, resource_contents, resource_descriptor
 from .retirement_tools import RETIREMENT_COMPARE_RESOURCE_URI, RETIREMENT_RESOURCE_URIS
 from .retirement_ui import retirement_resource_contents, retirement_resource_descriptor
@@ -255,7 +256,7 @@ def _dispatch(method: str, params: dict, request_id: Any, ctx: ToolContext, *, a
                 "token. Company schedules are starting points; the person's "
                 "own paperwork wins, and a grant's vesting is a list of dated "
                 "rows. Never delete a row only because a document leaves it "
-                "out.\n\n"
+                "out.\n\n" + CASH_BONUS_NOTICE + "\n"
                 "Adding salary or bonus entries saves immediately. Read the history first "
                 "to avoid duplicates. Deleting entries or changing retirement settings "
                 "requires a preview and the person's approval before repeating the call "

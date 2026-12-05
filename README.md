@@ -805,6 +805,7 @@ The guides live in `frontend/src/scaffold/components/connectAiGuides.ts`. Suppor
 
 The assistant reads `get_import_guide` (how to read Epic's paperwork, the fields, Epic's usual schedule as a starting point, and what your account already holds), works out the edits, and calls `apply_changes` **without** a confirm token. That is a preview: every edit is checked exactly as the app would store it, nothing is saved, and it comes back with what would change and how your position moves. The assistant walks you through it in plain words, says what it guessed, and only after you say yes calls `apply_changes` again with the preview's token. The token ties the save to exactly what you were shown — if the edits or your account changed in between, it is refused and previewed again. Every edit lands together or not at all.
 
+- **Cash bonus DocuSign.** With compensation access, the assistant checks for an existing payment and shows the gross cash amount and payment date. Ask it to save the entry to **Planning → Compensation Calculator** when those details are right.
 - **One new grant is one new grant.** Nothing else in your account is touched, and nothing is removed because a document doesn't mention it.
 - **Your paperwork wins.** A grant Epic's published schedule doesn't cover — this year's, a one-off award, dates moved by a leave — keeps the dates your documents give.
 - **A loan statement is the current state.** The assistant updates each loan to its balance, rate and due date on the statement. Past refinance history doesn't need re-entering; a future refinance or an early payment comes from its own document.
@@ -824,7 +825,7 @@ The assistant reads `get_import_guide` (how to read Epic's paperwork, the fields
 | `estimate_sale` | Models a sale without recording it — by share count, or working back from cash needed after tax |
 | `get_tax_breakdown` | The full working for one sale: lots consumed, income, short- and long-term gains |
 | `explain` | How this scheme works — vesting, grant types, tax, lots, the two prices. Worth asking for first; several ordinary RSU rules do not apply here |
-| `get_import_guide` | How to enter your equity from documents: how to read a purchase agreement, loan statement or Eureka file, the fields each row takes, Epic's usual schedule and loan rates as starting points, and what your account already holds |
+| `get_import_guide` | How to enter equity from a purchase agreement, loan statement or Eureka file, and how to record a cash bonus from a DocuSign notice |
 | `get_compensation` | Salary and bonus history (needs the compensation permission) |
 | `get_retirement_params` | Saved retirement simulator settings (needs the compensation permission) |
 

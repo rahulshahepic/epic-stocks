@@ -10,7 +10,10 @@ merge without a formal approving review. Existing CI rules still apply.
 **Always open a pull request.** Whenever you push a branch, open a PR for it
 (base `staging`, per REVIEW_POLICY.md) in the same turn, without being asked —
 this instruction is the explicit request. Pushing commits without a PR leaves
-work nobody can see or review.
+work nobody can see or review. For Claude implementation, include
+`Implemented by: Claude`, apply `Review: Codex`, then add `Needs Review`
+and post the exact-head review request from REVIEW_POLICY.md. On re-review,
+request the existing claimant and leave their labels and threads in place.
 
 **Carry implementation through staging.** Merge to `staging` once the
 claiming reviewer clears the exact head and sets `Ready to merge`, required CI

@@ -17,6 +17,7 @@ import { useApiData } from '../hooks/useApiData.ts'
 import { useDark } from '../../scaffold/hooks/useDark.ts'
 import { useViewing } from '../../scaffold/contexts/viewing.ts'
 import {
+  openingPrincipalDate,
   outstandingPrincipalAt,
   averageOutstandingPrincipal,
   averageAdjustedPrincipal,
@@ -238,9 +239,10 @@ function computeYearRow(
     }
   }
 
-  const rawPrincipal = outstandingPrincipalAt(data.loans, data.payments, data.sales, asOf)
+  const principalDate = openingPrincipalDate(year)
+  const rawPrincipal = outstandingPrincipalAt(data.loans, data.payments, data.sales, principalDate)
   const unvestedPrincipal = exitDate
-    ? unvestedPrincipalAt(data.loans, data.payments, data.sales, data.grants, asOf, exitDate)
+    ? unvestedPrincipalAt(data.loans, data.payments, data.sales, data.grants, principalDate, exitDate)
     : 0
   const principal = Math.max(0, rawPrincipal - unvestedPrincipal)
   const interest = annualInterestForYear(data.loans, data.payments, data.sales, year)
@@ -409,7 +411,7 @@ function YearDetailPanel({ row, m, c, useDeduction, year }: {
         </div>
         <div className="flex justify-between gap-2">
           <dt className="text-cs-text-2">
-            {row.unvestedPrincipal > 0 ? `Vested loan principal (Dec 31, ${row.year})` : `Loan principal (Dec 31, ${row.year})`}
+            {row.unvestedPrincipal > 0 ? `Vested loan principal (Dec 31, ${row.year - 1})` : `Loan principal (Dec 31, ${row.year - 1})`}
           </dt>
           <dd className="tabular-nums text-cs-text">{fmt$(row.principal)}</dd>
         </div>
@@ -1390,8 +1392,9 @@ function CompCalculatorAccount() {
               Epic gives you to buy company stock. That makes it hard to compare with offers structured as cash + RSUs.
             </p>
             <p className="mb-2">In one number, your annual comp from the program is:</p>
-            <p className="font-mono text-[11px]">net comp = (stock appreciation %) × (loan principal) − (interest paid)</p>
+            <p className="font-mono text-[11px]">net comp = (stock appreciation %) × (opening loan principal) − (interest paid)</p>
             <p className="mt-2">
+              The January 1 price change applies to the loan balance on December 31 of the previous year.
               The Results chart shows that figure for every year we have price data for. Pick a year (or click a bar) to see the breakdown.
               Toggle the rolling-average overlays to smooth out spikes from Epic's annual repricing.
             </p>

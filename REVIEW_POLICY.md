@@ -20,14 +20,53 @@ current head SHA, relevant tests, and unresolved discussions, not just the PR
 description. Record the reviewer, head SHA, findings and validation in the PR.
 A new push requires checking the changed diff again.
 
-**Request the automated review with the `Needs Review` label.** Pushes do not
-start a review; the label does. Add `Needs Review` once your last commit for a
-batch is pushed: when you open the PR, and again after each round of fixes.
-Add it once per batch, after the final push, never per commit, so the reviewer
-sees the finished state. If you cannot add labels, say so in the PR; the daily
-review run still picks it up. Leave `Under Review`, `Waiting for Changes` and
-`Ready to merge` to the review session: `Under Review` means a review is in
-progress, and only the reviewer sets or clears it.
+### Review ownership and re-review
+
+- **Request review.** The implementer adds `Needs Review` once after opening
+  the PR at its final commit for that batch, and again after each round of
+  fixes. A push alone does not request review. If the label is unavailable,
+  request review in a comment. An existing claim makes this a request for
+  re-review by that reviewer. When a reviewer is active, follow up in the
+  existing review conversation and leave their status in place.
+- **Claim the PR before reviewing.** Check the conversation, labels, and
+  current head. If unclaimed, post a comment naming the reviewer, review
+  routine for an automated review or session for a manual review, and head
+  SHA, then set `Under Review`. Start claim and release comments with one of
+  these lines and include the run or session link on the next line when available:
+
+      Review claim: <reviewer> (<routine name or manual session ID>), head <full SHA>
+      Review release: <reviewer> (<routine name or manual session ID>), head <full SHA>
+
+  Match the reviewer and routine name or manual session ID. Run links can
+  change, and the GitHub login alone does not identify a reviewer. If two
+  sessions try to claim the same PR, the first valid claim in the timeline
+  wins. Confirm ownership before changing review status or posting a verdict.
+- **Keep the assignment through fixes.** The claim survives new commits,
+  `Needs Review`, and `Waiting for Changes`. The implementer replies to
+  outstanding findings and names the new head when asking for re-review.
+  The claimant reviews the new head, resolves addressed threads, and
+  controls `Under Review`, `Waiting for Changes`, and `Ready to merge`.
+  Other reviewers can share advisory findings in comments. A later run of the
+  same named review routine resumes the same claim once the earlier run has
+  finished or two hours pass with no review activity (review comments,
+  review-label changes, or thread updates). Record which run is resuming,
+  then recheck the current head and outstanding threads. If a routine
+  encounters another reviewer's stale claim, notify Rahul so he can authorize
+  a handoff. The claimant retains control of the labels and threads until the
+  same routine resumes or an explicit handoff is recorded.
+- **Record an explicit handoff.** A different reviewer or routine can take over
+  only after the claimant posts a release or Rahul authorizes a replacement.
+  Record the handoff and new claim in the PR conversation before changing
+  labels, resolving the prior reviewer's threads, or issuing a verdict.
+  A delay, a push, or a new review request leaves the existing claim in place.
+  On an older PR with no claim comment, use the latest reviewer's activity
+  and status to identify the active reviewer. Ask Rahul to assign a reviewer
+  if ownership is unclear.
+- **Clear the exact head.** The claimant posts a clearance naming the full
+  head SHA and records the validation, resolves addressed threads, removes
+  in-progress or blocking labels, and sets `Ready to merge`. Recheck the
+  head before merging. A new head invalidates the earlier clearance and
+  returns the PR to the claimant for re-review.
 
 Only `@rahulshahepic` is a code owner. When a collaborator merges a PR, it must
 have a current approving code-owner review from that account, following the
@@ -50,12 +89,13 @@ do not grant every installed app or the write role bypass access.
 ## Completing an implementation task
 
 Rahul gives agents authenticated through his account standing authorization to
-merge completed implementation PRs into `staging` after current-head independent
-review is clear, every required CI check passes, and no unresolved review feedback
-or explicit hold remains. Continue through that merge and the promotion steps
-below in the same run; do not stop at "ready to merge" or ask for another staging
-approval. If another agent already merged, verify the merged head and continue
-from the existing promotion PR instead of creating a duplicate.
+merge completed implementation PRs into `staging` after the claiming reviewer
+has cleared the current head in the PR conversation and set `Ready to merge`.
+Every required CI check must pass, all review threads must be resolved, and
+`Under Review`, `Waiting for Changes`, and explicit holds must be clear.
+Continue through that merge and the promotion steps below in the same run
+without asking for another staging approval. If another agent already merged,
+verify the merged head and continue from the existing promotion PR.
 
 A task-specific instruction to hold, review only, or open a PR only overrides
 this default. Review clearance alone does not authorize work outside that scope
@@ -91,7 +131,10 @@ that the paragraph above otherwise requires. It gives no permission to deploy.
 
 1. Opens a PR from `staging` to `main`, or reuses the one already open. Never
    open a second one, and never use a branch other than `staging` as the
-   source; `require-staging-source` fails anything else.
+   source; `require-staging-source` fails anything else. Request review using
+   the same claim and re-review rules as for feature PRs. After each feature
+   merge advances its head, ask the promotion reviewer to re-review that head
+   with `Needs Review`.
 2. Subscribes to that PR's activity, so CI results and comments come back to
    the session instead of being polled for.
 3. Merges it with a merge commit (not squash or rebase, so `staging` and `main`
@@ -110,14 +153,18 @@ that the paragraph above otherwise requires. It gives no permission to deploy.
      history-only PR that merges `main` into `staging` with no tree change, as
      #639 did, reviewed and merged with a merge commit like any other.
      Promotion resumes after its staging `Deploy` run succeeds;
-   - no review thread is unresolved, no `Waiting for Changes` label is set,
-     and no comment from Rahul asks to hold the release;
+   - the promotion's claiming reviewer has cleared its current head and set
+     `Ready to merge`. All review threads are resolved, both `Under Review`
+     and `Waiting for Changes` are clear, and Rahul has not asked to hold the
+     release;
    - no carried feature PR has a promotion hold under the issue-author rule
      unless Rahul gave the go-ahead on that feature PR or on the promotion PR;
-   - every feature PR it carries was cleared by its assistant review. The
-     evidence is that the PR had `Ready to merge` when it merged, or carries an
-     assistant review comment naming the head SHA that merged. A carried PR
-     with neither blocks the promotion.
+   - every carried feature PR has a clearance comment from its claiming
+     reviewer naming the head SHA that merged, with `Ready to merge` set
+     before the merge. For a feature PR merged before this ownership policy
+     reached `staging`, use its recorded current-head clearance or its
+     `Ready to merge` status at merge. A carried PR without the applicable
+     clearance blocks promotion.
 4. If a check fails or a blocker appears, does not merge. It comments on the
    PR with what failed and notifies Rahul. It never retries CI with an empty
    commit, and never fixes the failure by pushing directly to `staging` or

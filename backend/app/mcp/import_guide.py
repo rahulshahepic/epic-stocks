@@ -27,8 +27,8 @@ START_HERE = """\
 6. When they say yes, call apply_changes again with the same changes and the
    confirm token. Then read the account back and tell them where they stand.
 
-Steps 2–6 apply to equity records. For a cash bonus, follow the cash-bonus
-instructions in reading_documents.
+Steps 2–6 apply to equity records.
+For a cash bonus, follow the cash-bonus instructions in reading_documents.
 """
 
 READING_DOCUMENTS = """\

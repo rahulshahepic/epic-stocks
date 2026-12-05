@@ -9,6 +9,7 @@ import {
   priceAt,
   priceRecordAt,
   annualizedAppreciation,
+  awardedShareCompByYear,
   shiftYears,
   computeBase,
   computeWithDeduction,
@@ -288,6 +289,37 @@ function grant(over: Partial<GrantEntry> = {}): GrantEntry {
     ...over,
   }
 }
+
+describe('awardedShareCompByYear', () => {
+  const prices: PriceEntry[] = [
+    { id: 1, version: 1, effective_date: '2025-01-01', price: 10 },
+    { id: 2, version: 1, effective_date: '2026-01-01', price: 20, is_estimate: true },
+  ]
+  const award = grant({
+    type: 'Catch-Up', price: 0, shares: 50, exercise_date: '2025-02-01', election_83b: false,
+    vesting: [{ date: '2025-12-31', shares: 20 }, { date: '2026-06-01', shares: 30 }],
+  })
+
+  it('values each qualifying tranche and skips year-end bonuses and purchased shares', () => {
+    const excluded = [
+      { ...award, type: 'Bonus' }, { ...award, type: 'Purchase' },
+      { ...award, type: 'Free', price: 10 },
+    ]
+    expect(awardedShareCompByYear([award, ...excluded], prices, null)).toEqual(new Map([
+      [2025, { amount: 200, isProjected: false }],
+      [2026, { amount: 600, isProjected: true }],
+    ]))
+    expect(awardedShareCompByYear([{ ...award, type: 'Free' }, { ...award, type: 'Developer Bonus Shares' }], prices, null).get(2025)?.amount).toBe(400)
+  })
+
+  it('uses the exercise price date for an 83(b) award and applies the exit cutoff', () => {
+    const elected = { ...award, election_83b: true }
+    expect(awardedShareCompByYear([elected], prices, null).get(2025)?.amount).toBe(500)
+    expect(awardedShareCompByYear([elected], prices, '2025-12-31').get(2025)?.amount).toBe(200)
+    expect(awardedShareCompByYear([award], prices, '2026-05-31').has(2026)).toBe(false)
+    expect(awardedShareCompByYear([award], prices.slice(1), null).has(2025)).toBe(false)
+  })
+})
 
 describe('unvestedPrincipalAt', () => {
   // Grant: 10,000 shares, 5 periods, vest_start 2021-03-01

@@ -1214,12 +1214,32 @@ test.describe('Screenshots', () => {
 
   test('comp calculator - light - mobile', async ({ page }) => {
     await authedPage(page, MOBILE, 'light')
+    await page.route('**/api/grants', async route => {
+      const response = await route.fetch()
+      const grants = await response.json()
+      const award = {
+        id: 9001, version: 1, year: 2025, type: 'Free', price: 0, shares: 1000,
+        exercise_date: '2025-06-01', vest_start: '2025-12-31', periods: 1, dp_shares: 0,
+        election_83b: false, vesting: [{ date: '2025-12-31', shares: 1000 }],
+      }
+      const laterAward = {
+        ...award, id: 9003, year: 2026, exercise_date: '2026-01-01', vest_start: '2026-02-01',
+        vesting: [{ date: '2026-02-01', shares: 1000 }],
+      }
+      await route.fulfill({ response, json: [...grants, award, { ...award, id: 9002, type: 'Bonus' }, laterAward] })
+    })
     await page.goto(`${BASE}/comp-calculator`)
     await page.waitForLoadState('networkidle')
     await page.waitForTimeout(500)
+    const year = page.getByRole('combobox', { name: /^Year/ })
+    await year.selectOption('2026', { timeout: 5000 })
+    await expect(page.getByText('Awarded shares', { exact: true }).locator('..')).toContainText('$8,500')
+    await year.selectOption('2025')
     // The loans paid off at the end of 2025 still participated in its repricing.
     await expect(page.getByText('Loan principal (Dec 31, 2024)', { exact: true }).locator('..')).toContainText('$101,089')
     await expect(page.getByText('Gain on principal', { exact: true }).locator('..')).toContainText('$13,479')
+    await expect(page.getByText('Awarded shares', { exact: true }).locator('..')).toContainText('$8,500')
+    await expect(page.getByRole('region', { name: 'Selected year compensation' })).toContainText('$18,087')
     await shoot(page, 'comp-calculator-light-mobile', { fullPage: true })
     const selectedComp = page.getByRole('region', { name: 'Selected year compensation' })
     await page.getByRole('button', { name: 'Pretax salary equivalent', exact: true }).click()

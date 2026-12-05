@@ -24,6 +24,8 @@ import {
   averageAnnualInterest,
   annualInterestForYear,
   annualizedAppreciation,
+  awardedShareCompByYear,
+  type AwardedShareComp,
   unvestedPrincipalAt,
   priceRecordAt,
   computeBase,
@@ -152,7 +154,8 @@ interface YearRow {
   principal: number
   unvestedPrincipal: number
   interest: number
-  appreciation: number
+  appreciation: number | null
+  awardedShares: number
   comp: number
   comp3y: number | null
   comp5y: number | null
@@ -198,10 +201,13 @@ function computeYearRow(
   useDeduction: boolean,
   exitDate: string | null,
   compEvents: CompEvent[],
+  awardsByYear: ReadonlyMap<number, AwardedShareComp>,
 ): YearRow | null {
   const asOf = `${year}-12-31`
   const appreciation = annualizedAppreciation(data.prices, asOf, 1)
-  if (appreciation == null) return null
+  const award = awardsByYear.get(year)
+  const awardedShares = award?.amount ?? 0
+  if (appreciation == null && !award) return null
 
   const exitYear = exitDate ? parseInt(exitDate.slice(0, 4)) : null
   const afterExit = exitYear != null && year > exitYear
@@ -218,6 +224,7 @@ function computeYearRow(
       unvestedPrincipal: 0,
       interest: 0,
       appreciation,
+      awardedShares: 0,
       comp: 0,
       comp3y: null,
       comp5y: null,
@@ -246,37 +253,46 @@ function computeYearRow(
     : 0
   const principal = Math.max(0, rawPrincipal - unvestedPrincipal)
   const interest = annualInterestForYear(data.loans, data.payments, data.sales, year)
-  const comp = useDeduction
-    ? computeWithDeduction(appreciation, principal, interest, m)
-    : computeBase(appreciation, principal, interest)
+  const financingComp = useDeduction
+    ? computeWithDeduction(appreciation ?? 0, principal, interest, m)
+    : computeBase(appreciation ?? 0, principal, interest)
+  const comp = financingComp + awardedShares
 
-  const rolling = (w: 3 | 5): number | null => {
+  const rolling = (w: 3 | 5) => {
     const r = annualizedAppreciation(data.prices, asOf, w)
     if (r == null) return null
     const L = exitDate
       ? averageAdjustedPrincipal(data.loans, data.payments, data.sales, data.grants, asOf, w, exitDate)
       : averageOutstandingPrincipal(data.loans, data.payments, data.sales, asOf, w)
     const I = averageAnnualInterest(data.loans, data.payments, data.sales, asOf, w)
-    return useDeduction ? computeWithDeduction(r, L, I, m) : computeBase(r, L, I)
+    const financing = useDeduction ? computeWithDeduction(r, L, I, m) : computeBase(r, L, I)
+    let awardTotal = 0
+    for (let y = year - w + 1; y <= year; y++) awardTotal += awardsByYear.get(y)?.amount ?? 0
+    const averageAward = awardTotal / w
+    return {
+      comp: financing + averageAward,
+      taxEquiv: computeTaxEquivSalary(financing, c, m) + averageAward,
+    }
   }
 
   const comp3y = rolling(3)
   const comp5y = rolling(5)
 
-  const taxEquiv = computeTaxEquivSalary(comp, c, m)
+  const taxEquiv = computeTaxEquivSalary(financingComp, c, m) + awardedShares
   return {
     year,
     principal,
     unvestedPrincipal,
     interest,
     appreciation,
+    awardedShares,
     comp,
-    comp3y,
-    comp5y,
+    comp3y: comp3y?.comp ?? null,
+    comp5y: comp5y?.comp ?? null,
     taxEquiv,
-    taxEquiv3y: comp3y != null ? computeTaxEquivSalary(comp3y, c, m) : null,
-    taxEquiv5y: comp5y != null ? computeTaxEquivSalary(comp5y, c, m) : null,
-    isProjected: isYearProjected(data.prices, year),
+    taxEquiv3y: comp3y?.taxEquiv ?? null,
+    taxEquiv5y: comp5y?.taxEquiv ?? null,
+    isProjected: isYearProjected(data.prices, year) || !!award?.isProjected,
     afterExit: false,
     salary,
     salaryIsProrated,
@@ -323,7 +339,7 @@ function ChartTooltip({ active, payload, label, c, useDeduction, m, taxEquivView
     >
       <p className="font-semibold tabular-nums">{label}{row.isProjected ? ' · projected' : ''}</p>
       <p className="tabular-nums">{mainLabel}: {fmt$(mainValue)}</p>
-      <p className="tabular-nums opacity-80">Appreciation: {fmtPct(row.appreciation)}</p>
+      <p className="tabular-nums opacity-80">Appreciation: {row.appreciation == null ? 'Unavailable' : fmtPct(row.appreciation)}</p>
       <p className="tabular-nums opacity-80">
         Interest{useDeduction ? ' (after deduction)' : ''}: {fmt$(interestCost)}
       </p>
@@ -381,10 +397,10 @@ function YearDetailPanel({ row, m, c, useDeduction, year }: {
   }
 
   const hasCompEvents = row.salary > 0 || row.bonus > 0
-  const gain = row.appreciation * row.principal
+  const gain = (row.appreciation ?? 0) * row.principal
   const taxBenefit = row.interest * m
   const interestCost = useDeduction ? row.interest - taxBenefit : row.interest
-  const afterTax = row.comp * (1 - c)
+  const afterTax = (row.comp - row.awardedShares) * (1 - c) + row.awardedShares * (1 - m)
   return (
     <div className="rounded-lg border border-rose-300 bg-rose-50 p-4 dark:border-rose-700 dark:bg-rose-950/30">
       <div className="flex items-baseline justify-between gap-2">
@@ -404,10 +420,13 @@ function YearDetailPanel({ row, m, c, useDeduction, year }: {
         {hasCompEvents ? `pretax-equivalent total comp in ${row.year}` : `net Epic stock comp in ${row.year}`}
       </p>
 
+      {row.appreciation == null && (
+        <p className="mt-2 text-xs text-cs-text-2">Partial total. Loan appreciation needs a prior-year share price.</p>
+      )}
       <dl className="mt-4 space-y-1.5 text-xs">
         <div className="flex justify-between gap-2">
           <dt className="text-cs-text-2">Stock appreciation in {row.year}</dt>
-          <dd className="tabular-nums text-cs-text">{fmtPct(row.appreciation)}</dd>
+          <dd className="tabular-nums text-cs-text">{row.appreciation == null ? 'Unavailable' : fmtPct(row.appreciation)}</dd>
         </div>
         <div className="flex justify-between gap-2">
           <dt className="text-cs-text-2">
@@ -423,7 +442,7 @@ function YearDetailPanel({ row, m, c, useDeduction, year }: {
         )}
         <div className="flex justify-between gap-2 border-t border-rose-200 pt-1.5 dark:border-rose-800">
           <dt className="text-cs-text-2">Gain on principal</dt>
-          <dd className="tabular-nums text-cs-text">{fmt$(gain)}</dd>
+          <dd className="tabular-nums text-cs-text">{row.appreciation == null ? 'Unavailable' : fmt$(gain)}</dd>
         </div>
         {useDeduction ? (
           <>
@@ -448,6 +467,12 @@ function YearDetailPanel({ row, m, c, useDeduction, year }: {
             <dd className="tabular-nums text-cs-text">−{fmt$(interestCost)}</dd>
           </div>
         )}
+        {row.awardedShares > 0 && (
+          <div className="flex justify-between gap-2">
+            <dt className="text-cs-text-2">Awarded shares</dt>
+            <dd className="tabular-nums text-cs-text">{fmt$(row.awardedShares)}</dd>
+          </div>
+        )}
         <div className="flex justify-between gap-2 border-t border-rose-200 pt-1.5 dark:border-rose-800">
           <dt className={hasCompEvents ? 'text-cs-text-2' : 'font-semibold text-cs-text'}>Net stock comp</dt>
           <dd className={`tabular-nums ${hasCompEvents ? 'text-cs-text' : 'font-semibold text-cs-text'}`}>{fmt$(row.comp)}</dd>
@@ -456,7 +481,7 @@ function YearDetailPanel({ row, m, c, useDeduction, year }: {
 
       <dl className="mt-4 space-y-1.5 border-t border-rose-200 pt-3 text-xs dark:border-rose-800">
         <div className="flex justify-between gap-2">
-          <dt className="text-cs-text-2">After capital gains tax ({fmtPct(c, 1)})</dt>
+          <dt className="text-cs-text-2">{row.awardedShares > 0 ? 'Stock comp after taxes' : 'After capital gains tax (' + fmtPct(c, 1) + ')'}</dt>
           <dd className="tabular-nums text-cs-text">{fmt$(afterTax)}</dd>
         </div>
         <div className="flex justify-between gap-2">
@@ -1103,11 +1128,16 @@ function CompCalculatorAccount() {
     for (const l of data.loans) years.add(l.loan_year)
     for (const p of data.prices) years.add(parseInt(p.effective_date.slice(0, 4)))
     if (!years.size) return []
+    const awardsByYear = awardedShareCompByYear(data.grants, data.prices, exitDate)
+    const horizon = Math.max(Number(today.slice(0, 4)), ...years)
+    for (const year of awardsByYear.keys()) {
+      if (year <= horizon) years.add(year)
+    }
     const min = Math.min(...years)
     const max = Math.max(...years)
     const raw: YearRow[] = []
     for (let y = min; y <= max; y++) {
-      const row = computeYearRow(data, y, m, c, deductOn, exitDate, compEvents)
+      const row = computeYearRow(data, y, m, c, deductOn, exitDate, compEvents, awardsByYear)
       if (row) raw.push(row)
     }
     // Post-process: compute rolling averages of salary+bonus and add to stock-comp rolling totals
@@ -1132,7 +1162,7 @@ function CompCalculatorAccount() {
         totalTaxEquiv5y: row.taxEquiv5y != null ? row.taxEquiv5y + (sb5 ?? 0) : null,
       }
     })
-  }, [data, m, c, deductOn, exitDate, compEvents])
+  }, [data, m, c, deductOn, exitDate, compEvents, today])
 
   // Which year the table is showing. Until the reader picks one — or when the
   // one they picked is no longer in `rows` — this year is shown, or the last.
@@ -1392,17 +1422,22 @@ function CompCalculatorAccount() {
               Epic gives you to buy company stock. That makes it hard to compare with offers structured as cash + RSUs.
             </p>
             <p className="mb-2">In one number, your annual comp from the program is:</p>
-            <p className="font-mono text-[11px]">net comp = (stock appreciation %) × (opening loan principal) − (interest paid)</p>
+            <p className="font-mono text-[11px]">stock comp = (stock appreciation %) × (opening loan principal) − (interest paid) + (awarded shares)</p>
             <p className="mt-2">
               The January 1 price change applies to the loan balance on December 31 of the previous year.
               The Results chart shows that figure for every year we have price data for. Pick a year (or click a bar) to see the breakdown.
               Toggle the rolling-average overlays to smooth out spikes from Epic's annual repricing.
             </p>
+            <p className="mt-2">
+              Catch-Up, Free, and Developer Bonus Shares are valued at vest, or at exercise with an 83(b) election.
+              A planned exit counts only shares vested by that date. Enter year-end bonuses under Pay.
+              Award dates need a share price effective on or before that date.
+            </p>
           </div>
           <div className="rounded-xl border border-cs-border bg-cs-raised p-4 text-xs leading-relaxed text-cs-text-2 ">
             <p>
               <strong>Equivalent pretax salary</strong> is what you'd need in pretax salary (taxed at your ordinary income rate of{' '}
-              <strong>{fmtPct(m, 1)}</strong>) to net the same after-tax dollars as this comp (taxed at your blended long-term capital gains rate of <strong>{fmtPct(c, 1)}</strong>). Tweak rates in <Link to="/settings#tax" className="text-cs-brand dark:text-rose-300 underline">tax settings</Link>.
+              <strong>{fmtPct(m, 1)}</strong>) to net the same after-tax dollars. Loan-funded gains use your blended long-term capital gains rate of <strong>{fmtPct(c, 1)}</strong>. Awarded shares use your ordinary income rate. Tweak rates in <Link to="/settings#tax" className="text-cs-brand dark:text-rose-300 underline">tax settings</Link>.
             </p>
             <p className="mt-2 text-cs-muted">
               Estimates only — actual outcomes depend on AMT, state rules, and how your investment-interest deduction interacts with the rest of your return.

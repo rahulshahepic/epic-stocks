@@ -252,7 +252,7 @@ function computeYearRow(
     ? unvestedPrincipalAt(data.loans, data.payments, data.sales, data.grants, principalDate, exitDate)
     : 0
   const principal = Math.max(0, rawPrincipal - unvestedPrincipal)
-  const interest = appreciation == null ? 0 : annualInterestForYear(data.loans, data.payments, data.sales, year)
+  const interest = annualInterestForYear(data.loans, data.payments, data.sales, year)
   const financingComp = useDeduction
     ? computeWithDeduction(appreciation ?? 0, principal, interest, m)
     : computeBase(appreciation ?? 0, principal, interest)
@@ -420,6 +420,9 @@ function YearDetailPanel({ row, m, c, useDeduction, year }: {
         {hasCompEvents ? `pretax-equivalent total comp in ${row.year}` : `net Epic stock comp in ${row.year}`}
       </p>
 
+      {row.appreciation == null && (
+        <p className="mt-2 text-xs text-cs-text-2">Partial total. Loan appreciation needs a prior-year share price.</p>
+      )}
       <dl className="mt-4 space-y-1.5 text-xs">
         <div className="flex justify-between gap-2">
           <dt className="text-cs-text-2">Stock appreciation in {row.year}</dt>
@@ -439,7 +442,7 @@ function YearDetailPanel({ row, m, c, useDeduction, year }: {
         )}
         <div className="flex justify-between gap-2 border-t border-rose-200 pt-1.5 dark:border-rose-800">
           <dt className="text-cs-text-2">Gain on principal</dt>
-          <dd className="tabular-nums text-cs-text">{fmt$(gain)}</dd>
+          <dd className="tabular-nums text-cs-text">{row.appreciation == null ? 'Unavailable' : fmt$(gain)}</dd>
         </div>
         {useDeduction ? (
           <>
@@ -1125,9 +1128,13 @@ function CompCalculatorAccount() {
     for (const l of data.loans) years.add(l.loan_year)
     for (const p of data.prices) years.add(parseInt(p.effective_date.slice(0, 4)))
     if (!years.size) return []
+    const awardsByYear = awardedShareCompByYear(data.grants, data.prices, exitDate)
+    const horizon = Math.max(Number(today.slice(0, 4)), ...years)
+    for (const year of awardsByYear.keys()) {
+      if (year <= horizon) years.add(year)
+    }
     const min = Math.min(...years)
     const max = Math.max(...years)
-    const awardsByYear = awardedShareCompByYear(data.grants, data.prices, exitDate)
     const raw: YearRow[] = []
     for (let y = min; y <= max; y++) {
       const row = computeYearRow(data, y, m, c, deductOn, exitDate, compEvents, awardsByYear)
@@ -1155,7 +1162,7 @@ function CompCalculatorAccount() {
         totalTaxEquiv5y: row.taxEquiv5y != null ? row.taxEquiv5y + (sb5 ?? 0) : null,
       }
     })
-  }, [data, m, c, deductOn, exitDate, compEvents])
+  }, [data, m, c, deductOn, exitDate, compEvents, today])
 
   // Which year the table is showing. Until the reader picks one — or when the
   // one they picked is no longer in `rows` — this year is shown, or the last.

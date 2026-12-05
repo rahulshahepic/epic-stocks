@@ -12,8 +12,9 @@ merge without a formal approving review. Existing CI rules still apply.
 this instruction is the explicit request. Pushing commits without a PR leaves
 work nobody can see or review.
 
-**Carry implementation through staging.** Once independent review is clear and
-required CI passes, merge to `staging` and continue the staging-to-main process
+**Carry implementation through staging.** Merge to `staging` once the
+claiming reviewer clears the exact head and sets `Ready to merge`, required CI
+passes, and review threads and holds are clear. Continue the staging-to-main process
 in REVIEW_POLICY.md without asking again. Rahul's standing authorization applies
 to agents authenticated through his account. Respect an explicit hold or a
 review-only / PR-only task. For Rahul-requested fixes and contributor-filed

@@ -11,18 +11,17 @@ approving or merging a pull request. It applies to all contributors and agents.
   from `staging`. Keep all required CI checks passing.
 - Have ChatGPT/Codex or Claude review the current head in a separate review
   session. Prefer the other assistant when one wrote the implementation.
-- Request that review by adding the `Needs Review` label after your final push
-  for each batch (on opening the PR and after each round of fixes). Pushes
-  alone do not start it. Leave `Under Review`, `Waiting for Changes` and
-  `Ready to merge` to the review session.
-- Finish authorized implementation tasks by merging the feature PR into
-  `staging` once current-head independent review is clear, all required CI
-  passes, and no unresolved feedback or explicit hold remains. This is Rahul's
-  standing authorization for agents authenticated through his account; do not
-  stop at "ready to merge" or ask again for permission to merge to staging.
-  A task-specific instruction to hold, review only, or open a PR only takes precedence.
-  Record review clearance in a comment naming the current head SHA; never reuse
-  clearance for an earlier head.
+- Request review with `Needs Review` after the final push in each batch. On a
+  claimed PR this asks the same reviewer to re-review. The claim survives
+  pushes and `Waiting for Changes`. A subsequent run of the same review
+  routine can resume the claim. The claimant owns review threads and the
+  `Under Review`, `Waiting for Changes`, and `Ready to merge` labels.
+  A new reviewer needs a recorded release or Rahul-authorized handoff.
+- Merge an authorized feature PR into `staging` once the claiming reviewer
+  records clearance for the exact head SHA and sets `Ready to merge`, all
+  required checks pass, and no open threads, active review labels, or holds
+  remain. A task-specific hold, review-only, or PR-only instruction takes
+  precedence. See REVIEW_POLICY.md → "Review ownership and re-review".
 - After merging a PR into `staging`, open (or reuse) the `staging` → `main` PR,
   subscribe to its activity, and merge it with a merge commit once all required
   CI and the staging deploy pass and nothing blocks it. If something fails,

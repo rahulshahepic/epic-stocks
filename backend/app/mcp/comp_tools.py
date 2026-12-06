@@ -386,7 +386,11 @@ def _update_compensation(ctx: ToolContext, args: dict):
     allowed = {"amount", "effective_date"} if before.get("type") == "salary" else {"amount", "date", "note"}
     if changes.keys() - allowed:
         raise ValueError("Supply the fields allowed for this compensation entry type")
-    corrected = _normalise({**before, **changes}, [])
+    candidate = {**before, **changes}
+    if (candidate.get("type") == "bonus" and "date" not in changes
+            and not candidate.get("date") and type(candidate.get("year")) is int):
+        candidate["date"] = f"{candidate['year']}-12-31"
+    corrected = _normalise(candidate, [])
     after = {**before, **corrected, "id": entry_id}
     if before["type"] == "bonus" and "note" not in corrected:
         after.pop("note", None)

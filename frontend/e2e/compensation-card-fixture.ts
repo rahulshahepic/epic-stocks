@@ -1,7 +1,6 @@
 import { readFileSync } from 'node:fs'
 import type { Page } from '@playwright/test'
 
-const html = readFileSync(new URL('../../backend/app/mcp/compensation.html', import.meta.url), 'utf8')
 const row = {
   year: 2026, salary: 140000, bonus: 28000, comp: 42000,
   taxEquiv: 52000, totalComp: 210000, totalTaxEquiv: 220000,
@@ -9,6 +8,7 @@ const row = {
 }
 
 export async function compensationHost(page: Page, theme: 'light' | 'dark') {
+  const html = readFileSync(new URL('../../backend/app/mcp/compensation.html', import.meta.url), 'utf8')
   await page.goto('about:blank')
   await page.evaluate(({ html, theme, row }) => {
     const frame = document.createElement('iframe')

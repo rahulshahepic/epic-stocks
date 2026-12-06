@@ -4,7 +4,8 @@ import subprocess
 import pytest
 
 from app.mcp import compensation_calculator as calculator
-from tests.conftest import register_user
+from scaffold.models import User
+from tests.conftest import register_user, user_key
 from tests.test_mcp_tools import Mcp, seed
 
 
@@ -71,3 +72,28 @@ def test_bundled_calculator_through_mcp(mcp):
     row = next(row for row in result["rows"] if row["year"] == 2021)
     assert row["afterExit"] and row["totalTaxEquiv"] == 100000
     assert result["offer_difference"] == 23000
+
+
+@pytest.mark.skipif(not calculator.RUNNER.exists(), reason="Requires the bundled compensation engine")
+@pytest.mark.parametrize(("stored", "bonus"), [
+    ([{"id": "legacy", "type": "bonus", "year": 2021, "amount": 5000}], 5000),
+    ({"2021": 5000}, 0),
+])
+def test_bundled_calculator_reads_legacy_records(mcp, db_session, stored, bonus):
+    owner = db_session.query(User).one()
+    with user_key(owner):
+        owner.comp_entries = stored
+        db_session.commit()
+
+    result = mcp.call("calculate_compensation", year=2021)
+    assert next(row for row in result["rows"] if row["year"] == 2021)["bonus"] == bonus
+
+
+def test_correct_legacy_year_only_bonus(mcp, db_session):
+    owner = db_session.query(User).one()
+    with user_key(owner):
+        owner.comp_entries = [{"id": "legacy", "type": "bonus", "year": 2021, "amount": 5000}]
+        db_session.commit()
+    result = mcp.confirm_write("update_compensation", id="legacy", changes={"amount": 5100})
+    assert result["entry"]["date"] == "2021-12-31"
+    assert result["entry"]["amount"] == 5100

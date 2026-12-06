@@ -6,7 +6,7 @@ from datetime import date
 from pathlib import Path
 
 from app.routers import grants, loans, prices, sales
-from scaffold.models import TaxSettings
+from app.tax_settings import tax_settings_or_defaults
 from schemas import GrantOut, LoanOut, LoanPaymentOut, PriceOut, SaleOut
 from scaffold.oauth.scopes import COMP_READ, EQUITY_READ
 
@@ -83,12 +83,10 @@ def _snapshot(ctx: ToolContext, args: dict):
         except (TypeError, ValueError):
             raise ValueError("exit_date must be YYYY-MM-DD or null") from None
 
-    settings = ctx.db.query(TaxSettings).filter_by(user_id=owner.id).first()
-    rates = {key: getattr(settings, key) if settings else default
-             for key, default in sales.WI_DEFAULTS.items()}
-    ordinary = rates["federal_income_rate"] + rates["state_income_rate"]
-    gains = rates["federal_lt_cg_rate"] + rates["state_lt_cg_rate"] + rates["niit_rate"]
-    deduct = args.get("deduct_interest", bool(settings and settings.deduct_investment_interest))
+    settings = tax_settings_or_defaults(owner, ctx.db)
+    ordinary = settings.federal_income_rate + settings.state_income_rate
+    gains = settings.federal_lt_cg_rate + settings.state_lt_cg_rate + settings.niit_rate
+    deduct = args.get("deduct_interest", bool(settings.deduct_investment_interest))
 
     def encode(schema, rows):
         return [schema.model_validate(row).model_dump(mode="json") for row in rows]

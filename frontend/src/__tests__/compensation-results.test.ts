@@ -1,8 +1,18 @@
 import { describe, expect, it } from 'vitest'
 import type { PriceEntry } from '../api.ts'
-import { compensationRows, type CompEvent } from '../app/pages/compensation-results'
+import { compensationRows, normalizeCompEvents, type CompEvent } from '../app/pages/compensation-results'
 
 describe('shared compensation results', () => {
+  it('reads year-only bonuses and ignores legacy per-year dictionaries', () => {
+    const prices = [{ effective_date: '2020-01-01', price: 100 }] as PriceEntry[]
+    const data = { prices, loans: [], payments: [], sales: [], grants: [] }
+    const legacy = [{ id: 'old', type: 'bonus', year: 2021, amount: 5000 }]
+    expect(normalizeCompEvents(legacy)[0]).toMatchObject({ date: '2021-12-31' })
+    const through2021 = { ...data, prices: [...prices, { ...prices[0], effective_date: '2021-01-01' }] }
+    expect(compensationRows(through2021, 0.4, 0.2, false, null, legacy, '2021-12-31')[0].bonus).toBe(5000)
+    expect(compensationRows(through2021, 0.4, 0.2, false, null, { 2021: 5000 }, '2021-12-31')[0].bonus).toBe(0)
+  })
+
   it('includes saved cash pay, loan-funded gains and pretax equivalent', () => {
     const prices = [
       { effective_date: '2024-01-01', price: 100 },

@@ -41,6 +41,17 @@ export interface BonusEvent {
 
 export type CompEvent = SalaryEvent | BonusEvent
 
+/** The oldest bonus rows stored a year rather than a payment date. */
+export function normalizeCompEvents(raw: unknown): CompEvent[] {
+  if (!Array.isArray(raw)) return []
+  return raw.filter((event): event is Record<string, unknown> =>
+    event !== null && typeof event === 'object',
+  ).map(event => event.type === 'bonus' && typeof event.year === 'number' && !event.date
+    ? { ...event, date: `${event.year}-12-31`, year: undefined }
+    : event,
+  ) as unknown as CompEvent[]
+}
+
 // ── Salary proration helpers ──────────────────────────────────────────────────
 
 function daysInYear(year: number): number {
@@ -270,13 +281,14 @@ export function compensationRows(
   c: number,
   deductOn: boolean,
   exitDate: string | null,
-  compEvents: CompEvent[],
+  rawCompEvents: unknown,
   today: string,
 ): YearRow[] {
   const years = new Set<number>()
   for (const l of data.loans) years.add(l.loan_year)
   for (const p of data.prices) years.add(parseInt(p.effective_date.slice(0, 4)))
   if (!years.size) return []
+  const compEvents = normalizeCompEvents(rawCompEvents)
   const awardsByYear = awardedShareCompByYear(data.grants, data.prices, exitDate)
   const horizon = Math.max(Number(today.slice(0, 4)), ...years)
   for (const year of awardsByYear.keys()) {

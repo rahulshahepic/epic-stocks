@@ -17,7 +17,7 @@ import { useApiData } from '../hooks/useApiData.ts'
 import { useDark } from '../../scaffold/hooks/useDark.ts'
 import { useViewing } from '../../scaffold/contexts/viewing.ts'
 import { ordinaryRate, capGainsRate } from './CompCalculator.math.ts'
-import { compensationRows, type SalaryEvent, type BonusEvent, type CompEvent, type YearRow } from './compensation-results.ts'
+import { compensationRows, normalizeCompEvents, type SalaryEvent, type BonusEvent, type CompEvent, type YearRow } from './compensation-results.ts'
 import { fmt$, fmtPct } from '../format.ts'
 import { Card } from '../../scaffold/components/ui/Card.tsx'
 import { localToday, useToday } from '../dateUtils.ts'
@@ -781,21 +781,7 @@ function CompCalculatorAccount() {
 
   useEffect(() => {
     const load = vid ? api.getSharedCompEntries(vid) : api.getCompEntries()
-    load.then(r => {
-      // Support both old dict format and new array format gracefully
-      const raw = r.entries as unknown
-      if (Array.isArray(raw)) {
-        // Migrate old bonus events that stored `year` (number) instead of `date` (YYYY-MM-DD)
-        const migrated = (raw as Array<Record<string, unknown>>).map(e => {
-          if (e.type === 'bonus' && typeof e.year === 'number' && !e.date) {
-            return { ...e, date: `${e.year}-12-31`, year: undefined }
-          }
-          return e
-        })
-        setCompEvents(migrated as unknown as CompEvent[])
-      }
-      // Old per-year dict format is silently dropped (no real data ever stored in it)
-    }).catch(() => {})
+    load.then(r => setCompEvents(normalizeCompEvents(r.entries))).catch(() => {})
   }, [vid])
 
   useEffect(() => {

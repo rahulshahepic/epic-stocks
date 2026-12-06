@@ -159,6 +159,7 @@ WRITING_TOOLS = {
     "update_retirement_params",
     "apply_changes",
     "set_investment_interest_method",
+    "update_compensation",
 }
 
 # The salary/bonus append is additive. Other writers can delete entries or
@@ -593,6 +594,15 @@ def test_every_successful_tool_result_is_parseable_json(mcp, name, monkeypatch):
     if name == "apply_changes":
         arguments = {"changes": [{"kind": "price", "action": "create",
                                   "values": {"effective_date": "2025-01-01", "price": 5.0}}]}
+    if name == "update_compensation":
+        saved = mcp.call("add_compensation", **required["add_compensation"])
+        arguments = {"id": saved["added"][0]["id"], "changes": {"amount": 190000}}
+    if name in {"calculate_compensation", "show_compensation", "refresh_compensation"}:
+        from subprocess import CompletedProcess
+        from app.mcp import compensation_calculator
+
+        monkeypatch.setattr(compensation_calculator.subprocess, "run",
+                            lambda command, **kw: CompletedProcess(command, 0, "[]"))
     payload = mcp.call(name, **arguments)
     assert isinstance(payload, (dict, list))
 

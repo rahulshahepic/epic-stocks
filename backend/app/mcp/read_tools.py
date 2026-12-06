@@ -684,8 +684,8 @@ register(Tool(
     title="Salary and bonus history",
     description=(
         "The salary and bonus entries the user keeps for the total-compensation "
-        "calculator. Use with get_dashboard to talk about equity as a share of "
-        "total pay. The website’s equivalent pretax salary and offer comparison are in "
+        "calculator. Use calculate_compensation for annual results or "
+        "show_compensation for interactive results. The website’s calculator is in "
         "Planning → Compensation Calculator."
     ),
     input_schema=_ACCOUNT_ONLY,

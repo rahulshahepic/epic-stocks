@@ -18,6 +18,9 @@ RUN npm run build
 RUN ./node_modules/.bin/tsc --target ES2022 --module ES2022 --moduleResolution bundler --skipLibCheck --outDir /app/retirement-runtime src/app/pages/Retirement.math.ts \
     && mv /app/retirement-runtime/Retirement.math.js /app/retirement-runtime/retirement.math.mjs
 
+# Bundle the website's compensation calculation for MCP.
+RUN ./node_modules/.bin/rolldown compensation-runner.ts --platform node --format esm --file /app/compensation.mjs
+
 # Stage 2: Python runtime
 FROM python:3.12-slim
 WORKDIR /app
@@ -35,10 +38,13 @@ COPY plugins/epic-stocks/ ./plugins/epic-stocks/
 # Copy built frontend into backend static dir
 COPY --from=frontend-build /app/frontend/dist ./static
 COPY --from=frontend-build /app/retirement-runtime/retirement.math.mjs ./app/retirement.math.mjs
-# Only the Node executable is needed: the simulation is a dependency-free ESM file.
+COPY --from=frontend-build /app/compensation.mjs ./app/compensation.mjs
+# The calculator bundles run with Node and need no installed packages.
 COPY --from=frontend-build /usr/local/bin/node /usr/local/bin/node
 # Verify the bundled Node executable and compiled browser engine work together.
 RUN printf '{"params":{"epicExit":1,"defaultSpend":50,"minSpend":30,"paths":100,"currentAge":50,"endAge":52,"seed":1}}' | node app/retirement_runner.mjs | python -c 'import json,sys; r=json.load(sys.stdin); assert r["paths"] == 100 and r["startingTotalM"] > 0 and 0 <= r["pctFundingShortfall"] <= 1 and r["pctFundingShortfall"] >= r["pctExhausted"] and isinstance(r["wealthByAge"], list) and len(r["wealthByAge"]) > 0 and isinstance(r["finalPercentiles"], (dict,list)) and 0 <= r["pctLiquidityShortfall"] <= 1'
+RUN printf '[{"loans":[],"payments":[],"prices":[],"sales":[],"grants":[]},0.4,0.2,false,null,[],"2026-01-01"]' | node app/compensation.mjs | python -c 'import json,sys; assert json.load(sys.stdin) == []'
+
 
 
 RUN useradd -m -u 1000 appuser && chown -R appuser /app

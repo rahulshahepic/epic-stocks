@@ -55,6 +55,11 @@ class Tool:
     blocking_io: bool = False
     staging_only: bool = False
     financial_output: bool = False
+    additional_scopes: tuple[str, ...] = ()
+
+    def missing_scope(self, granted: list[str]) -> str | None:
+        return next((scope for scope in (self.scope, *self.additional_scopes)
+                     if not granted_tool_scope(scope, granted)), None)
 
     def describe(self) -> dict[str, Any]:
         return {
@@ -95,7 +100,7 @@ def visible_to(connector: Connector) -> list[Tool]:
     from scaffold.synthetic_accounts import is_staging
     from scaffold.reviewers import identity as reviewer_identity
     return [t for t in REGISTRY.values()
-            if granted_tool_scope(t.scope, connector.scopes)
+            if t.missing_scope(connector.scopes) is None
             and (not t.staging_only or (is_staging() and not reviewer_identity(connector.user)))
             and (t.scope not in ADMIN_SCOPES or admin)]
 

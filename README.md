@@ -365,6 +365,11 @@ Date fields use your browser’s calendar and keyboard controls. Browsers withou
 
 Use **Pay** to enter salary and bonuses, **Stock assumptions** to set the exit date and interest treatment, and **Results** to compare years. The selected year’s compensation stays visible as you change sections.
 
+In MCP, `calculate_compensation` returns the same annual results and `show_compensation` opens the calculator in chat. Both can compare a pretax annual offer and try a different exit date or interest deduction without saving. Use `update_compensation` to preview and confirm a correction to a saved salary or bonus.
+
+[Compensation MCP app screenshot](screenshots/mcp-compensation-light-mobile.png) · [Dark mode](screenshots/mcp-compensation-dark-mobile.png)
+
+
 The math, in plain English: if Epic loaned you $L to buy stock, and that stock grows by *r* % a year, then the appreciation on Epic's loan is *r* × *L*. The January 1 price change applies to outstanding principal as of December 31 of the previous year. Subtract the interest for the compensation year to estimate your comp from the program.
 
 **Why loan principal is the basis.** The compensation benefit being measured is access to Epic's low-interest financing. The comparison assumes that, at another employer, you would not have equivalent financing available to invest the same additional amount. Return on the outstanding loan-funded amount, less financing costs, estimates the incremental annual benefit to compare with another employer paying cash or awarding stock as income. The loan itself remains repayable; its face value is not income.

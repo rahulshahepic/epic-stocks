@@ -188,6 +188,9 @@ _MCP_DATA = {
     'list_grants': (Job.vesting, 'grants'),
     'list_loans': (Job.loans, 'loans'),
     'get_compensation': (Job.compensation, 'entries'),
+    'calculate_compensation': (Job.compensation, 'rows'),
+    'show_compensation': (Job.compensation, 'rows'),
+    'refresh_compensation': (Job.compensation, 'rows'),
 }
 
 

@@ -11,6 +11,7 @@ import { fileURLToPath } from 'url'
 import AxeBuilder from '@axe-core/playwright'
 import { navigateTo } from './helpers.ts'
 import { comparisonSnapshot, pluginHost, retirementHost, purchaseSnapshot, mobileEditorSnapshot, snapshots, retirementSnapshot } from './plugin-host'
+import { compensationHost } from './compensation-card-fixture'
 import { backupStatus } from './backup-fixtures'
 import { openFailedImportReport } from './reporting-fixture'
 
@@ -76,6 +77,20 @@ async function expectClearWingMarker(page: Page) {
 
 test.describe('Screenshots', () => {
   for (const theme of ['light', 'dark'] as const) {
+    test('MCP compensation calculator - ' + theme + ' - mobile', async ({ page }) => {
+      await page.setViewportSize(MOBILE)
+      const card = await compensationHost(page, theme)
+      await expect(card.getByText('$220,000', { exact: true })).toBeVisible()
+      await card.getByLabel('Annual offer ($)').fill('235000')
+      await card.getByLabel('Interest deduction').selectOption('true')
+      await card.getByLabel('Exit date').fill('2030-12-31')
+      await card.getByRole('button', { name: 'Recalculate' }).click()
+      await expect(card.getByText('Offer is $15,000 above this year’s pretax equivalent.')).toBeVisible()
+      expect(await page.evaluate(() => Reflect.get(window, 'compensationRequest'))).toEqual({
+        year: 2026, deduct_interest: true, exit_date: '2030-12-31', offer_annual_pretax: 235000,
+      })
+      await card.locator('main').screenshot({ path: `${OUT}/mcp-compensation-${theme}-mobile.png` })
+    })
     test('MCP purchase results - ' + theme + ' - mobile', async ({ page }) => {
       await page.setViewportSize(MOBILE)
       const card = await retirementHost(page, theme, { initial: purchaseSnapshot })

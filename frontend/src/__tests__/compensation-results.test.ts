@@ -1,0 +1,30 @@
+import { describe, expect, it } from 'vitest'
+import type { PriceEntry } from '../api.ts'
+import { compensationRows, type CompEvent } from '../app/pages/compensation-results'
+
+describe('shared compensation results', () => {
+  it('includes saved cash pay, loan-funded gains and pretax equivalent', () => {
+    const prices = [
+      { effective_date: '2024-01-01', price: 100 },
+      { effective_date: '2025-01-01', price: 110, is_estimate: true },
+    ] as PriceEntry[]
+    const data = {
+      prices, payments: [], sales: [], grants: [],
+      loans: [{
+        id: 1, version: 1, loan_number: null, refinances_loan_id: null, grant_year: 2024, grant_type: 'Purchase', amount: 100000,
+        loan_type: 'Purchase', loan_year: 2024, disbursed_on: '2024-04-01',
+        due_date: '2030-12-31', interest_rate: 0.03,
+      }],
+    }
+    const pay: CompEvent[] = [
+      { id: 'salary', type: 'salary', effective_date: '2025-01-01', amount: 120000 },
+      { id: 'bonus', type: 'bonus', date: '2025-12-01', amount: 5000 },
+    ]
+    const row = compensationRows(data, 0.4, 0.2, true, null, pay, '2025-12-31').at(-1)
+    expect(row).toMatchObject({ year: 2025, salary: 120000, bonus: 5000, interest: 3000, isProjected: true })
+    expect(row?.comp).toBeCloseTo(8200)
+    expect(row?.totalTaxEquiv).toBeCloseTo(125000 + 8200 * 0.8 / 0.6)
+    const exited = compensationRows(data, 0.4, 0.2, true, '2024-12-31', pay, '2025-12-31').at(-1)
+    expect(exited).toMatchObject({ year: 2025, afterExit: true, comp: 0, totalTaxEquiv: 125000 })
+  })
+})

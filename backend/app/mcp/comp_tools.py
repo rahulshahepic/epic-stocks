@@ -369,6 +369,64 @@ register(Tool(
 ))
 
 
+def _update_compensation(ctx: ToolContext, args: dict):
+    entry_id = args.get("id")
+    changes = args.get("changes")
+    if not isinstance(entry_id, str) or not entry_id or not isinstance(changes, dict) or not changes:
+        raise ValueError("Supply an entry id and at least one change")
+    owner = _account(ctx, args)
+    ctx.db.refresh(owner, with_for_update=True)
+    held = _held(owner)
+    matches = [index for index, entry in enumerate(held)
+               if isinstance(entry, dict) and entry.get("id") == entry_id]
+    if len(matches) != 1:
+        raise ValueError("No unique compensation entry matches that id")
+    index = matches[0]
+    before = held[index]
+    allowed = {"amount", "effective_date"} if before.get("type") == "salary" else {"amount", "date", "note"}
+    if changes.keys() - allowed:
+        raise ValueError("Supply the fields allowed for this compensation entry type")
+    corrected = _normalise({**before, **changes}, [])
+    after = {**before, **corrected, "id": entry_id}
+    if before["type"] == "bonus" and "note" not in corrected:
+        after.pop("note", None)
+    confirm = args.get("confirm")
+    token = confirmation(owner, ctx.db, {"kind": "update_compensation", "id": entry_id, "changes": changes},
+                         before, confirm)
+    if confirm is None:
+        ctx.db.rollback()
+        return {"applied": False, "before": before, "after": after, "confirm": token}
+    consume_confirmation(owner, ctx.db)
+    held[index] = after
+    owner.comp_entries = held
+    ctx.db.commit()
+    return {"applied": True, "entry": after}
+
+
+register(Tool(
+    name="update_compensation",
+    title="Correct a salary or bonus entry",
+    description=(
+        "Preview changes to an existing salary or cash bonus by id from get_compensation. "
+        "Show the before and after values and obtain approval, then call again with the same "
+        "changes and the confirm token. Salary rates retain their entry id and type."
+    ),
+    input_schema=object_schema({
+        "account": ACCOUNT_PROPERTY,
+        "id": {"type": "string"},
+        "changes": object_schema({
+            "amount": {"type": "number", "description": "Annual salary rate or bonus payment in dollars."},
+            "effective_date": {"type": "string", "description": "Salary effective date, YYYY-MM-DD."},
+            "date": {"type": "string", "description": "Bonus pay date, YYYY-MM-DD."},
+            "note": {"type": ["string", "null"], "description": "Bonus label or null to clear it."},
+        }),
+        "confirm": RETIREMENT_CONFIRM_PROPERTY,
+    }, ["id", "changes"]),
+    scope=COMP_WRITE, additional_scopes=(COMP_READ,), handler=_update_compensation,
+    read_only=False, idempotent=False, destructive=True, financial_output=True,
+))
+
+
 # ── retirement account balances ─────────────────────────────────────────────
 #
 # Four of the simulator's inputs, named as the user sees them and mapped to the

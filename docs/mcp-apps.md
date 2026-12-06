@@ -10,6 +10,7 @@ Epic Stocks exposes **one OAuth-protected Streamable HTTP MCP server** at `https
 | --- | --- | --- | --- |
 | **Portfolio** | “Show my Epic Stocks portfolio” / `show_equity` | Summary, grants, loans, upcoming events, event-date filters, refresh and display-mode requests | `equity:read` |
 | **Retirement planner** | “Show my retirement plan” / `show_retirement` | Actual retirement Monte Carlo results, funded-path and exhaustion risks, percentile wealth chart, date/spending/allocation/insurance what-if controls | `comp:read` |
+| **Compensation Calculator** | “Show my compensation calculator” / `show_compensation` | Annual salary, bonus, stock compensation, pretax equivalent and 3- and 5-year estimates. Change the year, exit date, interest deduction or annual offer without saving. | `comp:read` and `equity:read` |
 | **Compare retirement dates** | Retirement card **Compare** button / `compare_retirement_scenarios` | The chat comparison card shows two or three scenarios side by side with expandable ending wealth percentiles. The planner’s Compare button compares two dates and defaults the second to three months later | `comp:read`; also `equity:read` for date-specific Epic exit projections |
 | **Save retirement assumptions** | Retirement card **Save these inputs** / `update_retirement_params` | Preview named fields and confirm to save. The card handles both requests after you press Save. Exploratory simulations and comparisons leave saved settings alone | `comp:write` |
 | **Import equity documents** | Conversation plus the portfolio/import workflow | Assistant interprets attachments, previews proposed changes, then applies only after explicit confirmation | Corresponding import and `equity:write` permissions |
@@ -18,7 +19,7 @@ Epic Stocks exposes **one OAuth-protected Streamable HTTP MCP server** at `https
 
 ### How MCP Apps works in this repository
 
-1. The assistant discovers `show_equity` or `show_retirement` through the same `/mcp` endpoint as ordinary tools. The tool advertises `_meta.ui.resourceUri`.
+1. The assistant discovers `show_equity`, `show_retirement`, or `show_compensation` through the same `/mcp` endpoint as ordinary tools. The tool advertises `_meta.ui.resourceUri`.
 2. The host reads the matching `ui://epic-stocks/...` resource through MCP `resources/read`, then renders its HTML in a sandboxed frame. The resource contains **no account data or credentials**.
 3. The tool returns a scoped `structuredContent` result plus JSON text fallback. The host supplies the result to the card.
 4. Card actions use the host's MCP Apps message bridge to call other scoped tools. The host can choose whether to support particular presentation features. Every tool invocation is authorized on the server, regardless of what buttons are displayed.
@@ -29,6 +30,7 @@ Epic Stocks exposes **one OAuth-protected Streamable HTTP MCP server** at `https
 | `ui://epic-stocks/portfolio-v3.html` | `backend/app/mcp/ui_tools.py`, `portfolio.html` | `equity:read` |
 | `ui://epic-stocks/retirement-v8.html` | `backend/app/mcp/retirement_tools.py`, `retirement_ui.py`, `retirement.html` | `comp:read` |
 | `ui://epic-stocks/retirement-compare-v1.html` | `backend/app/mcp/retirement_tools.py`, `retirement_ui.py`, `retirement_compare.html` | `comp:read` |
+| `ui://epic-stocks/compensation-v1.html` | `backend/app/mcp/compensation_calculator.py`, `compensation.html` | `comp:read` and `equity:read` |
 
 `backend/app/mcp/transport.py` lists and serves these resources. HTML/CSS/JS is bundled in the resource, with no third-party script or direct account API fetch. CSP, OAuth scopes, account isolation, revocation and server-side rate limits still apply. The `openai/ui` metadata enables optional ChatGPT display/entrypoint enhancements; the **basic MCP Apps protocol is shared**. Do not assume fullscreen, sidebar, host file selection, persistence or mobile presentation is identical across clients.
 

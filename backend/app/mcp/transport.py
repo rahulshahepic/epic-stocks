@@ -32,12 +32,13 @@ from scaffold.oauth.resource import Connector, require_connector
 from scaffold.oauth.settings import mcp_enabled
 from scaffold.rate_limit import check_rate_shared
 from . import admin_tools, admin_operations, comp_tools, equity_tools, import_tools, read_tools, ui_tools, retirement_tools, test_account_tools  # noqa: F401
+from . import compensation_calculator
 from .import_guide import CASH_BONUS_NOTICE
 from .ui_tools import RESOURCE_URIS, resource_contents, resource_descriptor
 from .retirement_tools import RETIREMENT_COMPARE_RESOURCE_URI, RETIREMENT_RESOURCE_URIS
 from .retirement_ui import retirement_resource_contents, retirement_resource_descriptor
 from scaffold.synthetic_accounts import is_staging, requires_synthetic, tool_account
-from .tools import REGISTRY, ToolContext, as_result, granted_tool_scope, visible_to
+from .tools import REGISTRY, ToolContext, as_result, visible_to
 
 logger = logging.getLogger(__name__)
 
@@ -222,8 +223,8 @@ def _dispatch(method: str, params: dict, request_id: Any, ctx: ToolContext, *, a
                 "portfolio; it opens an interactive view. Use the other read "
                 "tools for analysis without opening a card.\n\n"
                 "Use get_compensation for saved salary and bonus entries and get_dashboard for equity context, "
-                "when those tools are available. For an equivalent salary or an offer comparison, direct the user "
-                "to Planning → Compensation Calculator on the website. For a tour of website features and navigation, "
+                "when those tools are available. Use calculate_compensation for annual figures and offer comparisons, "
+                "or show_compensation for interactive what-if controls, when available. For a tour of website features, "
                 "see the same site's public /llms.txt.\n\n"
                 "Equity vesting, loans, sales and tax figures for the signed-in "
                 "account.\n\n"
@@ -286,6 +287,8 @@ def _dispatch(method: str, params: dict, request_id: Any, ctx: ToolContext, *, a
         if "comp:read" in connector.scopes:
             resources.extend((retirement_resource_descriptor(),
                               retirement_resource_descriptor(RETIREMENT_COMPARE_RESOURCE_URI)))
+        if all(scope in connector.scopes for scope in compensation_calculator.SCOPES):
+            resources.append(compensation_calculator.resource_descriptor())
         return _result(request_id, {"resources": resources})
 
     if method == "resources/templates/list":
@@ -305,6 +308,10 @@ def _dispatch(method: str, params: dict, request_id: Any, ctx: ToolContext, *, a
             if "comp:read" not in connector.scopes:
                 return _error(request_id, INVALID_PARAMS, "This resource requires comp:read")
             return _result(request_id, {"contents": [retirement_resource_contents(uri)]})
+        if uri == compensation_calculator.RESOURCE_URI:
+            if not all(scope in connector.scopes for scope in compensation_calculator.SCOPES):
+                return _error(request_id, INVALID_PARAMS, "This resource requires comp:read and equity:read")
+            return _result(request_id, {"contents": [compensation_calculator.compensation_resource_contents()]})
         return _error(request_id, INVALID_PARAMS, "Unknown resource")
 
     if method == "tools/call":
@@ -337,11 +344,11 @@ def _call_tool(params: dict, request_id: Any, ctx: ToolContext, *, admin: bool =
         scope=tool.scope or "",
     )
 
-    if not granted_tool_scope(tool.scope, connector.scopes):
+    if missing_scope := tool.missing_scope(connector.scopes):
         audit.finish_tool_call(ctx.db, entry, audit.DENIED)
         return _tool_failure(
             request_id,
-            f"This connection was not granted the '{tool.scope}' permission. "
+            f"This connection was not granted the '{missing_scope}' permission. "
             "Reconnect it and allow that permission to use this tool.",
         )
 

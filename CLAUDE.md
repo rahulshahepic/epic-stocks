@@ -34,6 +34,37 @@ issues, proceed through the merge to `main` after the usual gates pass. For a
 non-contributor's issue picked up independently, get Rahul's go-ahead before
 merging to `main`. Production deployment still requires Rahul's approval.
 
+## Staging MCP validation
+
+For changes that affect an MCP workflow, exercise the relevant staging connector
+as part of development and again after the change deploys to staging. This applies
+to changes in tools, permissions, MCP Apps, and shared behavior exposed through
+MCP. Reproduce the issue or establish the baseline before implementing when the
+current staging build supports it. Run the relevant automated tests as well.
+
+- For user workflows, use the staging User MCP at
+  `https://staging.epic-stocks.com/mcp`. Set up an isolated fictional account
+  using [the staging test tools](README.md#testing-the-staging-mcp-safely). Use
+  the intended scopes and render the affected card in a supported host when
+  the change affects an MCP App.
+- For admin workflows, use the staging Admin MCP at
+  `https://staging.epic-stocks.com/admin-mcp` with an authorized staging admin
+  and the scopes the workflow calls for. Use disposable staging records and
+  test destinations for side effects. Exercise any preview and confirmation
+  steps the workflow provides, then read back the result. Apply the same
+  preview, confirmation, and read-back checks to user writes when applicable.
+  Keep real user records, recipients, and production settings out of test runs.
+- If the test setup, fixtures, reset flow, or tooling cannot exercise the
+  changed behavior, improve the missing capability as part of the work and add
+  a regression test. Preserve environment isolation and the normal permissions
+  and approval flow.
+
+On the feature PR, record the baseline result or why a baseline was unavailable.
+After staging Deploy succeeds, verify the changed scenario on the deployed
+build and record the build or commit, connector, fixture, and observed result
+on the feature or promotion PR. If access or safe test data is unavailable,
+record the blocker and follow the promotion policy.
+
 ## Contributors' own data
 
 When a contributor asks for a change that depends on their own equity, suggest they connect their account through the MCP connector (`https://epic-stocks.com/mcp`, README → "Connecting Your Own AI") so the work is done against their real figures: read them, reproduce the bug, verify the fix. Read only unless they ask otherwise, never commit their figures, and see AGENTS.md → "Working from a contributor's own data".

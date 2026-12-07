@@ -42,8 +42,11 @@ for (const theme of ['light', 'dark'] as const) for (const device of ['mobile', 
     await spending.fill('140000')
     await spending.blur()
     await expect(spending.locator('..')).toContainText('= $140,000 per year')
-    await expect.poll(async () => (await (await page.request.get('/api/retirement/params')).json()).params?.taxableAdditional).toBe(0.4)
-    await expect.poll(async () => (await (await page.request.get('/api/retirement/params')).json()).params?.defaultSpend).toBe(140)
+    // expect.poll retries a wrong value but not a thrown one. The APIRequestContext reuses the
+    // keep-alive socket from loginAs, which uvicorn may close as this read goes out ("socket hang up").
+    const savedParams = () => page.request.get('/api/retirement/params').then(r => r.json()).then(b => b.params, () => undefined)
+    await expect.poll(async () => (await savedParams())?.taxableAdditional).toBe(0.4)
+    await expect.poll(async () => (await savedParams())?.defaultSpend).toBe(140)
     await sections.getByRole('tab', {name: /^Your money/}).click()
     await brokerage.fill('1000000001')
     await brokerage.blur()

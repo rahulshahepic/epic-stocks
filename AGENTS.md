@@ -5,6 +5,8 @@ in that file applies to Codex and other coding agents, including the mandatory
 test, documentation, accessibility, mobile-first, and screenshot workflows.
 Every new or changed UI needs accessibility tests alongside unit and E2E tests.
 Follow the [accessibility testing requirements](CLAUDE.md#accessibility-testing).
+For changes that affect MCP workflows, use the relevant staging connector and
+follow the [staging MCP validation requirements](CLAUDE.md#staging-mcp-validation).
 
 Read and follow [REVIEW_POLICY.md](REVIEW_POLICY.md) before opening, reviewing,
 approving or merging a pull request. It applies to all contributors and agents.

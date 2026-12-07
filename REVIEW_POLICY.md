@@ -19,7 +19,10 @@ Claude implementations. Record the reviewer, full head SHA, findings and
 validation in the PR. Check the changed diff, relevant tests and unresolved
 threads again after a new push. For UI changes, verify that the
 [accessibility tests](CLAUDE.md#accessibility-testing) cover the changed screens
-and interactions before clearing the PR.
+and interactions before clearing the PR. For changes affecting MCP workflows,
+verify that the PR records the staging baseline or explains why it was
+unavailable, and check relevant fixture and test-tool changes. See
+[staging MCP validation](CLAUDE.md#staging-mcp-validation).
 
 ### Assign the reviewer
 
@@ -183,6 +186,11 @@ that the paragraph above otherwise requires. It gives no permission to deploy.
      successfully. That run is the only thing that applies migrations and
      health-checks against a real database before production, so a run that is
      still in progress, failed or missing means wait or stop, not merge;
+   - for each carried change that affects an MCP workflow, the feature or
+     promotion PR records a successful check through the relevant staging User
+     or Admin MCP after that deployment. The record names the staging build
+     or commit, connector, test scenario, and observed result. Blocked or
+     missing validation holds promotion until that check can be completed;
    - it has no merge conflicts with `main`. Being `behind` `main` is normal and
      does not block. Each promotion's merge commit lands only on `main`, so
      `staging` is always at least one commit behind, and `main` deliberately

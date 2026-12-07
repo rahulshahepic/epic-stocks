@@ -111,6 +111,28 @@ Follow the order in SPEC.md. Build backend first, then frontend. **Every step mu
 - **Run E2E tests via `./e2e.sh` from the repo root.** This script handles type-checking, starting a fresh backend + Vite server, waiting for both to be healthy, and cleanup. Do not manually spin up servers and run Playwright separately.
 - Known-good values for core logic validation: 89 events, final cum_shares=558500, cum_income=$144,325, cum_cap_gains=$1,224,195. (cum_shares was 269843 before Loan Payoff refactor; was 571500 before fixture dp_shares updated from -2000 to -15000.)
 
+## Accessibility testing
+
+**Every new or changed UI needs accessibility tests alongside its unit and E2E
+tests.** Add or extend tests in the required Playwright suite for the affected
+website or MCP App screens. A UI change is incomplete until those tests pass.
+
+- Run axe with the WCAG 2.1 A and AA rule tags (`wcag2a`, `wcag2aa`,
+  `wcag21a`, `wcag21aa`) and assert zero violations in the affected UI.
+  Test the populated view and affected interaction states, such as open
+  disclosures, dialogs, validation errors, and results. Exercise light and
+  dark themes on mobile and cover desktop where the layout or controls differ.
+- Test the affected interaction by keyboard. Assert accessible names and
+  roles, focus order and visibility, and focus entry and restoration where
+  applicable. Verify that status updates, validation errors, and chart or
+  table equivalents are available to assistive technology.
+- Check WCAG text contrast in both themes. Where axe cannot judge the
+  foreground and background, add a targeted check for the changed content,
+  including SVG chart labels when applicable. See
+  `frontend/e2e/populated-contrast.spec.ts` for chart-axis checks.
+- For changed flows, check keyboard and screen-reader behavior that automation
+  cannot establish, and report the coverage and any limitations in the PR.
+
 ## Debugging CI Failures
 - **Read CI logs with `curl`, not WebFetch.** WebFetch truncates large log files mid-build and never reaches the test output. Use:
   ```bash

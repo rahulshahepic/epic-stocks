@@ -17,7 +17,9 @@ Every PR receives a review from ChatGPT/Codex or Claude in a separate review
 session before merging. Claude reviews Codex implementations and Codex reviews
 Claude implementations. Record the reviewer, full head SHA, findings and
 validation in the PR. Check the changed diff, relevant tests and unresolved
-threads again after a new push.
+threads again after a new push. For UI changes, verify that the
+[accessibility tests](CLAUDE.md#accessibility-testing) cover the changed screens
+and interactions before clearing the PR.
 
 ### Assign the reviewer
 

@@ -1539,6 +1539,15 @@ Pass Playwright args as needed:
 ./e2e.sh --reporter=list
 ```
 
+The required Playwright job checks text contrast on the populated Dashboard,
+retirement planner and Compensation Calculator in light and dark mode. It also
+checks chart-axis labels against their chart surface at 4.5:1. To run these cases
+with the local SQLite test setup:
+
+```bash
+E2E_LOCAL=1 PLAYWRIGHT_SPECS=e2e/populated-contrast.spec.ts ./e2e.sh
+```
+
 #### Regenerating Screenshots
 
 First-time setup:

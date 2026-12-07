@@ -3,6 +3,8 @@
 Read [CLAUDE.md](CLAUDE.md) in full before changing this repository. Every rule
 in that file applies to Codex and other coding agents, including the mandatory
 test, documentation, accessibility, mobile-first, and screenshot workflows.
+Every new or changed UI needs accessibility tests alongside unit and E2E tests.
+Follow the [accessibility testing requirements](CLAUDE.md#accessibility-testing).
 
 Read and follow [REVIEW_POLICY.md](REVIEW_POLICY.md) before opening, reviewing,
 approving or merging a pull request. It applies to all contributors and agents.

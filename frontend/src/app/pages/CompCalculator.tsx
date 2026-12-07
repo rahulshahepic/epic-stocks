@@ -117,7 +117,7 @@ function YearDetailPanel({ row, m, c, useDeduction, year }: {
     }
     return (
       <div className="rounded-lg border border-rose-300 bg-rose-50 p-4 dark:border-rose-700 dark:bg-rose-950/30">
-        <p className="text-xs font-semibold uppercase tracking-wide text-cs-brand">{row.year}</p>
+        <p className="text-xs font-semibold uppercase tracking-wide text-cs-brand dark:text-rose-300">{row.year}</p>
         <p className="mt-1 text-3xl font-bold tabular-nums text-cs-text">{fmt$(row.totalComp)}</p>
         <p className="mt-0.5 text-xs text-cs-text-2">total cash comp in {row.year} (after exit)</p>
         <dl className="mt-4 space-y-1.5 text-xs">
@@ -146,7 +146,7 @@ function YearDetailPanel({ row, m, c, useDeduction, year }: {
   return (
     <div className="rounded-lg border border-rose-300 bg-rose-50 p-4 dark:border-rose-700 dark:bg-rose-950/30">
       <div className="flex items-baseline justify-between gap-2">
-        <p className="text-xs font-semibold uppercase tracking-wide text-cs-brand">
+        <p className="text-xs font-semibold uppercase tracking-wide text-cs-brand dark:text-rose-300">
           {row.year}{row.year === currentYear() ? ' · current year' : ''}
         </p>
         {row.isProjected && (

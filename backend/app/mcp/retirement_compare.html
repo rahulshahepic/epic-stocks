@@ -72,6 +72,7 @@ summary { cursor: pointer; font-weight: 650; padding: 12px 2px; min-height: 44px
   const money = new Intl.NumberFormat('en-US', {
     style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 2,
   });
+  const sharePrice = new Intl.NumberFormat('en-US', {style: 'currency', currency: 'USD'});
   const percent = new Intl.NumberFormat('en-US', {style: 'percent', maximumFractionDigits: 2});
   const dollars = n => Number.isFinite(n) ? money.format(n) + 'M' : '—';
   const probability = n => Number.isFinite(n) ? percent.format(n) : '—';
@@ -113,6 +114,29 @@ summary { cursor: pointer; font-weight: 650; padding: 12px 2px; min-height: 44px
     const source = node('small', scenario.exitSource === 'projected_exit' ? 'After tax and loans' : 'Fixed input');
     source.className = 'source';
     amount.append(source);
+    const quote = scenario.exitProjection;
+    if (Number.isFinite(quote?.annual_appreciation) && quote.price_path?.length) {
+      const details = node('details');
+      details.append(node('summary', probability(quote.annual_appreciation) + ' annual appreciation'));
+      const values = node('div');
+      for (const line of [
+        'Gross vested: ' + sharePrice.format(quote.gross_vested),
+        'Liquidation tax: ' + sharePrice.format(quote.liquidation_tax),
+        'Debt at exit: ' + sharePrice.format(quote.outstanding_principal +
+          quote.outstanding_accrued_interest + quote.outstanding_projected_loans + quote.projected_payoffs_before_exit),
+        'Net exit cash: ' + sharePrice.format(quote.net_cash),
+      ]) values.append(node('p', line));
+      const path = node('ul');
+      for (const row of quote.price_path) {
+        let value = row.price_effective_date + ' · ' + sharePrice.format(row.price);
+        value += row.price_is_estimate ? ' projected' : ' confirmed';
+        if (row.announced_date) value += ' · announced ' + row.announced_date;
+        if (row.expected_announcement_date) value += ' · expected announcement ' + row.expected_announcement_date;
+        path.append(node('li', value));
+      }
+      details.append(values, path);
+      amount.append(details);
+    }
     return amount;
   }
 

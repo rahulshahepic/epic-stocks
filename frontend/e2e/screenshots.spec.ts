@@ -167,6 +167,50 @@ test.describe('Screenshots', () => {
     await shoot(page, 'mcp-retirement-editor-light-mobile', { fullPage: true })
   })
 
+  test('retirement appreciation comparison - light - mobile', async ({ page }) => {
+    await authedPage(page, MOBILE, 'light')
+    const api = `${BASE}/api`
+    expect((await page.request.post(`${api}/auth/test-login`, {
+      data: { email: 'appreciation@screenshots.example.test', name: 'Planning Demo' },
+    })).ok()).toBe(true)
+    const year = new Date().getFullYear()
+    const savedDate = `${year + 6}-01-01`
+    const scenarioDate = `${year + 4}-01-01`
+    expect((await page.request.post(`${api}/prices`, {
+      data: { effective_date: `${year}-01-01`, price: 100, is_estimate: false },
+    })).ok()).toBe(true)
+    expect((await page.request.post(`${api}/grants`, {
+      data: { year: 2020, type: 'Purchase', shares: 100_000, price: 10,
+        vest_start: '2021-03-01', periods: 5, exercise_date: '2020-12-31' },
+    })).ok()).toBe(true)
+    expect((await page.request.put(`${api}/retirement/params`, { data: { params: {
+      retirementDate: savedDate, epicExitMode: 'auto', paths: 100, seed: 1729, currentAge: 45,
+      endAge: 85, defaultSpend: 160, minSpend: 100,
+    } } })).ok()).toBe(true)
+    await page.goto(`${BASE}/retirement`)
+    await page.getByRole('button', { name: /Simulate.*retirements/ }).click()
+    await page.getByText('Compare with hypothetical Epic appreciation', { exact: true }).click()
+    const form = page.getByRole('form', { name: 'Hypothetical Epic appreciation' })
+    await form.getByLabel('Comparison retirement date').fill(scenarioDate)
+    await form.getByLabel('Annual Epic appreciation (%)').fill('25')
+    await form.getByRole('button', { name: 'Run comparison' }).click()
+    const comparison = page.getByRole('table', { name: 'Comparison of retirement dates' })
+    await expect(comparison).toBeVisible()
+    await page.getByText('Scenario share prices', { exact: true }).click()
+    await expect(page.getByText(/244\.14 projected/)).toBeVisible()
+    const audit = await new AxeBuilder({ page }).include('[aria-label="Hypothetical Epic appreciation"]')
+      .include('#retirement-comparison').withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
+    expect(audit.violations).toEqual([])
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(MOBILE.width)
+    const saved = await (await page.request.get(`${api}/retirement/params`)).json()
+    expect(saved.params.retirementDate).toBe(savedDate)
+    expect(await (await page.request.get(`${api}/prices`)).json()).toHaveLength(1)
+    await comparison.locator('../..').screenshot({
+      path: `${OUT}/retirement-appreciation-light-mobile.png`,
+      style: '.sticky,[aria-label="Mobile navigation"]{visibility:hidden!important}',
+    })
+  })
+
   for (const theme of ['light', 'dark'] as const) {
     test('retirement purchase outcomes - ' + theme + ' - mobile', async ({ page }) => {
       await authedPage(page, MOBILE, theme)

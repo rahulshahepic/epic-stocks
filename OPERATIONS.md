@@ -572,8 +572,9 @@ The deploy job will print diagnostics and exit 1. Steps to investigate:
 Record the failed Deploy run, the last healthy release SHA, and the current
 and target Alembic revisions. For a code-only failure on a shared environment,
 revert through the usual PR and Deploy workflow. Re-running an old Deploy job
-fetches the current branch tip and does not select the old release. A rollback
-across a schema change needs a reviewed recovery path through Deploy and a
+fetches the current branch tip while setting COMMIT_SHA to the old workflow
+run’s SHA. A reported old SHA on such a run cannot verify which code deployed.
+A rollback across a schema change needs a reviewed recovery path through Deploy and a
 known-good database backup. Check each downgrade for data loss first.
 
 #### Scratch rollback drill
@@ -581,9 +582,27 @@ known-good database backup. Check each downgrade for data loss first.
 Use a disposable host or VM with its own Docker daemon, scratch credentials,
 and a database seeded with fictional data. The Compose project uses fixed
 container names and host paths. Start from the newer release and record the
-application SHA and Alembic revision. Time
-the exercise from this point through the database and application checks.
-Use two known release SHAs from the same branch.
+application SHA and Alembic revision. Use two known release SHAs from the
+same branch. Before timing the rollback, determine the target revision from
+the older release's own migration files. Build it under a separate image tag
+so the active scratch app still has the newer migration files.
+
+```bash
+read -r -p 'Previous healthy release SHA: ' previous_ref
+previous_sha=$(git rev-parse --verify "$previous_ref^{commit}")
+previous_checkout=$(mktemp -d)
+git worktree add --detach "$previous_checkout" "$previous_sha"
+previous_image="epic-stocks-rollback-target:$previous_sha"
+docker build --tag "$previous_image" "$previous_checkout"
+docker run --rm --network none --entrypoint python "$previous_image" \
+  -m alembic -c /app/alembic.ini heads
+read -r -p 'Target Alembic revision from the head above: ' previous_revision
+test -n "$previous_revision"
+git worktree remove "$previous_checkout"
+```
+
+Proceed when the older image reports exactly one head and the target revision
+is recorded. Start timing before step 1 and stop after the application checks.
 
 1. Record the running database revision:
 
@@ -611,6 +630,7 @@ Use two known release SHAs from the same branch.
 
    ```bash
    git switch --detach "$previous_sha"
+   git rev-parse HEAD
    COMMIT_SHA="$previous_sha" RUN_MIGRATIONS_ON_STARTUP=0 \
      docker compose up -d --build --wait --wait-timeout 120
    docker compose exec -T app printenv COMMIT_SHA

@@ -513,10 +513,14 @@ function RetirementAccount() {
     legacyExitHeld: boolean
     exitQuote: ExitPreview | null
   } | null>(null)
+  const [scenarioDate, setScenarioDate] = useState('')
+  const [appreciationPct, setAppreciationPct] = useState('')
   const [dateComparison, setDateComparison] = useState<{
     base: NonNullable<typeof completedRun>
     date: string
     result?: SimResult
+    appreciation?: number
+    quote?: ExitPreview
     exit?: number
     error?: string
   } | null>(null)
@@ -969,16 +973,15 @@ function RetirementAccount() {
     }
   }, [params, retirementDate, spouseDOB, exitMode, exitPreviewLoading, exitError, legacyExitHeld, exitQuote, vid])
 
-  async function compareOneYearLater() {
+  async function compareRetirement(date: string, appreciation?: number) {
     if (!completedRun || resultsStale || running) return
     const base = completedRun
-    const date = addCalendarYears(base.retirementDate, 1)
-    const pending = { base, date }
+    const pending = { base, date, appreciation }
     comparisonRequest.current?.abort()
     const request = new AbortController()
     comparisonRequest.current = request
     setDateComparison(pending)
-    const finish = (outcome: { result?: SimResult; exit?: number; error?: string }) => {
+    const finish = (outcome: { result?: SimResult; exit?: number; quote?: ExitPreview; error?: string }) => {
       if (!request.signal.aborted) {
         if (!vid && outcome.result) accountUsage('retirement')
         setDateComparison(current => current === pending ? { ...pending, ...outcome } : current)
@@ -986,12 +989,16 @@ function RetirementAccount() {
     }
     try {
       const age = ageFromDOB(ownerDOB, date) ?? base.params.currentAge + 1
-      if (age >= base.params.endAge) throw new Error('The later date is outside the plan’s simulation horizon.')
+      if (age >= base.params.endAge) throw new Error('The comparison date is outside the plan’s simulation horizon.')
       let exit = base.params.epicExit
+      let quote: ExitPreview | undefined
       if (base.exitMode === 'auto' && !emptyEquity) {
-        const projection = await (vid ? api.getSharedPreviewExit(vid, date) : api.previewExit(date))
+        const projection = await (appreciation !== undefined
+          ? api.previewExitPriceScenario(date, appreciation)
+          : vid ? api.getSharedPreviewExit(vid, date) : api.previewExit(date))
         if (request.signal.aborted) return
-        if (!projection || projection.date !== date) throw new Error('No Epic exit projection is available for the later date.')
+        if (!projection || projection.date !== date) throw new Error('No Epic exit projection is available for the comparison date.')
+        quote = projection
         exit = Math.max(0, Number((projection.net_cash / 1_000_000).toFixed(3)))
       }
       const laterParams: SimParams = {
@@ -1005,7 +1012,7 @@ function RetirementAccount() {
         spouseBirthDate: base.spouseDOB ?? undefined,
       }
       if (typeof Worker === 'undefined') {
-        finish({ result: simulate(laterParams, base.seed), exit })
+        finish({ result: simulate(laterParams, base.seed), exit, quote })
         return
       }
       comparisonWorker.current?.terminate()
@@ -1017,7 +1024,7 @@ function RetirementAccount() {
       }
       worker.onmessage = event => {
         if (event.data.error) finish({ error: event.data.error })
-        else finish({ result: event.data.result, exit })
+        else finish({ result: event.data.result, exit, quote })
         close()
       }
       worker.onerror = () => { finish({ error: 'The comparison could not run. Please retry.' }); close() }
@@ -1934,24 +1941,50 @@ function RetirementAccount() {
               <div className="flex flex-wrap gap-2">
                 {showingResults && <button type="button" onClick={() => changeAssumptionsView(true)} className="min-h-11 rounded-lg border border-cs-border-strong px-3 py-2 text-sm font-semibold text-cs-text">Edit plan assumptions</button>}
                 {!resultsStale && completedRun && (
-                  <button type="button" onClick={() => void compareOneYearLater()}
+                  <button type="button" onClick={() => void compareRetirement(addCalendarYears(completedRun.retirementDate, 1))}
                     disabled={running || !!comparison && !comparison.result && !comparison.error}
                     className="min-h-11 rounded-lg border border-cs-border-strong px-3 py-2 text-sm font-semibold text-cs-text disabled:opacity-50">
                     {comparison && !comparison.result && !comparison.error ? 'Comparing…' : 'Compare retiring one year later'}
                   </button>
                 )}
               </div>
+              {!vid && !resultsStale && completedRun?.exitMode === 'auto' && !emptyEquity && (
+                <details className="mt-3">
+                  <summary className="min-h-11 cursor-pointer py-2 text-sm font-semibold text-cs-text">Compare with hypothetical Epic appreciation</summary>
+                  <form aria-label="Hypothetical Epic appreciation" className="flex flex-wrap items-end gap-3" onSubmit={event => {
+                    event.preventDefault()
+                    void compareRetirement(scenarioDate || completedRun.retirementDate, Number(appreciationPct) / 100)
+                  }}>
+                    <label className="flex flex-col text-sm text-cs-text">
+                      Comparison retirement date
+                      <DateInput required value={scenarioDate || completedRun.retirementDate}
+                        onChange={event => setScenarioDate(event.target.value)}
+                        className="min-h-11 rounded border border-cs-border-strong bg-cs-surface px-2" />
+                    </label>
+                    <label className="flex flex-col text-sm text-cs-text">
+                      Annual Epic appreciation (%)
+                      <input required type="number" min={-99} max={100} step="any" value={appreciationPct}
+                        onChange={event => setAppreciationPct(event.target.value)}
+                        className="min-h-11 w-32 rounded border border-cs-border-strong bg-cs-surface px-2" />
+                    </label>
+                    <button type="submit" disabled={!!comparison && !comparison.result && !comparison.error}
+                      className="min-h-11 rounded-lg border border-cs-border-strong px-3 text-sm font-semibold text-cs-text disabled:opacity-50">
+                      Run comparison
+                    </button>
+                  </form>
+                </details>
+              )}
               {!resultsStale && completedRun && comparison?.error && <p role="alert" className="mt-2 text-sm text-cs-brand">{comparison.error}</p>}
               {!resultsStale && completedRun && comparison?.result && <div className="mt-3" role="status">
                 {comparison.result.preRetirementFundingGapM > 1e-9
-                  ? <p className="text-sm text-cs-text">The later plan has a pre-retirement funding gap of {fmt$M(comparison.result.preRetirementFundingGapM)}. Fund the gap to compare retirement outcomes.</p>
+                  ? <p className="text-sm text-cs-text">The comparison plan has a pre-retirement funding gap of {fmt$M(comparison.result.preRetirementFundingGapM)}. Fund the gap to compare retirement outcomes.</p>
                   : <>
                     <p className="mb-3 text-sm font-semibold text-cs-text">
                       {fmtPct(result.pctRuin, 1) === fmtPct(comparison.result.pctRuin, 1)
                         ? `Funding shortfall risk rounds to ${fmtPct(result.pctRuin, 1)} at both dates.`
-                        : `Waiting a year ${comparison.result.pctRuin < result.pctRuin ? 'lowers' : 'raises'} modeled funding shortfall risk from ${fmtPct(result.pctRuin, 1)} to ${fmtPct(comparison.result.pctRuin, 1)}.`}
+                        : `${comparison.appreciation === undefined ? 'Waiting a year' : 'The appreciation scenario'} ${comparison.result.pctRuin < result.pctRuin ? 'lowers' : 'raises'} modeled funding shortfall risk from ${fmtPct(result.pctRuin, 1)} to ${fmtPct(comparison.result.pctRuin, 1)}.`}
                     </p>
-                    <p className="mb-3 text-xs text-cs-text-2">{comparisonExitNote}</p>
+                    <p className="mb-3 text-xs text-cs-text-2">{comparison.appreciation === undefined ? comparisonExitNote : `Comparison uses ${fmtPct(comparison.appreciation, 2)} annual Epic appreciation.`}</p>
                     <table className="w-full table-fixed text-left text-xs tabular-nums">
                       <caption className="sr-only">Comparison of retirement dates</caption>
                       <thead><tr>
@@ -1978,6 +2011,21 @@ function RetirementAccount() {
                         <td className="py-2 pr-2">{first}</td><td className="py-2">{later}</td>
                       </tr>)}</tbody>
                     </table></>}
+                {!!comparison.quote?.price_path?.length && (
+                  <details className="mt-2 text-sm text-cs-text">
+                    <summary className="min-h-11 cursor-pointer py-2 font-semibold">Scenario share prices</summary>
+                    <ul className="space-y-1">
+                      {comparison.quote.price_path.map(row => (
+                        <li key={row.price_effective_date}>
+                          {fmtFullDate(row.price_effective_date)} · ${row.price.toFixed(2)}
+                          {row.price_is_estimate ? ' projected' : ' confirmed'}
+                          {row.announced_date && ` · Announced ${fmtFullDate(row.announced_date)}`}
+                          {row.expected_announcement_date && ` · Expected announcement ${fmtFullDate(row.expected_announcement_date)}`}
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
+                )}
                 {comparison.result.eventWarnings?.map(warning => <p key={warning} className="mt-2 text-xs text-cs-text-2">{warning}</p>)}
                 <p className="mt-2 text-xs text-cs-muted">Same market samples, spending and savings inputs. {completedRun.exitMode === 'auto' && !emptyEquity && 'Projected Epic cash includes earlier sale cash and modeled tax savings from investment interest. '}Amounts use each retirement year’s purchasing power. Your saved plan stays as entered.</p>
               </div>}

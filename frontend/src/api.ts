@@ -680,6 +680,10 @@ export const api = {
   getTaxSettings: () => apiFetch<TaxSettings>('/api/tax-settings'),
   updateTaxSettings: (data: Partial<TaxSettings>) => put<TaxSettings>('/api/tax-settings', data),
 
+  previewExitPriceScenario: (date: string, appreciation: number) => {
+    const query = new URLSearchParams({ date, annual_appreciation: String(appreciation) })
+    return apiFetch<ExitPreview | null>(`/api/preview-exit/price-scenario?${query}`)
+  },
   previewExit: (date: string) => apiFetch<ExitPreview | null>(`/api/preview-exit?date=${encodeURIComponent(date)}`),
   previewDeduction: (enabled: boolean, asOf: string, includeExit: boolean, pastYearCutoff?: number) => {
     const query = new URLSearchParams({enabled: String(enabled), as_of: asOf, include_exit: String(includeExit)})
@@ -1327,7 +1331,17 @@ export interface DeductionPreview {
   tax_savings_from_deduction: number
 }
 
+export interface ScenarioValuation {
+  price: number
+  price_effective_date: string
+  price_is_estimate: boolean
+  expected_announcement_date: string | null
+  announced_date: string | null
+}
+
 export interface ExitPreview extends ExitSummary {
+  price_path?: ScenarioValuation[]
+
   date: string
   price_effective_date?: string | null
   price_is_estimate?: boolean

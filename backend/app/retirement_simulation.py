@@ -261,17 +261,22 @@ def validate_combined(params):
         raise ValueError("End age must be later than retirement age")
 
 
-def _projected_exit(owner, retirement_date):
-    # The shared exit service closes its DB session; give it an independent one.
-    from app.routers.events import _preview_exit_data
+def _projected_exit(owner, retirement_date, *, annual_appreciation=None):
+    from app.exit_price_scenarios import preview
+
     with SessionLocal() as db:
-        preview = _preview_exit_data(owner, db, retirement_date.isoformat())
-    if not preview or preview.get("net_cash") is None:
+        quote = preview(owner, db, retirement_date, annual_appreciation=annual_appreciation)
+    if not quote or quote.get("net_cash") is None:
         raise ValueError("No Epic exit projection is available for this date")
-    return max(0, preview["net_cash"] / 1_000_000)
+    return quote
 
 
 def prepare(owner, *, overrides=None, recalculate_exit=False):
+    params, on, source, _ = _prepare(owner, overrides=overrides, recalculate_exit=recalculate_exit)
+    return params, on, source
+
+
+def _prepare(owner, *, overrides=None, recalculate_exit=False, annual_appreciation=None):
     saved = owner.retirement_params or {}
     if not isinstance(saved, dict):
         raise ValueError("Saved retirement settings are invalid")
@@ -295,8 +300,15 @@ def prepare(owner, *, overrides=None, recalculate_exit=False):
         params["spouseFra"] = (66 if parsed_spouse.year <= 1954 else
                                67 if parsed_spouse.year >= 1960 else
                                66 + (parsed_spouse.year - 1954) / 6)
-    if recalculate_exit:
-        params["epicExit"] = _projected_exit(owner, retirement_date)
+    quote = None
+    if annual_appreciation is not None:
+        if not recalculate_exit or "epicExit" in patch or patch.get("epicExitMode") == "manual":
+            raise ValueError("Annual appreciation requires a projected exit and cannot be combined with a fixed Epic exit")
+        quote = _projected_exit(owner, retirement_date, annual_appreciation=annual_appreciation)
+    elif recalculate_exit:
+        quote = _projected_exit(owner, retirement_date)
+    if quote is not None:
+        params["epicExit"] = max(0, quote["net_cash"] / 1_000_000)
     if "epicExit" not in params:
         raise ValueError("Epic exit value is missing. Grant equity:read for a date-specific projection or supply an epicExit assumption.")
     # The browser derives untouched spending fields from 3% / 2% of wealth.
@@ -325,11 +337,14 @@ def prepare(owner, *, overrides=None, recalculate_exit=False):
     engine["asOfDate"] = date.today().isoformat()
     if spouse_dob:
         engine["spouseBirthDate"] = spouse_dob
-    return engine, retirement_date, "projected_exit" if recalculate_exit else "saved_exit"
+    source = "projected_exit" if recalculate_exit else "saved_exit"
+    return engine, retirement_date, source, quote
 
 
-def run(owner, *, overrides=None, recalculate_exit=False):
-    params, on, exit_source = prepare(owner, overrides=overrides, recalculate_exit=recalculate_exit)
+def run(owner, *, overrides=None, recalculate_exit=False, annual_appreciation=None):
+    params, on, exit_source, quote = _prepare(
+        owner, overrides=overrides, recalculate_exit=recalculate_exit, annual_appreciation=annual_appreciation,
+    )
     if not RUNNER.is_file() or not RUNNER.with_name("retirement.math.mjs").is_file():
         raise ValueError("Retirement simulation runtime is not installed on this server")
     if not SIM_SLOTS.acquire(timeout=5):
@@ -353,6 +368,7 @@ def run(owner, *, overrides=None, recalculate_exit=False):
     return {
         "retirementDate": on.isoformat(),
         "exitSource": exit_source,
+        **({"exitProjection": quote} if quote is not None else {}),
         "inputOverrides": dict(overrides or {}),
         "assumptions": {**{k: v for k, v in params.items() if k in EDITABLE},
                         "spouseDOB": params.get("spouseBirthDate")},

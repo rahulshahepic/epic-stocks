@@ -687,7 +687,7 @@ def test_card_inputs_exclude_projected_exit_and_derived_defaults(client, db_sess
     runtime.with_name('retirement.math.mjs').write_text('')
     monkeypatch.setattr(sim, 'RUNNER', runtime)
     monkeypatch.setattr(sim.subprocess, 'run', lambda *a, **kw: SimpleNamespace(returncode=0, stdout='{}'))
-    monkeypatch.setattr(sim, '_projected_exit', lambda owner, on: 9)
+    monkeypatch.setattr(sim, '_projected_exit', lambda owner, on: {'net_cash': 9_000_000})
     with user_key(owner):
         owner.retirement_params = {'epicExit': 6, 'retirementDate': '2032-01-02'}
         projected = sim.run(owner, overrides={'ssMonthly': 3100}, recalculate_exit=True)

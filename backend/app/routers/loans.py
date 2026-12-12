@@ -150,8 +150,6 @@ def _compute_payoff_sale(
     tax_settings: dict | None = None,
 ) -> dict:
     """Compute the suggested payoff sale for a loan (gross-up shares to cover cash_due after tax)."""
-    from app.sales_engine import build_fifo_lots, compute_grossup_shares, compute_sale_tax
-
     payoff_date = payoff_date or loan.due_date
     early_paid = sum(
         lp.amount for lp in db.query(LoanPayment).filter(LoanPayment.loan_id == loan.id, LoanPayment.date <= payoff_date).all()
@@ -173,7 +171,6 @@ def _compute_payoff_sale(
         price = latest.price if latest else 0.0
 
     ts = tax_settings or _get_tax_settings_dict(user, db)
-    lt_days = int(ts.get("lt_holding_days", 365))
     ts_row = db.query(TaxSettings).filter(TaxSettings.user_id == user.id).first()
     flexible_enabled = _is_flexible_payoff_enabled(db)
 
@@ -191,6 +188,23 @@ def _compute_payoff_sale(
         # method so creation and later validation cannot disagree.
         payoff_method = ts_row.loan_payoff_method
 
+    shares = _size_payoff_sale(loan, sorted_tl, cash_due, price, payoff_date, ts, payoff_method)
+    loan_label = loan.loan_number or f"{loan.grant_year}/{loan.loan_type}"
+    return {
+        "date": payoff_date,
+        "shares": shares,
+        "price_per_share": price,
+        "loan_id": loan.id,
+        "notes": f"Auto-generated payoff sale for loan {loan_label}",
+        "cash_due": round(cash_due, 2),
+        "projected_extra": round(projected_extra, 2),
+    }
+
+
+def _size_payoff_sale(loan, sorted_tl, cash_due, price, payoff_date, ts, payoff_method):
+    from app.sales_engine import build_fifo_lots, compute_grossup_shares, compute_sale_tax
+
+    lt_days = int(ts.get("lt_holding_days", 365))
     if payoff_method == 'same_tranche':
         tax_lot_order, tranche_gy, tranche_gt = 'epic_lifo', loan.grant_year, loan.grant_type
     else:
@@ -217,16 +231,7 @@ def _compute_payoff_sale(
             shortfall = cash_due - net
             shares += max(1, math.ceil(shortfall / price))
 
-    loan_label = loan.loan_number or f"{loan.grant_year}/{loan.loan_type}"
-    return {
-        "date": payoff_date,
-        "shares": shares,
-        "price_per_share": price,
-        "loan_id": loan.id,
-        "notes": f"Auto-generated payoff sale for loan {loan_label}",
-        "cash_due": round(cash_due, 2),
-        "projected_extra": round(projected_extra, 2),
-    }
+    return shares
 
 
 def _upsert_generated_payoff_sale(

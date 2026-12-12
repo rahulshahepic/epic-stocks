@@ -1,6 +1,7 @@
 const REVIEW_TEST_BACKEND = process.env.VITE_BACKEND_ORIGIN ?? 'http://localhost:8000'
 import { createHash } from 'node:crypto'
 import { test, expect, type Page } from '@playwright/test'
+import AxeBuilder from '@axe-core/playwright'
 import { loginAs } from './helpers'
 import { comparisonSnapshot, retirementHost } from './plugin-host'
 
@@ -104,3 +105,51 @@ test('a host opens the scoped comparison resource with side-by-side metrics', as
   const frame = page.frames()[1]
   expect(await frame.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
 })
+
+for (const theme of ['light', 'dark'] as const) {
+  test(`MCP retirement comparison exposes the appreciation path in ${theme} mode`, async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 812 })
+    const rpc = await retirementRpc(page)
+    const uri = 'ui://epic-stocks/retirement-compare-v3.html'
+    const { contents } = await rpc('resources/read', { uri })
+    expect(contents[0].uri).toBe(uri)
+    const scenario = {
+      ...comparisonSnapshot.scenarios[0],
+      exitProjection: {
+        annual_appreciation: 0.25, gross_vested: 8_000_000, liquidation_tax: 1_000_000,
+        outstanding_principal: 800_000, outstanding_accrued_interest: 50_000,
+        outstanding_projected_loans: 100_000, projected_payoffs_before_exit: 50_000,
+        net_cash: 6_000_000,
+        price_path: [
+          { price_effective_date: '2026-01-01', price: 100, price_is_estimate: false, announced_date: '2026-03-01' },
+          { price_effective_date: '2027-01-01', price: 125, price_is_estimate: true, expected_announcement_date: '2027-03-01' },
+        ],
+      },
+    }
+    const card = await retirementHost(page, theme, {
+      resourceHtml: contents[0].text, readyText: 'Retirement comparison',
+      initial: { ...comparisonSnapshot, scenarios: [scenario, comparisonSnapshot.scenarios[1]] },
+    })
+    const audit = async () => {
+      const result = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
+      expect(result.violations).toEqual([])
+    }
+
+    const summary = card.getByText('25% annual appreciation', { exact: true })
+    const quote = card.getByText('Net exit cash: $6,000,000.00', { exact: true })
+    await expect(summary).toBeVisible()
+    await expect(quote).toBeHidden()
+    await audit()
+    await summary.focus()
+    await page.keyboard.press('Enter')
+    await expect(summary).toBeFocused()
+    await expect(summary).toHaveCSS('outline-style', 'solid')
+    await expect(quote).toBeVisible()
+    await expect(card.getByText('2026-01-01 · $100.00 confirmed · announced 2026-03-01')).toBeVisible()
+    await expect(card.getByText('2027-01-01 · $125.00 projected · expected announcement 2027-03-01')).toBeVisible()
+    await audit()
+    expect(await page.frames()[1].evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375)
+    await page.keyboard.press('Space')
+    await expect(quote).toBeHidden()
+  })
+}

@@ -72,6 +72,14 @@ cash, starting assets and purchase odds. Automatic exit cash is projected for
 each date, and saved inputs stay in place.
 [Mobile date comparison](screenshots/retirement-date-comparison-light-mobile.png).
 
+For an automatic Epic exit, **Compare with hypothetical Epic appreciation**
+can compare a different retirement date and annual growth assumption against
+the completed plan on the same market paths. The modeled valuations take
+effect January 1, compound from the latest applicable confirmed valuation by
+calendar year, and reprice scheduled payoff sales. The comparison leaves
+saved prices and the retirement plan in place.
+[Mobile appreciation comparison](screenshots/retirement-appreciation-light-mobile.png).
+
 ## Purchase planning presets
 
 The car editor starts with price, timing and optionality. Its summary stays visible as you refine ownership and purchase rules. Cars use a **Sell after** ownership period (10 years initially). Select **Replace when sold** to reuse that period as the replacement interval. Replacement overrides allow a gap or a different price; otherwise each replacement uses the original real purchase price. Each car's sale repays remaining debt and ends its ownership costs. **Existing car trade-in** is net proceeds after payoff, credited only at the first purchase; later car sales are calculated automatically.

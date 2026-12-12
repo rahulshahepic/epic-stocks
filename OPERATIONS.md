@@ -569,32 +569,89 @@ The deploy job will print diagnostics and exit 1. Steps to investigate:
 
 ### Rolling back after a failed deploy
 
-**No schema migration ran** (most common):
+Record the failed Deploy run, the last healthy release SHA, and the current
+and target Alembic revisions. For a code-only failure on a shared environment,
+revert through the usual PR and Deploy workflow. Re-running an old Deploy job
+fetches the current branch tip while setting COMMIT_SHA to the old workflow
+run’s SHA. A reported old SHA on such a run cannot verify which code deployed.
+A rollback across a schema change needs a reviewed recovery path through Deploy and a
+known-good database backup. Check each downgrade for data loss first.
+
+#### Scratch rollback drill
+
+Use a disposable host or VM with its own Docker daemon, scratch credentials,
+and a database seeded with fictional data. The Compose project uses fixed
+container names and host paths. Start from the newer release and record the
+application SHA and Alembic revision. Use two known release SHAs from the
+same branch. Before timing the rollback, determine the target revision from
+the older release's own migration files. Build it under a separate image tag
+so the active scratch app still has the newer migration files.
+
 ```bash
-git checkout <previous-sha>
-docker compose build
-docker compose up -d
+read -r -p 'Previous healthy release SHA: ' previous_ref
+previous_sha=$(git rev-parse --verify "$previous_ref^{commit}")
+previous_checkout=$(mktemp -d)
+git worktree add --detach "$previous_checkout" "$previous_sha"
+previous_image="epic-stocks-rollback-target:$previous_sha"
+docker build --tag "$previous_image" "$previous_checkout"
+docker run --rm --network none --entrypoint python "$previous_image" \
+  -m alembic -c /app/alembic.ini heads
+read -r -p 'Target Alembic revision from the head above: ' previous_revision
+test -n "$previous_revision"
+git worktree remove "$previous_checkout"
 ```
 
-**A schema migration ran:**
-1. Identify the previous Alembic version from the deploy log or git history
-2. Run the downgrade manually:
-   ```
-   docker compose exec backend alembic downgrade <previous-version>
-   ```
-3. Roll back the code:
-   ```
-   git checkout <previous-sha>
-   docker compose build && docker compose up -d
-   ```
-4. Verify health: `curl http://localhost/api/health`
+Proceed when the older image reports exactly one head and the target revision
+is recorded. Start timing before step 1 and stop after the application checks.
 
-> Rolling back code without reverting the Alembic migration first will cause the app to fail on startup with a schema mismatch.
+1. Record the running database revision:
+
+   ```bash
+   docker compose exec -T db psql -U postgres -d vesting -Atc \
+     'SELECT version_num FROM alembic_version;'
+   ```
+
+2. Stop the scratch app. If the database revision changed, use the newer
+   application image, which contains the migration being reversed. Run the
+   downgrade only after reviewing that revision's downgrade and confirming
+   the scratch database has a recovery point.
+
+   ```bash
+   docker compose stop app
+   docker compose run --rm --no-deps app \
+     python -m alembic -c /app/alembic.ini downgrade "$previous_revision"
+   ```
+
+   Skip the downgrade command when both releases use the same revision. Check
+   the revision again before proceeding.
+
+3. From the same scratch checkout, start the previous application revision
+   with automatic startup migrations disabled:
+
+   ```bash
+   git switch --detach "$previous_sha"
+   git rev-parse HEAD
+   COMMIT_SHA="$previous_sha" RUN_MIGRATIONS_ON_STARTUP=0 \
+     docker compose up -d --build --wait --wait-timeout 120
+   docker compose exec -T app printenv COMMIT_SHA
+   docker compose exec -T app curl -fsS http://localhost:8000/api/health
+   ```
+
+4. Confirm the running SHA and expected schema revision. Exercise a
+   database-backed application path with a fictional user, in addition to the
+   health endpoint. Record elapsed time, observed results, and deviations on
+   issue #820. In the same session, follow
+   [Test restore in a Codespace](#test-restore-in-a-codespace-phone-friendly)
+   with a staging backup. Record the run timestamp and restore result. Keep
+   the offline key and restored records out of the issue.
+
+Use the drill evidence to factor repeatable checks into the Deploy workflow.
+Keep schema-changing recovery behind the existing production approval gate.
 
 ### Service is up but behaving incorrectly
 
 - Check error logs in the admin dashboard → Error Logs section
-- Check `docker compose logs backend --tail=200` for unhandled exceptions
+- Check `docker compose logs app --tail=200` for unhandled exceptions
 - Check `docker compose logs caddy` for upstream/TLS errors
 
 ### OOM kill / server unresponsive

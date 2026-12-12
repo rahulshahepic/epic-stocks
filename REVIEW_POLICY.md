@@ -24,6 +24,34 @@ verify that the PR records the staging baseline or explains why it was
 unavailable, and check relevant fixture and test-tool changes. See
 [staging MCP validation](CLAUDE.md#staging-mcp-validation).
 
+### Verification evidence
+
+Before requesting review, record the scenario, normal entry point, environment,
+tested commit or build, expected behavior, observed result, and evidence in the
+PR's Verification section. For reproducible bugs, show the old failure and the
+new result with the same inputs. Refresh evidence affected by a new push and
+identify which earlier checks still apply to the current head.
+
+- For a visible UI change, embed a screenshot of the changed screen or state.
+  Use a short recording or trace when it better shows an interaction. Include
+  mobile where affected and before/after views where useful.
+- For backend behavior, include evidence from the affected path, such as
+  sanitized API or MCP output, write/read-back results, job logs with affected
+  counts, pre/post migration checks, or metrics from the same workload. For
+  calculation changes, show synthetic inputs and expected and observed values.
+- For documentation or test-only changes, show the link, rendering, assertion,
+  or targeted run checked. For anything blocked, name the blocker and unverified
+  behavior. Use isolated builds for pre-merge checks and follow the deployed
+  staging verification requirements below where applicable.
+- Use synthetic fixtures or staging test accounts. Keep personal data, secrets,
+  and confidential Epic figures out of PRs and attached artifacts.
+
+Reviewers check that the evidence demonstrates the claimed behavior and applies
+to the current head. Green CI or a list of commands alone does not demonstrate a
+behavioral change. Request changes for missing, stale, or inconclusive material
+evidence and withhold `Ready to merge` until it is resolved. For promotion PRs,
+use the carried feature evidence and verify the applicable deployed scenarios.
+
 ### Assign the reviewer
 
 - For a feature PR, record `Implemented by: Codex` or `Implemented by: Claude`

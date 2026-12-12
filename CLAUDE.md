@@ -2,6 +2,10 @@
 
 ## Collaboration and review
 
+Complete the PR's Verification section before requesting review. Attach evidence
+of the specific behavior as required by the
+[verification policy](REVIEW_POLICY.md#verification-evidence).
+
 Read and follow [REVIEW_POLICY.md](REVIEW_POLICY.md) for every PR. It requires
 review by ChatGPT/Codex or Claude, restricts required code-owner approval to
 `@rahulshahepic`, and allows Rahul or agents authenticated through his account to

@@ -56,6 +56,10 @@ approving or merging a pull request. It applies to all contributors and agents.
   every carried PR for holds before merging a promotion. See REVIEW_POLICY.md →
   "Issue author and promotion authorization".
 
+Complete the PR's Verification section before requesting review. Attach evidence
+of the specific behavior as required by the
+[verification policy](REVIEW_POLICY.md#verification-evidence).
+
 ## Bot access for new pages
 
 For each new web page, decide whether automated readers need to fetch it and

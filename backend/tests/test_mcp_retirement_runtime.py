@@ -82,3 +82,95 @@ def test_comparison_runner_output_matches_advertised_schema(client, monkeypatch,
     tool = next(t for t in mcp.list_tools() if t["name"] == "compare_retirement_scenarios")
     _assert_comparison_schema(tool["outputSchema"], result["structuredContent"])
     assert json.loads(result["content"][0]["text"]) == result["structuredContent"]
+
+
+def test_appreciation_changes_interim_sales_and_retirement_without_writes(client, db_session, monkeypatch, runtime):
+    from datetime import date
+    from tests.test_mcp_tools import GRANT
+
+    register_user(client)
+    monkeypatch.setattr(sim, "RUNNER", runtime)
+    owner = db_session.query(User).first()
+    with user_key(owner):
+        owner.date_of_birth = date(1980, 1, 1)
+        db_session.commit()
+    year = date.today().year
+    exit_date = f"{year + 4}-01-01"
+    baseline_date = f"{year + 6}-01-01"
+    interim = f"{year + 1}-06-01"
+
+    def create(path, payload):
+        response = client.post("/api/" + path, json=payload)
+        assert response.status_code in (200, 201), response.text
+
+    create("grants", {**GRANT, "shares": 100_000})
+    create("grants", {
+        "year": year - 1, "type": "Bonus", "shares": 4000, "price": 0,
+        "exercise_date": f"{year - 1}-12-31", "vest_start": f"{year}-03-01", "periods": 4,
+    })
+    for years, price in enumerate([100, 110, 121, 133.1, 146.41]):
+        create("prices", {"effective_date": f"{year + years}-01-01", "price": price})
+    create("loans", {
+        "grant_year": GRANT["year"], "grant_type": GRANT["type"], "loan_type": "Purchase",
+        "loan_year": GRANT["year"], "amount": 50000, "interest_rate": 0.03, "due_date": interim,
+    })
+    saved = {"retirementDate": baseline_date, "defaultSpend": 100, "paths": 100, "seed": 51}
+    assert client.put("/api/retirement/params", json={"params": saved}).is_success
+    resources = ("prices", "grants", "loans", "sales", "retirement/params")
+    before = {path: client.get("/api/" + path).json() for path in resources}
+    mcp = Mcp(client)
+    match = client.get("/api/preview-exit", params={"date": exit_date}).json()
+
+    def web(on, rate):
+        return client.get("/api/preview-exit/price-scenario",
+                          params={"date": on, "annual_appreciation": rate})
+
+    same = web(exit_date, .1).json()
+    assert {key: same[key] for key in match} == match
+    mid_year = web(f"{year + 1}-12-31", .25).json()
+    new_year = web(f"{year + 2}-01-01", .25).json()
+    assert mid_year["share_price"] == 125
+    assert new_year["share_price"] == 156.25
+    assert new_year["price_path"][-1]["price_is_estimate"] is True
+    assert new_year["price_path"][-1]["announced_date"] is None
+    assert new_year["price_path"][-1]["expected_announcement_date"] == f"{year + 2}-03-01"
+
+    baseline = {"name": "Saved trajectory", "overrides": {"retirementDate": baseline_date}}
+    outputs = []
+    for rates in [(.10, .15), (.20, .25)]:
+        comparison = mcp.call("compare_retirement_scenarios", scenarios=[
+            baseline, *[{"name": str(rate), "annual_appreciation": rate,
+                         "overrides": {"retirementDate": exit_date}} for rate in rates],
+        ])
+        assert comparison["saved"] is False
+        outputs.append(comparison["scenarios"])
+    assert outputs[0][0] == outputs[1][0]
+    low, high = outputs[0][1], outputs[1][2]
+    for row in [*outputs[0], *outputs[1]]:
+        assert row["assumptions"]["seed"] == 51
+    higher_quote = high["exitProjection"]
+    lower_quote = low["exitProjection"]
+    assert higher_quote == web(exit_date, .25).json()
+    assert higher_quote["prior_sales"][0]["price_per_share"] == 125
+    assert higher_quote["prior_sales"][0]["shares"] < lower_quote["prior_sales"][0]["shares"]
+    assert higher_quote["vested_shares"] > lower_quote["vested_shares"]
+    assert higher_quote["liquidation_tax"] > lower_quote["liquidation_tax"]
+    assert high["assumptions"]["epicExit"] == higher_quote["net_cash"] / 1_000_000
+    assert high["result"]["startingTotalM"] > low["result"]["startingTotalM"]
+    single = mcp.call("run_retirement_simulation", annual_appreciation=.25,
+                      overrides={"retirementDate": exit_date})
+    assert single["exitProjection"] == higher_quote
+    assert all(client.get("/api/" + key).json() == value for key, value in before.items())
+    assert web(exit_date, 1.01).status_code == 422
+    assert web(f"{year - 1}-01-01", .25).status_code == 422
+    assert "equity:read" in Mcp(client, scope="comp:read").error(
+        "run_retirement_simulation", annual_appreciation=.25)
+    assert all(client.get("/api/" + key).json() == value for key, value in before.items())
+    confirmed_date = f"{year + 2}-01-01"
+    response = client.post("/api/prices", json={"effective_date": confirmed_date,
+                                               "price": 300, "is_estimate": False})
+    assert response.is_success
+    confirmed = web(exit_date, .25).json()["price_path"]
+    assert [(row["price"], row["price_is_estimate"]) for row in confirmed[2:]] == [
+        (300, False), (375, True), (468.75, True),
+    ]

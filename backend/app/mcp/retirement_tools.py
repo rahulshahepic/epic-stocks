@@ -5,12 +5,14 @@ from .accounts import ACCOUNT_PROPERTY, resolve_account
 from .tools import Tool, ToolContext, object_schema, register
 from app.changes import RETIREMENT_PARAMS, apply_changes
 from app.retirement_simulation import run, MAX_SCENARIOS, MAX_PATHS
+from app.exit_price_scenarios import MIN_RATE, MAX_RATE, validate_annual_appreciation
 
 RETIREMENT_RESOURCE_VERSION = 9
 RETIREMENT_RESOURCE_URI = f"ui://epic-stocks/retirement-v{RETIREMENT_RESOURCE_VERSION}.html"
-RETIREMENT_COMPARE_RESOURCE_URI = "ui://epic-stocks/retirement-compare-v2.html"
+RETIREMENT_COMPARE_RESOURCE_URI = "ui://epic-stocks/retirement-compare-v3.html"
 RETIREMENT_COMPARE_RESOURCE_URIS = frozenset({
-    "ui://epic-stocks/retirement-compare-v1.html", RETIREMENT_COMPARE_RESOURCE_URI,
+    "ui://epic-stocks/retirement-compare-v1.html", "ui://epic-stocks/retirement-compare-v2.html",
+    RETIREMENT_COMPARE_RESOURCE_URI,
 })
 RETIREMENT_RESOURCE_URIS = frozenset(
     f"ui://epic-stocks/retirement-v{v}.html" for v in range(1, RETIREMENT_RESOURCE_VERSION + 1)
@@ -97,7 +99,24 @@ _PATCH = {
         }},
     },
 }
+_ANNUAL_APPRECIATION = {
+    "type": "number", "minimum": MIN_RATE, "maximum": MAX_RATE,
+    "description": (
+        "Temporary annual Epic share-price change as a fraction (0.15 is 15%). "
+        "Uses January 1 modeled valuations based on confirmed prices. Requires equity:read "
+        "and an automatically projected Epic exit. Never saves prices."
+    ),
+}
+
+
+def _appreciation_args(args):
+    if "annual_appreciation" not in args:
+        return {}
+    return {"annual_appreciation": validate_annual_appreciation(args["annual_appreciation"])}
+
+
 _RUN_INPUT = object_schema({
+    "annual_appreciation": _ANNUAL_APPRECIATION,
     "account": ACCOUNT_PROPERTY,
     "overrides": _PATCH,
     "recalculate_exit": {
@@ -109,6 +128,7 @@ _RESULT = object_schema({
     "account_context": {"type": "object", "description": "Verified synthetic account context, when testing in staging."},
     "retirementDate": {"type": "string"},
     "exitSource": {"type": "string"},
+    "exitProjection": {"type": "object", "description": "Dated liquidation and interim payoff breakdown with the valuation path."},
     "canProjectExit": {"type": "boolean", "description": "Whether this connection can estimate dated Epic sale proceeds from equity data."},
     "assumptions": {"type": "object", "description": "Resolved values for display, including defaults and computed projections. Never reuse as input overrides."},
     "inputOverrides": {"type": "object", "description": "Only explicitly supplied overrides. Preserve these across interactive runs; derived assumptions are not user inputs."},
@@ -153,7 +173,8 @@ def _run(ctx: ToolContext, args: dict):
         raise ValueError("overrides must be an object")
     if "recalculate_exit" in args and type(args["recalculate_exit"]) is not bool:
         raise ValueError("recalculate_exit must be true or false")
-    if args.get("recalculate_exit") and EQUITY_READ not in ctx.connector.scopes:
+    appreciation = _appreciation_args(args)
+    if (args.get("recalculate_exit") or appreciation) and EQUITY_READ not in ctx.connector.scopes:
         raise ValueError("Date-specific Epic exit projections require equity:read")
     saved = owner.retirement_params or {}
     if not isinstance(saved, dict):
@@ -164,7 +185,8 @@ def _run(ctx: ToolContext, args: dict):
         raise ValueError("Automatic exit mode requires equity:read; supply an explicit epicExit or choose manual mode")
     implicit_exit = (missing_exit or mode_auto) and "recalculate_exit" not in args and EQUITY_READ in ctx.connector.scopes
     return {**run(owner, overrides=args.get("overrides"),
-                  recalculate_exit=args.get("recalculate_exit", implicit_exit)),
+                  recalculate_exit=args.get("recalculate_exit", bool(appreciation) or implicit_exit),
+                  **appreciation),
             "canProjectExit": EQUITY_READ in ctx.connector.scopes}
 
 
@@ -209,8 +231,8 @@ def _compare(ctx: ToolContext, args: dict):
     names = set()
     results = []
     for item in scenarios:
-        if not isinstance(item, dict) or set(item) - {"name", "overrides", "recalculate_exit"}:
-            raise ValueError("Each scenario needs a name, overrides and optional recalculate_exit")
+        if not isinstance(item, dict) or set(item) - {"name", "overrides", "recalculate_exit", "annual_appreciation"}:
+            raise ValueError("Each scenario needs a name and may supply overrides, recalculate_exit and annual_appreciation")
         name = item.get("name")
         if not isinstance(name, str) or not 1 <= len(name.strip()) <= 60 or name in names:
             raise ValueError("Scenario names must be unique and 1-60 characters")
@@ -224,10 +246,11 @@ def _compare(ctx: ToolContext, args: dict):
             raise ValueError("recalculate_exit must be true or false")
         if "overrides" in item and not isinstance(item["overrides"], dict):
             raise ValueError("overrides must be an object")
-        if recalc and EQUITY_READ not in ctx.connector.scopes:
+        appreciation = _appreciation_args(item)
+        if (recalc or appreciation) and EQUITY_READ not in ctx.connector.scopes:
             raise ValueError("Date-specific Epic exit projections require equity:read")
         result = run(owner, overrides=item.get("overrides"),
-                     recalculate_exit=recalc)
+                     recalculate_exit=recalc, **appreciation)
         results.append({"name": name, **result,
                         "canProjectExit": EQUITY_READ in ctx.connector.scopes})
     return {"scenarios": results, "saved": False,
@@ -237,7 +260,7 @@ def _compare(ctx: ToolContext, args: dict):
 register(Tool(
     name="run_retirement_simulation", title="Run retirement Monte Carlo",
     financial_output=True,
-    description="Run the actual Epic Stocks retirement calculator (100,000 historical block-bootstrap paths by default). Read saved inputs and optionally override fields without saving. Returns funding-shortfall and portfolio-exhaustion probabilities separately, percentile wealth by age, and the assumptions used. Use recalculate_exit for date-specific Epic liquidation net cash; otherwise the saved Epic exit input is used. Results are simulations, not guarantees.",
+    description="Run the actual Epic Stocks retirement calculator (100,000 historical block-bootstrap paths by default). Read saved inputs and optionally override fields without saving. Returns funding-shortfall and portfolio-exhaustion probabilities separately, percentile wealth by age, and the assumptions used. Use recalculate_exit for date-specific Epic liquidation net cash; use annual_appreciation to simulate a temporary Epic valuation path. Results are simulations, not guarantees.",
     input_schema=_RUN_INPUT, scope=COMP_READ, handler=_run, blocking_io=True,
 ))
 register(Tool(
@@ -252,6 +275,7 @@ register(Tool(
                 "name": {"type": "string", "maxLength": 60},
                 "overrides": _PATCH,
                 "recalculate_exit": {"type": "boolean", "default": True},
+                "annual_appreciation": _ANNUAL_APPRECIATION,
             },
             "required": ["name"],
         }},

@@ -253,11 +253,12 @@ def test_comparison_resource_uses_comp_read_scope(client):
     assert resource["mimeType"] == "text/html;profile=mcp-app"
     assert resource["_meta"]["ui"]["csp"] == {"connectDomains": [], "resourceDomains": []}
     assert "Retirement comparison" in resource["text"]
-    legacy_uri = "ui://epic-stocks/retirement-compare-v1.html"
-    assert legacy_uri not in {r["uri"] for r in reader.rpc("resources/list")["result"]["resources"]}
-    legacy = reader.rpc("resources/read", {"uri": legacy_uri})["result"]["contents"][0]
-    assert legacy["uri"] == legacy_uri
-    assert legacy["text"] == resource["text"]
+    for version in (1, 2):
+        legacy_uri = f"ui://epic-stocks/retirement-compare-v{version}.html"
+        assert legacy_uri not in {r["uri"] for r in reader.rpc("resources/list")["result"]["resources"]}
+        legacy = reader.rpc("resources/read", {"uri": legacy_uri})["result"]["contents"][0]
+        assert legacy["uri"] == legacy_uri
+        assert legacy["text"] == resource["text"]
     assert "access_token" not in resource["text"]
     equity_only = Mcp(client, scope="equity:read")
     assert uri not in {r["uri"] for r in equity_only.rpc("resources/list")["result"]["resources"]}
@@ -687,7 +688,7 @@ def test_card_inputs_exclude_projected_exit_and_derived_defaults(client, db_sess
     runtime.with_name('retirement.math.mjs').write_text('')
     monkeypatch.setattr(sim, 'RUNNER', runtime)
     monkeypatch.setattr(sim.subprocess, 'run', lambda *a, **kw: SimpleNamespace(returncode=0, stdout='{}'))
-    monkeypatch.setattr(sim, '_projected_exit', lambda owner, on: 9)
+    monkeypatch.setattr(sim, '_projected_exit', lambda owner, on: {'net_cash': 9_000_000})
     with user_key(owner):
         owner.retirement_params = {'epicExit': 6, 'retirementDate': '2032-01-02'}
         projected = sim.run(owner, overrides={'ssMonthly': 3100}, recalculate_exit=True)

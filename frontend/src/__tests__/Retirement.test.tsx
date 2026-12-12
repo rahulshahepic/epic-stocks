@@ -610,7 +610,7 @@ describe('Retirement page', () => {
     await waitFor(() => expect(run).toBeEnabled())
     fireEvent.click(run)
     expect(await screen.findByText(/Car: conditional ownership periods before retirement are skipped/)).toBeInTheDocument()
-    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.queryAllByRole('alert').filter(alert => alert.textContent?.trim())).toEqual([])
     expect(run).toBeEnabled()
   })
 

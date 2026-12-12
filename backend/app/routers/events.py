@@ -812,6 +812,21 @@ def preview_exit(
     return _preview_exit_data(user, db, date)
 
 
+@router.get("/preview-exit/price-scenario")
+def preview_exit_price_scenario(
+    annual_appreciation: float,
+    exit_date: date = Query(alias="date"),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    from app.exit_price_scenarios import preview
+
+    try:
+        return preview(user, db, exit_date, annual_appreciation=annual_appreciation)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 @router.get("/events")
 def get_events(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     return _get_events_data(user, db)

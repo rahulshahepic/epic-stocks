@@ -988,7 +988,8 @@ function RetirementAccount() {
       }
     }
     try {
-      const age = ageFromDOB(ownerDOB, date) ?? base.params.currentAge + 1
+      const yearChange = Number(date.slice(0, 4)) - Number(base.retirementDate.slice(0, 4))
+      const age = ageFromDOB(ownerDOB, date) ?? base.params.currentAge + yearChange
       if (age >= base.params.endAge) throw new Error('The comparison date is outside the plan’s simulation horizon.')
       let exit = base.params.epicExit
       let quote: ExitPreview | undefined
@@ -1005,7 +1006,7 @@ function RetirementAccount() {
         ...base.params,
         currentAge: age,
         spouseCurrentAge: base.params.includeSpouse
-          ? ageFromDOB(base.spouseDOB, date) ?? base.params.spouseCurrentAge + 1
+          ? ageFromDOB(base.spouseDOB, date) ?? base.params.spouseCurrentAge + yearChange
           : base.params.spouseCurrentAge,
         epicExit: exit,
         simulationStartDate: date,
@@ -1949,7 +1950,7 @@ function RetirementAccount() {
                 )}
               </div>
               {!vid && !resultsStale && completedRun?.exitMode === 'auto' && !emptyEquity && (
-                <details className="mt-3">
+                <details id="retirement-appreciation" className="mt-3">
                   <summary className="min-h-11 cursor-pointer py-2 text-sm font-semibold text-cs-text">Compare with hypothetical Epic appreciation</summary>
                   <form aria-label="Hypothetical Epic appreciation" className="flex flex-wrap items-end gap-3" onSubmit={event => {
                     event.preventDefault()
@@ -1974,14 +1975,19 @@ function RetirementAccount() {
                   </form>
                 </details>
               )}
-              {!resultsStale && completedRun && comparison?.error && <p role="alert" className="mt-2 text-sm text-cs-brand">{comparison.error}</p>}
-              {!resultsStale && completedRun && comparison?.result && <div className="mt-3" role="status">
+              <p className="sr-only" role="status">
+                {comparison?.result ? 'Retirement comparison ready.' : comparison && !comparison.error ? 'Comparing retirement plans.' : ''}
+              </p>
+              <p role="alert" id="retirement-comparison-error" className={comparison?.error ? 'mt-2 text-sm text-cs-brand dark:text-rose-300' : 'sr-only'}>
+                {comparison?.error}
+              </p>
+              {!resultsStale && completedRun && comparison?.result && <div id="retirement-comparison" className="mt-3">
                 {comparison.result.preRetirementFundingGapM > 1e-9
                   ? <p className="text-sm text-cs-text">The comparison plan has a pre-retirement funding gap of {fmt$M(comparison.result.preRetirementFundingGapM)}. Fund the gap to compare retirement outcomes.</p>
                   : <>
                     <p className="mb-3 text-sm font-semibold text-cs-text">
                       {fmtPct(result.pctRuin, 1) === fmtPct(comparison.result.pctRuin, 1)
-                        ? `Funding shortfall risk rounds to ${fmtPct(result.pctRuin, 1)} at both dates.`
+                        ? `Funding shortfall risk rounds to ${fmtPct(result.pctRuin, 1)} ${comparison.appreciation === undefined ? 'at both dates' : 'in both plans'}.`
                         : `${comparison.appreciation === undefined ? 'Waiting a year' : 'The appreciation scenario'} ${comparison.result.pctRuin < result.pctRuin ? 'lowers' : 'raises'} modeled funding shortfall risk from ${fmtPct(result.pctRuin, 1)} to ${fmtPct(comparison.result.pctRuin, 1)}.`}
                     </p>
                     <p className="mb-3 text-xs text-cs-text-2">{comparison.appreciation === undefined ? comparisonExitNote : `Comparison uses ${fmtPct(comparison.appreciation, 2)} annual Epic appreciation.`}</p>

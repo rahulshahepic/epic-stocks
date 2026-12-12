@@ -253,11 +253,12 @@ def test_comparison_resource_uses_comp_read_scope(client):
     assert resource["mimeType"] == "text/html;profile=mcp-app"
     assert resource["_meta"]["ui"]["csp"] == {"connectDomains": [], "resourceDomains": []}
     assert "Retirement comparison" in resource["text"]
-    legacy_uri = "ui://epic-stocks/retirement-compare-v1.html"
-    assert legacy_uri not in {r["uri"] for r in reader.rpc("resources/list")["result"]["resources"]}
-    legacy = reader.rpc("resources/read", {"uri": legacy_uri})["result"]["contents"][0]
-    assert legacy["uri"] == legacy_uri
-    assert legacy["text"] == resource["text"]
+    for version in (1, 2):
+        legacy_uri = f"ui://epic-stocks/retirement-compare-v{version}.html"
+        assert legacy_uri not in {r["uri"] for r in reader.rpc("resources/list")["result"]["resources"]}
+        legacy = reader.rpc("resources/read", {"uri": legacy_uri})["result"]["contents"][0]
+        assert legacy["uri"] == legacy_uri
+        assert legacy["text"] == resource["text"]
     assert "access_token" not in resource["text"]
     equity_only = Mcp(client, scope="equity:read")
     assert uri not in {r["uri"] for r in equity_only.rpc("resources/list")["result"]["resources"]}

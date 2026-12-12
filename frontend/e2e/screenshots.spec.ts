@@ -199,7 +199,7 @@ test.describe('Screenshots', () => {
     await page.getByText('Scenario share prices', { exact: true }).click()
     await expect(page.getByText(/244\.14 projected/)).toBeVisible()
     const audit = await new AxeBuilder({ page }).include('[aria-label="Hypothetical Epic appreciation"]')
-      .include('[role="status"]').withTags(['wcag2a', 'wcag2aa']).analyze()
+      .include('#retirement-comparison').withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
     expect(audit.violations).toEqual([])
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(MOBILE.width)
     const saved = await (await page.request.get(`${api}/retirement/params`)).json()

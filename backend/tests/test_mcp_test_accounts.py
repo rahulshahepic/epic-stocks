@@ -203,9 +203,30 @@ def test_widgets_and_real_retirement_worker(staging):
     planned = staging.call('plan_life_events', events=[{'id': 'college', 'title': 'Fictional college', 'kind': 'education',
                                                        'date': '2038-09-01', 'amountM': 0, 'annualCostM': .04, 'durationYears': 4}], overrides={'paths': 100})
     assert planned['withEvents']['account_context']['synthetic'] is True
-    for descriptor in staging.rpc('resources/list')['result']['resources']:
-        content = staging.rpc('resources/read', {'uri': descriptor['uri']})['result']['contents'][0]
-        assert 'syntheticNotice' in content['text']
+
+
+def test_financial_widgets_identify_synthetic_accounts(staging):
+    from app.mcp.retirement_tools import RETIREMENT_COMPARE_RESOURCE_URI, RETIREMENT_RESOURCE_URI
+    from app.mcp.ui_tools import RESOURCE_URI
+
+    listed = {descriptor['uri'] for descriptor in staging.rpc('resources/list')['result']['resources']}
+    for uri, notice_id in (
+        (RESOURCE_URI, 'syntheticNotice'),
+        (RETIREMENT_RESOURCE_URI, 'syntheticNotice'),
+        (RETIREMENT_COMPARE_RESOURCE_URI, 'synthetic'),
+    ):
+        assert uri in listed
+        content = staging.rpc('resources/read', {'uri': uri})['result']['contents'][0]
+        assert f'id="{notice_id}"' in content['text'], uri
+        assert 'fictional test account' in content['text'].lower(), uri
+
+
+def test_compensation_widget_identifies_synthetic_accounts(staging):
+    from app.mcp.compensation_calculator import RESOURCE_URI
+
+    content = staging.rpc('resources/read', {'uri': RESOURCE_URI})['result']['contents'][0]
+    assert 'id="syntheticNotice"' in content['text']
+    assert 'fictional test account' in content['text'].lower()
 
 
 def test_provision_failure_rolls_back_before_audit(staging, db_session, monkeypatch):

@@ -273,6 +273,11 @@ Connects to the VPS via SSH (key stored in GitHub Actions secrets) and:
 4. `docker compose build` — passes `COMMIT_SHA` and `APP_ENV` as build args to the frontend stage. `VITE_COMMIT_SHA` is displayed as a 7-char short hash in Admin and Settings. `VITE_APP_ENV=staging` activates the staging visual identity (amber icon, renamed PWA, amber header banner). After the image is built and before taking down the current app, the workflow installs and restarts `epic-stocks-jobs.timer` from `ops/systemd/`. It remains enabled if a later deployment step fails. After the database is healthy, a one-off app container runs `alembic upgrade head`. The web app starts with `RUN_MIGRATIONS_ON_STARTUP=0` so it does not rerun migrations. Local PostgreSQL starts still run them by default.
 5. Polls `http://localhost/api/health` every 5 seconds for up to 60 seconds
 
+In the VPS Compose stack, the app, PostgreSQL, and Redis use `restart: unless-stopped`.
+This recovers unexpected container exits while respecting an explicit operator stop.
+PostgreSQL data stays on `pg_data`; the proxy's maintenance files stay on the shared
+`caddy_appdata` volume defined in the infrastructure Compose file.
+
 **Step 3 — Health polling**
 
 If `/api/health` returns `{"status": "ok"}` within 60 seconds, the deploy succeeds. If not, the job prints diagnostic information and exits 1 (fails the workflow):

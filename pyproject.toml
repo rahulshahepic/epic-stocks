@@ -2,6 +2,9 @@
 testpaths = ["backend/tests"]
 asyncio_mode = "auto"
 
+[tool.coverage.run]
+omit = ["backend/alembic/*", "backend/tests/*"]
+
 # Ruff. The backend had no linter at all until this: only pytest and the
 # import-boundary contracts ran in CI, which is how 68 unused imports and
 # variables accumulated.

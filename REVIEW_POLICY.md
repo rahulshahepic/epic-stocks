@@ -285,7 +285,9 @@ the rule is restored.
   bypass. This is a personal-account repository: Rahul is its single owner;
   collaborators have write access, not the owner's control.
 - The existing `main protection` and `staging protection` rulesets keep empty
-  bypass lists. They enforce CI and PR-based updates independently.
+  bypass lists. They enforce CI and PR-based updates independently. Their
+  zero-approval settings do not cancel the separate `Owner review` ruleset.
+  GitHub applies the active rulesets together.
 - Other users may still submit an "Approve" review, but it cannot substitute
   for Rahul's required code-owner approval.
 - GitHub cannot prove which assistant reviewed a PR when both use Rahul's
@@ -298,7 +300,9 @@ bypass there would also permit skipping CI.
 
 ## Setup in GitHub
 
-These files document the desired setup; merging them does not activate rulesets.
+Use this section as the source of truth for the intended setup. The repository's
+ruleset settings show what GitHub enforces live. The checked-in `Owner review`
+JSON is a reference snapshot. GitHub does not load it automatically.
 
 1. Merge the policy PR into `staging`, then promote `staging` to `main` through
    the normal PR. Confirm `.github/CODEOWNERS` is present on **both base
@@ -317,9 +321,9 @@ These files document the desired setup; merging them does not activate rulesets.
    promotion could merge without a back-merge PR first.
 
 3. Select **New ruleset -> New branch ruleset**. Name it **Owner review**.
-   Leave enforcement **Disabled** while configuring. Alternatively import
-   `.github/rulesets/owner-review.json`; the recipe is deliberately disabled
-   until the setup is verified. GitHub does not load this JSON automatically.
+   Leave enforcement **Disabled** while configuring. Use
+   `.github/rulesets/owner-review.json` as a reference for the intended active
+   configuration. Follow steps 4–7 before enabling enforcement.
 4. Under **Target branches**, include by pattern `staging` and `main`,
    with no exclusions. Do not target only the default branch.
 5. Under **Bypass list**, add **Repository admin** and change its mode from

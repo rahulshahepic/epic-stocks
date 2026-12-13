@@ -65,7 +65,7 @@ jobs:
           cache: "pip"
           cache-dependency-path: backend/requirements.txt
       - name: Populate pip cache
-        run: time pip install -r backend/requirements.txt pytest pytest-asyncio httpx
+        run: time pip install -r backend/requirements.txt pytest pytest-asyncio pytest-cov httpx
 
       # ── Docker layers: read by the `e2e` job's image build ────────────────
       # No `load: true` — nothing here runs the image, so skip the export to

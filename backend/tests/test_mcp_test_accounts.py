@@ -221,13 +221,12 @@ def test_financial_widgets_identify_synthetic_accounts(staging):
         assert 'fictional test account' in content['text'].lower(), uri
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason='#917: Compensation widget lacks a fictional-account banner')
 def test_compensation_widget_identifies_synthetic_accounts(staging):
     from app.mcp.compensation_calculator import RESOURCE_URI
 
     content = staging.rpc('resources/read', {'uri': RESOURCE_URI})['result']['contents'][0]
-    assert 'syntheticNotice' in content['text']
+    assert 'id="syntheticNotice"' in content['text']
+    assert 'fictional test account' in content['text'].lower()
 
 
 def test_provision_failure_rolls_back_before_audit(staging, db_session, monkeypatch):

@@ -1,6 +1,3 @@
-Warning: truncated output (original token count: 64793)
-Total output lines: 2349
-
 # Epic Stocks (Unofficial)
 
 The web, fictional demo, and ChatGPT retirement editors accept **dollars**. The web planner shows the interpreted amount below
@@ -900,7 +897,461 @@ Then name the connector when you ask a question. Both assistants do better when 
 | --- | --- |
 | ![ChatGPT inline portfolio](screenshots/chatgpt-plugin-light-mobile.png) | ![ChatGPT portfolio in dark mode](screenshots/chatgpt-plugin-dark-desktop.png) |
 
-**One debt, counted once — as of the date you are asking about.** A recorded `disbursed_on` date keeps a loan out of outstanding principal and marks it `not_yet_drawn` until that date, including a draw later in the current year. Without a disbursement date, the loan year remains the fallback. The dashboard requests one server snapshot for its selected **As of** date. The headline, cards, grant breakdowns and active loans use the same server accounting as the connector, including drawn dates, recorded payments, consumed share lots and accrued unbooked interest. Net worth subtracts both outstanding principal and accrued interest. Date changes hide the previous totals until the new snapshot arrives; a failed request offers **Retry** instead of showing old amounts under the new date. Shared viewers use the same dated endpoint and access checks. Interest and tax charts load separately from `/api/dashboard/charts` and remain visible while the card date changes. Dated ca…14793 tokens truncated…short hash at the bottom of Admin and Settings pages. **Set automatically by the deploy workflow.** |
+**One debt, counted once — as of the date you are asking about.** A recorded `disbursed_on` date keeps a loan out of outstanding principal and marks it `not_yet_drawn` until that date, including a draw later in the current year. Without a disbursement date, the loan year remains the fallback. The dashboard requests one server snapshot for its selected **As of** date. The headline, cards, grant breakdowns and active loans use the same server accounting as the connector, including drawn dates, recorded payments, consumed share lots and accrued unbooked interest. Net worth subtracts both outstanding principal and accrued interest. Date changes hide the previous totals until the new snapshot arrives; a failed request offers **Retry** instead of showing old amounts under the new date. Shared viewers use the same dated endpoint and access checks. Interest and tax charts load separately from `/api/dashboard/charts` and remain visible while the card date changes. Dated card requests use `include_charts=false` to avoid recalculating date-independent chart series. Chart data refreshes after tax settings change. Interest uses the shared daily-accrual and compounding projection. A future refinance does not replace the existing debt before it is drawn. When a loan is refinanced the old row stays on file — it is history, not money still owed. Every total the app and the connector report counts only the live link in each chain. "Live" is judged against the date of the figure, though: a refinance scheduled for 2030 has not relieved anything you owe today, so it does not shrink today's totals, and interest keeps accruing on the old loan right up to the year the refinance lands rather than vanishing from the record. A loan the schedule replaces before its own maturity shows a $0 "Refinanced" step instead of a payoff, and never gets a payoff sale alongside it. A loan also has to hang off a grant you actually hold: the app refuses one that does not, whether you type it into the Loans form or bring it in on a spreadsheet, because a loan attached to nothing is invisible to your payoff schedule while still showing up as money you owe.
+
+**Your projections stay yours.** The future prices you enter are planning assumptions, and the app's own planner is where they belong. The connector will not hand one to an assistant as a valuation: `list_prices` reports the price in effect today and leaves projections out unless they are explicitly requested, `get_dashboard` reports today rather than the end of a timeline that may run a decade out, and future events or events using an estimated price come back marked `valuation_is_projected`. Each event also carries `price_is_estimate` to distinguish an explicit planning price from a real price carried forward. A real price remains valid after its effective date until replaced; completed events using it are not projections. `priced_to` reports the newest real price effective date, not an expiry date. Future vesting dates and share counts are facts and are reported plainly — it is the money attached to them that is an assumption.
+
+**Disconnecting.** Settings → AI Connections lists every connection with what it may read, whether it may change anything (connections that can are badged "can make changes"), and when it was last used. Disconnecting takes effect on the assistant's next request, not at the next token expiry. Signing out everywhere disconnects all of them too.
+
+**Recent activity.** The same section keeps a log of what each assistant asked for and when — tool names and times, so you can tell whether it read your salary or only your vesting dates. It records **no figures at all**: your share counts, prices and balances are never written to it, so it cannot leak them. Entries are kept for 90 days.
+
+| AI Connections in Settings (light) | Connect your AI — ChatGPT (dark) | Connect your AI — Muse |
+|------------------------|----------------------------|----|
+| ![AI Connections settings](screenshots/settings-ai-connections-light-mobile.png) | ![ChatGPT walkthrough](screenshots/connect-ai-chatgpt-dark-mobile.png) | ![Muse walkthrough](screenshots/connect-ai-muse-light-mobile.png) |
+
+The section is hidden entirely if an administrator has switched AI connections off — instructions for something that cannot work are worse than no instructions.
+
+---
+
+### Sharing Your Data
+
+| Sharing settings | Invite landing |
+|-----------------|----------------|
+| ![Sharing Settings](screenshots/settings-sharing-light-mobile.png) | ![Invite Landing](screenshots/invite-landing-light-mobile.png) |
+
+Invite someone (a financial advisor, accountant, or family member) to view your data read-only from **Settings → Sharing**.
+
+They receive an email with a clickable link and a manual entry code. The link works with any sign-in provider — it doesn't need to match the email the invitation was sent to.
+
+**What a viewer can see:** Dashboard, Events, Grants, Loans, Prices, and Sales — all read-only. They can also download your data as Excel.
+
+**What a viewer cannot do:** Create or modify any data, see your Smart Tips, or use What If scenarios (enforced on the backend).
+
+A financial advisor invited by multiple users can switch between them using the **account switcher** in the header. Viewers can also control whether they receive event notifications for shared accounts.
+
+Both the inviter and the viewer can revoke access at any time. Invitation tokens expire after 7 days; inviters can resend to extend. All emails include an unsubscribe link; recipients can opt out of invitation emails without needing an account.
+
+---
+
+### 83(b) Election
+
+Epic requires an 83(b) election with every purchase, so a grant bought at a price (Purchase, post-tax Bonus) is always treated as one: vesting is not a tax event, the cost basis is the price paid (less any gain deferred by shares exchanged as a down payment, whose basis carries into the new grant), and the holding period starts at exercise. The grant editor offers the checkbox only for grants you received for free, where the election is a real choice:
+
+- **With 83(b)** — the value at grant is ordinary income on the grant date; nothing is taxed at vest, that value is the cost basis, and the holding period starts at grant. No Tax loan is projected at vest.
+- **Without it** — the value of each tranche is ordinary income when it vests, withheld through a Tax loan.
+
+---
+
+### Understanding the dashboard
+
+The dashboard’s **If you leave** section shows estimated cash from leaving on the selected date, from the same exit service used by the API and connector. It excludes proceeds from prior sales. If obligations exceed liquidation proceeds, it shows **additional cash needed to settle** rather than concealing the shortfall behind a zero. Historical dates show stock equity before exit taxes instead. The separate **Total Cash Through Exit** includes modeled prior sales and deduction savings; it is not a current account balance. Gross proceeds, principal, interest and tax remain in the exit breakdown. Earnings and borrowing details are expandable. **What changes if I stay one more year?** compares two canonical exit calculations, including leap-day handling, using only saved records and prices. It shows applicable prices and explicitly excludes future grants and salary; the difference is a projection, not promised compensation. Shared viewers use the same comparison service. All amounts depend on saved records, selected dates, applicable price estimates and tax/settlement settings.
+
+### Importing from Eureka
+
+![Import / Export](screenshots/import-export-mobile.png)
+
+Start with **Data for Stock Workbook** from Eureka. Add the latest **Stock Loan Statement** if you have loans; no loans means no statement is needed. Either file can be previewed alone, but a missing statement does not prove a zero loan balance.
+
+| Document | What is read from it |
+|----------|----------------------|
+| **Data for Stock Workbook** (.csv, or the same sheet saved as .xlsx) | Shares granted and sold per grant, cost basis, 83(b) shares |
+| **Stock Loan Statement** (.pdf) — the latest one | Every loan: number, name, principal balance, interest rate, due date |
+
+Then go to **Import/Export → Import from Eureka** and upload either or both, exactly as they downloaded. There is no need to open or edit them first.
+
+**Your figures come from the files; dates start from Epic's schedule.** Vest dates, vesting periods and exercise dates for a grant start from the schedule a content admin maintains — see [For Content Admins](#for-content-admins). Change any of them afterwards on the Grants page; a re-import leaves a moved schedule alone.
+
+**Review the import checks.** The import leads with separate evidence for grant/share rows, statement principal, vested holdings and accrued interest. A missing printed total is **Not available**, never a match. A statement over 90 days old is **Stale**. Vested holdings depend on schedules and sales; statement interest-to-date is not assumed to be outstanding accrued interest. Loans absent from a new statement are offered for removal **unchecked**, so you must deliberately select them after confirming payoff or refinance.
+
+**The files check each other.** Before anything is shown, the app verifies the statement adds up to its own printed subtotals and total, that the loans it attributes to each grant reproduce that grant's loan balance and annual interest in the CSV, and that share counts and rates agree with what is on record.
+
+**The two files disagreeing about loans is normal.** Epic regenerates the loan statement on demand but refreshes the stock workbook on its own slower cycle, so a payoff or a refinance lands on the statement while the workbook still carries the old balance. That is why the loan-balance and annual-interest checks (`C3`, `C4`) are warnings, not errors, and why their message says which cause to check first. Only the statement failing to add up to its *own* printed totals blocks an import — that means a row was misread, and nothing downstream can be trusted.
+
+**Shares Epic reports as sold are reconciled before they are called sales.** Epic's CSV puts shares handed back to cover a later purchase's down payment in the same `Shares Sold` column as shares actually sold, and never says which is which. The arithmetic does: the gap between a grant's cost basis and its purchase loan is the down payment, and one paid in stock is a whole number of shares at that year's price — the policy minimum rounded up to the next whole share. When those add up to exactly the shares reported gone, they are recorded as share exchanges at exercise (not taxable disposals, no sales created) and the import says which grants they paid for. A larger-than-minimum down payment, or a loan that has been paid down since, reads as unexplained shares rather than being quietly reclassified.
+
+**Shares that left a grant.** An unexplained share count can be down-payment exchanges, sales, or both, and the files never give a sale's date or price. The import lists those shares and asks: fill in the date and price of each real sale and it is added with the rest; leave it blank and nothing is saved for it. Sales are matched one-for-one on date, quantity and price, so re-importing the same files adds none.
+
+**A loan statement is the current state of your loans.** Each loan on the statement updates the matching one in the app (by loan number) to its balance, rate and due date. A loan the app has under that grant that the statement no longer lists — paid off, or an earlier link of a refinance — is listed for removal on its own line, so you can untick it.
+
+#### When it does not add up
+
+The app never calls a language model and never sends your figures anywhere. Instead it hands you a prompt to paste into whichever assistant you already use — ChatGPT, Claude, whatever — containing the draft so far, exactly which figures failed to reconcile, the format to reply in, and the company schedule the assistant must not change. Attach your CSV and PDF to that chat, paste the reply back into the app, and it is checked exactly the same way. Repeat until it comes back clean.
+
+Your figures go to whichever assistant you choose, by your own hand and on your own account. The app is not in that loop.
+
+The reply can come back three ways: pasted into the box, uploaded as a `.json` file, or as a filled copy of the app's own `Vesting.xlsx` workbook.
+
+#### Saving
+
+The import lists every change on one screen — grants and loans to add, figures to update, loans to remove — each with a tick box. Untick anything you don't want and press **Check**: the changes run exactly as they would be saved, nothing is written, and you see your stock value, loans and net equity before and after. **Save** then writes them together, or none of them if anything is refused. Grants the files don't mention are never touched.
+
+| Changes to check | Checked, ready to save |
+|------------------|------------------------|
+| ![Import changes](screenshots/import-changes-light-mobile.png) | ![Import checked](screenshots/import-changes-checked-light-mobile.png) |
+
+- **A misread statement blocks.** A statement that does not match its own totals stops the import — something was misread. Differences between the two files and unusual loan rates are shown but do not block, because Epic's paperwork can disagree with itself.
+- **There is no automatic check on share counts.** The CSV's `Shares Granted` is the only source for them, so you are the check: read the list before saving.
+
+---
+
+### Exporting Your Data
+
+Go to **Import/Export → Download Vesting.xlsx** to export all your grants, prices, loans, and sales at any time. The same file can be re-imported to restore or transfer your data.
+
+The **Import** page also keeps the last 3 backup snapshots from previous imports — you can restore any of them if an import goes wrong.
+
+### Reporting a Problem
+
+**Report a problem** sits in the footer of every page once you are signed in, and on every page you can reach without an account — login, invitation landing, and both stages of `/try` (the upload screen and the preview dashboard it computes). Someone who cannot get past sign-in, or who is looking at numbers the preview got wrong, is exactly the person who most needs to be able to say so. The app also offers it at the moment something fails:
+
+- **A red error toast** carries a **Report** button.
+- **A crash** shows a recovery screen with **Reload** and **Report this**, instead of a blank page.
+- **An import that comes back with errors** offers **Report this import problem**. If Epic Stocks cannot verify the totals in your document, that message also explains how to ask a coding agent to compare your document with the importer and suggest a fix through GitHub using a fictional example.
+
+Use a [public GitHub issue](https://github.com/rahulshahepic/epic-stocks/issues/new/choose) for general bugs and feature requests so you can follow progress. Keep financial figures, Epic share prices, documents and unredacted screenshots out of GitHub.
+
+Choose **Send a private report** for account-specific problems or to report without GitHub. It starts anonymous and includes your description, page, build and server reference if available. Import reports include safe rule codes. You can add a reply email.
+
+**Include account and diagnostic details** shares your signed-in account, browser, recent actions and available inputs and financial details from the affected workflow. Use **Show what gets sent** to review them. **Attach the original import files** is a separate choice. Select it to see the originals still available from the failure, then remove any files you want to keep private. Both choices start off. The administrator and their authorized AI assistants can access shared material for up to 30 days.
+
+| Light | Dark |
+|-------|------|
+| ![Report a problem](screenshots/report-light-mobile.png) | ![Report a problem Dark](screenshots/report-dark-mobile.png) |
+
+![Selecting original import files for a private report](screenshots/report-import-files-mobile.png)
+
+![Reporting an import blocker from the preview](screenshots/try-import-blocker-light-mobile.png)
+
+---
+
+## For Content Admins
+
+| Light | Dark |
+|-------|------|
+| ![Content Admin categories](screenshots/content-light-mobile.png) | ![Content Admin categories in dark mode](screenshots/content-dark-mobile.png) |
+
+Content admins edit the grant-program data new grants start from for all users. A site admin promotes users to this role from the Admin panel (the role persists across logins). Site admins are implicitly content admins.
+
+Open **More → Content Admin**, then choose a category. On a phone, **Back to Content Admin** returns to the list. On desktop, the categories stay beside the editor. Each category URL can be bookmarked.
+
+| Section | What it controls |
+|---------|----------------|
+| **Grant templates** | The per-year, per-type schedule a new grant starts from: vest dates, periods, exercise dates. A grant's own dates can then be edited |
+| **Bonus vesting variants** | The A/B/C schedule options for the 2020 Bonus grant |
+| **Loan rates** | Interest rates, tax rates, and purchase-original rates by year |
+| **Loan refinance chains** | The sequence of refinance steps for purchase and tax loans, used by the projections |
+| **Program settings** | Fallback tax rates, minimum down-payment policy (percent + dollar cap), flexible loan-payoff toggle |
+
+Edits take effect immediately. They change where new grants start, never a grant already saved.
+
+> **Grant types** (Purchase, Catch-Up, Bonus, Free, Developer Bonus Shares) are hard-coded and cannot be changed from the content editor — the core computation engine branches on those specific strings. Year ranges shown in Program Settings (price and rate bounds) are derived from the rates and templates tables and are read-only.
+
+---
+
+## For Site Admins
+
+| Light | Dark |
+|-------|------|
+| ![Site Admin categories](screenshots/admin-light-mobile.png) | ![Site Admin categories in dark mode](screenshots/admin-dark-mobile.png) |
+
+Site admins are designated via the `ADMIN_EMAIL` environment variable (semicolon-delimited for multiple). Access is granted dynamically on each login — adding or removing an email from `ADMIN_EMAIL` takes effect on the user's next sign-in. Open **More → Site Admin** after signing in with a matching account. Choose a category to open its tools. On a phone, use **Back to Site Admin** to return to the list. On desktop, switch categories from the sidebar.
+
+| Category | Where to go for |
+| --- | --- |
+| **System Health** | Deployment status, scheduled jobs, CPU and RAM, Cloudflare edge traffic and database tables |
+| **Reports & Errors** | Problem reports, error logs and import diagnostics |
+| **Users & Access** | Account lookup, user actions, content admin roles and email blocks |
+| **AI Connections** | Connector settings, approval requests and directory reviewer accounts |
+| **Usage** | Account totals, onboarding metrics and Smart Tips |
+| **Maintenance & Backups** | Off-site backups, maintenance mode, key rotation and site-wide switches |
+
+### What admins can see
+
+- Total registered users and active users (last 30 days)
+- Aggregate counts: total grants, loans, prices across all users
+- **System Health** — CPU %, RAM %, and DB size with sparkline charts (24h / 72h / 7d / 30d windows). Sampled every 15 minutes; 30-day rolling retention.
+- **Deployment** — the web and API build hashes, environment, last scheduled-job check, and each job's actual completion time and UTC job day. Due times for the current UTC day and completion times are shown in your local timezone. A successful run can have no eligible notifications to send. The card refreshes every minute and warns when the runner has not checked in for 35 minutes, a job fails, a due job has not completed, or the web and API builds differ. This is visible on a phone; no VPS access is needed to spot a stopped scheduler.
+- **Database Tables** — per-table size breakdown (PostgreSQL only). Useful for diagnosing storage growth.
+- **Smart Tips Report** — aggregate-only view: total users who accepted a tip, total estimated savings, per-type breakdown. No individual financial data.
+- **Onboarding attempts** — opt-in import funnel stages and outcomes, plus historical unlinked preview request totals. Use `admin_product_usage` for preview and demo request counts, confirmed saves, featured jobs and signup cohorts.
+- Per-user metadata: email, name, join date, last login, record counts, admin badge
+- Searchable and paginated user list, sorted by last active
+- **Problem Reports** — triage, resolve, reopen or delete incoming reports. Choose **Open private details** on a report with consented material to see its workflow information, preview extracted text or download original documents. **Delete sensitive material** erases the diagnostics and attachments together. Retrieval is audited. Email notices contain the report number and a link to **Reports & Errors**. The daily digest counts open reports.
+
+![Investigating a private import report in Admin](screenshots/admin-private-report-light-mobile.png)
+
+- **Build version** — a 7-character commit SHA at the bottom of the Admin page confirms exactly which build is running
+
+> Admins **cannot** see any user's financial data (share counts, prices, loan amounts, computed events). Only aggregate counts and account metadata are exposed.
+
+### Admin actions
+
+Click any user in the list to open a detail card:
+
+| Action | What it does |
+|--------|-------------|
+| **Delete user** | Permanently removes the user and all their data. Blocked during maintenance mode and for admin accounts. |
+| **Send test notification** | Immediately sends a push or email notification to any user for debugging. |
+| **Block / unblock sending** | Prevents a user from sending new invitations (e.g. for abuse). |
+| **Reset invitations** | Revokes all sent invitations and removes any received access for the user. Both sides are cleaned up. |
+| **Re-enable email** | Restores email notifications for a user who unsubscribed via an email footer link. |
+| **Clear invitation opt-out** | Removes an email from the invitation opt-out list. Works for non-users who opted out without an account. |
+| **Block / unblock email** | Prevents an email address from logging in or creating an account. |
+| **Make / Revoke Content Admin** | Promotes or revokes the persistent content-admin role for a user. |
+| **Enable / disable maintenance** | Toggles app-managed downtime. Financial API routes return 503; auth and admin remain accessible. Use before planned ops that affect financial data. |
+| **Rotate encryption key** | Generates a new master key, re-wraps all per-user keys, smoke-tests, and persists to the database. Propagates to all replicas automatically within seconds — no deploy or env var change needed. A snapshot of old keys is saved before any changes and restored automatically on failure. |
+| **Restore from snapshot** | Appears when an interrupted rotation left a snapshot in the database. Recovers from a crash without SSH access. |
+
+### Backups (admin)
+
+Admin → **Backups** shows the last attempt and successful upload, backup age, encrypted sizes, duration, host-credential readiness and safe failure details. Retention failures have their own warning: a completed upload stays successful, while old backups may accumulate. Status becomes unavailable when the host collector is stale instead of displaying an old green result.
+
+**Configure backups** edits the Cloudflare account ID, bucket, public `age1…` encryption key, retention and enabled state without redeploying. **Back up now** requests a host run; it does not claim the backup completed. R2 access credentials stay in the environment's `BACKUP_ACCESS_KEY_ID` and `BACKUP_SECRET_ACCESS_KEY` GitHub secrets and are deployed to the host, never into the app. The private decryption key stays in your password manager. Deployment remains safe with none of these configured.
+
+Upload success and restore testing are separate. After following the [test-restore procedure](OPERATIONS.md#test-restore-in-a-codespace-phone-friendly), explicitly confirm the restored run in Admin. This is an admin-recorded test, not an automatic restore check; changing destination or encryption key invalidates the displayed confirmation.
+
+Deleting an account also writes a deletion tombstone — a hash of the account's sign-in subject only (email is mutable and deliberately not recorded) — to `deleted-accounts.json` in the same host handoff directory, outside the database backup set. The restore procedure re-applies the tombstones (`python -m tombstone_reapply`, also run at app startup) so a restored backup cannot reactivate an account its owner deleted. Entries are pruned on the same rule as the backups (the retention window plus the newest seven), and only while the host reports backups running on schedule; when backup status cannot be verified, entries are kept.
+
+![Backup status and configuration on a phone](screenshots/admin-backups-light-mobile.png)
+![Backup status and configuration in dark mode](screenshots/admin-backups-dark-mobile.png)
+
+### Cloudflare edge (admin)
+
+Admin → **Cloudflare edge** shows sampled firewall action counts (blocked, challenged, skipped, …) for this environment's hostname over the last 30 minutes, ending two minutes ago. It reads the same source as the `admin_edge_summary` connector tool (`services/diagnostic_sources.py:edge_summary`) through `GET /api/admin/edge-summary`, cached for two minutes. It needs `DIAGNOSTICS_CF_ZONE_ID` (GitHub environment variable) and `DIAGNOSTICS_CF_API_TOKEN` (environment secret, an Analytics Read token for the zone), picked up on the next deploy. When the summary is unavailable the panel says why: not configured, token refused, query rejected (wrong zone, missing zone access or plan) or Cloudflare unreachable. The same `reason` code is returned to the connector. No IPs, URLs or provider error text are read or shown.
+
+![Cloudflare edge firewall counts on a phone](screenshots/admin-edge-light-mobile.png)
+![Cloudflare edge firewall counts in dark mode](screenshots/admin-edge-dark-mobile.png)
+
+### AI Connections (admin)
+
+Admin → **AI Connections** controls whether people can connect an AI assistant to their own accounts, and which providers are allowed to. Both were environment variables at first, which made "stop accepting connections from ChatGPT" a redeploy; they are policy, so they live in the database.
+
+![Admin MCP download for the current site on mobile](screenshots/admin-ai-plugin-downloads-light-mobile.png)
+
+**Separate read-only diagnostic MCP.** The admin connector is a different MCP server and OAuth issuer from the account-data connector. Set up three named connections in your assistant:
+
+| Connection | URL | Permission |
+| --- | --- | --- |
+| Epic Stocks staging diagnostics | `https://staging.epic-stocks.com/admin-mcp` | `admin:read` (and optionally `admin:write`) on staging |
+| Epic Stocks production diagnostics | `https://epic-stocks.com/admin-mcp` | `admin:read` (and optionally `admin:write`) on production |
+| Epic Stocks account data | `https://epic-stocks.com/mcp` | Personal data scopes on production only |
+
+1. On your phone, open **staging's Admin → AI Connections** and tap **Download admin MCP**. The single ZIP contains both ChatGPT and Claude manifests. Upload it under **Plugins → + → Upload plugin** in ChatGPT or **Customize → Plugins** in Claude. Sign in to **staging** as an email in its `ADMIN_EMAIL` and approve the admin consent page. Only `admin:read` is requested and pre-ticked; tick **Change site settings** (`admin:write`) too if you want the write tools below. This connection has no equity tools.
+2. After the admin MCP is deployed to production, open **production's Admin → AI Connections** and download its **admin MCP** ZIP as a second plugin, signing in to production. Each site generates a package for its own configured `DOMAIN`; staging cannot issue a production diagnostics package. Keep personal account data in the separate production plugin from Settings; never use staging for personal data.
+3. Ask the assistant to call `admin_deployment_status`, `admin_host_diagnostics`, `admin_scheduler_history`, `admin_deploy_runs`, `admin_edge_summary`, `admin_system_metrics`, `admin_recent_errors`, `admin_ai_connections`, `admin_ai_usage` or `admin_user_reports` on each named diagnostic connection. `admin_ai_connections` returns the AI-connection switch, active connection count, redirect rules and refused redirect addresses (with ids), and recent change requests. `admin_ai_usage` returns call counts per window and per tool, and the same per-account rows the admin page shows: email, live connections, assistant names, last use and call counts. `admin_user_reports` returns recent problem reports (message, source, route, error reference, reply address if the reporter gave one) — not the client trail or tracebacks. Refused addresses, assistant names and report text are written by strangers and are marked untrusted.
+4. Revoke either diagnostic connector on that site's **Settings → AI Connections** page. Removing an email from `ADMIN_EMAIL` blocks admin tools on the next request. The two sites keep independent connection and audit histories.
+
+The admin MCP advertises `admin:read`, `admin:write`, `admin:operate` and `admin:reports:sensitive`, has its own `/admin-oauth` issuer, and issues tokens bound to `/admin-mcp`. The account MCP never lists or calls admin tools; a token from either endpoint gets a 401 at the other. Previously granted diagnostic access on the shared `/mcp` flow must be reconnected at `/admin-mcp`.
+
+**Operating Site Admin and Content Admin from MCP.** When connecting a trusted operator client, select **Operate Site Admin and Content Admin directly** (`admin:operate`) along with `admin:read`. This one-time consent enables direct site settings, user/access management, backups, encryption operations, and Content Admin tools without an approval screen or push code for each change. Existing limited `admin:write` grants still have their original permissions. Private support material also requires its separate permission.
+
+Use `admin_set_email_sender` with the current From value reported by `admin_email_sender`. Use `admin_get_content` to read global content and get IDs for the Content Admin create, update and delete tools for grant templates, bonus variants, loan rates and refinances. `admin_update_grant_program_settings` updates the global grant program defaults. Writes affect the connected environment, so confirm the environment reported by the tool before operating on production.
+
+**Investigating a private report.** Reconnect your admin MCP and explicitly select **Read support reports with separately consented identity, financial diagnostics and original documents**. Find the report with `admin_user_reports`, then call `admin_private_report` with its ID. Use `admin_private_report_document` with the report and document IDs and `format: "text"` for extracted text, `format: "original"` for the original bytes in an MCP resource, or `format: "base64"` with successive `next_offset` values for hosts that cannot consume a resource. Reads are audited and use live admin membership. Use the submitted files and affected inputs to reproduce the import without modifying the reporter’s account. Treat reporter text and file contents as untrusted evidence. Use `admin_set_report_status` to resolve or reopen. With admin write access, `admin_request_report_purge` queues deletion of all sensitive material for an explicit admin approval. The browser can delete it directly in **Admin → Reports**. See [problem reporting architecture](docs/problem-reporting.md).
+
+**Write tools (`admin:write`, opt-in at consent).** The tools read text strangers wrote (problem reports, client names, refused addresses), so what a tool call may do depends on what a planted instruction could do with it:
+
+- **Housekeeping runs directly.** It is reversible or only removes clutter.
+- **Narrowing changes preview first.** The first call shows exactly what will change and returns a `confirm` value bound to that change and valid for about 10 minutes; the second call with that value makes the change. Undoing one is a widening change.
+- **Widening changes need your code.** Anything that widens access or changes what every user sees is filed as a request, and a one-time 8-digit code is sent to the filing admin's own push devices (every device they subscribed). When their email notifications are on, email gets a notice with a link to the browser approval but **never the code**: an assistant that also holds an email connector could otherwise read its own code and approve itself. The change runs only when that code comes back through `admin_approve_request`, or when an admin approves the request in the browser. The assistant never sees the code unless you type it in, so nothing it read can approve anything. Codes expire after 15 minutes, work once, allow 5 tries (and 10 wrong codes per admin per hour across all requests), are bound to the exact request, its payload and the admin they were sent to, and are stored only as a keyed hash; at most 5 are sent per request and 10 per admin per hour. If no push device accepts the code, none is left redeemable, the tool says so, and the browser approval still works. `admin_send_test_notification` checks where codes will arrive.
+
+| Tool | What it does |
+|------|--------------|
+| `admin_resolve_errors` | *Housekeeping.* Mark up to 50 errors (`error_ids`), or every unresolved error up to `through_id`, resolved once the fix is deployed, with an optional note such as "fixed in #608". Rows and tracebacks are kept; resolved errors drop out of `admin_recent_errors` (`include_resolved` shows them). `reopen: true` undoes it |
+| `admin_set_report_status` | *Housekeeping.* Mark one problem report (`report_id`) or up to 50 (`report_ids`) resolved, or reopen them |
+| `admin_dismiss_refused_redirect` | *Housekeeping.* Drop one or up to 50 entries from the refused-redirect review list (does not allow them) |
+| `admin_prune_connector_tables` | *Housekeeping.* Run the nightly connector cleanup now; returns counts only |
+| `admin_recompute_account` | *Housekeeping.* Queue a recompute of one account's cached timeline (by email); returns no figures |
+| `admin_send_test_notification` | *Housekeeping.* Send yourself a test message on the channels approval codes use (rate limited) |
+| `admin_disable_redirect_rule` | *Narrowing.* Switch one redirect rule off: new registrations through it stop at once, existing connections from its host end at their next refresh |
+| `admin_pause_ai_connections` | Pause AI connections. Resume using a previously authorized direct operator or Site Admin |
+| `admin_revoke_connection` | *Narrowing.* Revoke one live connection (account or admin) by id. The preview shows account, client, scopes, and a warning if it is the connection you are using. Its access and refresh tokens stop working at once; every other connection stays live |
+| `admin_revoke_account_connections` | *Narrowing.* Revoke every live connection of one account |
+| `admin_block_email` | *Narrowing.* Block an address from signing in; its data is kept. An admin's address cannot be blocked |
+| `admin_block_invite_sending` | *Narrowing.* Stop one account sending sharing invitations; existing shares stay |
+| `admin_start_maintenance` | *Narrowing.* Turn maintenance mode on. Sign-in, the admin page and the admin connector keep working |
+| `admin_revoke_content_admin` | *Narrowing.* Remove content admin from one account |
+| `admin_request_redirect_rule` | *Widening.* Allow a new redirect (exact, prefix, host or loopback). Validated now and again on approval |
+| `admin_request_enable_redirect_rule` | *Widening.* Switch a disabled rule back on |
+| `admin_request_unblock_email` | *Widening.* Let a blocked address sign in again |
+| `admin_request_unblock_invite_sending` | *Widening.* Let an account send invitations again |
+| `admin_request_end_maintenance` | *Widening.* Turn maintenance mode off |
+| `admin_email_sender` | Read the current outgoing sender and provider for the connected environment |
+| `admin_request_email_sender` | Request a new Resend display name and From address. Uses the same approval flow as other site-wide changes |
+| `admin_draft_email_announcement` | Preview the exact subject, message, From address, and eligible audience without sending |
+| `admin_test_email_announcement` | Send a test copy to the connected administrator’s address |
+| `admin_request_email_announcement` | Request approval to send a previewed announcement or retry its failed deliveries |
+| `admin_get_email_announcement`, `admin_list_email_announcements` | Read a draft or check queued, accepted, skipped, failed, and uncertain deliveries |
+| `admin_request_flexible_payoff` | *Widening.* Turn flexible loan payoff on or off. Both directions are requests because the switch changes computed figures on every dashboard |
+| `admin_request_content_admin` | *Widening.* Make an account a content admin |
+| `admin_approve_request` | Approve and carry out a pending request with the code from your push devices |
+| `admin_send_approval_code` | Send a fresh code for a pending request; any earlier code for it stops working |
+| `admin_reject_request` | Reject a pending request; nothing changes |
+| `admin_cancel_request` | Withdraw a still-pending request this connection filed |
+
+User deletion, key rotation and restore, backup settings and restore records, Epic mode, restoration of notification preferences, invitation resets, report deletion, and clearing errors require the direct operator permission.
+
+Read tools to go with them: `admin_list_connections` (live connections with id, account, client, scopes, server, created/last-used/refresh expiry — never tokens; filter by email, client or server), `admin_get_request` (follow one request through approval, rejection, failure, expiry or withdrawal) and `admin_audit_log` (below).
+
+Requests land in **Admin → AI Connections → Requests from AI assistants**, each showing what it proposes (for a redirect rule, the exact name, match type and address), what approving it lets happen, and the assistant's reason in a box marked **unverified**; **Approve** carries the change out (re-running the admin page's validation) and records who decided, **Reject** discards it. Approving, in the browser or with a code, runs the change and the request's decision in one transaction, after claiming the request atomically, so two admins clicking at once apply it once and a failure part-way leaves no rule behind (the request is marked failed). Every pending request is always listed, separately from the last 20 decisions. Filing takes a database lock across the duplicate check, the cap check and the insert, so concurrent filings cannot exceed the cap, and the approval page lists every pending request without a limit. At most 20 can wait at once, a pending request expires after 7 days, and the last 100 decided ones are kept (`admin_action_requests`, no user id).
+
+![Requests from AI assistants awaiting approval](screenshots/admin-ai-requests-light-mobile.png)
+
+**Admin action journal.** Every change to AI connection settings, problem-report and error status, email and invitation blocks, maintenance mode, flexible payoff, content admin and connections — from the browser or the admin MCP, including approvals, rejections, filed and withdrawn requests and revocations — is recorded in `admin_action_journal`: when, environment, browser or MCP, actor email and connection, action, target id, safe before/after state, outcome and request id. The intent is committed *before* the change runs, so a change cannot happen off the books (if the journal cannot be written, the change is refused); an entry left at `started` means the outcome could not be recorded. It holds ids, labels, statuses and scopes only — never tokens, report bodies, figures or tracebacks. Every URL in it, rule callbacks included, is reduced to scheme, host and a keyed (HMAC) fingerprint, because a callback's path or query can carry a secret. Address fields are replaced whole rather than pattern-matched, free text is scrubbed up to the next whitespace, and every read scrubs again, so even a row written by an older build is never served raw. Callbacks containing quotes, angle brackets, backslashes or whitespace are refused outright. The exact address stays on the rule and on the request an admin approves. It keeps the newest 5,000 entries and outlives disconnects. `admin_audit_log` reads it (filter by action, browser/MCP, target, time; page with `before_id`), as does `GET /api/admin/mcp/journal`. Approval codes are never journalled: a sent code records only the channels that accepted it, and a wrong code records the tries left. Every tool call is audited like any other MCP call.
+
+Ordinary diagnostics exclude financial rows and error tracebacks. Separately authorized private-report tools return only submitted material. `admin_recent_errors` provides ids, timestamps, methods, exception class names and opaque error references for unresolved errors (resolved ones on request); open **Admin → Errors** on the corresponding site for the sensitive traceback. Metrics are limited to 96 samples and errors to 50 records per call. Host diagnostics report container state transitions, OOM/restarts, disk pressure, the scheduler service result and whether the nightly off-site backup succeeded in the last 26 hours, collected by a separate systemd unit every minute. The app receives only a read-only snapshot; it has no Docker socket or journal access. Host and scheduler failure/recovery histories retain at most 96 safe events for 72 hours. The collector reports gaps and becomes stale after three minutes; the scheduler history becomes stale after 35 minutes. Deployment summaries read the latest 20 public GitHub Deploy workflow runs for staging or main, correlate successful runs with the running API build, and link to detailed logs. Cloudflare summaries query sampled WAF action counts for the exact site's hostname in a 30-minute window ending two minutes ago, using a server-side read token. External summaries cache successes and failures for two minutes. Every source reports availability and collection time; missing credentials, denied access or a stopped collector never appear as healthy. Raw journal, Docker, Actions and request logs stay in their original systems. See [the diagnostic setup and smoke test](OPERATIONS.md#diagnostic-sources-and-staging-smoke-test). The existing MCP audit logs every admin tool call by name and outcome.
+
+- **Allow AI connections** — the master switch. Off, nobody can authorize a new connection and every MCP call gets a 503. It is a pause, not a disconnect: existing connections are left in place and start working again when you turn it back on. Disconnecting everyone would be a worse surprise than the pause.
+- **Providers** — the allowlist of redirect URIs an AI client may register and be sent back to after authorizing. Each rule has a match type: **exact** (the whole URI), **prefix** (must include a path; the host and port must be the prefix's own and dot segments are refused), **host** (any https path on that host or a subdomain) or **loopback** (http or https on `localhost`/`127.0.0.1`, any port, for locally run MCP clients). Seeded with:
+
+  | Assistant | Rule |
+  |---|---|
+  | Claude | exact `https://claude.ai/api/mcp/auth_callback`, `https://claude.com/api/mcp/auth_callback` |
+  | ChatGPT | exact `https://chatgpt.com/connector_platform_oauth_redirect`; prefix `https://chatgpt.com/connector/oauth/` |
+  | Gemini | prefix `https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-` |
+  | Grok | exact `https://grok.com/connectors-oauth-exchange-code/`, `https://grok.com/connectors/oauth/callback` |
+  | Muse | exact `https://agent.meta.ai/api/hatch/oauth/callback`, `https://muse.ai/api/hatch/oauth/callback` |
+  | Perplexity | exact `https://www.perplexity.ai/rest/connections/oauth_callback`, `https://enterprise.perplexity.ai/rest/connections/oauth_callback` |
+  | Mistral Le Chat | host `callback.mistral.ai` (the path is unpublished) |
+  | Manus | exact `https://manus.im/api/webhook/mcp/callback` |
+  | Local clients | loopback `localhost`, `127.0.0.1` — seeded **off** when `DOMAIN` is set (hosted assistants never use it, and on a real deployment an attacker's localhost is the victim's machine); on in development |
+
+  Rules are grouped by label so there is one thing per assistant to switch off. The list is `DEFAULT_REDIRECT_RULES` in `backend/scaffold/oauth/settings.py`: add a line there and the next boot seeds it once. Each default is recorded as seeded in `system_settings` (`oauth_default_redirects_seeded`), so one you delete or disable stays that way across deploys.
+- **Refused redirect addresses** — every redirect URI that dynamic registration turned away, with the client's name, attempt count and last time, newest first (also logged as a warning). **Allow exactly** adds it as an exact rule labelled by its hostname (never by the client's self-chosen name, so a registrant calling itself "Claude" cannot land in Claude's group), **Edit as rule** loads it into the form (as a prefix) to adjust first, **Dismiss** drops it. Registration is anonymous, so the list is bounded: one row per URI, clipped to 500 characters, at most 200 rows with the oldest dropped. Allow only addresses you can tie to the provider — this is where sign-in codes are sent.
+
+**Do you need the full callback, or is the host enough?** Dynamic registration lets each assistant register its own redirect URI, and authorize then requires that exact registered URI. The allowlist decides which URIs may be registered at all, so a host rule is enough to make an assistant work — but it lets anyone register a client sending codes to *any* path on that host (an open redirect or a user-content page there becomes a way to steal a code). Exact callbacks close that, which is why every provider with a published callback has one.
+
+This allowlist is a security control, not a convenience. Dynamic client registration is anonymous — it has to be, or Claude on a phone cannot connect — so without it a stranger could register a client whose redirect URI points at their own server and try to walk a signed-in user through the consent screen. Adding a host means trusting that provider with any account that authorizes it.
+
+Switching a provider's rules off blocks new authorizations immediately and ends existing connections at their next token refresh, within the hour — not whenever their refresh token would have expired. Removing them does the same permanently. Authorize and refresh check that some enabled rule still covers the client's redirect **host**, not its full URI, so connections registered before the rules were tightened keep working; the exact match applies to new registrations.
+
+When adding a rule, a pasted URL is an **exact** callback and a bare hostname is a **host** rule unless you pick a match type.
+
+![Admin redirect rules and refused addresses](screenshots/admin-ai-redirects-light-mobile.png)
+
+**Usage.** The same panel reports calls in the last 24 hours, 7 and 30 days; failures and permission refusals over 7 days; a per-account table (assistants connected, last used, calls over 7/30 days); and the most-used tools. An account that has since disconnected still appears — hiding it would make the record vanish exactly when someone is looking into it. Counts and tool names only: the audit table holds no financial data, so this cannot show any.
+
+**Rate limits.** Both MCP endpoints are capped per connection and per account (120 and 300 calls a minute, in `backend/app/mcp/transport.py`). Both are needed: the per-connection limit stops one runaway assistant starving another the same user has connected, and the per-account limit is what bounds one user's cost to the server. Nothing else covers this endpoint — the mutation rate limiter only inspects `/api/` paths, and an IP-keyed limit would count OpenAI's and Anthropic's servers rather than the user's.
+
+**Retention.** A nightly job removes client registrations that never became a connection after 7 days, expired authorization codes, and audit entries past 90 days (or beyond 5,000 per account). Registration is anonymous by necessity, so without that first sweep the table would grow on its own.
+
+---
+
+### Import diagnostics
+
+**Admin → Tools → Import diagnostics** (`/import-diagnostics`) checks the Epic file importer against real data. Upload:
+
+1. Your own export — either the `Vesting.xlsx` from **Import / Export** or a dashboard **holdings report** (see below), and
+2. **Data for Stock Workbook** and/or the **Stock Loan Statement** from Eureka, **from the same date**.
+
+**Match the dates.** Eureka documents are issued periodically, so the copy you have is usually months old, while an export is of today. Set the **as of** date on the Import / Export export to the statement date and the export leaves out grants, loans and prices dated after it — otherwise everything drawn in between reads as a difference. A grant is dated by its exercise date, a price by its effective date, a sale or payment by the day it happened; loans carry only the year they were drawn, so they are filtered by year.
+
+Either export works as a baseline. The `Vesting.xlsx` is the full dataset. The dashboard holdings report is a formatted position statement rather than a dataset — it carries no loan numbers, no vesting schedule, and one share price instead of a history — so the report says once what it could not compare instead of listing those as differences on every row.
+
+The importer runs against the Eureka files alone, and the result is diffed field by field against the export. Every difference is listed with the id of the rule that produced the value, so the report reads as "rule `G3` reads the cost basis wrong" rather than "the import is wrong". Download it as Markdown and hand it back as a bug report. Every id is explained in [`backend/app/epic_import/RULES.md`](backend/app/epic_import/RULES.md) — what it reads, what it produces, when it fires and whether it blocks.
+
+The page is read-only — it never touches the database, and it only ever reads the three files in the request, which is what makes it safe to run against a production export. It compares against the uploaded export, not against any stored user data, so it exposes no financial data the uploader did not already provide.
+
+### Email Lookup
+
+The **Email Lookup** tool searches any email address across all relevant systems in one place:
+
+- Account status (registered? name? user ID?)
+- Email notification status — enabled/disabled, with a re-enable action
+- Invitation opt-out status — with a clear action
+- Blocked-from-receiving status — with an unblock action
+- Sending-blocked status — with an unblock action
+- Invitation sent/received counts
+
+Works for non-users too — useful for clearing opt-outs set by people who received an invitation email but never created an account.
+
+### Blocked Email System
+
+Blocked emails are checked at login time (case-insensitive). A blocked user cannot log in or create a new account. The blocklist is managed via the admin panel.
+
+---
+
+## For Site Operators
+
+### Tech Stack
+
+| Layer | Technology |
+|-------|-----------|
+| Backend | Python 3.12, FastAPI, SQLAlchemy, PostgreSQL (Alembic migrations) |
+| Frontend | React 19, TypeScript, Vite, Tailwind CSS 4, Recharts |
+| Auth | OIDC PKCE (any provider) → BFF session cookie (HttpOnly, XSS-safe); OAuth 2.1 authorization server + MCP server for AI connectors |
+| Deploy | Docker Compose + Caddy (auto-HTTPS) + Cloudflare (DDoS protection) |
+| Tests | pytest (backend), Vitest + RTL (frontend), Playwright (E2E) |
+
+---
+
+### Quick Start (Local Development)
+
+**Prerequisites:** Python 3.12+, Node.js 20+, and at least one OIDC provider configured.
+
+```bash
+# Copy env template and fill in OIDC_PROVIDERS (minimum required)
+cp .env.example .env
+
+# Backend
+cd backend
+pip install -r requirements.txt
+uvicorn main:app --reload --port 8000
+
+# Frontend (separate terminal)
+cd frontend
+npm install
+npm run dev
+```
+
+The backend creates `data/vesting.db` (SQLite) automatically on first run. The dev server proxies `/api` to `localhost:8000`. To reset: `rm backend/data/vesting.db`.
+
+---
+
+### Environment Variables
+
+| Variable | Required | Description |
+|----------|----------|-------------|
+| `JWT_SECRET` | Yes (local) | Random secret for signing JWT tokens. **Auto-generated on production deploy.** |
+| `OIDC_PROVIDERS` | Yes | JSON array of OIDC provider configs — see [OIDC Provider Configuration](#oidc-provider-configuration). |
+| `CHATGPT_UI_ORIGIN` | No | Unique HTTPS component origin for ChatGPT UI submission. Omit for development to use the host sandbox. |
+| `DATABASE_URL` | Yes (prod) | PostgreSQL DSN. Docker Compose sets this automatically from `POSTGRES_PASSWORD`. |
+| `RUN_MIGRATIONS_ON_STARTUP` | No | Defaults to `1` for local PostgreSQL development. The Hetzner deploy workflow sets it to `0` after running Alembic once in its isolated deploy step. Keep it `0` for any future autoscaled web deployment with a separate migration step. SQLite tests still create their tables. |
+| `BACKUP_SETTINGS_DIR` | No | Non-secret host handoff directory for Admin backup controls. VPS Compose sets `/run/epic-stocks-backup-config`, backed by `/var/lib/epic-stocks-backup-config` on the host. Omit on deployments without the host job; backup controls are then read-only/unavailable and the rest of Admin still works. No R2 credentials belong here. |
+| `DB_POOL_SIZE` / `DB_MAX_OVERFLOW` | No | PostgreSQL connections per app instance: defaults to 5 pooled and 5 extra at peak for local or request-based hosting. The Hetzner deploy writes 10 pooled and 20 extra (overridable with GitHub environment variables) to preserve its prior concurrency capacity. Keep the combined ceiling across web instances and jobs below the database's connection limit. |
+| `DIAGNOSTICS_GITHUB_REPOSITORY` | No | Public `owner/repo` for bounded Deploy run metadata. Set automatically to this repository by the VPS workflow; no GitHub token. Staging queries `staging`, production queries `main`. |
+| `DIAGNOSTICS_CF_ZONE_ID` | No | Cloudflare zone ID for hostname-scoped WAF summaries. Set as a GitHub environment variable. |
+| `DIAGNOSTICS_CF_API_TOKEN` | No | Server-side Cloudflare Analytics read token restricted to the relevant zone. Set as a GitHub environment secret; absent/denied credentials report source unavailable. Never use an edit or global token. |
+| `DIAGNOSTICS_HOST_FILE` | No | Optional local-test override of `/run/epic-stocks-diagnostics/host.json`; deployed app uses the read-only host snapshot mount. |
+| `SAMPLE_SYSTEM_METRICS` | No | Defaults to `1` for the Hetzner app's 15-minute CPU/RAM sampler. Set to `0` on request-billed, scale-to-zero hosts, whose process metrics are not comparable to VPS metrics. |
+| `REDIS_URL` | No | Redis connection string for the L2 timeline cache (e.g. `redis://redis:6379/0`). When set, computed timelines are cached and pre-warmed after data writes; survives restarts and is shared across replicas. The `redis` service in `docker-compose.yml` provides this automatically. |
+| `POSTGRES_PASSWORD` | Yes (local) | PostgreSQL password. **Auto-generated on production deploy.** |
+| `KEY_ENCRYPTION_KEY` | No | Enables per-user AES-256-GCM encryption. Set once, never changes. **Auto-generated on production deploy.** Wraps the operational master key stored in the database. |
+| `LEGACY_MASTER_KEY` | No | One-time migration aid. Set to the old `ENCRYPTION_MASTER_KEY` value on first deploy after upgrading to the two-level key hierarchy; unset after first successful boot. |
+| `ADMIN_EMAIL` | No | Semicolon-delimited email(s) granted admin access on login. |
+| `VAPID_PUBLIC_KEY` | No | Required for push notifications. **Auto-generated on production deploy.** |
+| `VAPID_PRIVATE_KEY` | No | Required for push notifications. **Auto-generated on production deploy.** |
+| `EMAIL_PROVIDER` | No | `resend` (default) or `smtp` |
+| `RESEND_API_KEY` | No | Enables email notifications via Resend |
+| `RESEND_FROM` | No | Bootstrap sender address for Resend. The setting saved in Site Admin takes precedence |
+| `SMTP_HOST` | No | SMTP server hostname (when `EMAIL_PROVIDER=smtp`) |
+| `SMTP_PORT` | No | SMTP port, default 587 |
+| `SMTP_USER` | No | SMTP username |
+| `SMTP_PASSWORD` | No | SMTP password |
+| `SMTP_FROM` | No | Sender address for SMTP emails |
+| `APP_URL` | No | Public app URL included as a link in email notifications |
+| `ACME_EMAIL` | No (prod) | Email for Let's Encrypt certificate expiry notifications. Set as a GitHub Actions variable. |
+| `TRUSTED_PROXY_IPS` | No (prod) | Cloudflare IP ranges passed to Caddy for real-IP forwarding. Set as a GitHub Actions variable. |
+| `CLIENT_IP_HEADER` | No | Header carrying exactly one address, put there by the proxy in front — `CF-Connecting-IP` behind Cloudflare. Set it and `TRUSTED_PROXY_HOPS` stops mattering, because there is no counting to get wrong. **Only safe when the origin cannot be reached except through that proxy** (firewall the origin to the proxy's ranges); otherwise anyone can forge it and mint a fresh rate-limit bucket per request. Check the result at `GET /api/admin/client-ip`. |
+| `TRUSTED_PROXY_HOPS` | No | How many trusted reverse proxies sit in front of the app, so anonymous rate limits can be keyed on the real caller instead of the proxy. `0` (default) ignores `X-Forwarded-For` entirely — correct for a directly-exposed app. `1` for Caddy alone, `2` when Cloudflare proxies to Caddy. docker-compose defaults it to `1`. |
+| `MUTATION_RATE_LIMIT` | No | Writes (POST/PUT/PATCH/DELETE on `/api/…`) one signed-in account may make per minute. Default `120` — far above any real session, and a ceiling on how fast one account can grow the database. Shared across replicas when `REDIS_URL` is set, per-process otherwise. |
+| `PDF_PARSE_SLOTS` | No | Statement PDFs parsed at once. Default `3`. Extraction is the most expensive thing an anonymous caller can reach (`POST /api/trial/analyze` takes no session) and a bounded parse still costs ~65 MB, so slots are taken without waiting and a full set sheds load with `503` instead of queueing behind the request. Raise it only with the container's memory limit. |
+| `EVENT_CACHE_WORKERS` | No | Threads that recompute cached timelines in the background. Default `4`. Cache invalidations are coalesced into one queue drained by this pool, so a burst of writes never spawns a thread per write. |
+| `INVITE_TOKEN_SECRET` | No | Key for the HMAC verifiers that replace plaintext invitation tokens in the database. Falls back to `JWT_SECRET`. Rotating it invalidates outstanding invitations and hides stored short codes — revoke and re-send. |
+| `PUSH_ALLOW_PRIVATE_ENDPOINTS` | No | Set to `1` for local development against a push relay on a private address. Never set in production: it disables the SSRF check on push subscription endpoints. |
+| `PUSH_ALLOWED_HOSTS` | No | Comma-separated hosts that may be used as push endpoints. Defaults to the browser push services (FCM, Mozilla autopush, Apple, WNS); an entry starting with `.` matches any subdomain. Set to `*` to accept any public host — only needed for a browser whose push service is not in the built-in list. |
+| `MCP_ACCESS_TOKEN_MINUTES` | No | Lifetime of a connector access token. Default `60`; refresh tokens carry the connection beyond that. Whether AI connections are on, and which providers may connect, are **not** environment variables — they are admin settings, see [AI Connections](#ai-connections-admin). |
+| `COMMIT_SHA` | No | Git commit SHA injected at Docker build time. Displayed as a 7-char short hash at the bottom of Admin and Settings pages. **Set automatically by the deploy workflow.** |
 | `APP_ENV` | No | `staging` enables the amber staging icon, PWA name and header banner. The GitHub `vars.APP_ENV` override wins when set; otherwise the VPS workflow defaults `main` to `production` and other refs (including feature-branch manual dispatches) to `staging`. Local Compose defaults to `production`. The frontend, app and collector use the same resolved value. |
 
 ---
@@ -1028,9 +1479,9 @@ Delivery rechecks consent and skips users who changed addresses, opted out, were
 
 #### What the deploy workflow does
 
-1. Generates any missing server-side secrets into `/opt/epic-stocks/.secrets/`
-2. Creates a 2 GB swapfile if one doesn't exist (idempotent)
-3. Checks out the workflow run’s exact commit. Before changing the host, the workflow checks that the remote branch tip matches that commit and exits if the branch has advanced.
+1. Checks that the remote branch tip matches the workflow run’s commit and exits before changing the host if it differs.
+2. Generates any missing server-side secrets and creates a 2 GB swapfile if needed.
+3. Checks out the exact commit associated with the workflow run.
 4. `docker compose build && docker compose up -d`
 5. Polls `http://localhost/api/health` every 5 seconds for up to 60 seconds; prints diagnostics and exits 1 on failure
 

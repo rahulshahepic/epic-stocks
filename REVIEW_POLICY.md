@@ -32,9 +32,14 @@ PR's Verification section. For reproducible bugs, show the old failure and the
 new result with the same inputs. Refresh evidence affected by a new push and
 identify which earlier checks still apply to the current head.
 
-- For a visible UI change, embed a screenshot of the changed screen or state.
-  Use a short recording or trace when it better shows an interaction. Include
-  mobile where affected and before/after views where useful.
+- For a visible UI change, use the tools available to you to show the changed
+  behavior in the PR's Verification section. Screenshots are sufficient when
+  they show the relevant screens, states, and result. A short recording is
+  optional. Use one if you can capture it and it materially clarifies the
+  workflow. A Playwright trace can also show interactions. Include mobile where
+  affected and before/after views where useful. Embed screenshots or upload
+  recordings in the PR, or link directly to evidence from the CI run for the
+  tested commit. Keep verification artifacts out of Git.
 - For backend behavior, include evidence from the affected path, such as
   sanitized API or MCP output, write/read-back results, job logs with affected
   counts, pre/post migration checks, or metrics from the same workload. For
@@ -49,8 +54,12 @@ identify which earlier checks still apply to the current head.
 Reviewers check that the evidence demonstrates the claimed behavior and applies
 to the current head. Green CI or a list of commands alone does not demonstrate a
 behavioral change. Request changes for missing, stale, or inconclusive material
-evidence and withhold `Ready to merge` until it is resolved. For promotion PRs,
-use the carried feature evidence and verify the applicable deployed scenarios.
+evidence and withhold `Ready to merge` until it is resolved. Accept screenshots
+alone when they demonstrate the changed behavior. If more evidence is needed,
+name the specific step, state, or result that still needs verification and let
+the author choose how to show it with the tools available.
+For promotion PRs, use the carried feature evidence and verify the applicable
+deployed scenarios.
 
 ### Assign the reviewer
 

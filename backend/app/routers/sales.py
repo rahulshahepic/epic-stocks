@@ -529,7 +529,9 @@ def estimate_sale_from_timeline(timeline, as_of, ts, *, price_per_share, shares=
     if shares is not None:
         shares_needed = shares
     else:
-        shares_needed = compute_grossup_shares(lots, target_net_cash or 0.0, price_per_share, as_of, ts)
+        shares_needed = compute_grossup_shares(
+            lots, target_net_cash or 0.0, price_per_share, as_of, ts, tax_unvested=True,
+        )
     gross_proceeds = round(shares_needed * price_per_share, 2)
 
     # Compute tax on the estimated sale

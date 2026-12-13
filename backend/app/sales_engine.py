@@ -171,10 +171,19 @@ def build_fifo_lots(
     return lots
 
 
-def compute_grossup_shares(lots: deque, cash_due: float, price: float, sale_date: date, tax_settings: dict) -> int:
+def _unvested_income_rate(tax_settings: dict) -> float:
+    return float(tax_settings.get("federal_income_rate", 0.37)) + float(tax_settings.get("state_income_rate", 0.0765))
+
+
+def compute_grossup_shares(
+    lots: deque, cash_due: float, price: float, sale_date: date, tax_settings: dict, *,
+    tax_unvested: bool = False,
+) -> int:
     """
     Compute how many shares to sell so that net_proceeds (after LT/ST cap gains tax) >= cash_due.
-    Walks FIFO lots oldest-first. Any shortfall after lots exhausted falls back to ceil(remaining/price).
+    Walks vested lots in the caller's selected order. Sale estimates include
+    ordinary income tax on additional shares. The payoff path independently
+    verifies and adjusts its starting estimate.
     Always returns >= ceil(cash_due / price).
     """
     if price <= 0 or cash_due <= 0:
@@ -208,9 +217,10 @@ def compute_grossup_shares(lots: deque, cash_due: float, price: float, sale_date
         total_shares += shares_from_lot
         remaining -= shares_from_lot * net_per_share
 
-    # Any remaining cash_due covered by unvested / no-basis shares (net = price)
     if remaining > 0:
-        total_shares += math.ceil(remaining / price)
+        net_unvested_share = price * (1 - _unvested_income_rate(ts)) if tax_unvested else price
+        if net_unvested_share > 0:
+            total_shares += math.ceil(remaining / net_unvested_share)
 
     return max(total_shares, math.ceil(cash_due / price))
 
@@ -262,11 +272,9 @@ def compute_sale_tax(timeline_events: list, sale: dict, tax_settings: dict,
 
     ts = tax_settings
     lt_days = int(ts.get("lt_holding_days", 365))
-    fed_income = float(ts.get("federal_income_rate", 0.37))
     fed_lt = float(ts.get("federal_lt_cg_rate", 0.20))
     fed_st = float(ts.get("federal_st_cg_rate", 0.37))
     niit = float(ts.get("niit_rate", 0.038))
-    state_income = float(ts.get("state_income_rate", 0.0765))
     state_lt = float(ts.get("state_lt_cg_rate", 0.0536))
     state_st = float(ts.get("state_st_cg_rate", 0.0765))
 
@@ -356,7 +364,8 @@ def compute_sale_tax(timeline_events: list, sale: dict, tax_settings: dict,
     # Tax computation
     lt_tax = round(lt_gain * (fed_lt + niit + state_lt), 2) if lt_gain > 0 else 0.0
     st_tax = round(st_gain * (fed_st + niit + state_st), 2) if st_gain > 0 else 0.0
-    unvested_tax = round(unvested_proceeds * (fed_income + state_income), 2) if unvested_shares > 0 else 0.0
+    unvested_rate = _unvested_income_rate(ts)
+    unvested_tax = round(unvested_proceeds * unvested_rate, 2) if unvested_shares > 0 else 0.0
 
     estimated_tax = round(lt_tax + st_tax + unvested_tax, 2)
     net_gain = round(lt_gain + st_gain, 2)
@@ -377,7 +386,7 @@ def compute_sale_tax(timeline_events: list, sale: dict, tax_settings: dict,
         "st_tax": st_tax,
         "unvested_shares": unvested_shares,
         "unvested_proceeds": unvested_proceeds,
-        "unvested_rate": round(fed_income + state_income, 4),
+        "unvested_rate": round(unvested_rate, 4),
         "unvested_tax": unvested_tax,
         "estimated_tax": estimated_tax,
         "net_proceeds": net_proceeds,

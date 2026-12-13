@@ -562,14 +562,28 @@ def test_grossup_zero_cash_due_returns_zero():
 
 
 def test_grossup_insufficient_lots_fallback():
-    """If lots run out before covering cash_due, fall back to price-based ceil."""
+    """The payoff verifier starts with a price-only estimate after vested lots run out."""
     sale_date = date(2023, 6, 1)
     lots = _make_lots((date(2021, 1, 1), 1, 5.0))  # only 1 share
     price = 10.0
     cash_due = 1000.0
     shares = compute_grossup_shares(lots, cash_due, price, sale_date, WI_DEFAULTS)
-    # Should cover cash_due at minimum (naive)
-    assert shares >= math.ceil(cash_due / price)
+    assert shares == 101
+    assert compute_grossup_shares(lots, cash_due, price, sale_date, WI_DEFAULTS, tax_unvested=True) == 181
+
+
+def test_estimate_grosses_up_shares_beyond_vested_lots():
+    from app.routers.sales import estimate_sale_from_timeline
+
+    result = estimate_sale_from_timeline(
+        [], date(2026, 12, 1), WI_DEFAULTS, price_per_share=100.0,
+        target_net_cash=100_000.0, loan_balance=100_000.0, has_loan=True,
+    )
+
+    assert result["shares_needed"] == 1807
+    assert result["estimated_tax"] == 80_682.55
+    assert result["net_proceeds"] == 100_017.45
+    assert result["covers_loan"] is True
 
 
 def test_estimate_with_shares_param_returns_exact_gross(client):

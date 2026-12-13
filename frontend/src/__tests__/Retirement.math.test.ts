@@ -1376,6 +1376,24 @@ describe('interpolateGlide', () => {
   })
 })
 
+describe('duplicate glide points', () => {
+  it('uses the first interior point at the breakpoint and the last point just after', () => {
+    const points = [
+      { yearsAfter: 0, stockPct: 0.8, bondPct: 0.2 },
+      { yearsAfter: 5, stockPct: 0.6, bondPct: 0.4 },
+      { yearsAfter: 5, stockPct: 0.3, bondPct: 0.7 },
+      { yearsAfter: 10, stockPct: 0.2, bondPct: 0.8 },
+    ]
+    const before = interpolateGlide(4.99, points, 0.7, 0.2)
+    const at = interpolateGlide(5, points, 0.7, 0.2)
+    const after = interpolateGlide(5.01, points, 0.7, 0.2)
+
+    expect(before.wS).toBeCloseTo(0.6004, 8)
+    expect(at.wS).toBeCloseTo(0.6, 8)
+    expect(after.wS).toBeCloseTo(0.2998, 8)
+  })
+})
+
 describe('annual rebalancing', () => {
   it('tax-advantaged rebalancing produces different median final wealth than no rebalancing', () => {
     // 70/20 stock/bond split with enough paths to observe the effect.

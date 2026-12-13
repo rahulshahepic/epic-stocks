@@ -1412,6 +1412,11 @@ The login page fetches available providers from the backend at `GET /api/auth/pr
 
 The deploy pipeline lives in `.github/workflows/deploy.yml` and runs on every push to `main`.
 
+The VPS Compose stack restarts the app and PostgreSQL after unexpected container exits
+unless the services were explicitly stopped. The backend CI and E2E database services
+use PostgreSQL 16, the same major version as the VPS stack. See `.env.example` for
+local Compose settings and direct app-run overrides.
+
 #### First-time VPS setup
 
 ```bash
@@ -1564,12 +1569,17 @@ cd backend && pip install -r requirements.txt
 cd frontend && npm ci && npx playwright install chromium
 ```
 
-Then from the repo root:
+From the repo root, select the capture cases for the UI you changed. For
+example, to refresh the mobile dashboard image:
+
 ```bash
-./screenshots/run.sh
+GREP='Screenshots dashboard - light - mobile$' ./screenshots/run.sh
+git add screenshots/dashboard-light-mobile.png
 ```
 
-Spins up a temporary backend + frontend with seeded sample data, runs all Playwright specs, and writes PNGs to `screenshots/`. Commit any updated screenshots.
+The runner starts temporary services with fictional data. Inspect the generated
+images, then stage only the expected README updates. Attach test evidence to the
+PR when the README does not use those images.
 
 ---
 

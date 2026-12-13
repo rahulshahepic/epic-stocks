@@ -596,6 +596,17 @@ def test_estimate_with_shares_param_returns_exact_gross(client):
     assert abs(data["gross_proceeds"] - 8.78) < 0.01
 
 
+def test_estimate_reverifies_rounded_net_and_preserves_explicit_share_count():
+    from app.routers.sales import estimate_sale_from_timeline
+
+    args = dict(price_per_share=0.011, target_net_cash=0.011, loan_balance=0.011, has_loan=True)
+    fixed = estimate_sale_from_timeline([], date(2026, 12, 1), WI_DEFAULTS, shares=2, **args)
+    sized = estimate_sale_from_timeline([], date(2026, 12, 1), WI_DEFAULTS, **args)
+
+    assert (fixed["shares_needed"], fixed["net_proceeds"], fixed["covers_loan"]) == (2, 0.01, False)
+    assert (sized["shares_needed"], sized["net_proceeds"], sized["covers_loan"]) == (3, 0.02, True)
+
+
 def test_estimate_with_target_net_cash_grosses_up(client):
     """Passing target_net_cash= still performs the gross-up (original behaviour)."""
     register_user(client)

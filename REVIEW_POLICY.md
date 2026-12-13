@@ -13,9 +13,8 @@ hold off until told. A pushed branch with no PR is unfinished work that nobody
 can see, review or deploy. If the PR cannot be opened, say so and why — never
 stop at the push. Never open a feature PR against `main`.
 
-Every PR receives a review from ChatGPT/Codex or Claude in a separate review
-session before merging. Claude reviews Codex implementations and Codex reviews
-Claude implementations. Record the reviewer, full head SHA, findings and
+Every PR receives an independent review in a separate review session before
+merging. Record the reviewer, full head SHA, findings and
 validation in the PR. Check the changed diff, relevant tests and unresolved
 threads again after a new push. For UI changes, verify that the
 [accessibility tests](CLAUDE.md#accessibility-testing) cover the changed screens
@@ -32,9 +31,14 @@ PR's Verification section. For reproducible bugs, show the old failure and the
 new result with the same inputs. Refresh evidence affected by a new push and
 identify which earlier checks still apply to the current head.
 
-- For a visible UI change, embed a screenshot of the changed screen or state.
-  Use a short recording or trace when it better shows an interaction. Include
-  mobile where affected and before/after views where useful.
+- For a visible UI change, use the tools available to you to show the changed
+  behavior in the PR's Verification section. Screenshots are sufficient when
+  they show the relevant screens, states, and result. A short recording is
+  optional. Use one if you can capture it and it materially clarifies the
+  workflow. A Playwright trace can also show interactions. Include mobile where
+  affected and before/after views where useful. Embed screenshots or upload
+  recordings in the PR, or link directly to evidence from the CI run for the
+  tested commit. Keep verification artifacts out of Git.
 - For backend behavior, include evidence from the affected path, such as
   sanitized API or MCP output, write/read-back results, job logs with affected
   counts, pre/post migration checks, or metrics from the same workload. For
@@ -49,50 +53,65 @@ identify which earlier checks still apply to the current head.
 Reviewers check that the evidence demonstrates the claimed behavior and applies
 to the current head. Green CI or a list of commands alone does not demonstrate a
 behavioral change. Request changes for missing, stale, or inconclusive material
-evidence and withhold `Ready to merge` until it is resolved. For promotion PRs,
-use the carried feature evidence and verify the applicable deployed scenarios.
+evidence and withhold `Ready to merge` until it is resolved. Accept screenshots
+alone when they demonstrate the changed behavior. If more evidence is needed,
+name the specific step, state, or result that still needs verification and let
+the author choose how to show it with the tools available.
+For promotion PRs, use the carried feature evidence and verify the applicable
+deployed scenarios.
 
-### Assign the reviewer
+### Record authorship and request review
 
-- For a feature PR, record `Implemented by: Codex` or `Implemented by: Claude`
-  on its own line in the PR description. Use the assistant that wrote the changes.
-  If both wrote changes, record both families and ask Rahul to assign a reviewer.
-  Rahul can assign either reviewer to human-authored work.
-- Before adding `Needs Review`, apply exactly one assignment label:
-  `Review: Claude` for Codex work or `Review: Codex` for Claude work. After
-  applying `Needs Review`, post a top-level comment with this first line:
+- Put an `Implemented by: <name>` line in the PR description for each
+  implementer. Record human implementers by GitHub handle. Include every
+  assistant that wrote changes, including changes made during review.
+- Codex and ChatGPT are one identity for self-review. Claude and Muse are
+  separate identities and can review each other's work. Use the underlying
+  assistant identity when an agent has a nickname. A reviewer is eligible
+  only if their identity differs from every implementer. If authorship or
+  reviewer identity is missing or contradictory, stop and ask for clarification.
+- Add `Needs Review` after the final push and post a top-level comment from
+  Rahul's authenticated GitHub account with this first line:
 
-      Review request: <Claude or Codex>, head <full SHA>
+      Review request: head <full SHA>
 
-  The label makes the assignment visible and the comment wakes the reviewer once
-  the head and labels are ready. Both routines verify the live PR and ignore
-  requests from outside Rahul's authenticated account. GitHub's shared login
-  identifies the account, so use the recorded implementation and assignment to
-  distinguish the assistants.
-- An unclaimed PR with both assignment labels, no assignment, missing or
-  contradictory authorship, or an assignment to its implementer requires Rahul's
-  direction. A routine may skip it without posting. If a valid assignment goes
-  unclaimed, report the delay. Rahul may explicitly reassign it. Preserve existing
-  claims as this rule rolls out.
-- For a new promotion, use the authorship recorded on the carried feature PRs.
-  If they are all from one assistant, assign the other. Otherwise, including
-  human-authored work, assign an independent reviewer after checking the
-  carried feature reviews. Request Rahul’s assignment if authorship is unclear.
-  The independent reviewer of a mixed promotion verifies the promotion and its
-  carried clearances. They do not replace the cross-review of each feature PR.
-  If an open promotion already has a claimant, keep that claim through head
-  changes and record the carried PRs and their authorship as they change.
+  The first eligible reviewer can claim it. The shared GitHub login identifies
+  the account. The authorship and claim identify the assistants.
+- For a promotion, list every carried feature PR and its recorded implementers.
+  Exclude the implementers of the carried work and anyone who implemented the
+  promotion itself. Prior independent feature review does not disqualify a
+  reviewer. If nobody is eligible, hold the promotion and ask Rahul to arrange
+  independent review. If a new carried change makes the current claimant
+  ineligible, record a release or authorized handoff before another eligible
+  reviewer takes over.
+
+### Transition from named requests
+
+Until the maintainer records the cutover in #908, apply exactly one
+`Review: <reviewer>` label for the eligible reviewer before adding `Needs Review`.
+Then post `Review request: <reviewer>, head <full SHA>` as the first line of the
+request comment. Direct re-review to the existing eligible claimant.
+Before recording it, update the active reviewer routines and remove any
+reviewer-specific trigger filters. Verify that at least one eligible routine
+or manual reviewer is available for each supported implementer, and that the
+routines handle both request formats. For the transition, accept a legacy
+`Review request: <reviewer>, head <full SHA>` with the matching single
+`Review: <reviewer>` label for a new claim. Apply the same independence checks.
+A legacy request for an existing claim may name that claimant regardless of
+routing labels. Keep existing eligible claims through the cutover. After
+cutover, send the unaddressed request above and use eligibility and claim
+ownership to route it. An unaddressed request on an unclaimed PR with conflicting
+legacy routing metadata needs clarification before any claim is made.
 
 ### Review ownership and re-review
 
 - **Request review.** The implementer adds `Needs Review` and posts the
-  exact-head review request after the final push for each review batch. Use the
-  current claimant on re-review. A push alone does not request review. The
+  exact-head review request after the final push for each review batch. An eligible
+  existing claimant owns re-review. A push alone does not request review. The
   implementer leaves the claimant's status labels and threads in place.
 - **Claim the PR before reviewing.** Read the current head, conversation and
-  labels from GitHub. For a new claim, require a valid assignment to your
-  assistant, `Needs Review`, and a request from Rahul's account for the current
-  head. Treat the request comment ID as the unit of deduplication. A verdict
+  labels from GitHub. For a new claim, verify your eligibility,
+  `Needs Review`, and a valid request from Rahul's account for the current head. Treat the request comment ID as the unit of deduplication. A verdict
   consumes earlier requests for its head. A new request posted after the
   verdict can reopen review on the same head. If unclaimed, post a claim
   naming the reviewer,
@@ -107,7 +126,7 @@ use the carried feature evidence and verify the applicable deployed scenarios.
   change, and the GitHub login alone does not identify a reviewer. If two
   sessions try to claim the same PR, the first valid claim in the timeline
   wins. Confirm ownership before changing review status or posting a verdict.
-- **Keep the assignment through fixes.** The claim survives new commits,
+- **Keep the claim through fixes.** The claim survives new commits,
   `Needs Review`, and `Waiting for Changes`. The implementer watches the PR
   until it merges, replies to outstanding findings and names the new head
   when asking for re-review. A Claude implementer subscribes to the PR's
@@ -201,9 +220,9 @@ that the paragraph above otherwise requires. It gives no permission to deploy.
 1. Opens a PR from `staging` to `main`, or reuses the one already open. Never
    open a second one, and never use a branch other than `staging` as the
    source; `require-staging-source` fails anything else. Record the carried
-   feature PRs and assign the reviewer using the promotion rule above. After
-   each feature merge advances its head, request re-review from the same
-   claimant using `Needs Review` and a comment with the new full head SHA.
+   feature PRs and their implementers. After each feature merge advances its
+   head, recheck the claimant's eligibility and request review using
+   `Needs Review` and a comment with the new full head SHA.
 2. Subscribes to that PR's activity, so CI results and comments come back to
    the session instead of being polled for.
 3. Merges it with a merge commit (not squash or rebase, so `staging` and `main`
@@ -266,7 +285,9 @@ the rule is restored.
   bypass. This is a personal-account repository: Rahul is its single owner;
   collaborators have write access, not the owner's control.
 - The existing `main protection` and `staging protection` rulesets keep empty
-  bypass lists. They enforce CI and PR-based updates independently.
+  bypass lists. They enforce CI and PR-based updates independently. Their
+  zero-approval settings do not cancel the separate `Owner review` ruleset.
+  GitHub applies the active rulesets together.
 - Other users may still submit an "Approve" review, but it cannot substitute
   for Rahul's required code-owner approval.
 - GitHub cannot prove which assistant reviewed a PR when both use Rahul's
@@ -279,7 +300,9 @@ bypass there would also permit skipping CI.
 
 ## Setup in GitHub
 
-These files document the desired setup; merging them does not activate rulesets.
+Use this section as the source of truth for the intended setup. The repository's
+ruleset settings show what GitHub enforces live. The checked-in `Owner review`
+JSON is a reference snapshot. GitHub does not load it automatically.
 
 1. Merge the policy PR into `staging`, then promote `staging` to `main` through
    the normal PR. Confirm `.github/CODEOWNERS` is present on **both base
@@ -298,9 +321,9 @@ These files document the desired setup; merging them does not activate rulesets.
    promotion could merge without a back-merge PR first.
 
 3. Select **New ruleset -> New branch ruleset**. Name it **Owner review**.
-   Leave enforcement **Disabled** while configuring. Alternatively import
-   `.github/rulesets/owner-review.json`; the recipe is deliberately disabled
-   until the setup is verified. GitHub does not load this JSON automatically.
+   Leave enforcement **Disabled** while configuring. Use
+   `.github/rulesets/owner-review.json` as a reference for the intended active
+   configuration. Follow steps 4–7 before enabling enforcement.
 4. Under **Target branches**, include by pattern `staging` and `main`,
    with no exclusions. Do not target only the default branch.
 5. Under **Bypass list**, add **Repository admin** and change its mode from

@@ -7,23 +7,22 @@ of the specific behavior as required by the
 [verification policy](REVIEW_POLICY.md#verification-evidence).
 
 Read and follow [REVIEW_POLICY.md](REVIEW_POLICY.md) for every PR. It requires
-review by ChatGPT/Codex or Claude, restricts required code-owner approval to
+independent review, restricts required code-owner approval to
 `@rahulshahepic`, and allows Rahul or agents authenticated through his account to
 merge without a formal approving review. Existing CI rules still apply.
 
 **Always open a pull request.** Whenever you push a branch, open a PR for it
 (base `staging`, per REVIEW_POLICY.md) in the same turn, without being asked —
 this instruction is the explicit request. Pushing commits without a PR leaves
-work nobody can see or review. For Claude implementation, include
-`Implemented by: Claude`, apply `Review: Codex`, then add `Needs Review`
-and post the exact-head review request from REVIEW_POLICY.md. On re-review,
-request the existing claimant and leave their labels and threads in place.
+work nobody can see or review. Record `Implemented by: Claude` when Claude wrote changes and list any other
+implementers. Follow the request and transition rules in REVIEW_POLICY.md.
+Leave the existing claimant’s labels and threads in place.
 
 **Watch your own PR until it merges.** After posting the review request,
 subscribe to the feature PR's activity in the same turn — this instruction is
 the request to watch it, so don't ask first. On a reviewer's findings, fix
 them, reply on each thread with the commit, push, and post a new exact-head
-review request to the same claimant; never resolve the reviewer's threads or
+review request; never resolve the reviewer's threads or
 change their status labels. Fix red CI and conflicts as they arrive. Once the
 claimant clears the current head and the gates below pass, merge and
 continue the promotion.
@@ -198,14 +197,13 @@ website or MCP App screens. A UI change is incomplete until those tests pass.
   4. Any new env vars with description and whether they are required
 
 ## UI Change Checklist
-> **⚠️ MANDATORY AFTER EVERY UI CHANGE: Run `./screenshots/run.sh` and commit the updated screenshots. DO NOT skip this. DO NOT forget. This is not optional.**
+Follow [README screenshots](AGENTS.md#readme-screenshots) for UI changes.
 
 - **Use consistent data-entry controls.** Keep native date pickers with the shared date-field styling. Use sliders for bounded estimates where a rough setting is useful, such as ages, and typed numeric fields for dollars and precise percentages. Match the control type for shared inputs in the web and MCP retirement editors. Use at least 12px and the secondary text color for instructional help. Use the shared chevron disclosure for expandable data and explanations.
 - **Reserve space for campus artwork.** Place decorative motifs in the in-flow wing marker or an isolated decorative panel. Keep headings, motto plaques, status text, tab rows, and controls on clean backgrounds at every breakpoint.
-- **ALWAYS update README screenshots after any UI change** — login page, dashboard, import, settings, any page.
-- **How:** Run `./screenshots/run.sh` from the repo root. **You can and should run this in your current environment** — it works in Claude Code web sessions. It spins up a temp backend + frontend, seeds sample data, and runs `frontend/e2e/screenshots.spec.ts` via Playwright to capture all screenshots into `screenshots/`. The script is self-contained — do not try to start servers manually or run `npx playwright test` directly.
-- **What to capture:** The spec captures dashboard (light/dark × mobile/desktop) and admin (light/dark × mobile). Add new test cases to the spec when adding new pages.
-- **README:** After capturing, update `README.md` to reference any new screenshot files.
+- Refresh the README images that show the changed UI. Select only the relevant cases with `GREP='<matching Playwright test title>' ./screenshots/run.sh`. The runner starts temporary services and uses synthetic data.
+- Stage the expected PNGs individually. Attach the specific screenshots that verify the change to the PR. Update README links when adding or replacing an image.
+
 
 ## Remaining Work
 

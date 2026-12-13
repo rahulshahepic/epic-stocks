@@ -1,8 +1,16 @@
 #!/usr/bin/env bash
 # Capture README screenshots with a temporary database.
-# Run from the repo root: ./screenshots/run.sh
+# Run from the repo root: GREP='test title' ./screenshots/run.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."
+
+# Keep routine screenshot updates targeted. The full suite is still available
+# when deliberately rebuilding the screenshot set.
+if [[ -z ${GREP:-} && -z ${PLAYWRIGHT_SPECS:-} && ${SCREENSHOT_ALL:-0} != 1 ]]; then
+  echo "Select a capture with GREP='<matching Playwright test title>' ./screenshots/run.sh." >&2
+  echo "Use SCREENSHOT_ALL=1 only for an intentional full capture." >&2
+  exit 2
+fi
 
 SCREENSHOT_BACKEND_PORT=${SCREENSHOT_BACKEND_PORT:-8000}
 export VITE_BACKEND_ORIGIN="http://localhost:$SCREENSHOT_BACKEND_PORT"

@@ -1,4 +1,5 @@
 from datetime import datetime, date
+import math
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
@@ -532,14 +533,19 @@ def estimate_sale_from_timeline(timeline, as_of, ts, *, price_per_share, shares=
         shares_needed = compute_grossup_shares(
             lots, target_net_cash or 0.0, price_per_share, as_of, ts, tax_unvested=True,
         )
-    gross_proceeds = round(shares_needed * price_per_share, 2)
-
-    # Compute tax on the estimated sale
-    sale_dict = {"date": as_of, "shares": shares_needed, "price_per_share": price_per_share}
-    tax_result = compute_sale_tax(timeline, sale_dict, ts, lot_order=lot_order,
-                                  grant_year=grant_year, grant_type=grant_type)
-    estimated_tax = round(tax_result.get("estimated_tax", 0.0), 2)
-    net_proceeds = round(gross_proceeds - estimated_tax, 2)
+    # Like the loan payoff path, verify the sizing against the actual rounded
+    # tax calculation. Explicit share-count estimates always price that count.
+    target = target_net_cash if shares is None else None
+    for attempt in range(20):
+        sale_dict = {"date": as_of, "shares": shares_needed, "price_per_share": price_per_share}
+        tax_result = compute_sale_tax(timeline, sale_dict, ts, lot_order=lot_order,
+                                      grant_year=grant_year, grant_type=grant_type)
+        gross_proceeds = round(shares_needed * price_per_share, 2)
+        estimated_tax = round(tax_result.get("estimated_tax", 0.0), 2)
+        net_proceeds = round(gross_proceeds - estimated_tax, 2)
+        if not target or net_proceeds >= target or price_per_share <= 0 or attempt == 19:
+            break
+        shares_needed += max(1, math.ceil((target - net_proceeds) / price_per_share))
 
     return {
         "shares_needed": shares_needed,

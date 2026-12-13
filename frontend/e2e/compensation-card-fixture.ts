@@ -7,10 +7,12 @@ const row = {
   totalTaxEquiv3y: 205000, totalTaxEquiv5y: null, isProjected: true,
 }
 
-export async function compensationHost(page: Page, theme: 'light' | 'dark') {
+export async function compensationHost(page: Page, theme: 'light' | 'dark', synthetic = false) {
   const html = readFileSync(new URL('../../backend/app/mcp/compensation.html', import.meta.url), 'utf8')
   await page.goto('about:blank')
-  await page.evaluate(({ html, theme, row }) => {
+  await page.evaluate(({ html, theme, row, synthetic }) => {
+    document.documentElement.lang = 'en'
+    document.title = 'Compensation calculator test host'
     const frame = document.createElement('iframe')
     frame.title = 'Epic Stocks compensation calculator'
     frame.style.cssText = 'display:block;width:100%;height:700px;border:0'
@@ -18,6 +20,7 @@ export async function compensationHost(page: Page, theme: 'light' | 'dark') {
     const snapshot = {
       year: row.year, years: [row.year], rows: [row], offer_difference: null as number | null,
       assumptions: { exit_date: null, deduct_interest: false, offer_annual_pretax: null },
+      account_context: synthetic ? { synthetic: true, scenario: 'established', fixture_version: 2 } : undefined,
     }
     window.addEventListener('message', event => {
       if (event.source !== frame.contentWindow) return
@@ -39,6 +42,6 @@ export async function compensationHost(page: Page, theme: 'light' | 'dark') {
     })
     frame.srcdoc = html
     document.body.append(frame)
-  }, { html, theme, row })
+  }, { html, theme, row, synthetic })
   return page.frameLocator('iframe')
 }

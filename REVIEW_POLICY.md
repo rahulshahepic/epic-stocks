@@ -87,7 +87,10 @@ deployed scenarios.
 
 ### Transition from named requests
 
-Keep sending named requests until the maintainer records the cutover in #908.
+Until the maintainer records the cutover in #908, apply exactly one
+`Review: <reviewer>` label for the eligible reviewer before adding `Needs Review`.
+Then post `Review request: <reviewer>, head <full SHA>` as the first line of the
+request comment. Direct re-review to the existing eligible claimant.
 Before recording it, update the active reviewer routines and remove any
 reviewer-specific trigger filters. Verify that at least one eligible routine
 or manual reviewer is available for each supported implementer, and that the

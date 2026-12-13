@@ -24,6 +24,8 @@ account. It does not identify the assistant.
   rahulshahepic. Accept `Review request: head <full SHA>` under REVIEW_POLICY.md.
   During the transition also accept `Review request: Claude, head <full SHA>`
   with the matching single `Review: Claude` label for a new claim.
+- If an unaddressed request on an unclaimed PR has conflicting legacy routing
+  metadata, pause and ask for clarification before claiming.
 - Claude cannot review changes implemented by Claude. Codex and ChatGPT share
   an identity. Muse is separate from Claude. Read all authorship lines and,
   on promotions, verify authorship for every carried PR. If authorship is

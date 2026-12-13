@@ -566,7 +566,7 @@ describe('Retirement page', () => {
     await waitFor(() => expect(spouseFRA.value).toBe('1800'))
     const spouseClaim = screen.getByLabelText(/When spouse claims/i) as HTMLInputElement
     await waitFor(() => expect(spouseClaim.value).toBe('68'))
-    await userEvent.click(screen.getByRole('link', { name: 'Social Security', exact: true }))
+    await userEvent.click(screen.getByRole('link', { name: /^Social Security$/ }))
     expect(screen.getByText(/Use the monthly amount shown at your full retirement age/)).toBeVisible()
   })
 

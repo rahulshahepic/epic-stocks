@@ -19,6 +19,7 @@ for (const theme of ['light', 'dark'] as const) {
     const link = page.getByRole('link', { name: 'Social Security', exact: true })
     await link.focus()
     await page.keyboard.press('Enter')
+    await expect(page.getByText('Use the monthly amount shown at your full retirement age in "my Social Security".')).toBeVisible()
     await expect(page.getByText(/Claiming at 67 → you get/)).toContainText('104.0%')
     await expect(page.getByText(/Claiming at 67 → spouse gets/)).toContainText('101.3%')
     const claimAge = page.getByRole('slider', { name: 'When you claim' })

@@ -1710,7 +1710,7 @@ function RetirementAccount() {
                     min={0}
                     step={50}
                     suffix="$/mo"
-                    hint='From your "my Social Security" estimate at age 67 (full retirement age)'
+                    hint='Use the monthly amount shown at your full retirement age in "my Social Security".'
                   />
                   <SliderInput
                     label="When you claim"

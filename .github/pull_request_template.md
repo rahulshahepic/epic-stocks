@@ -1,4 +1,4 @@
-Implemented by: <!-- Codex or Claude -->
+Implemented by: <!-- Assistant name or GitHub handle. Repeat this line for each implementer. -->
 
 ## Summary
 

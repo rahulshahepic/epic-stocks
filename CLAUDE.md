@@ -7,23 +7,22 @@ of the specific behavior as required by the
 [verification policy](REVIEW_POLICY.md#verification-evidence).
 
 Read and follow [REVIEW_POLICY.md](REVIEW_POLICY.md) for every PR. It requires
-review by ChatGPT/Codex or Claude, restricts required code-owner approval to
+independent review, restricts required code-owner approval to
 `@rahulshahepic`, and allows Rahul or agents authenticated through his account to
 merge without a formal approving review. Existing CI rules still apply.
 
 **Always open a pull request.** Whenever you push a branch, open a PR for it
 (base `staging`, per REVIEW_POLICY.md) in the same turn, without being asked —
 this instruction is the explicit request. Pushing commits without a PR leaves
-work nobody can see or review. For Claude implementation, include
-`Implemented by: Claude`, apply `Review: Codex`, then add `Needs Review`
-and post the exact-head review request from REVIEW_POLICY.md. On re-review,
-request the existing claimant and leave their labels and threads in place.
+work nobody can see or review. Record `Implemented by: Claude` when Claude wrote changes and list any other
+implementers. Follow the request and transition rules in REVIEW_POLICY.md.
+Leave the existing claimant’s labels and threads in place.
 
 **Watch your own PR until it merges.** After posting the review request,
 subscribe to the feature PR's activity in the same turn — this instruction is
 the request to watch it, so don't ask first. On a reviewer's findings, fix
 them, reply on each thread with the commit, push, and post a new exact-head
-review request to the same claimant; never resolve the reviewer's threads or
+review request; never resolve the reviewer's threads or
 change their status labels. Fix red CI and conflicts as they arrive. Once the
 claimant clears the current head and the gates below pass, merge and
 continue the promotion.

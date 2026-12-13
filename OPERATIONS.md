@@ -267,9 +267,9 @@ Before anything touches the server, a Docker container runs `caddy validate` aga
 
 Connects to the VPS via SSH (key stored in GitHub Actions secrets) and:
 
-1. Generates any missing server-side secrets (JWT, encryption key, VAPID keys, Postgres password) into `/opt/epic-stocks/.secrets/`, then writes `.env` from those files plus GitHub Secrets/Vars. Also writes `COMMIT_SHA=${{ github.sha }}` into `.env` so it is available as a Docker build arg.
+1. Checks that the remote branch tip matches the workflow run's commit before changing the host. Then generates any missing server-side secrets (JWT, encryption key, VAPID keys, Postgres password) into `/opt/epic-stocks/.secrets/` and writes `.env` from those files plus GitHub Secrets/Vars. Also writes `COMMIT_SHA=${{ github.sha }}` into `.env` so it is available as a Docker build arg.
 2. Creates a 2 GB swapfile if one doesn't exist (idempotent)
-3. `git fetch origin main && git reset --hard origin/main` — always matches the repo exactly; no local drift
+3. Resets the worktree to the workflow run's exact commit, the same SHA recorded in `.env`.
 4. `docker compose build` — passes `COMMIT_SHA` and `APP_ENV` as build args to the frontend stage. `VITE_COMMIT_SHA` is displayed as a 7-char short hash in Admin and Settings. `VITE_APP_ENV=staging` activates the staging visual identity (amber icon, renamed PWA, amber header banner). After the image is built and before taking down the current app, the workflow installs and restarts `epic-stocks-jobs.timer` from `ops/systemd/`. It remains enabled if a later deployment step fails. After the database is healthy, a one-off app container runs `alembic upgrade head`. The web app starts with `RUN_MIGRATIONS_ON_STARTUP=0` so it does not rerun migrations. Local PostgreSQL starts still run them by default.
 5. Polls `http://localhost/api/health` every 5 seconds for up to 60 seconds
 
@@ -571,9 +571,10 @@ The deploy job will print diagnostics and exit 1. Steps to investigate:
 
 Record the failed Deploy run, the last healthy release SHA, and the current
 and target Alembic revisions. For a code-only failure on a shared environment,
-revert through the usual PR and Deploy workflow. Re-running an old Deploy job
-fetches the current branch tip while setting COMMIT_SHA to the old workflow
-run’s SHA. A reported old SHA on such a run cannot verify which code deployed.
+revert through the usual PR and Deploy workflow. An older run that includes
+the commit check stops if the branch has advanced. Runs created before that
+check was added can still fetch the current branch tip and report the old
+run's SHA. Their reported build SHA alone cannot verify which code deployed.
 A rollback across a schema change needs a reviewed recovery path through Deploy and a
 known-good database backup. Check each downgrade for data loss first.
 

@@ -39,6 +39,21 @@ database._is_sqlite = True  # advisory locks must be skipped in test environment
 from main import app, _fastapi_app
 
 
+def pytest_addoption(parser):
+    parser.addoption("--fail-on-skips", action="store_true",
+                     help="Fail if a backend test skips a CI prerequisite")
+
+
+def pytest_sessionfinish(session, exitstatus):
+    if exitstatus != pytest.ExitCode.OK or not session.config.getoption("--fail-on-skips"):
+        return
+    reporter = session.config.pluginmanager.get_plugin("terminalreporter")
+    skipped = reporter.stats.get("skipped", [])
+    if skipped:
+        reporter.write_sep("=", f"CI requires every backend test to run ({len(skipped)} skipped)")
+        session.exitstatus = pytest.ExitCode.TESTS_FAILED
+
+
 @pytest.fixture(autouse=True)
 def setup_db():
     Base.metadata.create_all(bind=TEST_ENGINE)

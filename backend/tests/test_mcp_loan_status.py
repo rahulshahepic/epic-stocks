@@ -191,7 +191,6 @@ def test_the_rate_table_says_where_it_stops(client):
     finally:
         db.close()
     table = brief._rate_table(schedule)
-    if table == "(none on record)":
-        pytest.skip("no loan rates seeded in this environment")
+    assert table != "(none on record)", "test app startup must seed the company loan rates"
     assert "Covers " in table
     assert "no rate on record" in table

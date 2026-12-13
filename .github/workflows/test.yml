@@ -43,7 +43,7 @@ jobs:
       - name: Install deps
         run: |
           echo "::group::pip install"
-          time pip install -r backend/requirements.txt pytest pytest-asyncio httpx ruff==0.16.6
+          time pip install -r backend/requirements.txt pytest pytest-asyncio pytest-cov httpx ruff==0.16.6
           echo "::endgroup::"
       - name: Check import boundaries
         run: |
@@ -60,11 +60,36 @@ jobs:
           echo "::group::ruff"
           time ruff check .
           echo "::endgroup::"
-      - name: Run tests
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4.4.0
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+      - name: Build runtimes for backend integration tests
+        working-directory: frontend
+        run: |
+          npm install -g npm@11.19.1
+          npm ci --no-audit
+          ./node_modules/.bin/tsc --target ES2022 --module ES2022 --moduleResolution bundler --skipLibCheck --outDir "$RUNNER_TEMP/retirement-runtime" src/app/pages/Retirement.math.ts
+          mv "$RUNNER_TEMP/retirement-runtime/Retirement.math.js" ../backend/app/retirement.math.mjs
+          ./node_modules/.bin/rolldown compensation-runner.ts --platform node --format esm --file ../backend/app/compensation.mjs
+      - name: Install age for backup tests
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y age
+      - name: Run tests and collect backend coverage
         run: |
           echo "::group::pytest"
-          time pytest backend/tests/ -v --durations=20
+          time pytest backend/tests/ -v -rsx --durations=20 --fail-on-skips \
+            --cov=backend \
+            --cov-report=term-missing --cov-report=xml:backend-coverage.xml
           echo "::endgroup::"
+      - name: Upload backend coverage
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: backend-coverage
+          path: backend-coverage.xml
 
   frontend:
     runs-on: ubuntu-latest

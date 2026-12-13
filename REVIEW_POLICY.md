@@ -32,9 +32,14 @@ PR's Verification section. For reproducible bugs, show the old failure and the
 new result with the same inputs. Refresh evidence affected by a new push and
 identify which earlier checks still apply to the current head.
 
-- For a visible UI change, embed a screenshot of the changed screen or state.
-  Use a short recording or trace when it better shows an interaction. Include
-  mobile where affected and before/after views where useful.
+- For a visible UI change, embed a screenshot of the changed screen or state
+  in the PR's Verification section. If recording is available and a workflow
+  changes across multiple steps or states, capture a short recording from the
+  normal entry point through the expected result. Upload it to the PR, or link
+  directly to the recording from the CI run that tested this commit. Keep
+  evidence files out of Git. If recording is unavailable, use screenshots
+  that show the relevant states or a Playwright trace. Include mobile where
+  affected and before/after views where useful.
 - For backend behavior, include evidence from the affected path, such as
   sanitized API or MCP output, write/read-back results, job logs with affected
   counts, pre/post migration checks, or metrics from the same workload. For

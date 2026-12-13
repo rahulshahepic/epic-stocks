@@ -206,13 +206,19 @@ def test_widgets_and_real_retirement_worker(staging):
 
 
 def test_financial_widgets_identify_synthetic_accounts(staging):
-    from app.mcp.compensation_calculator import RESOURCE_URI
+    from app.mcp.retirement_tools import RETIREMENT_COMPARE_RESOURCE_URI, RETIREMENT_RESOURCE_URI
+    from app.mcp.ui_tools import RESOURCE_URI
 
-    for descriptor in staging.rpc('resources/list')['result']['resources']:
-        uri = descriptor['uri']
-        if uri != RESOURCE_URI:
-            content = staging.rpc('resources/read', {'uri': uri})['result']['contents'][0]
-            assert 'syntheticNotice' in content['text'], uri
+    listed = {descriptor['uri'] for descriptor in staging.rpc('resources/list')['result']['resources']}
+    for uri, notice_id in (
+        (RESOURCE_URI, 'syntheticNotice'),
+        (RETIREMENT_RESOURCE_URI, 'syntheticNotice'),
+        (RETIREMENT_COMPARE_RESOURCE_URI, 'synthetic'),
+    ):
+        assert uri in listed
+        content = staging.rpc('resources/read', {'uri': uri})['result']['contents'][0]
+        assert f'id="{notice_id}"' in content['text'], uri
+        assert 'fictional test account' in content['text'].lower(), uri
 
 
 @pytest.mark.xfail(strict=True, raises=AssertionError,

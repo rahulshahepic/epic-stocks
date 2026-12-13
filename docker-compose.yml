@@ -1,6 +1,7 @@
 services:
   db:
     image: postgres:16-alpine
+    restart: unless-stopped
     environment:
       POSTGRES_DB: vesting
       POSTGRES_USER: postgres
@@ -41,6 +42,7 @@ services:
 
   app:
     container_name: epic-stocks-app   # referenced by name in caddy/app.caddy
+    restart: unless-stopped
     build:
       context: .
       args:
@@ -113,7 +115,6 @@ services:
 
 volumes:
   pg_data:
-  appdata:
 
 networks:
   internal:

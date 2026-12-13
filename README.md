@@ -1564,12 +1564,17 @@ cd backend && pip install -r requirements.txt
 cd frontend && npm ci && npx playwright install chromium
 ```
 
-Then from the repo root:
+From the repo root, select the capture cases for the UI you changed. For
+example, to refresh the mobile dashboard image:
+
 ```bash
-./screenshots/run.sh
+GREP='Screenshots dashboard - light - mobile$' ./screenshots/run.sh
+git add screenshots/dashboard-light-mobile.png
 ```
 
-Spins up a temporary backend + frontend with seeded sample data, runs all Playwright specs, and writes PNGs to `screenshots/`. Commit any updated screenshots.
+The runner starts temporary services with fictional data. Inspect the generated
+images, then stage only the expected README updates. Attach test evidence to the
+PR when the README does not use those images.
 
 ---
 

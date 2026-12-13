@@ -1998,6 +1998,10 @@ export function migrateLoadedParams(saved: Record<string, unknown>): Partial<Sim
 // cashPct = 1 - equityPct.
 // If points has entries, sorts by yearsAfter, clamps to first/last, and linearly
 // interpolates stockPct/bondPct between surrounding entries.
+// Duplicate years keep their saved order. At an interior duplicate year, the
+// first point applies and is the target when approaching from earlier years.
+// Immediately afterward, interpolation starts from the last duplicate.
+// At the endpoints, the existing first/last clamps apply, in that order.
 // Returns wS (stock fraction of equity), wB (bond fraction of equity), and
 // cashPct (fraction of total portfolio held as cash).
 export function interpolateGlide(

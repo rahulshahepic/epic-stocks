@@ -60,6 +60,15 @@ Complete the PR's Verification section before requesting review. Attach evidence
 of the specific behavior as required by the
 [verification policy](REVIEW_POLICY.md#verification-evidence).
 
+## README screenshots
+
+When a PR changes a screen shown in the README, regenerate the affected
+screenshots and commit the expected updates with the UI change. Use
+`GREP='<matching Playwright test title>' ./screenshots/run.sh` to capture the
+affected cases. Review the images and stage the exact PNG paths. Keep unrelated
+images out of the PR, including extra images produced by the selected test.
+Upload screenshots used only as verification evidence to the PR or CI.
+
 ## Bot access for new pages
 
 For each new web page, decide whether automated readers need to fetch it and

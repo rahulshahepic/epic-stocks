@@ -361,8 +361,7 @@ def test_the_error_names_the_grant_types_that_year_had(account):
 
     schedule, _ = build_skeleton(load_content_for(account))
     year = next((t.year for t in schedule.templates), None)
-    if year is None:
-        pytest.skip("no company grant schedule seeded in this environment")
+    assert year is not None, "test app startup must seed the company grant schedule"
     types = sorted({t.type for t in schedule.templates if t.year == year})
 
     resp = account.post("/api/loans", json=loan(grant_year=year, grant_type="Nonexistent"))

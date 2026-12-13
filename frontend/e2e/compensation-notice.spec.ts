@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test'
 import { compensationHost } from './compensation-card-fixture'
 
 for (const theme of ['light', 'dark'] as const) {
-  test(`compensation identifies the fictional account after recalculation in ${theme}`, async ({ page }) => {
+  test(`compensation identifies the fictional account after recalculation in ${theme}`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width: 375, height: 812 })
     const card = await compensationHost(page, theme, true)
     const notice = card.getByRole('note')
@@ -18,11 +18,13 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(notice).toBeVisible()
     const audit = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
     expect(audit.violations).toEqual([])
+    await page.screenshot({ path: testInfo.outputPath(`compensation-fictional-${theme}.png`) })
   })
 }
 
-test('compensation without fictional account metadata hides the notice', async ({ page }) => {
+test('compensation without fictional account metadata hides the notice', async ({ page }, testInfo) => {
   const card = await compensationHost(page, 'light')
   await expect(card.getByRole('region', { name: 'Compensation results' })).toBeVisible()
   await expect(card.getByRole('note')).toHaveCount(0)
+  await page.screenshot({ path: testInfo.outputPath('compensation-ordinary-light.png') })
 })

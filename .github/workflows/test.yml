@@ -180,9 +180,8 @@ jobs:
   # It reviews only the dependencies a PR changes, so it does not replace the
   # tree-wide audit; the two cover different things on purpose.
   #
-  # NOTE: this is not yet a required check. Branch protection on main/staging
-  # requires backend/frontend/e2e/caddy-validate, so add `dependency-review`
-  # there to make it blocking.
+  # Both main and staging require dependency-review. See REVIEW_POLICY.md
+  # for the full list of checks on each branch.
   dependency-review:
     runs-on: ubuntu-latest
     permissions:

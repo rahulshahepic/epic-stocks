@@ -1412,6 +1412,11 @@ The login page fetches available providers from the backend at `GET /api/auth/pr
 
 The deploy pipeline lives in `.github/workflows/deploy.yml` and runs on every push to `main`.
 
+The VPS Compose stack restarts the app and PostgreSQL after unexpected container exits
+unless the services were explicitly stopped. The backend CI and E2E database services
+use PostgreSQL 16, the same major version as the VPS stack. See `.env.example` for
+local Compose settings and direct app-run overrides.
+
 #### First-time VPS setup
 
 ```bash

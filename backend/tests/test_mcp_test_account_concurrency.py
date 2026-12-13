@@ -314,6 +314,7 @@ def test_directory_reviewers_write_independently_in_parallel(isolated_database):
         assert list(pool.map(write, range(2))) == [700, 800]
 
 
+@pytest.mark.parametrize('isolated_database', ['postgresql'], indirect=True)
 def test_http_preflight_does_not_block_event_loop_on_exhausted_pool(isolated_database, monkeypatch):
     """A queued identity lookup must let an active request release its connection."""
     import asyncio

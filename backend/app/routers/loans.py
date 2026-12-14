@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from database import get_db
-from scaffold.models import DEFAULT_SALE_LOT_ORDER, User, Loan, Sale, LoanPayment, Price, Grant, TaxSettings
+from scaffold.models import DEFAULT_LT_HOLDING_DAYS, DEFAULT_SALE_LOT_ORDER, User, Loan, Sale, LoanPayment, Price, Grant, TaxSettings
 from schemas import (LoanCreate, LoanUpdate, LoanOut, LoanPaymentCreate, LoanPaymentUpdate,
                      LoanPaymentOut, SaleOut, MAX_BULK_ITEMS, PayoffSaleOptions,
                      LoanWithPayoffCreate, LoanWithPayoffUpdate)
@@ -26,7 +26,7 @@ WI_DEFAULTS = {
     "state_income_rate": 0.0765,
     "state_lt_cg_rate": 0.0536,
     "state_st_cg_rate": 0.0765,
-    "lt_holding_days": 365,
+    "lt_holding_days": DEFAULT_LT_HOLDING_DAYS,
     "lot_selection_method": DEFAULT_SALE_LOT_ORDER,
     "prefer_stock_dp": 0,
 }
@@ -204,7 +204,7 @@ def _compute_payoff_sale(
 def _size_payoff_sale(loan, sorted_tl, cash_due, price, payoff_date, ts, payoff_method):
     from app.sales_engine import build_fifo_lots, compute_grossup_shares, compute_sale_tax
 
-    lt_days = int(ts.get("lt_holding_days", 365))
+    lt_days = int(ts.get("lt_holding_days", DEFAULT_LT_HOLDING_DAYS))
     if payoff_method == 'same_tranche':
         tax_lot_order, tranche_gy, tranche_gt = 'epic_lifo', loan.grant_year, loan.grant_type
     else:

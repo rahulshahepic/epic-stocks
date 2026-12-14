@@ -940,6 +940,11 @@ Epic requires an 83(b) election with every purchase, so a grant bought at a pric
 - **With 83(b)** — the value at grant is ordinary income on the grant date; nothing is taxed at vest, that value is the cost basis, and the holding period starts at grant. No Tax loan is projected at vest.
 - **Without it** — the value of each tranche is ordinary income when it vests, withheld through a Tax loan.
 
+For sale estimates and lot ordering, the settings value of 365 selects the standard
+holding period of more than one calendar year. The sale stays short-term on the
+acquisition anniversary. Other settings values use the configured number of elapsed
+days. See “Holding Period” in [IRS Publication 550](https://www.irs.gov/publications/p550).
+
 ---
 
 ### Understanding the dashboard

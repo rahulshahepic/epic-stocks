@@ -371,6 +371,10 @@ class LoanPayment(Base):
     user: Mapped["User"] = relationship(back_populates="loan_payments")
 
 
+DEFAULT_SALE_LOT_ORDER = "lifo"
+DEFAULT_LT_HOLDING_DAYS = 365
+
+
 class TaxSettings(Base):
     __tablename__ = "tax_settings"
 
@@ -383,8 +387,8 @@ class TaxSettings(Base):
     state_income_rate: Mapped[float] = mapped_column(EncryptedFloat, nullable=False, default=0.0765)
     state_lt_cg_rate: Mapped[float] = mapped_column(EncryptedFloat, nullable=False, default=0.0536)
     state_st_cg_rate: Mapped[float] = mapped_column(EncryptedFloat, nullable=False, default=0.0765)
-    lt_holding_days: Mapped[int] = mapped_column(Integer, nullable=False, default=365)
-    lot_selection_method: Mapped[str] = mapped_column(String, nullable=False, default='lifo')
+    lt_holding_days: Mapped[int] = mapped_column(Integer, nullable=False, default=DEFAULT_LT_HOLDING_DAYS)
+    lot_selection_method: Mapped[str] = mapped_column(String, nullable=False, default=DEFAULT_SALE_LOT_ORDER)
     loan_payoff_method: Mapped[str] = mapped_column(String, nullable=False, default='epic_lifo')
     prefer_stock_dp: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     deduct_investment_interest: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="0")

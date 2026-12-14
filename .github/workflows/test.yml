@@ -193,8 +193,14 @@ jobs:
             exit 1
           fi
           echo "No unaddressed high/critical advisories (allowlisted: $ALLOWED)"
-      - name: Run tests
-        run: cd frontend && time npm run test
+      - name: Run tests and collect frontend coverage
+        run: cd frontend && time npm run test:coverage
+      - name: Upload frontend coverage
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: frontend-coverage
+          path: frontend/coverage/cobertura-coverage.xml
 
   # Catches vulnerable dependencies *entering* the tree, which is the job a PR
   # gate actually has. It resolves advisories through GitHub's Advisory Database
@@ -313,6 +319,15 @@ jobs:
           E2E_BASE_URL: http://127.0.0.1:8000
           E2E_API_URL: http://127.0.0.1:8000
         run: cd frontend && time npx playwright test
+      - name: Upload retirement Social Security screenshots
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: retirement-social-security-pr-${{ github.event.pull_request.number }}
+          path: frontend/test-results/**/retirement-social-security-*.png
+          if-no-files-found: warn
+          retention-days: 14
+
       - name: Upload compensation card screenshots
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2

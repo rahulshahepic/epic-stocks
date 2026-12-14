@@ -9,6 +9,7 @@ import {
   finalPercentiles,
   FINAL_PERCENTILES,
   fraCalendarYear,
+  fraFromBirthDate,
   fraFromBirthYear,
   HISTORICAL_RETURNS,
   histogram,
@@ -49,11 +50,17 @@ describe('mulberry32', () => {
 })
 
 describe('HISTORICAL_RETURNS', () => {
-  it('covers 1,100+ monthly observations spanning 90+ years', () => {
-    expect(HISTORICAL_RETURNS.length).toBeGreaterThan(1100)
-    // First entry is Jan 1928 (yyyymm = 192801), last is Sep 2023 (202309)
-    expect(HISTORICAL_RETURNS[0].year).toBe(192801)
-    expect(HISTORICAL_RETURNS[HISTORICAL_RETURNS.length - 1].year).toBe(202309)
+  it('contains every month from January 1928 through September 2026 once', () => {
+    const expected = Array.from({ length: 1185 }, (_, i) =>
+      (1928 + Math.floor(i / 12)) * 100 + i % 12 + 1)
+    expect(HISTORICAL_RETURNS.map(r => r.year)).toEqual(expected)
+  })
+
+  it('deflates the nominal stock and bond returns for the last complete month', () => {
+    const latest = HISTORICAL_RETURNS.at(-1)!
+    expect(latest.inflation).toBe(0.005851)
+    expect(latest.stockReal).toBeCloseTo((1 - 0.004549) / 1.005851 - 1, 9)
+    expect(latest.bondReal).toBeCloseTo((1 - 0.0209) / 1.005851 - 1, 9)
   })
 
   it('arithmetic mean of monthly real stock returns is ~0.5–0.8% (≈ 7–10% annualised)', () => {
@@ -87,6 +94,10 @@ describe('resolveScenarioShifts', () => {
 })
 
 describe('ssAdjustment', () => {
+  it('bounds invalid claim ages and full retirement ages', () => {
+    expect(ssAdjustment(0)).toBe(ssAdjustment(62))
+    expect(ssAdjustment(67, 0)).toBe(ssAdjustment(67, 65))
+  })
   it('returns 1 at FRA', () => {
     expect(ssAdjustment(67)).toBe(1)
   })
@@ -199,7 +210,7 @@ describe('block bootstrap', () => {
     // Moderate should keep the absolute billionaire chance under 3% (vs the
     // ~3-4% the i.i.d. lognormal model produced for the same inputs).
     expect(modBn / mod.finalWealth.length).toBeLessThan(0.03)
-  })
+  }, 20_000) // Two 5,000-path runs take longer with V8 coverage enabled.
 })
 
 describe('projectedSpend (behavioral spending ramp)', () => {
@@ -644,35 +655,43 @@ describe('computeAnnualTax', () => {
   })
 
   it('income below standard deduction → zero federal ordinary tax', () => {
-    // MFJ std deduction = $31,500. $20K ordinary income → 0 fed tax.
+    // MFJ std deduction = $32,200. $20K ordinary income → 0 fed tax.
     // (WI brackets still apply at the state level — they have no std deduction here.)
     const t = computeAnnualTax({ traditionalWithdrawal: 20_000, ssTaxable: 0, ltcg: 0, status: 'mfj', ...noLTCG })
     expect(t.fedOrdinary).toBe(0)
   })
 
   it('progressive ordinary brackets', () => {
-    // MFJ, $100K gross. After $31.5K std ded → $68.5K taxable.
+    // MFJ, $100K gross. After $32.2K deduction → $67.8K taxable.
     // 10% on first $24.8K = $2,480
-    // 12% on next $43.7K (= $68.5K - $24.8K) = $5,244
-    // Total = $7,724
+    // 12% on next $43K = $5,160
+    // Total = $7,640
     const t = computeAnnualTax({ traditionalWithdrawal: 100_000, ssTaxable: 0, ltcg: 0, status: 'mfj', ...noLTCG })
-    expect(t.fedOrdinary).toBeCloseTo(7_724, -1)
+    expect(t.fedOrdinary).toBeCloseTo(7_640, 2)
   })
 
   it('LTCG stacks on top of ordinary income for bracket determination', () => {
-    // MFJ. $40K ordinary - $31.5K std ded = $8.5K taxable ord.
-    // $50K LTCG: stacks at $8.5K cumulative → first $96.7K-$8.5K = $88.2K of
+    // MFJ. $40K ordinary - $32.2K deduction = $7.8K taxable ordinary.
+    // $50K LTCG: stacks at $7.8K cumulative → first $98.9K-$7.8K = $91.1K of
     // LTCG fits in the 0% bracket, so all $50K is at 0% LTCG.
     const t = computeAnnualTax({ traditionalWithdrawal: 40_000, ssTaxable: 0, ltcg: 50_000, status: 'mfj', ...noLTCG })
     expect(t.fedLTCG).toBe(0)
   })
 
   it('LTCG that pushes past the 15% threshold is taxed at 15% on the excess', () => {
-    // MFJ. $200K ordinary - $31.5K = $168.5K taxable ord.
-    // $50K LTCG stacks at $168.5K → all in 15% bracket (above $96.7K) →
+    // MFJ. $200K ordinary - $32.2K = $167.8K taxable ordinary.
+    // $50K LTCG stacks at $167.8K → all in 15% bracket (above $98.9K) →
     // 15% × $50K = $7,500.
     const t = computeAnnualTax({ traditionalWithdrawal: 200_000, ssTaxable: 0, ltcg: 50_000, status: 'mfj', ...noLTCG })
     expect(t.fedLTCG).toBeCloseTo(7_500, -1)
+  })
+
+  it.each([
+    ['mfj', 130_100, 150],
+    ['single', 64_550, 150],
+  ] as const)('taxes only the gain above the 2026 zero-rate cutoff for %s', (status, traditionalWithdrawal, expected) => {
+    const t = computeAnnualTax({ traditionalWithdrawal, ssTaxable: 0, ltcg: 2_000, status, ...noLTCG })
+    expect(t.fedLTCG).toBeCloseTo(expected, 2)
   })
 
   it('NIIT 3.8% applies when MAGI exceeds the threshold', () => {
@@ -695,14 +714,9 @@ describe('computeAnnualTax', () => {
   })
 
   it('Wisconsin progressive brackets: $100K MFJ traditional withdrawal', () => {
-    // $100K traditional, MFJ, no SS, no LTCG.
-    // WI brackets MFJ: 3.5% on $0-$20K, 4.4% on $20K-$40K, 5.3% on $40K-$440K.
-    // 3.5% × $20K = $700
-    // 4.4% × $20K = $880
-    // 5.3% × $60K = $3,180
-    // Total = $4,760
+    // $2,866.09 at the $69,260 bracket boundary, then 5.3% of $30,740.
     const t = computeAnnualTax({ traditionalWithdrawal: 100_000, ssTaxable: 0, ltcg: 0, status: 'mfj', ...noLTCG })
-    expect(t.state).toBeCloseTo(4_760, -1)
+    expect(t.state).toBeCloseTo(4_495.31, 2)
   })
 
   it('Wisconsin progressive: low-income year pays the lowest bracket only', () => {
@@ -713,11 +727,9 @@ describe('computeAnnualTax', () => {
   })
 
   it('Wisconsin progressive: high-income year hits the 7.65% top bracket', () => {
-    // $500K MFJ traditional. Top bracket starts at $440K → $60K taxed at 7.65%.
-    // 3.5% × $20K + 4.4% × $20K + 5.3% × $400K + 7.65% × $60K
-    // = $700 + $880 + $21,200 + $4,590 = $27,370
+    // $22,707.70 at the $443,630 boundary, then 7.65% of $56,370.
     const t = computeAnnualTax({ traditionalWithdrawal: 500_000, ssTaxable: 0, ltcg: 0, status: 'mfj', ...noLTCG })
-    expect(t.state).toBeCloseTo(27_370, -1)
+    expect(t.state).toBeCloseTo(27_020.005, 2)
   })
 
   it('Wisconsin SS exemption: state tax ignores SS, federal still includes 85%', () => {
@@ -765,11 +777,18 @@ describe('irmaaSurcharge', () => {
     }
   })
 
-  it('single thresholds are half the MFJ thresholds', () => {
-    // The first non-zero MFJ tier kicks in at $212K; single at $106K.
-    expect(irmaaSurcharge(213_000, 'mfj')).toBeGreaterThan(0)
-    expect(irmaaSurcharge(107_000, 'single')).toBeGreaterThan(0)
-    expect(irmaaSurcharge(107_000, 'mfj')).toBe(0)
+  it('keeps the 2026 threshold itself in the lower tier', () => {
+    expect(irmaaSurcharge(218_000, 'mfj')).toBe(0)
+    expect(irmaaSurcharge(109_000, 'single')).toBe(0)
+    expect(irmaaSurcharge(218_001, 'mfj')).toBeCloseTo(1_148.4, 2)
+    expect(irmaaSurcharge(109_001, 'single')).toBeCloseTo(1_148.4, 2)
+  })
+
+  it('applies the distinct inclusive top thresholds for joint and single filers', () => {
+    expect(irmaaSurcharge(749_999, 'mfj')).toBeCloseTo(6_355.2, 2)
+    expect(irmaaSurcharge(750_000, 'mfj')).toBeCloseTo(6_936, 2)
+    expect(irmaaSurcharge(499_999, 'single')).toBeCloseTo(6_355.2, 2)
+    expect(irmaaSurcharge(500_000, 'single')).toBeCloseTo(6_936, 2)
   })
 })
 
@@ -870,7 +889,7 @@ describe('CPI basis decay', () => {
 describe('refill cash from gains is taxed', () => {
   it('full-basis taxable + 0% federal LTCG bracket → near-zero refill tax', () => {
     // Modest spend keeps total income under the federal 0% LTCG threshold
-    // (~$96.7K MFJ). Refill LTCG should land in 0% bracket → tax-free
+    // ($98.9K MFJ). Refill LTCG should land in 0% bracket → tax-free
     // refill (state still applies if non-zero, but we set 0).
     const r = simulate({
       ...DEFAULT_PARAMS,
@@ -1101,6 +1120,11 @@ function makeSyntheticResult(finalValues: number[], startingTotal: number) {
 }
 
 describe('fraFromBirthYear', () => {
+  it('uses the previous SSA cohort only for January 1 birthdays', () => {
+    expect(fraFromBirthDate('1960-01-01')).toBeCloseTo(66 + 10 / 12)
+    expect(fraFromBirthDate('1960-01-02')).toBe(67)
+    expect(fraFromBirthDate('1957-06-15')).toBe(66.5)
+  })
   it('returns 66 for birth years 1954 and earlier', () => {
     expect(fraFromBirthYear(1950)).toBe(66)
     expect(fraFromBirthYear(1954)).toBe(66)
@@ -1161,6 +1185,10 @@ describe('computeSpousePayrollTax', () => {
     expect(tax).toBeCloseTo(expected, 2)
   })
 
+  it('uses the published 2026 wage cap on $190,000 of wages', () => {
+    expect(computeSpousePayrollTax(190_000, 'mfj')).toBeCloseTo(14_194, 2)
+  })
+
   it('caps SS at SS_WAGE_BASE_REAL but continues Medicare above it', () => {
     const wages = SS_WAGE_BASE_REAL + 50_000
     const tax = computeSpousePayrollTax(wages, 'mfj')
@@ -1192,6 +1220,16 @@ describe('computeSpousePayrollTax', () => {
 })
 
 describe('spouseSsAfterEarningsTest', () => {
+  it('withholds $2,760 from a $24,000 benefit on $30,000 of wages before FRA', () => {
+    const result = spouseSsAfterEarningsTest(24_000 / 12e6, 30_000 / 12e6, 63, 67)
+    expect(result * 12e6).toBeCloseTo(21_240, 2)
+  })
+
+  it('withholds $300 on $66,060 of annualized wages in the FRA calendar year', () => {
+    const result = spouseSsAfterEarningsTest(24_000 / 12e6, 66_060 / 12e6, 66, 67, true)
+    expect(result * 12e6).toBeCloseTo(23_700, 2)
+  })
+
   it('applies no reduction at or after FRA', () => {
     // spouseAge >= spouseFra: full benefit regardless of earnings
     const ssM = 3_000 / 12 / 1_000_000
@@ -1247,7 +1285,7 @@ describe('healthInsuranceCost Medicare boundary', () => {
       preMedicareCost: 50_000, zeroHIPost65: true, magi: 0, status: 'single',
     })
     expect(at64).toBe(50_000)
-    expect(at65).toBeLessThan(50_000)
+    expect(at65).toBeCloseTo(3_034.8, 2)
   })
 })
 

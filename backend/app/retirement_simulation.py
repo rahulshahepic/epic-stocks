@@ -39,6 +39,8 @@ ENUMS = {
 }
 SIDE_CARS = {"retirementDate", "spouseDOB", "epicExitMode"}
 EDITABLE = NUMERIC | BOOLEANS | set(ENUMS) | {"glidePoints", "plannedEvents"} | SIDE_CARS
+SOCIAL_SECURITY_AGE_LIMITS = {"claimAge": (62, 70), "spouseClaimAge": (62, 70),
+                              "fra": (65, 67), "spouseFra": (65, 67)}
 
 
 def _date(value, label, *, birth=False, historical=False):
@@ -57,11 +59,25 @@ def _age(birth, on):
     return on.year - birth.year - ((on.month, on.day) < (birth.month, birth.day))
 
 
+def _full_retirement_age(birth):
+    # SSA uses the preceding birth cohort for January 1 birthdays.
+    year = birth.year - ((birth.month, birth.day) == (1, 1))
+    if year < 1943:
+        return 65 + max(0, year - 1937) / 6
+    if year <= 1954:
+        return 66
+    return 66 + min(6, year - 1954) / 6
+
+
 def migrate_saved_params(saved):
     """Match the browser's migrateLoadedParams before applying input limits."""
     migrated = dict(saved)
     additional = migrated.pop("additional", None)
     migrated.pop("refillTaxDrag", None)
+    for key, (minimum, maximum) in SOCIAL_SECURITY_AGE_LIMITS.items():
+        value = migrated.get(key)
+        if type(value) in (int, float) and math.isfinite(value):
+            migrated[key] = max(minimum, min(maximum, value))
     if type(additional) in (int, float) and math.isfinite(additional):
         migrated.setdefault("taxableAdditional", additional)
         migrated.setdefault("additionalBasis", 0)
@@ -214,11 +230,11 @@ def validate_changes(changes):
                      MAX_SPENDING_THOUSANDS if key in THOUSANDS else
                      1 if key in FRACTIONS else
                      100_000 if key in {"ssMonthly", "spouseSsMonthly"} else
-                     200 if key in {"currentAge", "endAge", "spouseCurrentAge",
-                                    "claimAge", "spouseClaimAge", "spouseStopWorkAge", "fra", "spouseFra"} else
+                     200 if key in {"currentAge", "endAge", "spouseCurrentAge", "spouseStopWorkAge"} else
                      MAX_PATHS if key == "paths" else
                      4_294_967_295 if key == "seed" else 2)
             minimum = 100 if key == "paths" else -2 if key.startswith("custom") else 0
+            minimum, limit = SOCIAL_SECURITY_AGE_LIMITS.get(key, (minimum, limit))
             if value < minimum or value > limit:
                 raise ValueError(f"{key} is outside the supported range ({minimum} to {limit})")
             if key in INTEGERS and not isinstance(value, int):
@@ -291,15 +307,14 @@ def _prepare(owner, *, overrides=None, recalculate_exit=False, annual_appreciati
     retirement_date = _date(params.get("retirementDate", date.today().isoformat()), "retirementDate")
     if owner.date_of_birth:
         params["currentAge"] = _age(owner.date_of_birth, retirement_date)
+        params["fra"] = _full_retirement_age(owner.date_of_birth)
     elif "retirementDate" in patch:
         raise ValueError("Set your date of birth in Epic Stocks before comparing retirement dates")
     spouse_dob = params.get("spouseDOB")
     if params.get("includeSpouse") and spouse_dob:
         parsed_spouse = _date(spouse_dob, "spouseDOB", birth=True)
         params["spouseCurrentAge"] = _age(parsed_spouse, retirement_date)
-        params["spouseFra"] = (66 if parsed_spouse.year <= 1954 else
-                               67 if parsed_spouse.year >= 1960 else
-                               66 + (parsed_spouse.year - 1954) / 6)
+        params["spouseFra"] = _full_retirement_age(parsed_spouse)
     quote = None
     if annual_appreciation is not None:
         if not recalculate_exit or "epicExit" in patch or patch.get("epicExitMode") == "manual":

@@ -531,6 +531,7 @@ describe('Retirement page', () => {
       sharedDob: '1980-04-15',
       sharedName: 'Alice',
       sharedParams: {
+        paths: 10,
         epicExit: 5,
         additional: 0,
         stockPct: 0.7,
@@ -562,10 +563,15 @@ describe('Retirement page', () => {
     const spouseDob = screen.getByLabelText(/Spouse date of birth/i) as HTMLInputElement
     await waitFor(() => expect(spouseDob.value).toBe('1985-03-15'))
     expect(spouseDob.disabled).toBe(true)
-    const spouseFRA = screen.getByLabelText(/Spouse.s monthly benefit at age 67/i) as HTMLInputElement
+    const spouseFRA = screen.getByLabelText(/Spouse.s monthly benefit at full retirement age/i) as HTMLInputElement
     await waitFor(() => expect(spouseFRA.value).toBe('1800'))
     const spouseClaim = screen.getByLabelText(/When spouse claims/i) as HTMLInputElement
     await waitFor(() => expect(spouseClaim.value).toBe('68'))
+    await userEvent.click(screen.getByRole('link', { name: /^Social Security$/ }))
+    await waitFor(() => {
+      expect(screen.getByRole('link', { name: /^Social Security$/ })).toHaveAttribute('aria-current', 'location')
+      expect(screen.getByText(/Use the monthly amount shown at your full retirement age/)).toBeVisible()
+    })
   })
 
   it('toggles spouse fields on/off', async () => {
@@ -578,13 +584,13 @@ describe('Retirement page', () => {
     )
     // Spouse fields hidden by default.
     expect(screen.queryByLabelText(/Spouse date of birth/i)).not.toBeInTheDocument()
-    expect(screen.queryByLabelText(/Spouse.s monthly benefit at age 67/i)).not.toBeInTheDocument()
+    expect(screen.queryByLabelText(/Spouse.s monthly benefit at full retirement age/i)).not.toBeInTheDocument()
     await userEvent.click(screen.getByRole('tab', { name: /Advanced assumptions/ }))
     await userEvent.click(screen.getByRole('link', { name: 'Timing & spouse' }))
     const toggle = await screen.findByRole('checkbox', { name: /Include spouse/i })
     await user.click(toggle)
     expect(screen.getByLabelText(/Spouse date of birth/i)).toBeInTheDocument()
-    expect(screen.getByLabelText(/Spouse.s monthly benefit at age 67/i)).toBeInTheDocument()
+    expect(screen.getByLabelText(/Spouse.s monthly benefit at full retirement age/i)).toBeInTheDocument()
     expect(screen.getByLabelText(/When spouse claims/i)).toBeInTheDocument()
   })
 

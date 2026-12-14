@@ -593,7 +593,13 @@ The **Retirement** tab runs a 100,000-path simulation of your retirement entirel
 
 All values are expressed in **purchasing power in the selected retirement year**, including starting balances and spending inputs; the simulator does not project additional accounts from today to retirement. Cash stays constant in real terms (0% real return), an approximation for savings keeping pace with inflation, without a separate nominal-interest or inflation adjustment. Federal tax brackets are treated as constant real-dollar thresholds. Spending withdrawals happen monthly after market returns; taxes are settled annually. Health insurance is added on top of base spend; post-65 the line switches to base Medicare + IRMAA when **Apply Medicare model after age 65** is checked. Simulation calculations run locally; inputs are saved to your account. Click **Run simulation** to execute; tweak inputs and re-run any time.
 
-**Data sources for the historical bootstrap:** Monthly S&P 500 total return (price + dividend/12), 10-year Treasury yield, and CPI from Robert Shiller's Yale dataset (Jan 1928 – Sep 2023). Stock monthly real return: `(P_t + D_t/12) / P_{t-1} - 1 - inflation_t`. Bond monthly real return: `GS10_{t-1}/100/12 + 8 × (GS10_{t-1} - GS10_t)/100 - inflation_t` (coupon + duration-adjusted price change). The full table is embedded in `frontend/src/app/pages/Retirement.math.ts` so the simulation runs offline.
+**Data sources for the historical bootstrap.** The simulator uses the monthly average S&P Composite price, annual dividend, 10-year Treasury yield, and CPI in [Robert Shiller’s workbook](https://shillerdata.com/). The December 4, 2026 workbook supplied 1,185 complete months from January 1928 through September 2026. October through December 2026 had no published dividend in that workbook. Stock nominal return is `(P_t + D_t/12) / P_{t-1} - 1`. Bond nominal return uses an eight-year duration approximation, `GS10_{t-1}/1200 + 8 * (GS10_{t-1} - GS10_t)/100`. The simulator divides each nominal growth factor by `CPI_t / CPI_{t-1}` to obtain real returns. The embedded table works offline.
+
+**Retirement data update checklist.** Check the next year's schedules each December and check the Shiller workbook for newly complete months.
+
+1. Update the simulator’s modeled brackets, deductions, and Medicare and Social Security parameters in `frontend/src/app/pages/Retirement.math.ts`. Use the [IRS inflation schedules](https://www.irs.gov/irb/2025-45_IRB), [Wisconsin DOR brackets](https://www.revenue.wi.gov/Pages/FAQS/pcs-taxrates.aspx), [SSA COLA fact sheet](https://www.ssa.gov/cola/factsheets/2026.html), and [CMS Medicare schedules](https://www.cms.gov/newsroom/fact-sheets/2026-medicare-parts-b-premiums-deductibles) for the target year. Update the year and source references, and check the bracket boundaries for both filing statuses. The model applies the selected year’s amounts in real dollars across the projection.
+2. Download the official `ie_data.xls` workbook. In an isolated Python environment with `xlrd` installed, run `python scripts/generate_retirement_returns.py /path/to/ie_data.xls`. The script prints rows through the last consecutive complete month. Replace the rows in `HISTORICAL_RAW`, update the date range and count, and review changes to existing rows, which may include source revisions.
+3. Run the retirement math tests, including the historical coverage and tax threshold checks. Run the same fictional retirement inputs and seed in the web and MCP simulation paths. Adding months affects the sample even with the same seed.
 
 ---
 
@@ -939,6 +945,11 @@ Epic requires an 83(b) election with every purchase, so a grant bought at a pric
 
 - **With 83(b)** — the value at grant is ordinary income on the grant date; nothing is taxed at vest, that value is the cost basis, and the holding period starts at grant. No Tax loan is projected at vest.
 - **Without it** — the value of each tranche is ordinary income when it vests, withheld through a Tax loan.
+
+For sale estimates and lot ordering, the settings value of 365 selects the standard
+holding period of more than one calendar year. The sale stays short-term on the
+acquisition anniversary. Other settings values use the configured number of elapsed
+days. See “Holding Period” in [IRS Publication 550](https://www.irs.gov/publications/p550).
 
 ---
 
@@ -1577,9 +1588,11 @@ GREP='Screenshots dashboard - light - mobile$' ./screenshots/run.sh
 git add screenshots/dashboard-light-mobile.png
 ```
 
-The runner starts temporary services with fictional data. Inspect the generated
-images, then stage only the expected README updates. Attach test evidence to the
-PR when the README does not use those images.
+The runner starts temporary services with fictional data. Git ignores new PNGs
+under `screenshots/`. Inspect the results and stage tracked updates by exact
+path. For a new image, use `git add -f screenshots/<name>.png` when adding a
+documentation link or submission package reference. Put verification-only
+captures in the PR or link the relevant CI artifact.
 
 ---
 
@@ -1961,7 +1974,7 @@ The built-in privacy page (`/privacy`) lists the third-party services used by th
 - **core.py changes only with discussion.** The event generation logic is tested against known-good values: 89 events, cum_shares=558,500, cum_income=$144,325, cum_cap_gains=$1,224,195. Its one change since was reading stored vesting rows instead of computing equal parts.
 - **Excel import is per-sheet.** Only sheets present in the uploaded file are replaced. A backup snapshot is saved automatically before each import (last 3 kept per user). Restore via `GET /api/import/backups` + `POST /api/import/backups/{id}/restore`.
 - **Payoff sale share counts are stored, not recomputed.** Auto-generated share counts do not automatically update when you change lot selection or add prices. Use "Regen payoff sales" on the Loans page to refresh all future payoff sales at once — it skips any the user owns (`sales.is_generated` false, which includes every row written before that column existed) and reports how many it skipped.
-- **Down payment via stock exchange is non-taxable.** The `dp_shares` field on a grant records vested shares exchanged at exercise. They reduce the loan principal and generate no income or capital gains event. Shares are consumed in lowest-cost-basis order (Bonus lots first, then oldest Purchase lots by FIFO).
+- **Down payment via stock exchange is non-taxable.** The `dp_shares` field on a grant records vested shares exchanged at exercise. They reduce the loan principal and generate no income or capital gains event. The app consumes Bonus lots first and then other lots, oldest first within each group.
 - **Cost basis for purchase grants is the purchase price.** For grants with `grant_price > 0`, vesting only lifts the sale restriction — no new tax event. Capital gains = `sale price − purchase price`. For RSU/Bonus grants (`grant_price = 0`), FMV at vesting is recognized as ordinary income and becomes the cost basis.
 - **83(b) election is display-only.** The `election_83b` flag changes how events are rendered (violet unrealized gains vs. green income), not how they're computed. For non-zero FMV filings, set the Cost Basis field to that price; core.py will treat it as a purchase grant automatically.
 - **Push state is device truth; only the wish is stored on the account.** A push subscription can only be created by the device it belongs to, after that device grants permission, so nothing on the account can say whether push works somewhere — a stored "enabled" is unenforceable. The UI therefore derives its toggle from `Notification.permission` plus this device's own `getSubscription()`, and uses the account only for context ("also on N other devices") and for `notify_push_intent`, which decides whether to *offer* push on a device that has not been asked. Deriving the toggle from the account's subscription count was the bug this replaces: enabling push on a laptop made an iPhone that had never been asked render as "Enabled", so it never prompted and no notification ever arrived.
@@ -2165,8 +2178,10 @@ The ordinary E2E suite runs in development mode. CI then restarts its disposable
 backend with `E2E_APP_ENV=staging` and runs `staging-mcp.spec.ts`, including mobile
 taps, persistence and confirmed profile changes, and uploads staging screenshots.
 Local targeted runs use `E2E_LOCAL=1 APP_ENV=staging PLAYWRIGHT_SPECS=e2e/staging-mcp.spec.ts ./e2e.sh`.
-The local E2E exception requires `E2E_TEST=1` and no domain; it does not enable MCP
-provisioning outside the official staging domain.
+The local E2E exception requires `E2E_TEST=1` and no domain. Use
+`APP_ENV=development` or `APP_ENV=test` for local testing. The disposable E2E
+runners set `E2E_LOCAL_STAGING=1` when testing with `APP_ENV=staging`.
+This exception leaves MCP provisioning restricted to the official staging domain.
 
 Synthetic staging MCP cards (fictional fixtures only):
 

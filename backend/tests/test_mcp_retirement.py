@@ -108,6 +108,7 @@ def test_read_only_connection_cannot_save(client):
     {"spouseDOB": "garbage"}, {"scenario": "bullish"},
     {"glidePoints": [{"yearsAfter": 0, "stockPct": 0.9, "bondPct": 0.2}]},
     {"unexpected": 1}, {"traditional": 1000000},
+    {"claimAge": 0}, {"spouseClaimAge": 71}, {"fra": 0}, {"spouseFra": 68},
 ])
 def test_invalid_changes_rejected(patch):
     with pytest.raises(ValueError):
@@ -116,6 +117,20 @@ def test_invalid_changes_rejected(patch):
 
 def test_spouse_birthdate_and_retirement_date_are_valid():
     assert validate_changes({"spouseDOB": "1991-02-15", "retirementDate": "2032-01-02"})
+
+
+def test_prepare_uses_social_security_birth_cohorts_and_repairs_legacy_ages_in_memory():
+    from datetime import date
+    from types import SimpleNamespace
+
+    saved = {"epicExit": 1, "retirementDate": "2032-01-02", "includeSpouse": True,
+             "spouseDOB": "1960-01-01", "claimAge": 0, "spouseClaimAge": 71}
+    owner = SimpleNamespace(id=-1, retirement_params=saved, date_of_birth=date(1957, 6, 15))
+    params, _, _ = prepare(owner)
+    assert params["fra"] == 66.5
+    assert params["spouseFra"] == pytest.approx(66 + 10 / 12)
+    assert (params["claimAge"], params["spouseClaimAge"]) == (62, 70)
+    assert saved["claimAge"] == 0
 
 
 def test_combined_allocation_and_basis_rejected(mcp):

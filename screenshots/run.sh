@@ -43,6 +43,8 @@ python3 -m venv "$VENV" --system-site-packages
 PY="$VENV/bin/python3"
 
 TMPDB=$(mktemp /tmp/screenshots-XXXXX.db)
+export APP_ENV="${APP_ENV:-development}"
+export E2E_LOCAL_STAGING=1
 
 echo "==> Seeding temporary database..."
 DATABASE_URL="sqlite:///$TMPDB" JWT_SECRET="screenshots-secret" E2E_TEST=1 \

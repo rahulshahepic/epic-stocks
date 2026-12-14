@@ -5,12 +5,14 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from database import get_db
-from scaffold.models import User, Grant, Loan, Price, Sale, TaxSettings, GrantProgramSettings
+from scaffold.models import (
+    DEFAULT_LT_HOLDING_DAYS, DEFAULT_SALE_LOT_ORDER, User, Grant, Loan, Price, Sale, TaxSettings, GrantProgramSettings,
+)
 from schemas import SaleCreate, SaleUpdate, SaleOut, TaxSettingsRead, TaxSettingsUpdate, TaxBreakdown
 from scaffold.auth import get_current_user
 from scaffold.quota import check_row_quota
-from app.sales_engine import compute_sale_tax, build_fifo_lots, compute_grossup_shares
-from app.sale_tax import compute_all_sale_taxes
+from app.sales_engine import compute_sale_tax, build_fifo_lots, compute_grossup_shares, is_long_term_holding
+from app.sale_tax import compute_all_sale_taxes, resolve_ordinary_sale_lot_order
 from app.tax_settings import tax_settings_or_defaults
 from scaffold.crud import apply_update, get_owned, version_conflict
 from services.vesting import core_grant, vest_years
@@ -31,8 +33,8 @@ WI_DEFAULTS = {
     "state_income_rate": 0.0765,
     "state_lt_cg_rate": 0.0536,
     "state_st_cg_rate": 0.0765,
-    "lt_holding_days": 365,
-    "lot_selection_method": "lifo",
+    "lt_holding_days": DEFAULT_LT_HOLDING_DAYS,
+    "lot_selection_method": DEFAULT_SALE_LOT_ORDER,
     "prefer_stock_dp": 0,
 }
 
@@ -390,10 +392,9 @@ def get_available_lots(
     except ValueError:
         raise HTTPException(status_code=422, detail="Invalid sale_date format, expected YYYY-MM-DD") from None
 
-    method = _get_lot_selection_method(user, db)
-    lot_order = method if method in ('fifo', 'lifo', 'epic_lifo') else 'epic_lifo'
+    lot_order = resolve_ordinary_sale_lot_order(_get_lot_selection_method(user, db))
     ts = _get_tax_settings_dict(user, db)
-    lt_days = int(ts.get("lt_holding_days", 365))
+    lt_days = int(ts.get("lt_holding_days", DEFAULT_LT_HOLDING_DAYS))
 
     timeline = sale_aware_timeline(user, db, as_of)
     lots = build_fifo_lots(timeline, as_of, order=lot_order, lt_holding_days=lt_days)
@@ -432,7 +433,7 @@ def get_tranche_allocation(
 
     lot_order = method if method in ('fifo', 'lifo', 'epic_lifo') else 'epic_lifo'
     ts = _get_tax_settings_dict(user, db)
-    lt_days = int(ts.get("lt_holding_days", 365))
+    lt_days = int(ts.get("lt_holding_days", DEFAULT_LT_HOLDING_DAYS))
 
     timeline = sale_aware_timeline(user, db, as_of)
     lots = build_fifo_lots(timeline, as_of, order=lot_order, lt_holding_days=lt_days,
@@ -449,7 +450,6 @@ def get_tranche_allocation(
         hold_start = _to_date(lot[5]) if len(lot) > 5 else _to_date(vest_date)
         allocated = min(available, remaining)
         remaining -= allocated
-        hold_days = (as_of - hold_start).days
         vd = vest_date.isoformat() if hasattr(vest_date, 'isoformat') else str(vest_date)
         hsd = hold_start.isoformat() if hasattr(hold_start, 'isoformat') else str(hold_start)
         lines.append({
@@ -460,7 +460,7 @@ def get_tranche_allocation(
             "available_shares": available,
             "allocated_shares": allocated,
             "hold_start_date": hsd,
-            "is_lt": hold_days >= lt_days,
+            "is_lt": is_long_term_holding(hold_start, as_of, lt_days),
         })
 
     return {
@@ -522,9 +522,8 @@ def estimate_sale_from_timeline(timeline, as_of, ts, *, price_per_share, shares=
                                 target_net_cash=None, loan_balance=0.0, has_loan=False,
                                 grant_year=None, grant_type=None):
     """Stateless sale calculation shared by account and fictional previews."""
-    method = ts.get("lot_selection_method", "lifo")
-    lot_order = method if method in ('fifo', 'lifo', 'epic_lifo') else 'epic_lifo'
-    lt_days = int(ts.get("lt_holding_days", 365))
+    lot_order = resolve_ordinary_sale_lot_order(ts.get("lot_selection_method"))
+    lt_days = int(ts.get("lt_holding_days", DEFAULT_LT_HOLDING_DAYS))
     lots = build_fifo_lots(timeline, as_of, order=lot_order,
                            grant_year=grant_year, grant_type=grant_type, lt_holding_days=lt_days)
     if shares is not None:

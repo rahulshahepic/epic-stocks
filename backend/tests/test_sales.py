@@ -3,6 +3,7 @@ import sys
 import os
 import math
 from datetime import date
+import pytest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from tests.conftest import register_user, seed_grant
@@ -99,7 +100,7 @@ def test_build_fifo_lots_with_partial_reduction():
 
 
 def test_dp_exchange_consumes_bonus_lots_first():
-    """Down payment exchange uses Bonus lots before Purchase lots (lowest cost basis first)."""
+    """Down payment exchange uses Bonus lots first even when their basis is higher."""
     events = [
         _make_vesting_event(date(2021, 1, 1), 100, 5.0, grant_price=5.0, grant_type='Purchase'),
         _make_vesting_event(date(2022, 1, 1), 50, 10.0, grant_price=0.0, grant_type='Bonus'),
@@ -116,8 +117,8 @@ def test_dp_exchange_consumes_bonus_lots_first():
 def test_dp_exchange_bonus_first_then_fifo_for_remainder():
     """After bonus lots exhausted, DP exchange consumes oldest Purchase lots."""
     events = [
-        _make_vesting_event(date(2020, 1, 1), 30, 3.0, grant_price=3.0, grant_type='Purchase'),
-        _make_vesting_event(date(2021, 1, 1), 40, 5.0, grant_price=5.0, grant_type='Purchase'),
+        _make_vesting_event(date(2020, 1, 1), 30, 5.0, grant_price=5.0, grant_type='Purchase'),
+        _make_vesting_event(date(2021, 1, 1), 40, 3.0, grant_price=3.0, grant_type='Purchase'),
         _make_vesting_event(date(2022, 1, 1), 20, 10.0, grant_price=0.0, grant_type='Bonus'),
         {"date": date(2022, 6, 1), "event_type": "Down payment exchange", "vested_shares": -40,
          "grant_price": None, "share_price": 10.0},
@@ -126,8 +127,8 @@ def test_dp_exchange_bonus_first_then_fifo_for_remainder():
     # 20 bonus consumed, then 20 from oldest Purchase (2020 lot of 30 → 10 remain)
     assert len(lots) == 2
     remaining_shares = {l[2]: l[1] for l in lots}
-    assert remaining_shares[3.0] == 10   # 30 - 20 = 10 remaining from oldest Purchase
-    assert remaining_shares[5.0] == 40   # 2021 Purchase untouched
+    assert remaining_shares[5.0] == 10   # 30 - 20 = 10 remaining from oldest Purchase
+    assert remaining_shares[3.0] == 40   # 2021 Purchase untouched
 
 
 def test_dp_exchange_fifo_when_no_bonus_lots():
@@ -186,6 +187,49 @@ def test_fifo_st_classification():
     assert result["lt_shares"] == 0
     # ST rate = 0.37 + 0.038 + 0.0765 = 0.4845
     assert abs(result["st_rate"] - 0.4845) < 0.0001
+
+
+@pytest.mark.parametrize("acquired,sold,long_term", [
+    (date(2025, 3, 1), date(2026, 3, 1), False),
+    (date(2025, 3, 1), date(2026, 3, 2), True),
+    (date(2023, 3, 1), date(2024, 3, 1), False),
+    (date(2024, 2, 29), date(2025, 2, 28), False),
+    (date(2024, 2, 29), date(2025, 3, 1), True),
+])
+def test_calendar_holding_boundary_agrees_with_sale_sizing(acquired, sold, long_term):
+    events = [_make_vesting_event(acquired, 100, 10.0)]
+    sale = {"date": sold, "shares": 1, "price_per_share": 100.0}
+    result = compute_sale_tax(events, sale, WI_DEFAULTS)
+    assert (result["lt_shares"], result["st_shares"]) == (int(long_term), int(not long_term))
+    lots = build_fifo_lots(events, sold)
+    assert compute_grossup_shares(lots, 200.0, 100.0, sold, WI_DEFAULTS) == (3 if long_term else 4)
+
+
+def test_tranche_allocation_and_epic_lifo_use_same_holding_boundary(client, monkeypatch):
+    from app.routers import sales
+
+    register_user(client)
+    events = [
+        _make_vesting_event(date(2022, 1, 1), 100, 5.0),
+        _make_vesting_event(date(2025, 3, 1), 100, 10.0),
+    ]
+    monkeypatch.setattr(sales, "_build_timeline", lambda user, db: events)
+    for sold, order in [
+        ("2026-03-01", [(5.0, True), (10.0, False)]),
+        ("2026-03-02", [(10.0, True), (5.0, True)]),
+    ]:
+        response = client.get("/api/sales/tranche-allocation", params={
+            "sale_date": sold, "shares": 1, "method": "epic_lifo",
+        })
+        assert response.status_code == 200
+        assert [(lot["basis_price"], lot["is_lt"]) for lot in response.json()["lines"]] == order
+
+
+def test_nondefault_holding_days_still_use_elapsed_days():
+    events = [_make_vesting_event(date(2025, 1, 1), 100, 10.0)]
+    sale = {"date": date(2025, 1, 31), "shares": 1, "price_per_share": 100.0}
+    result = compute_sale_tax(events, sale, {**WI_DEFAULTS, "lt_holding_days": 30})
+    assert result["lt_shares"] == 1
 
 
 def test_purchase_grant_holding_period_starts_at_exercise():
@@ -594,6 +638,34 @@ def test_estimate_with_shares_param_returns_exact_gross(client):
     data = resp.json()
     assert data["shares_needed"] == 1
     assert abs(data["gross_proceeds"] - 8.78) < 0.01
+
+
+def test_estimate_and_saved_sale_use_same_order_without_tax_settings(client, db_session, monkeypatch):
+    from app.routers import sales
+    from scaffold.models import TaxSettings
+
+    register_user(client)
+    events = [
+        _make_vesting_event(date(2021, 1, 1), 100, 5.0),
+        _make_vesting_event(date(2023, 1, 1), 100, 20.0),
+    ]
+    monkeypatch.setattr(sales, "_build_timeline", lambda user, db: events)
+    assert db_session.query(TaxSettings).count() == 0
+
+    sale = {**SALE_DATA, "shares": 10, "price_per_share": 25.0}
+    estimate = client.get("/api/sales/estimate", params={
+        "sale_date": sale["date"], "shares": sale["shares"],
+        "price_per_share": sale["price_per_share"],
+    })
+    assert estimate.status_code == 200
+    saved = client.post("/api/sales", json=sale)
+    assert saved.status_code == 201
+    tax = client.get(f"/api/sales/{saved.json()['id']}/tax")
+    assert tax.status_code == 200
+    assert tax.json()["st_shares"] == 10
+    assert tax.json()["cost_basis"] == 200.0
+    assert estimate.json()["estimated_tax"] == tax.json()["estimated_tax"]
+    assert db_session.query(TaxSettings).count() == 0
 
 
 def test_estimate_reverifies_rounded_net_and_preserves_explicit_share_count():

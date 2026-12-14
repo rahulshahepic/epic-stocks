@@ -85,23 +85,22 @@ deployed scenarios.
   ineligible, record a release or authorized handoff before another eligible
   reviewer takes over.
 
-### Transition from named requests
+### Existing named requests and claims
 
-Until the maintainer records the cutover in #908, apply exactly one
-`Review: <reviewer>` label for the eligible reviewer before adding `Needs Review`.
-Then post `Review request: <reviewer>, head <full SHA>` as the first line of the
-request comment. Direct re-review to the existing eligible claimant.
-Before recording it, update the active reviewer routines and remove any
-reviewer-specific trigger filters. Verify that at least one eligible routine
-or manual reviewer is available for each supported implementer, and that the
-routines handle both request formats. For the transition, accept a legacy
-`Review request: <reviewer>, head <full SHA>` with the matching single
-`Review: <reviewer>` label for a new claim. Apply the same independence checks.
+For every new review batch, use the unnamed exact-head request above. Do not
+apply a reviewer-specific routing label or name a reviewer in the request.
+Existing eligible claims survive the change and continue to own re-review.
+
+Keep accepting existing named requests. For a new claim on a legacy
+`Review request: <reviewer>, head <full SHA>` request, require the single
+matching `Review: <reviewer>` label and apply the same independence checks.
 A legacy request for an existing claim may name that claimant regardless of
-routing labels. Keep existing eligible claims through the cutover. After
-cutover, send the unaddressed request above and use eligibility and claim
-ownership to route it. An unaddressed request on an unclaimed PR with conflicting
-legacy routing metadata needs clarification before any claim is made.
+routing labels. An unnamed request on an unclaimed PR with conflicting legacy
+routing metadata needs clarification before any claim is made.
+
+Reviewer wake-up triggers must accept unnamed requests without requiring a
+reviewer-specific label. Keep at least one eligible routine or manual reviewer
+available for each supported implementer. See #908 for the live cutover evidence.
 
 ### Review ownership and re-review
 

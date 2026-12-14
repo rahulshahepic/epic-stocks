@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, Query, HTTPException
 from sqlalchemy.orm import Session
 
 from database import get_db
-from scaffold.models import User
+from scaffold.models import DEFAULT_LT_HOLDING_DAYS, User
 from scaffold.auth import get_current_user
 from app.sales_engine import compute_sale_tax
 from app.date_utils import to_date as _to_date
@@ -1036,7 +1036,7 @@ def _get_dashboard_data(user: User, db: Session, as_of: date | None = None, *,
                     "federal_income_rate": 0, "federal_lt_cg_rate": 0,
                     "federal_st_cg_rate": 0, "niit_rate": 0,
                     "state_income_rate": 0, "state_lt_cg_rate": 0,
-                    "state_st_cg_rate": 0, "lt_holding_days": 365,
+                    "state_st_cg_rate": 0, "lt_holding_days": DEFAULT_LT_HOLDING_DAYS,
                 }),
         })
 

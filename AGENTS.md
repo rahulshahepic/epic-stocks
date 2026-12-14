@@ -61,11 +61,12 @@ of the specific behavior as required by the
 ## README screenshots
 
 When a PR changes a screen shown in the README, regenerate the affected
-screenshots and commit the expected updates with the UI change. Use
-`GREP='<matching Playwright test title>' ./screenshots/run.sh` to capture the
-affected cases. Review the images and stage the exact PNG paths. Keep unrelated
-images out of the PR, including extra images produced by the selected test.
-Upload screenshots used only as verification evidence to the PR or CI.
+screenshots with `GREP='<matching Playwright test title>' ./screenshots/run.sh`.
+Review the images and stage the exact PNG paths linked from documentation or
+used in submission packages. To add a new published image, use `git add -f`
+with its exact path and add the reference in the same PR. Git ignores new
+captures by default. Attach verification-only screenshots to the PR or link
+the CI artifact that tested the change.
 
 ## Bot access for new pages
 

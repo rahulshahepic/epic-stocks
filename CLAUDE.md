@@ -202,7 +202,7 @@ Follow [README screenshots](AGENTS.md#readme-screenshots) for UI changes.
 - **Use consistent data-entry controls.** Keep native date pickers with the shared date-field styling. Use sliders for bounded estimates where a rough setting is useful, such as ages, and typed numeric fields for dollars and precise percentages. Match the control type for shared inputs in the web and MCP retirement editors. Use at least 12px and the secondary text color for instructional help. Use the shared chevron disclosure for expandable data and explanations.
 - **Reserve space for campus artwork.** Place decorative motifs in the in-flow wing marker or an isolated decorative panel. Keep headings, motto plaques, status text, tab rows, and controls on clean backgrounds at every breakpoint.
 - Refresh the README images that show the changed UI. Select only the relevant cases with `GREP='<matching Playwright test title>' ./screenshots/run.sh`. The runner starts temporary services and uses synthetic data.
-- Stage the expected PNGs individually. Attach the specific screenshots that verify the change to the PR. Update README links when adding or replacing an image.
+- Stage published PNGs individually. Use `git add -f` with an exact path when adding a new image linked from the README. Attach verification-only screenshots to the PR or link the CI artifact.
 
 
 ## Remaining Work

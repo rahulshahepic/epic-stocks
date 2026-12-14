@@ -47,7 +47,7 @@ import {
   computeSpousePayrollTax,
   DEFAULT_PARAMS,
   finalPercentiles,
-  fraFromBirthYear,
+  fraFromBirthDate,
   HISTORICAL_RETURNS,
   histogram,
   migrateLoadedParams,
@@ -652,27 +652,28 @@ function RetirementAccount() {
   // also start there — otherwise the simulation grants free pre-retirement
   // compounding on top of an already-projected balance.
   useEffect(() => {
+    if (!paramsLoaded) return
     const age = ageFromDOB(ownerDOB, retirementDate)
-    if (age != null && age > 0) {
-      setParams(prev => (prev.currentAge === age ? prev : { ...prev, currentAge: age }))
+    if (ownerDOB && age != null && age > 0) {
+      const fra = fraFromBirthDate(ownerDOB)
+      setParams(prev => (prev.currentAge === age && prev.fra === fra ? prev : { ...prev, currentAge: age, fra }))
     }
-  }, [ownerDOB, retirementDate])
+  }, [ownerDOB, retirementDate, paramsLoaded])
 
   // Mirror of currentAge for the spouse — drives spouse SS start year and the
   // Medicare step-down for health insurance.
   useEffect(() => {
-    if (!params.includeSpouse) return
+    if (!paramsLoaded || !params.includeSpouse) return
     const age = ageFromDOB(spouseDOB, retirementDate)
-    if (age != null && age > 0) {
-      const birthYear = spouseDOB ? new Date(spouseDOB).getFullYear() : null
-      const fra = birthYear != null ? fraFromBirthYear(birthYear) : 67
+    if (spouseDOB && age != null && age > 0) {
+      const fra = fraFromBirthDate(spouseDOB)
       setParams(prev => {
         const ageOk = prev.spouseCurrentAge === age
         const fraOk = prev.spouseFra === fra
         return ageOk && fraOk ? prev : { ...prev, spouseCurrentAge: age, spouseFra: fra }
       })
     }
-  }, [spouseDOB, retirementDate, params.includeSpouse])
+  }, [spouseDOB, retirementDate, params.includeSpouse, paramsLoaded])
 
   // Pre-fill Epic exit value from previewExit at the chosen retirement date.
   // Uses the shared variant when viewing someone else's account.
@@ -1698,18 +1699,18 @@ function RetirementAccount() {
               </Card>
 
             </div>
-            <div hidden={assumptionPanel !== '#social-security'}>
+            <div id="retirement-social-security" hidden={assumptionPanel !== '#social-security'}>
               <Card pad="md">
                 <p className="mb-3 text-xs font-semibold text-cs-text-2">Social Security</p>
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                   <NumInput
-                    label="Monthly benefit at age 67"
+                    label="Monthly benefit at full retirement age"
                     value={params.ssMonthly}
                     onChange={v => update('ssMonthly', v)}
                     min={0}
                     step={50}
                     suffix="$/mo"
-                    hint='From your "my Social Security" estimate at age 67 (full retirement age)'
+                    hint='Use the monthly amount shown at your full retirement age in "my Social Security".'
                   />
                   <SliderInput
                     label="When you claim"
@@ -1724,7 +1725,7 @@ function RetirementAccount() {
                 </div>
                 <div className="mt-2 grid grid-cols-1 gap-2 text-[11px] sm:grid-cols-2 sm:gap-3">
                   <p className="text-cs-muted">
-                    Claiming at {params.claimAge} → you get <strong className="text-cs-text">{(ssAdj * 100).toFixed(1)}%</strong> of your age-67 benefit
+                    Claiming at {params.claimAge} → you get <strong className="text-cs-text">{(ssAdj * 100).toFixed(1)}%</strong> of your full retirement age benefit
                   </p>
                   <p className="text-cs-muted">
                     That's <strong className="text-cs-text tabular-nums">${(params.ssMonthly * ssAdj).toFixed(0)}/mo</strong>
@@ -1739,7 +1740,7 @@ function RetirementAccount() {
                     <p className="mb-2 text-[11px] font-medium text-cs-text-2">Spouse</p>
                     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                       <NumInput
-                        label="Spouse's monthly benefit at age 67"
+                        label="Spouse's monthly benefit at full retirement age"
                         value={params.spouseSsMonthly}
                         onChange={v => update('spouseSsMonthly', v)}
                         min={0}
@@ -1760,10 +1761,10 @@ function RetirementAccount() {
                     </div>
                     <div className="mt-2 grid grid-cols-1 gap-2 text-[11px] sm:grid-cols-2 sm:gap-3">
                       <p className="text-cs-muted">
-                        Claiming at {params.spouseClaimAge} → spouse gets <strong className="text-cs-text">{(ssAdjustment(params.spouseClaimAge, params.fra) * 100).toFixed(1)}%</strong> of the age-67 benefit
+                        Claiming at {params.spouseClaimAge} → spouse gets <strong className="text-cs-text">{(ssAdjustment(params.spouseClaimAge, params.spouseFra) * 100).toFixed(1)}%</strong> of their full retirement age benefit
                       </p>
                       <p className="text-cs-muted">
-                        That's <strong className="text-cs-text tabular-nums">${(params.spouseSsMonthly * ssAdjustment(params.spouseClaimAge, params.fra)).toFixed(0)}/mo</strong>
+                        That's <strong className="text-cs-text tabular-nums">${(params.spouseSsMonthly * ssAdjustment(params.spouseClaimAge, params.spouseFra)).toFixed(0)}/mo</strong>
                       </p>
                     </div>
 

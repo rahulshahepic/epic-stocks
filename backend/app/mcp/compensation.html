@@ -26,6 +26,7 @@
   #hero { padding:15px; border-radius:10px; background:var(--panel); margin:12px 0; }
   #equivalent { font-size:clamp(1.45rem, 6vw, 2rem); font-weight:700; }
   .muted, dt { color:var(--muted); }
+  #syntheticNotice { padding:10px 12px; border:1px solid var(--accent); border-radius:8px; background:var(--panel); overflow-wrap:anywhere; }
   dl { margin:12px 0 0; }
   dd { margin:3px 0 0; font-weight:650; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
   #status { color:var(--muted); }
@@ -37,6 +38,7 @@
 <body>
 <main>
   <h1>Compensation Calculator</h1>
+  <p id="syntheticNotice" role="note" hidden></p>
   <form id="assumptions" aria-label="What-if assumptions">
     <label>Year <select id="year"></select></label>
     <label>Exit date <input type="date" id="exit"></label>
@@ -92,6 +94,12 @@
     if (result?.isError) throw new Error(result.content?.[0]?.text || 'Could not calculate compensation.');
     const snapshot = result?.structuredContent;
     if (!Array.isArray(snapshot?.rows)) throw new Error('The calculator did not return results.');
+    const testing = snapshot.account_context;
+    const notice = get('syntheticNotice');
+    notice.hidden = !testing?.synthetic;
+    notice.textContent = testing?.synthetic
+      ? 'Fictional test account · ' + testing.scenario + ' · fixture v' + testing.fixture_version
+      : '';
     const assumptions = snapshot.assumptions;
     get('year').replaceChildren(...snapshot.years.map(year => new Option(String(year), String(year))));
     get('year').value = snapshot.year ?? '';

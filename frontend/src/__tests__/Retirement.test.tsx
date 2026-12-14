@@ -531,6 +531,7 @@ describe('Retirement page', () => {
       sharedDob: '1980-04-15',
       sharedName: 'Alice',
       sharedParams: {
+        paths: 10,
         epicExit: 5,
         additional: 0,
         stockPct: 0.7,
@@ -567,7 +568,10 @@ describe('Retirement page', () => {
     const spouseClaim = screen.getByLabelText(/When spouse claims/i) as HTMLInputElement
     await waitFor(() => expect(spouseClaim.value).toBe('68'))
     await userEvent.click(screen.getByRole('link', { name: /^Social Security$/ }))
-    expect(screen.getByText(/Use the monthly amount shown at your full retirement age/)).toBeVisible()
+    await waitFor(() => {
+      expect(screen.getByRole('link', { name: /^Social Security$/ })).toHaveAttribute('aria-current', 'location')
+      expect(screen.getByText(/Use the monthly amount shown at your full retirement age/)).toBeVisible()
+    })
   })
 
   it('toggles spouse fields on/off', async () => {

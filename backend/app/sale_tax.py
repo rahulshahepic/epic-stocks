@@ -29,12 +29,19 @@ import bisect
 from datetime import datetime
 
 from app.sales_engine import compute_sale_tax, build_lots_from_overrides
+from scaffold.models import DEFAULT_SALE_LOT_ORDER
 
 
 def _sort_key(e: dict):
     d = e["date"]
     d = d.date() if isinstance(d, datetime) else d
     return (d, 0 if e.get("event_type") == "Vesting" else 1)
+
+
+def resolve_ordinary_sale_lot_order(method: str | None) -> str:
+    if method is None:
+        return DEFAULT_SALE_LOT_ORDER
+    return method if method in ('fifo', 'lifo', 'epic_lifo') else 'epic_lifo'
 
 
 def resolve_sale_lot_order(
@@ -57,8 +64,7 @@ def resolve_sale_lot_order(
             return method, None, None
         gy, gt = loan_grant_by_id.get(loan_id, (None, None))
         return 'epic_lifo', gy, gt
-    method = lot_selection_method if lot_selection_method in ('fifo', 'lifo', 'epic_lifo') else 'epic_lifo'
-    return method, None, None
+    return resolve_ordinary_sale_lot_order(lot_selection_method), None, None
 
 
 def compute_all_sale_taxes(

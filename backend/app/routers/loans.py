@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from database import get_db
-from scaffold.models import User, Loan, Sale, LoanPayment, Price, Grant, TaxSettings
+from scaffold.models import DEFAULT_SALE_LOT_ORDER, User, Loan, Sale, LoanPayment, Price, Grant, TaxSettings
 from schemas import (LoanCreate, LoanUpdate, LoanOut, LoanPaymentCreate, LoanPaymentUpdate,
                      LoanPaymentOut, SaleOut, MAX_BULK_ITEMS, PayoffSaleOptions,
                      LoanWithPayoffCreate, LoanWithPayoffUpdate)
@@ -27,7 +27,7 @@ WI_DEFAULTS = {
     "state_lt_cg_rate": 0.0536,
     "state_st_cg_rate": 0.0765,
     "lt_holding_days": 365,
-    "lot_selection_method": "lifo",
+    "lot_selection_method": DEFAULT_SALE_LOT_ORDER,
     "prefer_stock_dp": 0,
 }
 
@@ -50,7 +50,7 @@ def _get_tax_settings_dict(user: User, db: Session) -> dict:
 
 def _get_lot_selection_method(user: User, db: Session) -> str:
     ts = db.query(TaxSettings).filter(TaxSettings.user_id == user.id).first()
-    return ts.lot_selection_method if ts else 'epic_lifo'
+    return ts.lot_selection_method if ts else DEFAULT_SALE_LOT_ORDER
 
 
 def _tax_rate_fields(ts: dict) -> dict:

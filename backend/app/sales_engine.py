@@ -34,7 +34,7 @@ def build_fifo_lots(
     order: 'fifo' (oldest first), 'lifo' (newest first), or 'epic_lifo' (LIFO but LTCG-qualifying
     lots consumed before STCG lots — Epic's preferred lot selection to minimise short-term gains).
     Loan repayments and other reductions are always applied oldest-first regardless of order.
-    Down payment exchanges consume lowest-cost-basis lots first.
+    Down payment exchanges consume Bonus lots first, then other lots, oldest first within each group.
 
     lt_holding_days: threshold for long-term classification; used only by 'epic_lifo'.
 
@@ -105,7 +105,7 @@ def build_fifo_lots(
         elif vs < 0:
             to_reduce = abs(vs)
             if e["event_type"] == "Down payment exchange":
-                # Consume lowest cost basis first: Bonus lots first, then oldest
+                # Consume Bonus lots first, then other lots, oldest first within each group.
                 ordered = sorted(lots, key=lambda l: (l[4] != 'Bonus', l[0]))
                 new_lots = []
                 given_basis = 0.0

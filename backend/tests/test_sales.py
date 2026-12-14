@@ -99,7 +99,7 @@ def test_build_fifo_lots_with_partial_reduction():
 
 
 def test_dp_exchange_consumes_bonus_lots_first():
-    """Down payment exchange uses Bonus lots before Purchase lots (lowest cost basis first)."""
+    """Down payment exchange uses Bonus lots first even when their basis is higher."""
     events = [
         _make_vesting_event(date(2021, 1, 1), 100, 5.0, grant_price=5.0, grant_type='Purchase'),
         _make_vesting_event(date(2022, 1, 1), 50, 10.0, grant_price=0.0, grant_type='Bonus'),
@@ -116,8 +116,8 @@ def test_dp_exchange_consumes_bonus_lots_first():
 def test_dp_exchange_bonus_first_then_fifo_for_remainder():
     """After bonus lots exhausted, DP exchange consumes oldest Purchase lots."""
     events = [
-        _make_vesting_event(date(2020, 1, 1), 30, 3.0, grant_price=3.0, grant_type='Purchase'),
-        _make_vesting_event(date(2021, 1, 1), 40, 5.0, grant_price=5.0, grant_type='Purchase'),
+        _make_vesting_event(date(2020, 1, 1), 30, 5.0, grant_price=5.0, grant_type='Purchase'),
+        _make_vesting_event(date(2021, 1, 1), 40, 3.0, grant_price=3.0, grant_type='Purchase'),
         _make_vesting_event(date(2022, 1, 1), 20, 10.0, grant_price=0.0, grant_type='Bonus'),
         {"date": date(2022, 6, 1), "event_type": "Down payment exchange", "vested_shares": -40,
          "grant_price": None, "share_price": 10.0},
@@ -126,8 +126,8 @@ def test_dp_exchange_bonus_first_then_fifo_for_remainder():
     # 20 bonus consumed, then 20 from oldest Purchase (2020 lot of 30 → 10 remain)
     assert len(lots) == 2
     remaining_shares = {l[2]: l[1] for l in lots}
-    assert remaining_shares[3.0] == 10   # 30 - 20 = 10 remaining from oldest Purchase
-    assert remaining_shares[5.0] == 40   # 2021 Purchase untouched
+    assert remaining_shares[5.0] == 10   # 30 - 20 = 10 remaining from oldest Purchase
+    assert remaining_shares[3.0] == 40   # 2021 Purchase untouched
 
 
 def test_dp_exchange_fifo_when_no_bonus_lots():
@@ -594,6 +594,34 @@ def test_estimate_with_shares_param_returns_exact_gross(client):
     data = resp.json()
     assert data["shares_needed"] == 1
     assert abs(data["gross_proceeds"] - 8.78) < 0.01
+
+
+def test_estimate_and_saved_sale_use_same_order_without_tax_settings(client, db_session, monkeypatch):
+    from app.routers import sales
+    from scaffold.models import TaxSettings
+
+    register_user(client)
+    events = [
+        _make_vesting_event(date(2021, 1, 1), 100, 5.0),
+        _make_vesting_event(date(2023, 1, 1), 100, 20.0),
+    ]
+    monkeypatch.setattr(sales, "_build_timeline", lambda user, db: events)
+    assert db_session.query(TaxSettings).count() == 0
+
+    sale = {**SALE_DATA, "shares": 10, "price_per_share": 25.0}
+    estimate = client.get("/api/sales/estimate", params={
+        "sale_date": sale["date"], "shares": sale["shares"],
+        "price_per_share": sale["price_per_share"],
+    })
+    assert estimate.status_code == 200
+    saved = client.post("/api/sales", json=sale)
+    assert saved.status_code == 201
+    tax = client.get(f"/api/sales/{saved.json()['id']}/tax")
+    assert tax.status_code == 200
+    assert tax.json()["st_shares"] == 10
+    assert tax.json()["cost_basis"] == 200.0
+    assert estimate.json()["estimated_tax"] == tax.json()["estimated_tax"]
+    assert db_session.query(TaxSettings).count() == 0
 
 
 def test_estimate_reverifies_rounded_net_and_preserves_explicit_share_count():

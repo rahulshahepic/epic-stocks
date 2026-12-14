@@ -2165,8 +2165,10 @@ The ordinary E2E suite runs in development mode. CI then restarts its disposable
 backend with `E2E_APP_ENV=staging` and runs `staging-mcp.spec.ts`, including mobile
 taps, persistence and confirmed profile changes, and uploads staging screenshots.
 Local targeted runs use `E2E_LOCAL=1 APP_ENV=staging PLAYWRIGHT_SPECS=e2e/staging-mcp.spec.ts ./e2e.sh`.
-The local E2E exception requires `E2E_TEST=1` and no domain; it does not enable MCP
-provisioning outside the official staging domain.
+The local E2E exception requires `E2E_TEST=1` and no domain. Use
+`APP_ENV=development` or `APP_ENV=test` for local testing. The disposable E2E
+runners set `E2E_LOCAL_STAGING=1` when testing with `APP_ENV=staging`.
+This exception leaves MCP provisioning restricted to the official staging domain.
 
 Synthetic staging MCP cards (fictional fixtures only):
 

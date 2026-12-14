@@ -25,6 +25,7 @@ services:
       KEY_ENCRYPTION_KEY: ${E2E_KEY_ENCRYPTION_KEY:-}
       OIDC_PROVIDERS: "[]"
       E2E_TEST: "1"
+      E2E_LOCAL_STAGING: "1"
       APP_ENV: ${E2E_APP_ENV:-development}
       ADMIN_EMAIL: admin@e2e.test
     healthcheck:

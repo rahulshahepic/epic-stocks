@@ -13,6 +13,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 os.environ["KEY_ENCRYPTION_KEY"] = "74657374" * 8  # 64 hex chars = 32 bytes, test-only
 os.environ["LEGACY_MASTER_KEY"] = "6c656761" * 8  # 64 hex chars = 32 bytes, test-only
 os.environ["E2E_TEST"] = "1"
+os.environ["APP_ENV"] = "test"
 
 import database
 from database import Base, get_db

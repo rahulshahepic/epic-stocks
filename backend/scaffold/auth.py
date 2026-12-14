@@ -15,18 +15,14 @@ from scaffold.crypto import encryption_enabled, decrypt_user_key, set_current_ke
 _JWT_SECRET_DEFAULT = "dev-secret-change-me"
 _is_test_env = os.getenv("E2E_TEST") == "1"
 
-# E2E_TEST is the master switch for "this is not a real deployment": it turns
-# off every rate limit, skips redirect_uri validation, drops the SSRF checks on
-# push endpoints, accepts a default JWT secret, and registers /api/auth/test-login,
-# which mints a session for any address asked for. Only that last one checked
-# whether it was running somewhere real. Set alongside a domain it is a full
-# authentication bypass, so refuse to start rather than serve one.
-if _is_test_env and (os.getenv("DOMAIN") or os.getenv("APP_ENV") == "production"):
-    raise RuntimeError(
-        "E2E_TEST=1 disables authentication, rate limiting and SSRF checks, and "
-        "must never be set on a deployment with DOMAIN or APP_ENV=production set. "
-        "Unset E2E_TEST."
-    )
+# Test mode relaxes security checks. Require explicit local configuration,
+# including a separate opt-in for disposable tests of staging behavior.
+if _is_test_env:
+    app_env = os.getenv("APP_ENV")
+    local_test = app_env in {"development", "test"}
+    staging_fixture = app_env == "staging" and os.getenv("E2E_LOCAL_STAGING") == "1"
+    if os.getenv("DOMAIN") or not (local_test or staging_fixture):
+        raise RuntimeError("E2E_TEST=1 requires an explicit local test configuration with no DOMAIN.")
 
 JWT_SECRET = os.getenv("JWT_SECRET", _JWT_SECRET_DEFAULT if _is_test_env else "")
 if not _is_test_env:

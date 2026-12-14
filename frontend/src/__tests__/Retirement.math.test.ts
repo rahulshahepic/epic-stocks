@@ -9,6 +9,7 @@ import {
   finalPercentiles,
   FINAL_PERCENTILES,
   fraCalendarYear,
+  fraFromBirthDate,
   fraFromBirthYear,
   HISTORICAL_RETURNS,
   histogram,
@@ -87,6 +88,10 @@ describe('resolveScenarioShifts', () => {
 })
 
 describe('ssAdjustment', () => {
+  it('bounds invalid claim ages and full retirement ages', () => {
+    expect(ssAdjustment(0)).toBe(ssAdjustment(62))
+    expect(ssAdjustment(67, 0)).toBe(ssAdjustment(67, 65))
+  })
   it('returns 1 at FRA', () => {
     expect(ssAdjustment(67)).toBe(1)
   })
@@ -1101,6 +1106,11 @@ function makeSyntheticResult(finalValues: number[], startingTotal: number) {
 }
 
 describe('fraFromBirthYear', () => {
+  it('uses the previous SSA cohort only for January 1 birthdays', () => {
+    expect(fraFromBirthDate('1960-01-01')).toBeCloseTo(66 + 10 / 12)
+    expect(fraFromBirthDate('1960-01-02')).toBe(67)
+    expect(fraFromBirthDate('1957-06-15')).toBe(66.5)
+  })
   it('returns 66 for birth years 1954 and earlier', () => {
     expect(fraFromBirthYear(1950)).toBe(66)
     expect(fraFromBirthYear(1954)).toBe(66)

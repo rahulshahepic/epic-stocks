@@ -531,6 +531,7 @@ describe('Retirement page', () => {
       sharedDob: '1980-04-15',
       sharedName: 'Alice',
       sharedParams: {
+        paths: 10,
         epicExit: 5,
         additional: 0,
         stockPct: 0.7,

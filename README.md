@@ -1490,7 +1490,7 @@ Delivery rechecks consent and skips users who changed addresses, opted out, were
 
 #### What the deploy workflow does
 
-1. Checks that the remote branch tip matches the workflow run’s commit and exits before changing the host if it differs.
+1. Takes a lock for the VPS checkout, then checks that the remote branch tip matches the workflow run’s commit. A run whose commit is stale exits before changing the application.
 2. Generates any missing server-side secrets and creates a 2 GB swapfile if needed.
 3. Checks out the exact commit associated with the workflow run.
 4. `docker compose build && docker compose up -d`

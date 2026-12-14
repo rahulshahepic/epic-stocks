@@ -1976,6 +1976,12 @@ export function migrateLoadedParams(saved: Record<string, unknown>): Partial<Sim
    
   const { additional, refillTaxDrag, ...rest } = saved as Record<string, unknown>
   const out: Record<string, unknown> = { ...rest }
+  for (const [key, min, max] of [
+    ['claimAge', 62, 70], ['spouseClaimAge', 62, 70], ['fra', 65, 67], ['spouseFra', 65, 67],
+  ] as const) {
+    const value = out[key]
+    if (typeof value === 'number' && Number.isFinite(value)) out[key] = Math.max(min, Math.min(max, value))
+  }
   if (typeof additional === 'number') {
     if (out.taxableAdditional == null) out.taxableAdditional = additional
     if (out.additionalBasis == null) out.additionalBasis = 0
@@ -2065,11 +2071,17 @@ export function resolveScenarioShifts(params: Pick<SimParams, 'scenario' | 'cust
 
 // Full retirement age (FRA) from birth year, per SSA schedule.
 // Born 1960+: 67. Born 1955-1959: 66 + 2 months per year past 1954.
-// Born ≤1954: 66. Returns fractional years (e.g. 66.5 for 1957).
+// Born 1943–1954: 66. Returns fractional years (e.g. 66.5 for 1957).
 export function fraFromBirthYear(birthYear: number): number {
+  if (birthYear < 1943) return 65 + Math.max(0, birthYear - 1937) / 6
   if (birthYear <= 1954) return 66
   if (birthYear >= 1960) return 67
   return 66 + ((birthYear - 1954) * 2) / 12
+}
+
+export function fraFromBirthDate(birthDate: string): number {
+  // SSA uses the previous birth cohort for January 1. Parse the date as written.
+  return fraFromBirthYear(Number(birthDate.slice(0, 4)) - (birthDate.endsWith('-01-01') ? 1 : 0))
 }
 
 /** Calendar year in which a person reaches a fractional full-retirement age. */
@@ -2083,6 +2095,8 @@ export function fraCalendarYear(birthDate: string, fra: number): number {
 //   Early: 5/9 of 1% per month for first 36, 5/12 of 1% per month beyond.
 //   Late: 8% per year delayed retirement credit, capped at age 70.
 export function ssAdjustment(claimAge: number, fra: number = 67): number {
+  claimAge = Math.max(62, Math.min(70, Number.isFinite(claimAge) ? claimAge : 67))
+  fra = Math.max(65, Math.min(67, Number.isFinite(fra) ? fra : 67))
   if (claimAge === fra) return 1
   if (claimAge < fra) {
     const monthsEarly = (fra - claimAge) * 12

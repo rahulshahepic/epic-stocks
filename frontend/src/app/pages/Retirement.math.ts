@@ -99,11 +99,9 @@ export function projectedSpend(wealthRatio: number, defaultSpend: number, minSpe
 // option; users typically don't tap retirement accounts early.)
 export const RETIREMENT_ACCESS_AGE = 59.5
 
-// 2026 federal tax constants. Brackets are CPI-indexed in real life (since
-// TCJA, indexed to chained-CPI), so we treat them as real-dollar thresholds
-// throughout the simulation. Values are 2026 estimates extrapolated from 2025
-// IRS schedules; minor drift from final IRS publication won't materially
-// move retirement-horizon outcomes.
+// Published 2026 federal schedules: IRS Rev. Proc. 2025-32, §§ 4.01, 4.03 and 4.14.
+// The simulator holds these thresholds constant in real dollars over the horizon.
+// See the retirement data update checklist in the README.
 export type FilingStatus = 'mfj' | 'single'
 
 interface BracketTier {
@@ -115,85 +113,73 @@ interface BracketTier {
 const FED_ORDINARY_MFJ: ReadonlyArray<BracketTier> = [
   { floor: 0,        rate: 0.10 },
   { floor: 24_800,   rate: 0.12 },
-  { floor: 100_950,  rate: 0.22 },
-  { floor: 215_300,  rate: 0.24 },
-  { floor: 410_950,  rate: 0.32 },
-  { floor: 522_400,  rate: 0.35 },
-  { floor: 782_400,  rate: 0.37 },
+  { floor: 100_800,  rate: 0.22 },
+  { floor: 211_400,  rate: 0.24 },
+  { floor: 403_550,  rate: 0.32 },
+  { floor: 512_450,  rate: 0.35 },
+  { floor: 768_700,  rate: 0.37 },
 ]
 const FED_ORDINARY_SINGLE: ReadonlyArray<BracketTier> = [
   { floor: 0,        rate: 0.10 },
   { floor: 12_400,   rate: 0.12 },
-  { floor: 50_475,   rate: 0.22 },
-  { floor: 107_650,  rate: 0.24 },
-  { floor: 205_475,  rate: 0.32 },
-  { floor: 261_200,  rate: 0.35 },
-  { floor: 651_200,  rate: 0.37 },
+  { floor: 50_400,   rate: 0.22 },
+  { floor: 105_700,  rate: 0.24 },
+  { floor: 201_775,  rate: 0.32 },
+  { floor: 256_225,  rate: 0.35 },
+  { floor: 640_600,  rate: 0.37 },
 ]
 
 // LTCG brackets are stacked on top of taxable ordinary income. The threshold
 // is the cumulative income (ordinary + LTCG) at which the rate steps up.
 const FED_LTCG_MFJ: ReadonlyArray<BracketTier> = [
   { floor: 0,        rate: 0    },
-  { floor: 96_700,   rate: 0.15 },
-  { floor: 600_050,  rate: 0.20 },
+  { floor: 98_900,   rate: 0.15 },
+  { floor: 613_700,  rate: 0.20 },
 ]
 const FED_LTCG_SINGLE: ReadonlyArray<BracketTier> = [
   { floor: 0,        rate: 0    },
-  { floor: 48_350,   rate: 0.15 },
-  { floor: 533_400,  rate: 0.20 },
+  { floor: 49_450,   rate: 0.15 },
+  { floor: 545_500,  rate: 0.20 },
 ]
 
-// Wisconsin ordinary income brackets, 2026 estimates (CPI-indexed in real
-// life; treated as real-dollar thresholds throughout the sim — same as fed).
-// We use brackets here (not a flat rate) because in retirement we know every
-// income component each year, so each dollar can land in its actual bracket.
-// This is the same justification for using federal brackets — the comp
-// calculator uses flat marginal rates because it doesn't know your other
-// income, but the retirement sim does.
+// Published 2026 Wisconsin ordinary income rates from Wisconsin DOR.
 const WI_ORDINARY_MFJ: ReadonlyArray<BracketTier> = [
   { floor: 0,        rate: 0.0350 },
-  { floor: 20_000,   rate: 0.0440 },
-  { floor: 40_000,   rate: 0.0530 },
-  { floor: 440_000,  rate: 0.0765 },
+  { floor: 20_150,   rate: 0.0440 },
+  { floor: 69_260,   rate: 0.0530 },
+  { floor: 443_630,  rate: 0.0765 },
 ]
 const WI_ORDINARY_SINGLE: ReadonlyArray<BracketTier> = [
   { floor: 0,        rate: 0.0350 },
-  { floor: 15_000,   rate: 0.0440 },
-  { floor: 30_000,   rate: 0.0530 },
-  { floor: 330_000,  rate: 0.0765 },
+  { floor: 15_110,   rate: 0.0440 },
+  { floor: 51_950,   rate: 0.0530 },
+  { floor: 332_720,  rate: 0.0765 },
 ]
 // WI's standard deduction is a sliding scale that phases out near $135K MFJ /
 // $112K Single AGI — Epic retirees almost always exceed that, so we skip it.
 // Mild over-tax (~$455/yr max) for low-income years; immaterial.
 
-const STD_DEDUCTION_MFJ = 31_500
-const STD_DEDUCTION_SINGLE = 15_750
+const STD_DEDUCTION_MFJ = 32_200
+const STD_DEDUCTION_SINGLE = 16_100
 
 const NIIT_RATE = 0.038
 const NIIT_THRESHOLD_MFJ = 250_000
 const NIIT_THRESHOLD_SINGLE = 200_000
 
-// Medicare base premium per person per year (Part B + Part D).
-// 2026 estimate: ~$185/mo Part B + ~$50/mo Part D ≈ $2,820. Real $.
-const MEDICARE_BASE_PER_PERSON = 2_820
+// Published 2026 CMS Part B base; Part D premiums vary by plan and are
+// modeled with a $50/month estimate. The same plan assumption applies at all tiers.
+const MEDICARE_BASE_PER_PERSON = 12 * (202.90 + 50)
 
-// IRMAA Part B + Part D add-on per person per year, by MAGI tier (MFJ
-// thresholds; single thresholds = MFJ/2). 2026 estimates from CMS schedules.
-// IRMAA officially uses MAGI from 2 years prior, but for sim purposes we use
-// current-year MAGI — the 2-yr lag is rounding error at this fidelity.
-interface IrmaaTier {
-  magiFloorMFJ: number  // threshold for MFJ; single uses half this
-  surcharge: number     // $/yr per person, Part B + Part D combined
-}
-const IRMAA_TIERS: ReadonlyArray<IrmaaTier> = [
-  { magiFloorMFJ: 0,        surcharge: 0      },
-  { magiFloorMFJ: 212_000,  surcharge: 1_050  },
-  { magiFloorMFJ: 266_000,  surcharge: 2_625  },
-  { magiFloorMFJ: 334_000,  surcharge: 4_200  },
-  { magiFloorMFJ: 400_000,  surcharge: 5_775  },
-  { magiFloorMFJ: 750_000,  surcharge: 6_300  },
-]
+// Published 2026 CMS Part B and D monthly surcharges by MAGI threshold.
+// The simulator approximates the official two-year lookback with current-year MAGI.
+const IRMAA_TIERS = [
+  { mfj: 218_000, single: 109_000, monthlySurcharge: 0 },
+  { mfj: 274_000, single: 137_000, monthlySurcharge: 81.20 + 14.50 },
+  { mfj: 342_000, single: 171_000, monthlySurcharge: 202.90 + 37.50 },
+  { mfj: 410_000, single: 205_000, monthlySurcharge: 324.60 + 60.40 },
+  { mfj: 750_000, single: 500_000, monthlySurcharge: 446.30 + 83.30 },
+] as const
+const IRMAA_TOP_MONTHLY_SURCHARGE = 487 + 91
 
 // Apply a progressive bracket schedule to a chunk of taxable income.
 function applyBrackets(taxableIncome: number, tiers: ReadonlyArray<BracketTier>): number {
@@ -239,13 +225,12 @@ function applyLTCGStacked(
 
 // Look up the IRMAA surcharge for a given MAGI and filing status.
 export function irmaaSurcharge(magi: number, status: FilingStatus): number {
-  // Single thresholds are half the MFJ thresholds.
-  const scale = status === 'mfj' ? 1 : 2
-  let s = 0
-  for (const t of IRMAA_TIERS) {
-    if (magi >= t.magiFloorMFJ / scale) s = t.surcharge
+  const topThreshold = IRMAA_TIERS[IRMAA_TIERS.length - 1][status]
+  if (magi >= topThreshold) return 12 * IRMAA_TOP_MONTHLY_SURCHARGE
+  for (const tier of IRMAA_TIERS) {
+    if (magi <= tier[status]) return 12 * tier.monthlySurcharge
   }
-  return s
+  return 0
 }
 
 export interface AnnualTaxResult {
@@ -363,9 +348,10 @@ export interface HistoricalReturn {
   inflation: number  // raw CPI for the month (used to erode nominal cost basis)
 }
 
-// Monthly US data Jan 1928 – Sep 2023 (1,149 observations): [yyyymm, nomStock, nomBond, inflMonthly].
-// Source: Robert J. Shiller, Irrational Exuberance Online Data (econ.yale.edu/~shiller/data).
-// Stock: (P + D/12) / P_prev – 1 (beginning-of-month price + trailing 12-mo dividend / 12).
+// Monthly US data Jan 1928 – Sep 2026 (1,185 observations): [yyyymm, nomStock, nomBond, inflMonthly].
+// Source: Robert J. Shiller, Irrational Exuberance Online Data (shillerdata.com), December 4, 2026 workbook.
+// Generated with scripts/generate_retirement_returns.py.
+// Stock: (P + D/12) / P_prev – 1 (monthly average price + trailing 12-mo dividend / 12).
 // Bond: GS10_prev/12/100 + 8.0 × (GS10_prev – GS10_curr)/100 (constant-maturity duration approx).
 // Infl: CPI(t)/CPI(t-1) – 1. Real return = (1 + nominal) / (1 + infl) – 1, computed below.
 const HISTORICAL_RAW: ReadonlyArray<readonly [number, number, number, number]> = [
@@ -381,7 +367,7 @@ const HISTORICAL_RAW: ReadonlyArray<readonly [number, number, number, number]> =
   [192809, 0.07377, 0.001106, 0.011696],
   [192810, 0.023605, 0.001125, -0.00578],
   [192811, 0.070846, 0.001144, 0.0],
-  [192812, 0.006975, 0.001162, -0.005814],
+  [192812, 0.006975, 0.001163, -0.005814],
   // 1929
   [192901, 0.076962, 0.001181, 0.0],
   [192902, 0.008146, 0.005067, 0.0],
@@ -413,7 +399,7 @@ const HISTORICAL_RAW: ReadonlyArray<readonly [number, number, number, number]> =
   [193102, 0.081317, 0.000517, -0.012579],
   [193103, 0.02374, 0.00054, -0.006369],
   [193104, -0.09086, 0.000564, -0.00641],
-  [193105, -0.09167, 0.000587, -0.012903],
+  [193105, -0.09167, 0.000588, -0.012903],
   [193106, -0.026867, 0.000611, -0.013072],
   [193107, 0.038493, 0.000635, 0.0],
   [193108, -0.024928, 0.000658, 0.0],
@@ -650,7 +636,7 @@ const HISTORICAL_RAW: ReadonlyArray<readonly [number, number, number, number]> =
   [194905, -0.001754, 0.00186, -0.004184],
   [194906, -0.049053, 0.001861, 0.004202],
   [194907, 0.062674, 0.001862, -0.008368],
-  [194908, 0.041742, 0.001863, 0.004219],
+  [194908, 0.041742, 0.001862, 0.004219],
   [194909, 0.018749, 0.001863, 0.004202],
   [194910, 0.031597, 0.001864, -0.008368],
   [194911, 0.019649, 0.001865, 0.004219],
@@ -1607,13 +1593,52 @@ const HISTORICAL_RAW: ReadonlyArray<readonly [number, number, number, number]> =
   // 2023
   [202301, 0.013774, 0.010217, 0.007995],
   [202302, 0.031479, -0.014658, 0.005582],
-  [202303, -0.025845, 0.010325, 0.002776],
-  [202304, 0.039966, 0.01905, 0.005595],
+  [202303, -0.025845, 0.010325, 0.003311],
+  [202304, 0.039966, 0.01905, 0.005059],
   [202305, 0.00738, -0.005917, 0.002518],
   [202306, 0.049425, -0.011425, 0.003229],
-  [202307, 0.03876, -0.008875, 0.001908],
-  [202308, -0.00998, -0.01835, 0.000952],
-  [202309, 0.014389, 0.009875, 0.000476]
+  [202307, 0.038764, -0.008875, 0.001908],
+  [202308, -0.009973, -0.01835, 0.004367],
+  [202309, -0.009532, -0.013325, 0.002485],
+  [202310, -0.030367, -0.02995, -0.000383],
+  [202311, 0.046024, 0.028, -0.002015],
+  [202312, 0.051759, 0.04215, -0.000993],
+  // 2024
+  [202401, 0.029121, 0.00015, 0.005448],
+  [202402, 0.041996, -0.008617, 0.00619],
+  [202403, 0.032824, 0.003508, 0.006464],
+  [202404, -0.010085, -0.022892, 0.003893],
+  [202405, 0.025173, 0.008583, 0.001662],
+  [202406, 0.035512, 0.017333, 0.000338],
+  [202407, 0.023804, 0.008392, 0.001162],
+  [202408, -0.009699, 0.033942, 0.000814],
+  [202409, 0.027228, 0.015225, 0.001604],
+  [202410, 0.031526, -0.0273, 0.001151],
+  [202411, 0.024825, -0.017383, -0.000542],
+  [202412, 0.01471, 0.001233, 0.000355],
+  // 2025
+  [202501, -0.004179, -0.015542, 0.006546],
+  [202502, 0.010951, 0.018258, 0.004442],
+  [202503, -0.057688, 0.017308, 0.002247],
+  [202504, -0.054206, 0.003567, 0.003114],
+  [202505, 0.083404, -0.007633, 0.002089],
+  [202506, 0.038802, 0.006883, 0.003409],
+  [202507, 0.045278, 0.00285, 0.00151],
+  [202508, 0.018893, 0.014058, 0.002873],
+  [202509, 0.028337, 0.01475, 0.002543],
+  [202510, 0.024028, 0.008233, 0.001268],
+  [202511, 0.001739, 0.000983, -0.003352],
+  [202512, 0.017601, -0.000592, -0.00021],
+  // 2026
+  [202601, 0.012061, -0.00215, 0.003697],
+  [202602, -0.004144, 0.009908, 0.004713],
+  [202603, -0.033761, -0.006158, 0.01049],
+  [202604, 0.046476, -0.002058, 0.008501],
+  [202605, 0.066445, -0.0092, 0.006315],
+  [202606, 0.005967, 0.004533, -0.003494],
+  [202607, 0.005112, -0.006675, -0.000102],
+  [202608, 0.031651, -0.002567, 0.00318],
+  [202609, -0.004549, -0.0209, 0.005851],
 ]
 
 export const HISTORICAL_RETURNS: ReadonlyArray<HistoricalReturn> = HISTORICAL_RAW.map(
@@ -2109,17 +2134,14 @@ export function ssAdjustment(claimAge: number, fra: number = 67): number {
   return 1 + 0.08 * yearsLate
 }
 
-// 2026 Social Security wage base in real $. Treated as fixed in real terms
-// throughout the sim (consistent with how tax brackets are held constant). The
-// wage base grows ~1% real/yr historically; treating it flat is slightly
-// conservative (overstates SS tax in later nominal years) and keeps the math simple.
-export const SS_WAGE_BASE_REAL = 176_100  // $
+// 2026 SSA COLA fact sheet. Hold the wage base and earnings-test thresholds
+// fixed in real dollars over the simulation horizon.
+export const SS_WAGE_BASE_REAL = 184_500
 
-// SSA earnings-test exempt amounts (2026, real $). Before FRA, benefits are
-// reduced $1 for every $2 of wages above the lower threshold. In the year FRA
-// is reached, the reduction is $1 per $3 above the higher threshold.
-export const SS_EARNINGS_EXEMPT_BEFORE_FRA = 22_320   // $/yr real
-export const SS_EARNINGS_EXEMPT_FRA_YEAR   = 59_520   // $/yr real
+// Before FRA, benefits are reduced $1 for each $2 above the lower threshold.
+// In the FRA calendar year, the reduction is $1 per $3 above the higher threshold.
+export const SS_EARNINGS_EXEMPT_BEFORE_FRA = 24_480
+export const SS_EARNINGS_EXEMPT_FRA_YEAR = 65_160
 
 // Employee-side payroll taxes (SS + Medicare) on a single person's gross W-2 wages.
 // For MFJ the additional-Medicare threshold is $250K combined; since the user is

@@ -2,6 +2,7 @@
 import os
 import sys
 from datetime import date, timedelta
+from functools import partial
 
 import pytest
 
@@ -10,12 +11,24 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from tests.conftest import register_user, user_key
 
 
-TODAY = date.today()
+TODAY = date(2026, 12, 13)
 YESTERDAY = TODAY - timedelta(days=1)
 TOMORROW = TODAY + timedelta(days=1)
 NEXT_YEAR = TODAY.replace(year=TODAY.year + 1)
 TWO_YEARS = TODAY.replace(year=TODAY.year + 2)
 THREE_YEARS = TODAY.replace(year=TODAY.year + 3)
+
+
+@pytest.fixture(autouse=True)
+def price_clock(monkeypatch):
+    from app.routers import prices
+    from services import price_state
+
+    # Keep fixture dates and the real classifier on the same calendar day,
+    # even if a long CI run crosses midnight after collection.
+    classify = partial(price_state.price_values, today=TODAY)
+    monkeypatch.setattr(price_state, "price_values", classify)
+    monkeypatch.setattr(prices, "price_values", classify)
 
 
 def _set_epic_mode(db_session, active: bool):
@@ -196,7 +209,7 @@ class TestShadowCleanup:
 class TestGrowthPrice:
     def test_chains_from_latest_applicable_tentative_price(self, client):
         register_user(client)
-        current_year = date.today().year
+        current_year = TODAY.year
         _add_price(client, f"{current_year - 1}-01-01", 100)
         resp = client.post("/api/prices", json={"effective_date": f"{current_year}-01-01",
                                                 "price": 110, "is_estimate": True})

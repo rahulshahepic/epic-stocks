@@ -210,7 +210,7 @@ describe('block bootstrap', () => {
     // Moderate should keep the absolute billionaire chance under 3% (vs the
     // ~3-4% the i.i.d. lognormal model produced for the same inputs).
     expect(modBn / mod.finalWealth.length).toBeLessThan(0.03)
-  })
+  }, 20_000) // Two 5,000-path runs take longer with V8 coverage enabled.
 })
 
 describe('projectedSpend (behavioral spending ramp)', () => {

@@ -334,7 +334,8 @@ def _boot_with(env: dict) -> "subprocess.CompletedProcess":
     """
     import sys as _sys
     backend = os.path.join(os.path.dirname(__file__), "..")
-    child_env = {**os.environ, **env}
+    child_env = {k: v for k, v in os.environ.items() if k not in {"APP_ENV", "DOMAIN", "E2E_LOCAL_STAGING"}}
+    child_env.update(env)
     return subprocess.run(
         [_sys.executable, "-c", "import scaffold.auth"],
         cwd=backend, env=child_env, capture_output=True, text=True,
@@ -342,10 +343,8 @@ def _boot_with(env: dict) -> "subprocess.CompletedProcess":
 
 
 def test_e2e_test_with_domain_refuses_to_start():
-    """E2E_TEST=1 turns off rate limits, SSRF checks and redirect validation,
-    and registers an endpoint that mints a session for any address asked for.
-    Only that last one used to check whether it was running somewhere real."""
-    result = _boot_with({"E2E_TEST": "1", "DOMAIN": "stocks.example.com"})
+    result = _boot_with({"E2E_TEST": "1", "DOMAIN": "stocks.example.com",
+                         "APP_ENV": "staging", "E2E_LOCAL_STAGING": "1"})
     assert result.returncode != 0
     assert "E2E_TEST" in result.stderr
 
@@ -357,9 +356,20 @@ def test_e2e_test_with_app_env_production_refuses_to_start():
     assert "E2E_TEST" in result.stderr
 
 
-def test_e2e_test_alone_still_starts():
-    """The test environment itself must keep working."""
-    result = _boot_with({"E2E_TEST": "1", "DOMAIN": "", "APP_ENV": ""})
+@pytest.mark.parametrize("env", [{}, {"APP_ENV": "staging"}, {"APP_ENV": "unexpected"}])
+def test_e2e_test_requires_explicit_local_configuration(env):
+    result = _boot_with({"E2E_TEST": "1", **env})
+    assert result.returncode != 0
+    assert "E2E_TEST=1 requires an explicit local test configuration" in result.stderr
+
+
+@pytest.mark.parametrize("env", [
+    {"APP_ENV": "test"},
+    {"APP_ENV": "development"},
+    {"APP_ENV": "staging", "E2E_LOCAL_STAGING": "1"},
+])
+def test_e2e_test_starts_with_explicit_local_configuration(env):
+    result = _boot_with({"E2E_TEST": "1", **env})
     assert result.returncode == 0, result.stderr
 
 

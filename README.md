@@ -1490,9 +1490,9 @@ Delivery rechecks consent and skips users who changed addresses, opted out, were
 
 #### What the deploy workflow does
 
-1. Generates any missing server-side secrets into `/opt/epic-stocks/.secrets/`
-2. Creates a 2 GB swapfile if one doesn't exist (idempotent)
-3. `git reset --hard origin/main` — always matches the repo exactly
+1. Checks that the remote branch tip matches the workflow run’s commit and exits before changing the host if it differs.
+2. Generates any missing server-side secrets and creates a 2 GB swapfile if needed.
+3. Checks out the exact commit associated with the workflow run.
 4. `docker compose build && docker compose up -d`
 5. Polls `http://localhost/api/health` every 5 seconds for up to 60 seconds; prints diagnostics and exits 1 on failure
 

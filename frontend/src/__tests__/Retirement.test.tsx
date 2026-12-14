@@ -532,6 +532,8 @@ describe('Retirement page', () => {
       sharedName: 'Alice',
       sharedParams: {
         paths: 10,
+        seed: 42,
+        epicExitMode: 'manual',
         epicExit: 5,
         additional: 0,
         stockPct: 0.7,
@@ -555,6 +557,8 @@ describe('Retirement page', () => {
         </ViewingProvider>
       </MemoryRouter>,
     )
+    // The saved plan auto-runs and hides the inputs. Reopen them after it finishes.
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit plan assumptions' }))
     await userEvent.click(screen.getByRole('tab', { name: /Advanced assumptions/ }))
     await userEvent.click(screen.getByRole('link', { name: 'Timing & spouse' }))
     const toggle = await screen.findByRole('checkbox', { name: /Include spouse/i }) as HTMLInputElement

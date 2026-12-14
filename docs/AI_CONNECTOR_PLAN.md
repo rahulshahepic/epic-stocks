@@ -342,8 +342,9 @@ feature as far as most users are concerned, so it gets real effort:
 - A kill switch: "Turn off AI access" — revokes everything and blocks new
   authorizations until re-enabled.
 
-Mobile-first, Tailwind, matching the existing Settings page. `npx tsc -b
---noEmit` before committing, `./screenshots/run.sh` after.
+Mobile-first, Tailwind, matching the existing Settings page. Run `npx tsc -b
+--noEmit` before committing and follow the
+[targeted screenshot workflow](../AGENTS.md#readme-screenshots) for the changed views.
 
 ## 10. Audit
 

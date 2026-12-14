@@ -1588,9 +1588,11 @@ GREP='Screenshots dashboard - light - mobile$' ./screenshots/run.sh
 git add screenshots/dashboard-light-mobile.png
 ```
 
-The runner starts temporary services with fictional data. Inspect the generated
-images, then stage only the expected README updates. Attach test evidence to the
-PR when the README does not use those images.
+The runner starts temporary services with fictional data. Git ignores new PNGs
+under `screenshots/`. Inspect the results and stage tracked updates by exact
+path. For a new image, use `git add -f screenshots/<name>.png` when adding a
+documentation link or submission package reference. Put verification-only
+captures in the PR or link the relevant CI artifact.
 
 ---
 

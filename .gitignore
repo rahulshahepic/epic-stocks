@@ -17,3 +17,6 @@ test-results/
 
 # Reproducible directory submission archives (never reviewer credentials)
 /submissions/dist/
+
+# Playwright output. Published documentation and submission assets are tracked explicitly.
+/screenshots/*.png

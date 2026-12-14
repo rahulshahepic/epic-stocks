@@ -300,6 +300,43 @@ def test_fifo_mixed_lt_and_st():
     assert result["unvested_shares"] == 0
 
 
+@pytest.mark.parametrize(
+    ("lt_basis", "st_basis", "lt_gain", "st_gain", "lt_tax", "st_tax"),
+    [
+        (60.0, 130.0, 400.0, -300.0, 29.16, 0.0),
+        (130.0, 60.0, -300.0, 400.0, 0.0, 48.45),
+        (60.0, 140.0, 400.0, -400.0, 0.0, 0.0),
+        (60.0, 150.0, 400.0, -500.0, 0.0, 0.0),
+        (60.0, 90.0, 400.0, 100.0, 116.64, 48.45),
+    ],
+)
+def test_sale_tax_nets_vested_gains_and_losses_across_holding_periods(
+    lt_basis, st_basis, lt_gain, st_gain, lt_tax, st_tax,
+):
+    from app.routers.sales import estimate_sale_from_timeline
+
+    events = [
+        _make_vesting_event(date(2022, 1, 1), 10, lt_basis),
+        _make_vesting_event(date(2023, 1, 1), 10, st_basis),
+    ]
+    sale_date = date(2023, 6, 1)
+    sale = {"date": sale_date, "shares": 21, "price_per_share": 100.0}
+    result = compute_sale_tax(events, sale, WI_DEFAULTS)
+
+    assert result["lt_gain"] == lt_gain
+    assert result["st_gain"] == st_gain
+    assert result["net_gain"] == lt_gain + st_gain
+    assert result["lt_tax"] == lt_tax
+    assert result["st_tax"] == st_tax
+    assert result["unvested_tax"] == 44.65
+    estimate = estimate_sale_from_timeline(
+        events, sale_date, WI_DEFAULTS, price_per_share=100.0, shares=21,
+    )
+    assert estimate["shares_needed"] == 21
+    assert estimate["estimated_tax"] == round(lt_tax + st_tax + 44.65, 2)
+    assert estimate["net_proceeds"] == round(2100 - lt_tax - st_tax - 44.65, 2)
+
+
 def test_fifo_purchase_grant_sorts_before_later_rsu():
     """
     FIFO should use hold_start_date (acquisition date) as the sort key, not vest_date.

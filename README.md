@@ -662,6 +662,10 @@ After saving a sale, tap the tax amount to see the full breakdown:
 - Federal income tax, federal long-term/short-term capital gains tax, net investment income tax (3.8%), state income tax, state capital gains tax
 - Estimated total tax and net proceeds
 
+Within a sale, realized losses on vested lots offset gains from the other
+holding period before estimated capital-gains tax is calculated. The
+breakdown still shows each holding period's gain or loss before that offset.
+
 Tax rates are captured from your Settings at the time the sale is created and stored with the sale record. Changing your tax rates later does not retroactively change a saved sale's breakdown.
 
 ---

@@ -372,9 +372,12 @@ def compute_sale_tax(timeline_events: list, sale: dict, tax_settings: dict,
     # Unvested portion proceeds and cost (unvested treated as ordinary income, basis = 0)
     unvested_proceeds = round(unvested_shares * price_per_share, 2)
 
-    # Tax computation
-    lt_tax = round(lt_gain * (fed_lt + niit + state_lt), 2) if lt_gain > 0 else 0.0
-    st_tax = round(st_gain * (fed_st + niit + state_st), 2) if st_gain > 0 else 0.0
+    # Offset a vested loss against the other holding period before applying
+    # the rates. Keep the original bucket gains for the sale breakdown.
+    taxable_lt_gain = max(0.0, lt_gain + min(0.0, st_gain))
+    taxable_st_gain = max(0.0, st_gain + min(0.0, lt_gain))
+    lt_tax = round(taxable_lt_gain * (fed_lt + niit + state_lt), 2)
+    st_tax = round(taxable_st_gain * (fed_st + niit + state_st), 2)
     unvested_rate = _unvested_income_rate(ts)
     unvested_tax = round(unvested_proceeds * unvested_rate, 2) if unvested_shares > 0 else 0.0
 

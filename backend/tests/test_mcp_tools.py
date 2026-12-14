@@ -481,6 +481,13 @@ def test_explain_answers_every_advertised_topic(mcp, topic):
     assert len(result["explanation"]) > 80
 
 
+def test_explain_taxes_distinguishes_calendar_default_from_custom_days(mcp):
+    explanation = mcp.call("explain", topic="taxes")["explanation"]
+    assert "held more than one calendar year" in explanation
+    assert "sold after the acquisition anniversary" in explanation
+    assert "at least the configured number of days for a custom setting" in explanation
+
+
 def test_explain_advertises_exactly_the_topics_it_serves(mcp):
     tool = next(t for t in mcp.list_tools() if t["name"] == "explain")
     for topic in tool["inputSchema"]["properties"]["topic"]["enum"]:

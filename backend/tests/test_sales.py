@@ -3,6 +3,7 @@ import sys
 import os
 import math
 from datetime import date
+import pytest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from tests.conftest import register_user, seed_grant
@@ -186,6 +187,49 @@ def test_fifo_st_classification():
     assert result["lt_shares"] == 0
     # ST rate = 0.37 + 0.038 + 0.0765 = 0.4845
     assert abs(result["st_rate"] - 0.4845) < 0.0001
+
+
+@pytest.mark.parametrize("acquired,sold,long_term", [
+    (date(2025, 3, 1), date(2026, 3, 1), False),
+    (date(2025, 3, 1), date(2026, 3, 2), True),
+    (date(2023, 3, 1), date(2024, 3, 1), False),
+    (date(2024, 2, 29), date(2025, 2, 28), False),
+    (date(2024, 2, 29), date(2025, 3, 1), True),
+])
+def test_calendar_holding_boundary_agrees_with_sale_sizing(acquired, sold, long_term):
+    events = [_make_vesting_event(acquired, 100, 10.0)]
+    sale = {"date": sold, "shares": 1, "price_per_share": 100.0}
+    result = compute_sale_tax(events, sale, WI_DEFAULTS)
+    assert (result["lt_shares"], result["st_shares"]) == (int(long_term), int(not long_term))
+    lots = build_fifo_lots(events, sold)
+    assert compute_grossup_shares(lots, 200.0, 100.0, sold, WI_DEFAULTS) == (3 if long_term else 4)
+
+
+def test_tranche_allocation_and_epic_lifo_use_same_holding_boundary(client, monkeypatch):
+    from app.routers import sales
+
+    register_user(client)
+    events = [
+        _make_vesting_event(date(2022, 1, 1), 100, 5.0),
+        _make_vesting_event(date(2025, 3, 1), 100, 10.0),
+    ]
+    monkeypatch.setattr(sales, "_build_timeline", lambda user, db: events)
+    for sold, order in [
+        ("2026-03-01", [(5.0, True), (10.0, False)]),
+        ("2026-03-02", [(10.0, True), (5.0, True)]),
+    ]:
+        response = client.get("/api/sales/tranche-allocation", params={
+            "sale_date": sold, "shares": 1, "method": "epic_lifo",
+        })
+        assert response.status_code == 200
+        assert [(lot["basis_price"], lot["is_lt"]) for lot in response.json()["lines"]] == order
+
+
+def test_nondefault_holding_days_still_use_elapsed_days():
+    events = [_make_vesting_event(date(2025, 1, 1), 100, 10.0)]
+    sale = {"date": date(2025, 1, 31), "shares": 1, "price_per_share": 100.0}
+    result = compute_sale_tax(events, sale, {**WI_DEFAULTS, "lt_holding_days": 30})
+    assert result["lt_shares"] == 1
 
 
 def test_purchase_grant_holding_period_starts_at_exercise():

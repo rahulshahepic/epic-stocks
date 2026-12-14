@@ -8,6 +8,19 @@ from collections import deque
 from datetime import date
 
 from app.date_utils import to_date as _to_date
+from scaffold.models import DEFAULT_LT_HOLDING_DAYS
+
+
+def is_long_term_holding(acquired: date, sold: date, holding_days: int = DEFAULT_LT_HOLDING_DAYS) -> bool:
+    """Apply the calendar-year rule for the stored default; retain custom day counts."""
+    if holding_days != DEFAULT_LT_HOLDING_DAYS:
+        return (sold - acquired).days >= holding_days
+
+    years = sold.year - acquired.year
+    if years != 1:
+        return years > 1
+    # A February 29 lot crosses the boundary on March 1 of the following year.
+    return (sold.month, sold.day) > (acquired.month, acquired.day)
 
 
 def build_fifo_lots(
@@ -16,7 +29,7 @@ def build_fifo_lots(
     order: str = 'fifo',
     grant_year: int | None = None,
     grant_type: str | None = None,
-    lt_holding_days: int = 365,
+    lt_holding_days: int = DEFAULT_LT_HOLDING_DAYS,
 ) -> deque:
     """
     Build a lot queue from timeline events up to as_of date.
@@ -155,7 +168,7 @@ def build_fifo_lots(
         # LIFO order (already reversed above) is preserved.
         def _is_ltcg(lot):
             hold_start = _to_date(lot[5])
-            return (as_of - hold_start).days >= lt_holding_days
+            return is_long_term_holding(hold_start, as_of, lt_holding_days)
 
         ltcg = [l for l in lots if _is_ltcg(l)]
         stcg = [l for l in lots if not _is_ltcg(l)]
@@ -190,7 +203,7 @@ def compute_grossup_shares(
         return 0
 
     ts = tax_settings
-    lt_days = int(ts.get("lt_holding_days", 365))
+    lt_days = int(ts.get("lt_holding_days", DEFAULT_LT_HOLDING_DAYS))
     lt_rate = (float(ts.get("federal_lt_cg_rate", 0.20))
                + float(ts.get("niit_rate", 0.038))
                + float(ts.get("state_lt_cg_rate", 0.0536)))
@@ -206,8 +219,7 @@ def compute_grossup_shares(
             break
         lot_shares, basis = lot[1], lot[2]
         hold_start = lot[5] if len(lot) > 5 else lot[0]
-        hold_days = (sale_date - _to_date(hold_start)).days
-        rate = lt_rate if hold_days >= lt_days else st_rate
+        rate = lt_rate if is_long_term_holding(_to_date(hold_start), sale_date, lt_days) else st_rate
         # net received per share after paying cap gains tax on the gain portion
         net_per_share = price - rate * max(0.0, price - basis)
         if net_per_share <= 0:
@@ -271,7 +283,7 @@ def compute_sale_tax(timeline_events: list, sale: dict, tax_settings: dict,
     gross_proceeds = round(shares_to_sell * price_per_share, 2)
 
     ts = tax_settings
-    lt_days = int(ts.get("lt_holding_days", 365))
+    lt_days = int(ts.get("lt_holding_days", DEFAULT_LT_HOLDING_DAYS))
     fed_lt = float(ts.get("federal_lt_cg_rate", 0.20))
     fed_st = float(ts.get("federal_st_cg_rate", 0.37))
     niit = float(ts.get("niit_rate", 0.038))
@@ -322,9 +334,8 @@ def compute_sale_tax(timeline_events: list, sale: dict, tax_settings: dict,
     grant_map: dict = {}  # (grant_year, grant_type) -> {"shares", "lt_shares", "st_shares"}
 
     for lot in lots_consumed:
-        hold_days = (sale_date - lot["hold_start_date"]).days
         lot_cost = round(lot["shares"] * lot["basis_price"], 2)
-        is_lt = hold_days >= lt_days
+        is_lt = is_long_term_holding(_to_date(lot["hold_start_date"]), sale_date, lt_days)
         if is_lt:
             lt_shares += lot["shares"]
             lt_basis += lot_cost

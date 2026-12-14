@@ -1337,7 +1337,7 @@ The backend creates `data/vesting.db` (SQLite) automatically on first run. The d
 | `SAMPLE_SYSTEM_METRICS` | No | Defaults to `1` for the Hetzner app's 15-minute CPU/RAM sampler. Set to `0` on request-billed, scale-to-zero hosts, whose process metrics are not comparable to VPS metrics. |
 | `REDIS_URL` | No | Redis connection string for the L2 timeline cache (e.g. `redis://redis:6379/0`). When set, computed timelines are cached and pre-warmed after data writes; survives restarts and is shared across replicas. The `redis` service in `docker-compose.yml` provides this automatically. |
 | `POSTGRES_PASSWORD` | Yes (local) | PostgreSQL password. **Auto-generated on production deploy.** |
-| `KEY_ENCRYPTION_KEY` | No | Enables per-user AES-256-GCM encryption. Set once, never changes. **Auto-generated on production deploy.** Wraps the operational master key stored in the database. |
+| `KEY_ENCRYPTION_KEY` | Required by `docker-compose.yml` and when `APP_ENV=production` | Wraps the operational master key used for per-user AES-256-GCM encryption. Use a key generated with `openssl rand -hex 32` when setting up a new database. Keep the existing key for an existing database. The hosted deploy reads its GitHub environment secret. |
 | `LEGACY_MASTER_KEY` | No | One-time migration aid. Set to the old `ENCRYPTION_MASTER_KEY` value on first deploy after upgrading to the two-level key hierarchy; unset after first successful boot. |
 | `ADMIN_EMAIL` | No | Semicolon-delimited email(s) granted admin access on login. |
 | `VAPID_PUBLIC_KEY` | No | Required for push notifications. **Auto-generated on production deploy.** |
@@ -1460,7 +1460,7 @@ Set secrets as GitHub Actions variables — the deploy workflow writes `.env` au
 | `TRUSTED_PROXY_HOPS` | Variable | Reverse proxies in front of the app (default `1`; `2` with Cloudflare). Keys anonymous rate limits on the real caller. |
 | `DB_POOL_SIZE` / `DB_MAX_OVERFLOW` | Variable | Optional PostgreSQL connection limits on the VPS; default to `10` / `20` in the deploy workflow. Size against Postgres `max_connections` when changing them. |
 
-Cryptographic secrets (JWT, encryption key, VAPID keys, Postgres password) are generated on the server on first deploy and stored in `/opt/epic-stocks/.secrets/`. They never appear in GitHub.
+JWT, VAPID, and Postgres credentials are generated on the server on first deploy and stored in `/opt/epic-stocks/.secrets/`. Configure `KEY_ENCRYPTION_KEY` in the GitHub environment separately. For a standalone Compose installation, put the key in the local `.env` before running Compose.
 
 #### Outgoing email sender
 

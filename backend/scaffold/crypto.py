@@ -18,8 +18,8 @@ When KEY_ENCRYPTION_KEY is set:
     rotations performed on any replica propagate automatically within _RELOAD_TTL seconds.
 
 When KEY_ENCRYPTION_KEY is not set:
-  - No encryption; values pass through as strings.
-  - Existing plaintext data remains readable.
+  - Production refuses to start.
+  - Outside production, values pass through as strings and existing plaintext remains readable.
 
 Migration from single-level setup
 ----------------------------------
@@ -45,6 +45,8 @@ from sqlalchemy.types import TypeDecorator
 # ── Key-encryption key (KEK) ──────────────────────────────────────────────────
 # Set once in the environment, never changes in normal operations.
 _KEK: str = os.getenv("KEY_ENCRYPTION_KEY", "")
+if os.getenv("APP_ENV", "").strip().lower() == "production" and not _KEK.strip():
+    raise RuntimeError("KEY_ENCRYPTION_KEY must be set when APP_ENV=production.")
 if _KEK and len(_KEK) < 64:
     raise RuntimeError(
         "KEY_ENCRYPTION_KEY must be at least 64 hex characters (32 bytes). "

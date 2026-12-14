@@ -3,6 +3,8 @@ on:
   push:
     branches: [main, staging]
   workflow_dispatch:
+permissions:
+  contents: read
 jobs:
   caddy-validate:
     runs-on: ubuntu-latest
@@ -34,6 +36,14 @@ jobs:
           script: |
             set -euo pipefail
             cd ${{ vars.DEPLOY_PATH }}
+
+            # The production approval belongs to this workflow run's commit.
+            deploy_sha='${{ github.sha }}'
+            git fetch origin "refs/heads/${{ github.ref_name }}"
+            if [ "$(git rev-parse FETCH_HEAD)" != "$deploy_sha" ]; then
+              echo "::error::The branch advanced after this Deploy run was created. Use the run for the current branch tip."
+              exit 1
+            fi
 
             # ── Shared Docker network (idempotent — no-op if already exists) ──
             docker network create proxy 2>/dev/null || true
@@ -170,8 +180,7 @@ jobs:
               sysctl -w vm.swappiness=10
             fi
 
-            git fetch origin ${{ github.ref_name }}
-            git reset --hard origin/${{ github.ref_name }}
+            git reset --hard "$deploy_sha"
             docker compose build
 
             # Generate VAPID keys if missing, using the built image.

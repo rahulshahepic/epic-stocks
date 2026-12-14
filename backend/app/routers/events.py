@@ -499,7 +499,7 @@ def _enrich_timeline(timeline: list, loans_db: list, loan_payments: list, sales:
 def _annotate_sale_taxes(enriched: list, timeline: list, ts_dict: dict,
                           loan_grant_by_id: dict | None = None,
                           loan_payoff_method: str | None = None,
-                          lot_selection_method: str | None = 'lifo',
+                          lot_selection_method: str | None = None,
                           flexible_payoff_enabled: bool = False,
                           sale_overrides: dict | None = None,
                           sale_loan_ids: dict | None = None,
@@ -510,7 +510,7 @@ def _annotate_sale_taxes(enriched: list, timeline: list, ts_dict: dict,
     /api/sales/tax and payoff-sale sizing use, so the timeline (and the
     Dashboard it feeds) can never disagree with them about the same sale.
     """
-    from app.sale_tax import compute_all_sale_taxes
+    from app.sale_tax import compute_all_sale_taxes, resolve_ordinary_sale_lot_order
 
     sale_specs = []
     for e in enriched:
@@ -555,7 +555,7 @@ def _annotate_sale_taxes(enriched: list, timeline: list, ts_dict: dict,
         if shares == 0:
             continue
         price_per_share = round(e["gross_proceeds"] / shares, 10)
-        liq_lot_order = lot_selection_method if lot_selection_method in ('fifo', 'lifo', 'epic_lifo') else 'epic_lifo'
+        liq_lot_order = resolve_ordinary_sale_lot_order(lot_selection_method)
         result = compute_sale_tax(final_tl, {"date": liq_date, "shares": shares, "price_per_share": price_per_share}, ts_dict, lot_order=liq_lot_order)
         e["estimated_tax"] = result["estimated_tax"]
         e["st_shares"] = result["st_shares"]

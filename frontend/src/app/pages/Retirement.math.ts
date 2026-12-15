@@ -2403,7 +2403,7 @@ export function simulate(params: SimParams, marketPathSeed?: number): SimResult 
 
     // Annual income accumulators — reset each simulation year.
     let yearTradWithdrawal = 0
-    let yearLTCG = 0
+    let yearLTCG = 0  // signed realized gains and losses under the current bucket model
     let yearSSTaxable = 0
     let yearSpouseWorkGross = 0  // $M, spouse gross W-2 — added to ordinary income at year-end
     // Prior-year annual HI in $M — amortized 1/12 per month.
@@ -2430,12 +2430,13 @@ export function simulate(params: SimParams, marketPathSeed?: number): SimResult 
       const fromCash = Math.min(cash, need)
       cash -= fromCash; need -= fromCash
       const txEq = txS + txB
+      // Sell the same fraction of market value and basis, even underwater.
       if (need > 0 && txEq > 0) {
         const pulled = Math.min(txEq, need)
         const pS = pulled * txS / txEq
         const pB = pulled * txB / txEq
-        const sBF = txS > 0 ? Math.min(1, txSb / txS) : 0
-        const bBF = txB > 0 ? Math.min(1, txBb / txB) : 0
+        const sBF = txS > 0 ? txSb / txS : 0
+        const bBF = txB > 0 ? txBb / txB : 0
         yearLTCG += pS * (1 - sBF) + pB * (1 - bBF)
         txS = Math.max(0, txS - pS); txSb = Math.max(0, txSb - pS * sBF)
         txB = Math.max(0, txB - pB); txBb = Math.max(0, txBb - pB * bBF)
@@ -2617,8 +2618,8 @@ export function simulate(params: SimParams, marketPathSeed?: number): SimResult 
             const txEqR = txS + txB
             const pS = grossSell * txS / txEqR
             const pB = grossSell * txB / txEqR
-            const sBF = txS > 0 ? Math.min(1, txSb / txS) : 0
-            const bBF = txB > 0 ? Math.min(1, txBb / txB) : 0
+            const sBF = txS > 0 ? txSb / txS : 0
+            const bBF = txB > 0 ? txBb / txB : 0
             const refillGainM = pS * (1 - sBF) + pB * (1 - bBF)
             yearLTCG += refillGainM
             txS = Math.max(0, txS - pS); txSb = Math.max(0, txSb - pS * sBF)
@@ -2654,7 +2655,7 @@ export function simulate(params: SimParams, marketPathSeed?: number): SimResult 
               const residual = stockExcess - taxAdvSell
               if (residual > equity * 1e-9 && params.rebalance === 'all' && txS > 0) {
                 const sell = Math.min(residual, txS)
-                const sBF = txS > 0 ? Math.min(1, txSb / txS) : 0
+                const sBF = txS > 0 ? txSb / txS : 0
                 const rebalLTCG = sell * (1 - sBF)
                 yearLTCG += rebalLTCG
                 txS = Math.max(0, txS - sell); txSb = Math.max(0, txSb - sell * sBF)
@@ -2673,7 +2674,7 @@ export function simulate(params: SimParams, marketPathSeed?: number): SimResult 
               const residual = bondExcess - taxAdvSell
               if (residual > equity * 1e-9 && params.rebalance === 'all' && txB > 0) {
                 const sell = Math.min(residual, txB)
-                const bBF = txB > 0 ? Math.min(1, txBb / txB) : 0
+                const bBF = txB > 0 ? txBb / txB : 0
                 const rebalLTCG = sell * (1 - bBF)
                 yearLTCG += rebalLTCG
                 txB = Math.max(0, txB - sell); txBb = Math.max(0, txBb - sell * bBF)
@@ -2702,13 +2703,16 @@ export function simulate(params: SimParams, marketPathSeed?: number): SimResult 
           paid += payment
           if (payment <= 1e-12) break
         }
-        // The last payment can itself create tax, including on exhaustion.
-        taxArrears = Math.max(0, computeAnnualTax({
+        // Funding sales can also lower the bill. Return any excess payment
+        // to cash while keeping the sales in the year's realized gains.
+        const finalTaxDue = computeAnnualTax({
           traditionalWithdrawal: (yearTradWithdrawal + yearSpouseWorkGross) * 1_000_000,
           ssTaxable: yearSSTaxable * 1_000_000,
           ltcg: yearLTCG * 1_000_000,
           status, stateLTCGRate,
-        }).total / 1_000_000 + priorTax - paid)
+        }).total / 1_000_000 + priorTax
+        cash += Math.max(0, paid - finalTaxDue)
+        taxArrears = Math.max(0, finalTaxDue - paid)
         if (taxArrears > 1e-9) recordShortfall(m)
         else taxArrears = 0
 
@@ -2718,7 +2722,7 @@ export function simulate(params: SimParams, marketPathSeed?: number): SimResult 
           ownerAge: age, spouseAge, hasSpouse,
           preMedicareCost: spouseHasEHI ? 0 : hiK * 1000,
           zeroHIPost65: params.zeroHIPost65,
-          magi: (yearTradWithdrawal + yearSpouseWorkGross + yearSSTaxable + yearLTCG) * 1_000_000,
+          magi: (yearTradWithdrawal + yearSpouseWorkGross + yearSSTaxable + Math.max(0, yearLTCG)) * 1_000_000,
           status,
         }) / 1_000_000
 

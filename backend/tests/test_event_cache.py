@@ -285,6 +285,8 @@ def test_cold_outage_then_queued_recompute_and_cache_hit(monkeypatch):
         ec.schedule_recompute(7)
         assert factory.call_count == 1
         clock.return_value += 61
+        assert ec.get(7, "current") is None
+        _wait_until(lambda: ec._cache.client is up, what="Redis reconnect")
         ec.schedule_recompute(7)
         assert factory.call_count == 2
         _wait_until(lambda: published, what="recompute after Redis recovery")
@@ -300,3 +302,33 @@ def test_cold_outage_then_queued_recompute_and_cache_hit(monkeypatch):
     assert ec.get(7, "current") is None
     assert factory.call_count == 2
     up.close.assert_called_once()
+
+
+def test_close_during_reconnect_discards_late_client(monkeypatch):
+    import redis
+    import threading
+
+    started, release, closed = threading.Event(), threading.Event(), threading.Event()
+    up = MagicMock()
+    up.close.side_effect = closed.set
+
+    def ping():
+        started.set()
+        assert release.wait(5)
+
+    up.ping.side_effect = ping
+    factory = MagicMock(side_effect=[redis.ConnectionError("offline"), up])
+    monkeypatch.setattr(redis.Redis, "from_url", factory)
+    monkeypatch.setattr("scaffold.redis_connection.monotonic", lambda: 100.0)
+    ec.init("redis://fixture.invalid")
+    monkeypatch.setattr("scaffold.redis_connection.monotonic", lambda: 130.0)
+    try:
+        assert ec.redis_info() == {"connected": False}
+        assert started.wait(5)
+    finally:
+        ec.close()
+        release.set()
+    assert closed.wait(5)
+    assert ec._cache.client is None
+    assert ec.redis_info() == {"connected": False}
+    assert factory.call_count == 2

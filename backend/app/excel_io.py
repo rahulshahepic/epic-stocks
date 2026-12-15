@@ -98,33 +98,45 @@ def read_loans_from_excel(ws):
     return loans
 
 
+def _transaction_rows(ws, columns):
+    for i, row in enumerate(ws.iter_rows(min_row=2, max_col=columns, values_only=True), 2):
+        if all(value is None for value in row):
+            continue
+        if i > 10_001:
+            raise ValueError(f"{ws.title}: at most 10,000 rows are supported")
+        yield i, row
+
+
 def read_loan_payments_from_excel(ws):
     payments = []
-    for i in range(2, 1000):
-        loan_num = ws.cell(row=i, column=1).value
-        if loan_num is None:
-            break
+    has_link = ws.cell(1, 5).value == "Loans Row"
+    for i, row in _transaction_rows(ws, 5):
+        loan_num, paid_on, amount, notes, link = row
+        if loan_num is None and (not has_link or link is None):
+            raise ValueError(f"LoanPayments row {i}: Loan # is required")
         payments.append({
-            'loan_number': str(loan_num).strip(),
-            'date': ws.cell(row=i, column=2).value,
-            'amount': float(ws.cell(row=i, column=3).value),
-            'notes': str(ws.cell(row=i, column=4).value or ''),
+            'row': i,
+            'loan_row': link if has_link else None,
+            'loan_number': str(loan_num).strip() if loan_num is not None else '',
+            'date': paid_on,
+            'amount': float(amount),
+            'notes': str(notes or ''),
         })
     return payments
 
 
 def read_sales_from_excel(ws):
     sales = []
-    for i in range(2, 1000):
-        d = ws.cell(row=i, column=1).value
-        if d is None:
-            break
-        loan_num = ws.cell(row=i, column=5).value
+    has_link = ws.cell(1, 6).value == "Loans Row"
+    for i, row in _transaction_rows(ws, 6):
+        sold_on, shares, price, notes, loan_num, link = row
         sales.append({
-            'date': d,
-            'shares': int(ws.cell(row=i, column=2).value),
-            'price': float(ws.cell(row=i, column=3).value),
-            'notes': str(ws.cell(row=i, column=4).value or ''),
+            'row': i,
+            'loan_row': link if has_link else None,
+            'date': sold_on,
+            'shares': int(shares),
+            'price': float(price),
+            'notes': str(notes or ''),
             'loan_number': str(loan_num).strip() if loan_num is not None else None,
         })
     return sales

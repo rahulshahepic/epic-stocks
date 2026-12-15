@@ -127,7 +127,7 @@ def _validate_loan(ln: dict, row: int) -> list[str]:
 
 def _validate_loan_payment(lp: dict, row: int) -> list[str]:
     errors = []
-    if not str(lp.get("loan_number") or "").strip():
+    if lp.get("loan_row") is None and not str(lp.get("loan_number") or "").strip():
         errors.append(f"Row {row}: Loan # is required")
     d = lp.get("date")
     if d is None:
@@ -194,6 +194,18 @@ def _validate_price(p: dict, row: int, seen_dates: set[date]) -> list[str]:
 
 _MAX_UPLOAD_BYTES = 5 * 1024 * 1024  # 5 MB
 _XLSX_MAGIC = b"PK\x03\x04"  # ZIP/OOXML magic bytes
+
+
+def _unique_loan_numbers(loans: list[Loan]) -> dict[str, int]:
+    numbers = {}
+    duplicates = set()
+    for loan in loans:
+        number = (loan.loan_number or "").strip()
+        if number:
+            if number in numbers:
+                duplicates.add(number)
+            numbers[number] = loan.id
+    return {number: lid for number, lid in numbers.items() if number not in duplicates}
 
 
 @router.post("/import/excel", status_code=201)
@@ -301,10 +313,13 @@ def import_excel(
         all_errors.extend(_validate_price(p, i + 2, seen_price_dates))
     for i, ln in enumerate(loans_raw):
         all_errors.extend(_validate_loan(ln, i + 2))
-    for i, lp in enumerate(loan_payments_raw):
-        all_errors.extend(_validate_loan_payment(lp, i + 2))
-    for i, s in enumerate(sales_raw):
-        all_errors.extend(_validate_sale(s, i + 2))
+    for lp in loan_payments_raw:
+        all_errors.extend(_validate_loan_payment(lp, lp["row"]))
+    for s in sales_raw:
+        all_errors.extend(_validate_sale(s, s["row"]))
+
+    if not has_loans and any(r["loan_row"] is not None for r in loan_payments_raw + sales_raw):
+        all_errors.append("Loans row references require the original Loans sheet")
 
     # Check for duplicate (year, type) within the imported grants
     seen_grants: set[tuple] = set()
@@ -422,7 +437,8 @@ def import_excel(
             loan_obj.refinances_loan_id = loan_num_to_id[ref_num]
 
     from app.loan_state import validate_refinance_graph
-    validate_refinance_graph(db.query(Loan).filter(Loan.user_id == user.id).all())
+    current_loans = db.query(Loan).filter(Loan.user_id == user.id).all()
+    validate_refinance_graph(current_loans)
     db.flush()
     from app.loan_projection import loan_start_date
     from app.loan_state import refinanced_loan_ids
@@ -434,27 +450,37 @@ def import_excel(
         if cutoffs and (min(cutoffs) < start or obj.id in refinanced_loan_ids(imported_loans.values(), max(cutoffs))):
             raise HTTPException(400, "InterestCheckpoints: cutoff precedes disbursement or follows refinance")
 
+    unique_numbers = _unique_loan_numbers(current_loans)
 
-    # Insert loan payments (loan_num_to_id already built above)
-    payments_created = 0
+    def linked_loan(record, sheet):
+        number, row = record["loan_number"], record["row"]
+        link = record["loan_row"]
+        if link is not None:
+            if type(link) is not int or not 2 <= link <= len(inserted_loans) + 1:
+                raise HTTPException(400, f"{sheet} row {row}: invalid Loans row. Include the original Loans sheet.")
+            target = inserted_loans[link - 2][1]
+            if (target.loan_number or "").strip() != (number or ""):
+                raise HTTPException(400, f"{sheet} row {row}: Loan # differs from referenced Loans row")
+            return target.id
+        if sheet == "Sales" and not number:
+            return None
+        if number not in unique_numbers:
+            raise HTTPException(400, f"{sheet} row {row}: Loan # must match exactly one loan")
+        return unique_numbers[number]
+
+    payments_created = len(loan_payments_raw)
     for lp in loan_payments_raw:
-        num = str(lp.get("loan_number") or "").strip()
-        lid = loan_num_to_id.get(num)
-        if lid:
-            db.add(LoanPayment(
-                user_id=user.id,
-                loan_id=lid,
-                date=_to_date(lp["date"]),
-                amount=lp["amount"],
-                notes=lp.get("notes") or "",
-            ))
-            payments_created += 1
+        db.add(LoanPayment(
+            user_id=user.id,
+            loan_id=linked_loan(lp, "LoanPayments"),
+            date=_to_date(lp["date"]),
+            amount=lp["amount"],
+            notes=lp.get("notes") or "",
+        ))
 
-    # Insert sales (skip auto-generate if Sales sheet provided)
     sales_created = 0
     for s in sales_raw:
-        loan_num = str(s.get("loan_number") or "").strip()
-        lid = loan_num_to_id.get(loan_num) if loan_num else None
+        lid = linked_loan(s, "Sales")
         db.add(Sale(
             user_id=user.id,
             date=_to_date(s["date"]),
@@ -589,6 +615,13 @@ def _save_import_backup(user_id: int, has_schedule: bool, has_prices: bool, has_
                 "loan_number": all_loans_map.get(s.loan_id, "") if s.loan_id else "",
             })
 
+    if not has_loans and (loan_payments or sales):
+        # A partial snapshot has no Loans sheet to rebuild IDs from.
+        numbers = _unique_loan_numbers(db.query(Loan).filter(Loan.user_id == user_id).all())
+        for record in loan_payments + sales:
+            if record["loan_id"] is not None and numbers.get((record["loan_number"] or "").strip()) != record["loan_id"]:
+                raise HTTPException(400, "Assign unique loan numbers before replacing linked payments or sales separately.")
+
     if not grants and not prices and not loans and not loan_payments and not sales:
         return  # Nothing to back up
 
@@ -708,13 +741,43 @@ def restore_import_backup(
 
     loan_id_map = {raw["id"]: obj.id for raw, obj in inserted_loans if "id" in raw}
     current_loans = db.query(Loan).filter(Loan.user_id == user.id).all()
-    if not included.get("loans"):
-        loan_id_map = {ln.id: ln.id for ln in current_loans}
     loan_num_to_id: dict[str, int] = {ln.loan_number: ln.id for ln in current_loans if ln.loan_number}
     for _, loan_obj in inserted_loans:
         num = (loan_obj.loan_number or "").strip()
         if num and num not in loan_num_to_id:
             loan_num_to_id[num] = loan_obj.id
+
+    unique_numbers = _unique_loan_numbers(current_loans)
+
+    # Pre-guard partial backups can identify an unnumbered loan only by ID.
+    # A later Loans replacement can recycle that ID, even for another blank loan.
+    unnumbered = {loan.id for loan in current_loans if not (loan.loan_number or "").strip()}
+    if unnumbered and not included.get("loans"):
+        later = db.query(ImportBackup).filter(
+            ImportBackup.user_id == user.id, ImportBackup.id > backup.id
+        ).all()
+        for newer in later:
+            saved = json.loads(newer.data_json)
+            if saved.get("included", {}).get("loans") or saved.get("loans"):
+                unnumbered.clear()
+                break
+
+    def restored_loan(record, *, required):
+        # Prefer remapped IDs from the same snapshot, then unique numbers.
+        # Replacing the account's loans can recycle a partial backup's IDs.
+        original = record.get("loan_id")
+        number = str(record.get("loan_number") or "").strip()
+        if original in loan_id_map:
+            return loan_id_map[original]
+        if number in unique_numbers:
+            return unique_numbers[number]
+        if not number and original is not None and not included.get("loans"):
+            if original in unnumbered:
+                return original
+            raise HTTPException(422, "The original unnumbered loan cannot be verified. Use a full backup containing the loan and its transactions.")
+        if required or original is not None or number:
+            raise HTTPException(422, "Cannot restore linked records. Restore matching loans with unique loan numbers first.")
+        return None
 
     for ln_raw, loan_obj in inserted_loans:
         ref_num = str(ln_raw.get("refinances_loan_number") or "").strip()
@@ -729,17 +792,13 @@ def restore_import_backup(
     db.flush()
 
     for lp in loan_payments:
-        num = str(lp.get("loan_number") or "").strip()
-        lid = loan_id_map.get(lp.get("loan_id")) or loan_num_to_id.get(num)
-        if lid:
-            db.add(LoanPayment(
-                user_id=user.id, loan_id=lid,
-                date=_to_date(lp["date"]), amount=lp["amount"], notes=lp.get("notes") or "",
-            ))
+        db.add(LoanPayment(
+            user_id=user.id, loan_id=restored_loan(lp, required=True),
+            date=_to_date(lp["date"]), amount=lp["amount"], notes=lp.get("notes") or "",
+        ))
 
     for s in sales:
-        loan_num = str(s.get("loan_number") or "").strip()
-        lid = loan_id_map.get(s.get("loan_id")) or loan_num_to_id.get(loan_num)
+        lid = restored_loan(s, required=False)
         db.add(Sale(
             user_id=user.id, date=_to_date(s["date"]),
             shares=s["shares"], price_per_share=s["price"],
@@ -1174,18 +1233,24 @@ def export_excel(
             _body_cell(ws_vest, row_v, 4, n, "#,##0")
             row_v += 1
 
+    # Only use positional links when a number cannot identify the loan.
+    unique_ids = set(_unique_loan_numbers(loans_db).values())
+    loan_rows = {ln.id: i for i, ln in enumerate(loans_db, 2) if ln.id not in unique_ids}
+
     # -- LoanPayments sheet --
     ws_payments = wb.create_sheet("LoanPayments")
-    _write_headers(ws_payments, _LOAN_PAYMENT_HEADERS)
+    _write_headers(ws_payments, [*_LOAN_PAYMENT_HEADERS, "Loans Row"])
     for i, lp in enumerate(payments_db, 2):
         _body_cell(ws_payments, i, 1, loan_id_to_num.get(lp.loan_id, ""))
         _body_cell(ws_payments, i, 2, lp.date, "mm/dd/yyyy")
         _body_cell(ws_payments, i, 3, lp.amount, "\\$#,##0.00")
         _body_cell(ws_payments, i, 4, lp.notes or "")
+        if lp.loan_id in loan_rows:
+            _body_cell(ws_payments, i, 5, loan_rows[lp.loan_id])
 
     # -- Sales sheet --
     ws_sales = wb.create_sheet("Sales")
-    _write_headers(ws_sales, _SALE_HEADERS)
+    _write_headers(ws_sales, [*_SALE_HEADERS, "Loans Row"])
     for i, s in enumerate(sales_db, 2):
         _body_cell(ws_sales, i, 1, s.date, "mm/dd/yyyy")
         _body_cell(ws_sales, i, 2, s.shares, "#,##0")
@@ -1193,6 +1258,8 @@ def export_excel(
         _body_cell(ws_sales, i, 4, s.notes or "")
         loan_num = loan_id_to_num.get(s.loan_id, "") if s.loan_id else ""
         _body_cell(ws_sales, i, 5, loan_num or None)
+        if s.loan_id in loan_rows:
+            _body_cell(ws_sales, i, 6, loan_rows[s.loan_id])
 
     # -- Prices sheet --
     ws_prices = wb.create_sheet("Prices")

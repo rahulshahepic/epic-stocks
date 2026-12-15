@@ -572,6 +572,30 @@ def test_reauthorization_retires_previous_verifier(client, db_session):
     assert db_session.query(OAuthGrant).count() == 0
 
 
+def test_refresh_history_bound_disconnects_instead_of_forgetting_tokens(client, db_session, monkeypatch):
+    from scaffold import quota
+
+    monkeypatch.setattr(quota, "MAX_RETIRED_REFRESHES_PER_GRANT", 1)
+    register_user(client)
+    tokens = connect(client)
+    other = connect(client)
+    def refresh(token):
+        return client.post("/oauth/token", data={"grant_type": "refresh_token", "refresh_token": token})
+
+    successor = refresh(tokens["refresh_token"])
+    assert successor.status_code == 200
+    assert db_session.query(OAuthRetiredRefresh).count() == 1
+    # A second rotation would exceed the bound; invalidate the entire family
+    # rather than forgetting any retired verifier or minting a new token.
+    full = refresh(successor.json()["refresh_token"])
+    assert full.status_code == 400
+    assert full.json()["error"] == "invalid_grant"
+    assert "access_token" not in full.json()
+    assert db_session.query(OAuthRetiredRefresh).count() == 0
+    assert db_session.query(OAuthGrant).count() == 1
+    assert refresh(other["refresh_token"]).status_code == 200
+
+
 def test_refresh_replaces_only_the_verified_grant_version(client, db_session):
     from sqlalchemy import event
 

@@ -98,6 +98,24 @@ def test_operator_can_resume_ai_connections_after_token_refresh(client, db_sessi
     assert mcp_enabled()
 
 
+def test_operator_replay_during_pause_revokes_recovery_connection(client, db_session):
+    from scaffold.oauth.models import OAuthGrant, OAuthRetiredRefresh
+
+    tokens, call = _admin_session(client, OPERATOR)
+    assert call("admin_set_ai_connections_enabled", {"enabled": False})["result"]["enabled"] is False
+    data = {"grant_type": "refresh_token", "refresh_token": tokens["refresh_token"]}
+    refreshed = client.post("/admin-oauth/token", data=data)
+    assert refreshed.status_code == 200
+    # A replay while paused still goes through the existing admin recovery
+    # authorization, then revokes the affected connection rather than minting.
+    assert client.post("/admin-oauth/token", data=data).status_code == 400
+    assert db_session.query(OAuthGrant).count() == 0
+    assert db_session.query(OAuthRetiredRefresh).count() == 0
+    assert client.post("/admin-oauth/token", data={
+        "grant_type": "refresh_token", "refresh_token": refreshed.json()["refresh_token"],
+    }).status_code == 404
+
+
 def test_direct_fictional_test_user_access_and_revocation(client, db_session):
     _, call = _admin_session(client, OPERATOR)
     granted = call("admin_grant_test_user_access", {"label": "Operator smoke", "scenario": "empty"})

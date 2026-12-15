@@ -236,3 +236,37 @@ def test_pruning_keeps_the_window_plus_the_newest_seven():
     assert protocol.subject_hash("google", "sub-5") not in kept_subjects
     assert protocol.subject_hash("google", "sub-6") in kept_subjects
     assert protocol.subject_hash("google", "sub-11") in kept_subjects
+
+
+def test_restore_cli_rolls_back_interrupted_batch_then_retries(db_session, tmp_path, monkeypatch, capsys):
+    import tombstone_reapply
+    from scaffold import user_deletion
+
+    path = _handoff(tmp_path, monkeypatch)
+    for subject in ("first", "second", "keep"):
+        user = User(email=f"{subject}@example.invalid", provider_name="google",
+                    google_id=subject, name="Fixture")
+        db_session.add(user)
+        db_session.commit()
+        if subject != "keep":
+            record_deletion(user.provider_name, subject, user.created_at)
+    markers = path.read_bytes()
+    calls = []
+
+    def interrupt(db, uid):
+        calls.append(uid)
+        if len(calls) == 2:
+            raise RuntimeError("simulated interruption")
+        delete_user(db, uid)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(user_deletion, "delete_user", interrupt)
+        assert tombstone_reapply.main() == 1
+    assert len(calls) == 2
+    assert db_session.query(User).count() == 3
+    assert path.read_bytes() == markers
+    assert tombstone_reapply.main() == 0
+    assert "2 resurrected" in capsys.readouterr().out
+    assert db_session.query(User).one().google_id == "keep"
+    assert tombstone_reapply.main() == 0
+    assert "0 resurrected" in capsys.readouterr().out

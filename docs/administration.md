@@ -83,7 +83,7 @@ Click any user in the list to open a detail card:
 | **Block / unblock email** | Prevents an email address from logging in or creating an account. |
 | **Make / Revoke Content Admin** | Promotes or revokes the persistent content-admin role for a user. |
 | **Enable / disable maintenance** | Toggles app-managed downtime. Financial API routes return 503; auth and admin remain accessible. Use before planned ops that affect financial data. |
-| **Rotate encryption key** | Generates a new master key, re-wraps all per-user keys, smoke-tests, and persists to the database. Propagates to all replicas automatically within seconds — no deploy or env var change needed. A snapshot of old keys is saved before any changes and restored automatically on failure. |
+| **Rotate encryption key** | Generates a new master key, re-wraps all per-user keys, smoke-tests, and persists to the database. Propagates to all replicas automatically within seconds — no deploy or env var change needed. The new master key and all wrapped user keys commit together. A failed check rolls back the changes. Check rotation status before retrying. An existing recovery snapshot blocks a new rotation. |
 | **Restore from snapshot** | Appears when an interrupted rotation left a snapshot in the database. Recovers from a crash without SSH access. |
 
 ### Backups (admin)

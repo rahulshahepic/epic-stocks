@@ -173,22 +173,27 @@ def update_master_key(new_key: str, db) -> None:
 
     Called by the key-rotation admin endpoint after successfully re-wrapping all
     user keys.  Increments master_key_version so other replicas detect the change
-    and reload within _RELOAD_TTL seconds.  The caller is responsible for committing
-    the surrounding transaction.
+    and reload within _RELOAD_TTL seconds.  Commit all staged key changes before
+    publishing the new key in memory.
     """
     global ENCRYPTION_MASTER_KEY, _master_key_version, _master_key_last_checked
     from sqlalchemy import text
 
-    new_version = max(_master_key_version + 1, 1)
-    db.execute(
+    new_version = _master_key_version + 1
+    version = db.execute(
+        text("UPDATE system_settings SET value = :v WHERE key = 'master_key_version' AND value = :old"),
+        {"v": str(new_version), "old": str(_master_key_version)},
+    )
+    if version.rowcount != 1:
+        raise RuntimeError("Master key version missing or changed")
+    master = db.execute(
         text("UPDATE system_settings SET value = :v WHERE key = 'master_key'"),
         {"v": _encrypt_with_kek(new_key)},
     )
-    db.execute(
-        text("UPDATE system_settings SET value = :v WHERE key = 'master_key_version'"),
-        {"v": str(new_version)},
-    )
-    # Caller commits; update in-memory state so this instance uses the new key immediately
+    if master.rowcount != 1:
+        raise RuntimeError("Master key missing")
+    from scaffold.maintenance import set_maintenance
+    set_maintenance(db, False)  # commits the rotation transaction
     ENCRYPTION_MASTER_KEY = new_key
     _master_key_version = new_version
     _master_key_last_checked = time.monotonic()

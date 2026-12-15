@@ -420,6 +420,103 @@ def test_prune_keeps_newest_seven_and_retention_and_drops_stale_partials(s3):
     assert {k.split("/")[1] for k in FakeS3.objects} == set(old)
 
 
+@pytest.mark.parametrize("fault", [
+    "missing secrets", "bad dump", "bad secrets", "broken JSON", "missing hash",
+    "wrong environment", "wrong run", "unknown format", "boolean format", "interrupted", "publish failure",
+])
+def test_fetch_failure_leaves_no_partial_restore_and_can_retry(host, tmp_path, monkeypatch, fault, capsys):
+    deploy, env, status = host
+    assert backup.run("staging", deploy, status, env=env, now=NOW, cmd=dump_cmd()) == 0
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    prefix = "staging/20261107T032000Z/"
+    objects = FakeS3.objects
+    original = objects.copy()
+    dest = tmp_path / "scratch" / "restore"
+    args = ["fetch", "--environment", "staging", "--dest", str(dest)]
+    with monkeypatch.context() as patch:
+        if fault == "missing secrets":
+            del objects[prefix + "secrets.tar.age"]
+        elif fault == "bad dump":
+            objects[prefix + "database.dump.age"] = b"damaged"
+        elif fault == "bad secrets":
+            objects[prefix + "secrets.tar.age"] = b"damaged"
+        elif fault == "broken JSON":
+            objects[prefix + "manifest.json"] = b"{"
+        elif fault == "interrupted":
+            download = backup.Store.download
+
+            def interrupt(store, key, path):
+                if key.endswith("secrets.tar.age"):
+                    path.write_bytes(b"partial")
+                    raise ConnectionResetError()
+                download(store, key, path)
+
+            patch.setattr(backup.Store, "download", interrupt)
+        elif fault == "publish failure":
+            def refuse(source, target):
+                raise PermissionError()
+
+            patch.setattr(Path, "rename", refuse)
+        else:
+            manifest = json.loads(objects[prefix + "manifest.json"])
+            if fault == "missing hash":
+                del manifest["secrets_encrypted_sha256"]
+            elif fault == "wrong environment":
+                manifest["environment"] = "production"
+            elif fault == "wrong run":
+                manifest["created_at_utc"] = (NOW - timedelta(days=1)).isoformat()
+            else:
+                manifest["format"] = True if fault == "boolean format" else 2
+            objects[prefix + "manifest.json"] = json.dumps(manifest).encode()
+        assert backup.main(args) == 1
+        assert not dest.exists()
+        assert not list(dest.parent.glob("*"))
+        output = capsys.readouterr()
+        assert "Backup error" in output.err and "Fetched" not in output.out
+    objects.update(original)
+    assert backup.main(args) == 0
+    assert {prefix + p.name: p.read_bytes() for p in dest.iterdir()} == original
+    assert dest.stat().st_mode & 0o077 == 0
+
+
+@pytest.mark.parametrize("kind", ["symlink", "file", "populated"])
+def test_fetch_refuses_occupied_destinations_before_download(tmp_path, kind):
+    dest = tmp_path / "restore"
+    if kind == "symlink":
+        dest.symlink_to(tmp_path / "missing")
+    elif kind == "file":
+        dest.write_bytes(b"keep")
+    else:
+        dest.mkdir()
+        (dest / "important").write_bytes(b"keep")
+    with pytest.raises(backup.BackupError, match="new or empty"):
+        backup.fetch(None, "staging", NOW.strftime(backup.STAMP_FORMAT), dest)
+    if kind == "symlink":
+        assert dest.is_symlink() and not dest.exists()
+    else:
+        assert (dest if kind == "file" else dest / "important").read_bytes() == b"keep"
+
+
+def test_fetch_preserves_previous_restore_and_uses_fresh_default(host, tmp_path, monkeypatch):
+    deploy, env, status = host
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.chdir(tmp_path)
+    args = ["fetch", "--environment", "staging"]
+    dest = tmp_path / "restore"
+    dest.mkdir()
+    assert backup.run("staging", deploy, status, env=env, now=NOW, cmd=dump_cmd()) == 0
+    assert backup.main(args) == 0
+    saved = {p.name: p.read_bytes() for p in dest.iterdir()}
+    assert len(saved) == 3
+    assert backup.run("staging", deploy, status, env=env, now=NOW + timedelta(days=1), cmd=dump_cmd()) == 0
+    assert backup.main(args) == 1
+    assert {p.name: p.read_bytes() for p in dest.iterdir()} == saved
+    assert backup.main(args + ["--dest", "new"]) == 0
+    assert (tmp_path / "new/manifest.json").read_bytes() != saved["manifest.json"]
+
+
 def test_fetch_lists_downloads_latest_and_verifies(host, tmp_path, monkeypatch):
     deploy, env, status_path = host
     backup.run("staging", deploy, status_path, env=env, now=NOW - timedelta(days=1), cmd=dump_cmd())
@@ -430,8 +527,10 @@ def test_fetch_lists_downloads_latest_and_verifies(host, tmp_path, monkeypatch):
     dest = tmp_path / "restore"
     assert backup.main(["fetch", "--environment", "staging", "--dest", str(dest)]) == 0
     assert json.loads((dest / "manifest.json").read_text())["created_at_utc"] == NOW.isoformat()
+    saved = {p.name: p.read_bytes() for p in dest.iterdir()}
     FakeS3.objects["staging/20261107T032000Z/database.dump.age"] = b"tampered"
     assert backup.main(["fetch", "--environment", "staging", "--dest", str(dest)]) == 1
+    assert {p.name: p.read_bytes() for p in dest.iterdir()} == saved
 
 
 @pytest.mark.skipif(not shutil.which("age") or not shutil.which("age-keygen"), reason="age not installed")

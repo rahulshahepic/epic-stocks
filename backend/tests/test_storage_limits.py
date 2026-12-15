@@ -174,8 +174,7 @@ def test_mutations_are_rate_limited_per_account(client, make_client, monkeypatch
     with make_client("other@example.com") as other:
         monkeypatch.delenv("E2E_TEST", raising=False)
         monkeypatch.setattr(main, "_MUTATION_LIMIT", 3)
-        monkeypatch.setattr(rl, "_redis_checked", True)
-        monkeypatch.setattr(rl, "_redis_client", None)
+        monkeypatch.setattr(rl, "_redis", lambda: None)
         rl._calls.clear()
 
         codes = [

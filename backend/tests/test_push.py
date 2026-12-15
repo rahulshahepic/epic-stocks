@@ -309,8 +309,8 @@ def test_send_push_reports_gone_for_dead_subscriptions(status):
     assert _send_with_status(status) is PushResult.GONE
 
 
-@pytest.mark.parametrize("status", [400, 401, 403, 429, 500, 502, 503])
-def test_send_push_reports_transient_failure_not_gone(status):
+@pytest.mark.parametrize("status", [400, 401, 403, 413])
+def test_send_push_reports_rejection_not_gone(status):
     """Only the push service saying the subscription is dead may delete it.
 
     Treating every failure as dead meant one timeout, one 500, or one 403 from
@@ -318,6 +318,12 @@ def test_send_push_reports_transient_failure_not_gone(status):
     """
     from scaffold.notifications import PushResult
     assert _send_with_status(status) is PushResult.FAILED
+
+
+@pytest.mark.parametrize("status", [408, 429, 500, 502, 503])
+def test_send_push_reports_retryable_status(status):
+    from scaffold.notifications import PushResult
+    assert _send_with_status(status) is PushResult.RETRY
 
 
 def test_send_push_without_vapid_key_is_a_failure_not_gone():

@@ -39,6 +39,8 @@ from threading import Lock
 
 from fastapi import HTTPException
 
+from scaffold.redis_connection import RedisConnection
+
 logger = logging.getLogger(__name__)
 
 _calls: dict[tuple, list[float]] = defaultdict(list)
@@ -127,36 +129,11 @@ def _ip_bucket(ip: str) -> str:
     return f"{network.network_address}/{IPV6_BUCKET_BITS}"
 
 
-_redis_client = None
-_redis_checked = False
+_counters = RedisConnection(decode_responses=True)
 
 
 def _redis():
-    """A Redis client for the counters, or None when REDIS_URL is not set.
-
-    Connects on its own rather than borrowing app.event_cache's client:
-    scaffold is the forkable infra layer and must not import app (enforced by
-    .importlinter). A second pool against the same server costs a connection
-    and keeps the layering honest.
-    """
-    global _redis_client, _redis_checked
-    if _redis_checked:
-        return _redis_client
-    _redis_checked = True
-    url = os.getenv("REDIS_URL", "")
-    if not url:
-        return None
-    try:
-        import redis
-        client = redis.Redis.from_url(
-            url, decode_responses=True, socket_connect_timeout=3, socket_timeout=3
-        )
-        client.ping()
-        _redis_client = client
-    except Exception:
-        logger.warning("Redis unavailable for rate limiting, using the DB fallback", exc_info=True)
-        _redis_client = None
-    return _redis_client
+    return _counters.get(os.getenv("REDIS_URL"))
 
 
 def _check_rate_redis(client, key: str, max_calls: int, window_secs: int) -> bool:

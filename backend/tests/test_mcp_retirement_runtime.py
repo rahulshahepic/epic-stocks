@@ -174,3 +174,25 @@ def test_appreciation_changes_interim_sales_and_retirement_without_writes(client
     assert [(row["price"], row["price_is_estimate"]) for row in confirmed[2:]] == [
         (300, False), (375, True), (468.75, True),
     ]
+
+
+def test_treasury_coupon_and_capital_loss_model_through_mcp(client, monkeypatch, runtime):
+    register_user(client)
+    monkeypatch.setattr(sim, "RUNNER", runtime)
+    assert client.patch("/api/me/profile", json={"date_of_birth": "1988-01-01"}).is_success
+    initial = client.get("/api/retirement/params").json()
+    result = Mcp(client).call("run_retirement_simulation", recalculate_exit=False, overrides={
+        "retirementDate": "2032-01-01", "epicExitMode": "manual", "epicExit": 0, "advanced": True,
+        "taxableAdditional": 1, "additionalBasis": 1, "traditional": 0, "roth": 0,
+        "stockPct": 0, "bondPct": 1, "endAge": 65, "defaultSpend": 40, "minSpend": 40,
+        "includeSpouse": False, "healthInsurance": 0, "ssMonthly": 0, "paths": 1000,
+        "seed": 891, "plannedEvents": [], "rebalance": "none", "scenario": "historical",
+        "stateLTCGRate": 0.0536,
+    })
+    assert result["result"]["years"] == 21
+    assert result["result"]["startingTotalM"] == 1
+    # Old engine: 0.2992224989304513M; the new shared engine includes the
+    # historical interest ledger, net capital losses, and unused loss carry.
+    assert result["result"]["medianFinalM"] == pytest.approx(0.2776274215075151)
+    assert result["result"]["pctFundingShortfall"] == pytest.approx(0.136)
+    assert client.get("/api/retirement/params").json() == initial

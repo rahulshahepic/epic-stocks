@@ -3,7 +3,7 @@ import { reportDateErrors } from '../../scaffold/components/ui/dateValidation.ts
 import { RecordListControls } from '../components/RecordListControls.tsx'
 import { useRecordList } from '../hooks/useRecordList.ts'
 import { Link } from 'react-router-dom'
-import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
 import { useIsMobile } from '../hooks/useIsMobile.ts'
 import { api, ConflictError } from '../../api.ts'
 import type { PriceEntry, SaleEntry, SaleEstimate, TaxBreakdown, TaxSettings, TrancheLine, TrancheAllocation } from '../../api.ts'
@@ -30,14 +30,18 @@ type SaleForm = {
 }
 type Mode = 'list' | 'add' | 'edit'
 
+function manualShares(line: TrancheLine, allocations: Record<string, number>) {
+  const key = `${line.vest_date}|${line.grant_year}|${line.grant_type}`
+  return allocations[key] ?? (Object.keys(allocations).length ? 0 : line.allocated_shares)
+}
+
 function buildLotOverrides(
   lines: TrancheLine[],
   manualAlloc: Record<string, number>,
 ): Array<{ vest_date: string; grant_year: number | null; grant_type: string | null; basis_price: number; shares: number }> {
   return lines
     .map(line => {
-      const key = `${line.vest_date}|${line.grant_year}|${line.grant_type}`
-      const shares = manualAlloc[key] ?? line.allocated_shares
+      const shares = manualShares(line, manualAlloc)
       if (shares <= 0) return null
       return { vest_date: line.vest_date, grant_year: line.grant_year, grant_type: line.grant_type, basis_price: line.basis_price, shares }
     })
@@ -55,12 +59,11 @@ export function TrancheTable({
   const displayLines = manual ? lines : lines.filter(l => l.allocated_shares > 0)
   if (!manual && displayLines.length === 0) return null
   const totalAlloc = lines.reduce((s, l) => {
-    const key = `${l.vest_date}|${l.grant_year}|${l.grant_type}`
-    return s + (manual ? (manualAlloc[key] ?? l.allocated_shares) : l.allocated_shares)
+    return s + (manual ? manualShares(l, manualAlloc) : l.allocated_shares)
   }, 0)
   return (
-    <div className="rounded-md border border-cs-border bg-cs-raised/50">
-      <div className="border-b border-cs-border px-3 py-1.5 ">
+    <div className="overflow-x-auto rounded-md border border-cs-border bg-cs-raised/50">
+      <div className="border-b border-cs-border px-1 sm:px-3 py-1.5 ">
         <span className="text-[10px] font-semibold uppercase tracking-wide text-cs-muted">
           Lot Allocation{saleDate ? ` at ${saleDate}` : ''}
         </span>
@@ -68,43 +71,44 @@ export function TrancheTable({
       <table className="w-full text-xs">
         <thead>
           <tr className="text-[10px] text-cs-text-2">
-            <th className="px-3 py-1 text-left font-medium">Grant</th>
-            <th className="px-3 py-1 text-right font-medium">Basis</th>
-            <th className="px-3 py-1 text-right font-medium">Avail</th>
-            <th className="px-3 py-1 text-right font-medium">{manual ? 'Sell ✎' : 'Allocated'}</th>
-            <th className="px-3 py-1 text-right font-medium">Type</th>
+            <th className="px-1 sm:px-3 py-1 text-left font-medium">Grant</th>
+            <th className="px-1 sm:px-3 py-1 text-right font-medium">Basis</th>
+            <th className="px-1 sm:px-3 py-1 text-right font-medium">Avail</th>
+            <th className="px-1 sm:px-3 py-1 text-right font-medium">{manual ? 'Sell ✎' : 'Allocated'}</th>
+            <th className="px-1 sm:px-3 py-1 text-right font-medium">Type</th>
           </tr>
         </thead>
         <tbody className="divide-y divide-gray-100 dark:divide-gray-700">
           {displayLines.map(line => {
             const key = `${line.vest_date}|${line.grant_year}|${line.grant_type}`
-            const allocated = manual ? (manualAlloc[key] ?? line.allocated_shares) : line.allocated_shares
+            const allocated = manual ? manualShares(line, manualAlloc) : line.allocated_shares
             return (
               <tr key={key} className="text-cs-text-2">
-                <td className="px-3 py-1">
+                <td className="px-1 sm:px-3 py-1">
                   <span>{line.grant_year ?? '—'} {line.grant_type ?? ''}</span>
                   <span className="ml-1 text-[10px] text-cs-text-2">{line.vest_date}</span>
                 </td>
-                <td className="px-3 py-1 text-right tabular-nums">{fmtUSD(line.basis_price)}</td>
-                <td className="px-3 py-1 text-right tabular-nums">{fmtNum(line.available_shares)}</td>
-                <td className="px-3 py-1 text-right">
+                <td className="px-1 sm:px-3 py-1 text-right tabular-nums">{fmtUSD(line.basis_price)}</td>
+                <td className="px-1 sm:px-3 py-1 text-right tabular-nums">{fmtNum(line.available_shares)}</td>
+                <td className="px-1 sm:px-3 py-1 text-right">
                   {manual ? (
                     <input
+                      aria-label={`Shares from ${line.grant_year} ${line.grant_type} vested ${line.vest_date}`}
                       type="number" min="0" max={line.available_shares}
-                      value={manualAlloc[key] ?? line.allocated_shares}
+                      value={allocated}
                       onChange={e => onManualChange(key, Math.min(line.available_shares, Math.max(0, parseInt(e.target.value) || 0)))}
-                      className="w-20 rounded border border-cs-border-strong bg-cs-surface px-1.5 py-0.5 text-right text-xs text-cs-text "
+                      className="w-14 sm:w-20 rounded border border-cs-border-strong bg-cs-surface px-1.5 py-0.5 text-right text-xs text-cs-text "
                     />
                   ) : (
-                    <span className={allocated > 0 ? 'tabular-nums font-medium' : 'text-gray-300 '}>{fmtNum(allocated)}</span>
+                    <span className={allocated > 0 ? 'tabular-nums font-medium' : 'text-cs-muted '}>{fmtNum(allocated)}</span>
                   )}
                 </td>
-                <td className="px-3 py-1 text-right">
+                <td className="px-1 sm:px-3 py-1 text-right">
                   {allocated > 0 ? (
                     <span className={`rounded-full px-1.5 py-0.5 text-[10px] font-medium ${line.is_lt ? 'bg-green-100 text-green-800 dark:bg-green-900/40 dark:text-green-300' : 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300'}`}>
                       {line.is_lt ? 'Long-term' : 'Short-term'}
                     </span>
-                  ) : <span className="text-gray-300 ">—</span>}
+                  ) : <span className="text-cs-muted ">—</span>}
                 </td>
               </tr>
             )
@@ -113,10 +117,10 @@ export function TrancheTable({
         {displayLines.length > 1 && (
           <tfoot>
             <tr className="border-t border-cs-border font-medium ">
-              <td className="px-3 py-1 text-cs-text-2">Total</td>
+              <td className="px-1 sm:px-3 py-1 text-cs-text-2">Total</td>
               <td />
-              <td className="px-3 py-1 text-right tabular-nums text-cs-text-2">{fmtNum(lines.reduce((s, l) => s + l.available_shares, 0))}</td>
-              <td className="px-3 py-1 text-right tabular-nums text-cs-text-2">{fmtNum(totalAlloc)}</td>
+              <td className="px-1 sm:px-3 py-1 text-right tabular-nums text-cs-text-2">{fmtNum(lines.reduce((s, l) => s + l.available_shares, 0))}</td>
+              <td className="px-1 sm:px-3 py-1 text-right tabular-nums text-cs-text-2">{fmtNum(totalAlloc)}</td>
               <td />
             </tr>
           </tfoot>
@@ -181,7 +185,7 @@ export function TaxCard({ breakdown }: { breakdown: TaxBreakdown }) {
                   <td className="py-0.5">{lot.grant_year ?? '—'} {lot.grant_type ?? ''}</td>
                   <td className="py-0.5 text-right tabular-nums">{fmtNum(lot.shares)}</td>
                   <td className="py-0.5 text-right tabular-nums">{lot.lt_shares > 0 ? fmtNum(lot.lt_shares) : '—'}</td>
-                  <td className="py-0.5 text-right tabular-nums">{lot.st_shares > 0 ? <span className="text-amber-700 dark:text-amber-300">{fmtNum(lot.st_shares)}</span> : '—'}</td>
+                  <td className="py-0.5 text-right tabular-nums">{lot.st_shares > 0 ? <span className="text-amber-800 dark:text-amber-300">{fmtNum(lot.st_shares)}</span> : '—'}</td>
                 </tr>
               ))}
             </tbody>
@@ -213,6 +217,7 @@ export function TaxCard({ breakdown }: { breakdown: TaxBreakdown }) {
         )}
         <div className="my-2 border-t border-green-200 dark:border-green-700" />
         <Row label="Estimated total tax" value={fmtUSD(breakdown.estimated_tax)} bold />
+        {breakdown.actual_tax_paid != null && <Row label="Actual tax paid" value={fmtUSD(breakdown.actual_tax_paid)} bold />}
         <Row label="Net after tax" value={fmtUSD(breakdown.net_proceeds)} bold />
       </div>
     </section>
@@ -354,14 +359,12 @@ export default function Sales() {
   const [dollarTarget, setDollarTarget] = useState('')
   const [estimate, setEstimate] = useState<SaleEstimate | null>(null)
   const [estimateLoading, setEstimateLoading] = useState(false)
-  const estimateTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   // Lot selection method + tranche allocation
   const [method, setMethod] = useState<SaleMethod>('epic_lifo')
   const [trancheAlloc, setTrancheAlloc] = useState<TrancheAllocation | null>(null)
   const [trancheLoading, setTrancheLoading] = useState(false)
   const [manualAlloc, setManualAlloc] = useState<Record<string, number>>({})
-  const trancheTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   // Actual tax paid (recording mode only)
   const [actualTaxPaid, setActualTaxPaid] = useState('')
@@ -372,67 +375,76 @@ export default function Sales() {
     setForm(f => ({ ...f, price_per_share: priceAt(f.date, prices) }))
   }, [form.date, epicMode, prices, mode])
 
-  // Tranche allocation — debounced 300ms, triggered by date/shares/method
+  const actual = actualTaxPaid === '' || form.date > today ? null : Number(actualTaxPaid)
+  const invalidTax = actual != null && (!Number.isFinite(actual) || actual < 0 || actual > 100_000_000)
+  const [methodChanged, setMethodChanged] = useState(false)
+  const automatic = method === 'manual_tranche' || (form.loan_id != null && !methodChanged)
+    ? null : method
+  const manualLots = useMemo(() => method === 'manual_tranche' && trancheAlloc
+    ? buildLotOverrides(trancheAlloc.lines, manualAlloc) : null, [method, trancheAlloc, manualAlloc])
+  const allocated = manualLots?.reduce((total, lot) => total + lot.shares, 0)
+  const incomplete = method === 'manual_tranche' && form.shares > 0 && (
+    allocated !== form.shares || trancheAlloc?.lines.some(line => manualShares(line, manualAlloc) > line.available_shares)
+  )
+  const [previewError, setPreviewError] = useState(false)
+
   useEffect(() => {
-    if (mode === 'list' || !form.date || form.shares <= 0) {
-      setTrancheAlloc(null)
-      return
-    }
-    if (trancheTimer.current) clearTimeout(trancheTimer.current)
-    trancheTimer.current = setTimeout(async () => {
-      setTrancheLoading(true)
+    setTrancheAlloc(null)
+    setTrancheLoading(false)
+    if (mode === 'list' || !form.date || form.shares <= 0) return
+    let active = true
+    setTrancheLoading(true)
+    const timer = setTimeout(async () => {
       try {
-        const result = await api.getTrancheAllocation({ sale_date: form.date, shares: form.shares, method })
-        setTrancheAlloc(result)
+        const result = await api.getTrancheAllocation({
+          sale_date: form.date, shares: form.shares, method,
+          loan_id: form.loan_id ?? undefined, use_payoff_default: form.loan_id != null && !methodChanged,
+          exclude_sale_id: editId ?? undefined, lt_holding_days: taxRates.lt_holding_days,
+        })
+        if (active) setTrancheAlloc(result)
       } catch {
-        setTrancheAlloc(null)
+        if (active) setTrancheAlloc(null)
       } finally {
-        setTrancheLoading(false)
+        if (active) setTrancheLoading(false)
       }
     }, 300)
-    return () => { if (trancheTimer.current) clearTimeout(trancheTimer.current) }
-  }, [form.date, form.shares, method, mode])
+    return () => { active = false; clearTimeout(timer) }
+  }, [form.date, form.shares, method, mode, editId, taxRates.lt_holding_days, form.loan_id, methodChanged])
 
-  // Live estimate — debounced 400ms, triggered by dollar target or share count + price change
   useEffect(() => {
-    if (mode === 'list') return
-    const price = form.price_per_share
-    if (price <= 0) { setEstimate(null); return }
-
-    let targetCash: number | null = null
-    let exactShares: number | null = null
-    if (inputMode === 'dollars') {
-      const v = parseFloat(dollarTarget)
-      if (!dollarTarget || isNaN(v) || v <= 0) { setEstimate(null); return }
-      targetCash = v
-    } else {
-      const s = form.shares
-      if (!s || s <= 0) { setEstimate(null); return }
-      exactShares = s
-    }
-
-    if (estimateTimer.current) clearTimeout(estimateTimer.current)
-    estimateTimer.current = setTimeout(async () => {
-      setEstimateLoading(true)
+    setEstimate(null)
+    setEstimateLoading(false)
+    setPreviewError(false)
+    if (mode === 'list' || !form.date || form.price_per_share <= 0 || invalidTax) return
+    const target = inputMode === 'dollars' ? Number(dollarTarget) : null
+    if (target != null ? !(target > 0) : !(form.shares > 0)) return
+    if (method === 'manual_tranche' && form.shares > 0 && !manualLots) return
+    if (target == null && incomplete) return
+    let active = true
+    setEstimateLoading(true)
+    const timer = setTimeout(async () => {
       try {
-        const result = await api.estimateSale({
-          price_per_share: price,
-          ...(exactShares != null ? { shares: exactShares } : { target_net_cash: targetCash! }),
-          sale_date: form.date,
+        const result = await api.previewSale({
+          ...taxRates, price_per_share: form.price_per_share, date: form.date,
+          loan_id: form.loan_id, exclude_sale_id: editId ?? undefined,
+          ...(target == null ? { shares: form.shares } : { target_net_cash: target }),
+          lot_selection_method: automatic, lot_overrides: manualLots, actual_tax_paid: actual,
         })
+        if (!active) return
         setEstimate(result)
         if (!readOnly) accountUsage('exit_or_sale')
-        if (inputMode === 'dollars') {
+        if (target != null && form.shares !== result.shares_needed) {
           setForm(f => ({ ...f, shares: result.shares_needed }))
         }
       } catch {
-        setEstimate(null)
+        if (active) setPreviewError(true)
       } finally {
-        setEstimateLoading(false)
+        if (active) setEstimateLoading(false)
       }
     }, 400)
-    return () => { if (estimateTimer.current) clearTimeout(estimateTimer.current) }
-  }, [dollarTarget, form.shares, form.price_per_share, form.date, inputMode, mode])
+    return () => { active = false; clearTimeout(timer) }
+  }, [dollarTarget, form.shares, form.price_per_share, form.date, form.loan_id, inputMode, mode,
+    method, automatic, actual, invalidTax, taxRates, editId, manualLots, incomplete, readOnly])
 
   function resetForm() {
     setForm(emptyForm(today))
@@ -454,6 +466,7 @@ export default function Sales() {
     setTaxRates(ratesFromDefaults(taxSettings))
     const m = taxSettings?.lot_selection_method
     setMethod(m && ['fifo', 'lifo', 'epic_lifo', 'manual_tranche'].includes(m) ? m as SaleMethod : 'epic_lifo')
+    setMethodChanged(false)
     setMode('add')
   }
 
@@ -462,7 +475,7 @@ export default function Sales() {
       id, version,
       federal_income_rate, federal_lt_cg_rate, federal_st_cg_rate,
       niit_rate, state_income_rate, state_lt_cg_rate, state_st_cg_rate, lt_holding_days,
-      lot_overrides, actual_tax_paid, sale_plan_id: _sp,
+      lot_overrides, lot_selection_method, actual_tax_paid, sale_plan_id: _sp,
       ...rest
     } = s
     setForm(rest as SaleForm)
@@ -482,13 +495,14 @@ export default function Sales() {
     } else {
       const isPayoffSale = (rest as SaleForm).loan_id != null
       const m = isPayoffSale && taxSettings?.flexible_payoff_enabled
-        ? taxSettings?.loan_payoff_method
-        : taxSettings?.lot_selection_method
+        ? lot_selection_method ?? taxSettings?.loan_payoff_method
+        : lot_selection_method ?? taxSettings?.lot_selection_method
       setMethod(m && ['fifo', 'lifo', 'epic_lifo', 'manual_tranche'].includes(m) ? m as SaleMethod : 'epic_lifo')
       setManualAlloc({})
     }
     setActualTaxPaid(actual_tax_paid != null ? String(actual_tax_paid) : '')
     setInputMode('shares')
+    setMethodChanged(lot_selection_method != null)
     setMode('edit')
   }
 
@@ -521,14 +535,12 @@ export default function Sales() {
     setError('')
     try {
       let saved: SaleEntry
-      const lotOverrides = method === 'manual_tranche' && trancheAlloc
-        ? buildLotOverrides(trancheAlloc.lines, manualAlloc)
-        : null
       const payload = {
         ...form,
         ...taxRates,
-        lot_overrides: lotOverrides,
-        actual_tax_paid: actualTaxPaid !== '' ? parseFloat(actualTaxPaid) || null : null,
+        lot_selection_method: automatic,
+        lot_overrides: manualLots,
+        actual_tax_paid: actual,
       }
       if (mode === 'add') {
         saved = await api.createSale(payload)
@@ -577,7 +589,6 @@ export default function Sales() {
   if (mode !== 'list') {
     const isPayoff = form.loan_id != null
     const isRecording = !epicMode && form.date < today
-    const isPlanAdd = mode === 'add' && !isRecording
     const title = mode === 'add' ? (isRecording ? 'Record Sale' : 'Plan Sale') : 'Edit Sale'
     const showMethodSelector = !isPayoff || (isPayoff && taxSettings?.flexible_payoff_enabled === true)
     const showTranche = (trancheAlloc !== null || trancheLoading) && form.shares > 0
@@ -620,7 +631,7 @@ export default function Sales() {
             <span className="text-xs text-cs-muted">Which shares to sell first</span>
             <select
               value={method}
-              onChange={e => { setMethod(e.target.value as SaleMethod); setManualAlloc({}) }}
+              onChange={e => { setMethodChanged(true); setMethod(e.target.value as SaleMethod); setManualAlloc({}) }}
               className={FIELD_INPUT_CLASS}
             >
               <option value="epic_lifo">Epic default — keep long-held shares for the lower tax rate</option>
@@ -675,23 +686,32 @@ export default function Sales() {
             loading={trancheLoading && !trancheAlloc}
             manual={method === 'manual_tranche'}
             manualAlloc={manualAlloc}
-            onManualChange={(key, shares) => setManualAlloc(prev => ({ ...prev, [key]: shares }))}
+            onManualChange={(key, shares) => setManualAlloc(prev => ({
+              ...Object.fromEntries((trancheAlloc?.lines ?? []).map(line =>
+                [`${line.vest_date}|${line.grant_year}|${line.grant_type}`, manualShares(line, prev)])),
+              [key]: shares,
+            }))}
             date={form.date}
           />
         )}
 
+        {incomplete && !trancheLoading && (
+          <p role="alert" className="text-xs text-cs-text">Allocate exactly {fmtNum(form.shares)} shares before saving.</p>
+        )}
+        {previewError && <p role="alert" className="text-xs text-cs-text">Could not calculate the sale. Check the amounts and try again.</p>}
         {/* Live estimate */}
         {(estimate || estimateLoading) && (
-          <div className="rounded-md border border-indigo-100 bg-rose-50 px-3 py-2.5 dark:border-indigo-900 dark:bg-rose-950/30">
+          <div role="status" className="rounded-md border border-indigo-100 bg-rose-50 px-3 py-2.5 dark:border-indigo-900 dark:bg-rose-950/30">
             {estimateLoading ? (
-              <p className="text-xs text-rose-400">Calculating…</p>
+              <p className="text-xs text-cs-text">Calculating…</p>
             ) : estimate && (
               <div className="space-y-1 text-xs">
-                {isPlanAdd && inputMode === 'dollars' && (
+                {inputMode === 'dollars' && (
                   <Row label="Shares needed" value={fmtNum(estimate.shares_needed)} />
                 )}
                 <Row label="Total from sale" value={fmtUSD(estimate.gross_proceeds)} />
                 <Row label="Est. tax" value={fmtUSD(estimate.estimated_tax)} />
+                {actual != null && form.date <= today && <Row label="Actual tax paid" value={fmtUSD(actual)} />}
                 <Row label="Net cash" value={fmtUSD(estimate.net_proceeds)} bold />
               </div>
             )}
@@ -721,13 +741,14 @@ export default function Sales() {
           </label>
         )}
 
+        {invalidTax && <p role="alert" className="text-xs text-cs-text">Enter tax between $0 and $100,000,000 or leave it blank.</p>}
         <Field label="Notes (optional)" type="text" value={form.notes}
           onChange={v => setForm(f => ({ ...f, notes: v }))} />
 
         <div className="flex items-center justify-between pt-2">
           <button
             onClick={event => { if (!reportDateErrors(event.currentTarget.closest('[role="dialog"], main'))) void handleSave() }}
-            disabled={saving || form.shares <= 0}
+            disabled={saving || form.shares <= 0 || invalidTax || incomplete || (inputMode === 'dollars' && (!estimate || estimate.net_proceeds < Number(dollarTarget)))}
             className="min-h-11 rounded-md bg-cs-brand px-3 py-1.5 text-xs font-medium text-white hover:bg-cs-brand-hover disabled:opacity-50 dark:bg-red-700 dark:hover:bg-red-800"
           >
             {saving ? 'Saving…' : mode === 'add' ? (isRecording ? 'Record sale' : 'Plan sale') : 'Save'}
@@ -752,7 +773,7 @@ export default function Sales() {
       <div className="flex items-center justify-between">
         <h2 className="text-lg font-semibold text-cs-text">Sales</h2>
         {!readOnly && (
-          <button onClick={openAdd} className="rounded-full bg-cs-brand px-3 py-1 text-xs font-semibold text-white hover:bg-cs-brand-hover">
+          <button onClick={openAdd} className="rounded-full bg-cs-brand px-3 py-1 text-xs font-semibold text-white hover:bg-cs-brand-hover dark:bg-red-700 dark:hover:bg-red-800">
             + Sale
           </button>
         )}
@@ -820,7 +841,7 @@ export default function Sales() {
                     <>
                       <span className="text-cs-muted">Tax:</span>
                       {hasST && <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">Short-term</span>}
-                      <span className={`tabular-nums font-medium underline decoration-dotted ${hasST ? 'text-amber-700 dark:text-amber-300' : 'text-cs-text'}`}>{fmtUSD(bd.estimated_tax)}</span>
+                      <span className={`tabular-nums font-medium underline decoration-dotted ${hasST ? 'text-amber-800 dark:text-amber-300' : 'text-cs-text'}`}>{fmtUSD(bd.actual_tax_paid ?? bd.estimated_tax)}</span>
                     </>
                   ) : (
                     <>
@@ -903,8 +924,8 @@ export default function Sales() {
                                   Short-term
                                 </span>
                               )}
-                              <span className={`font-medium underline decoration-dotted ${hasST ? 'text-amber-700 dark:text-amber-300' : 'text-cs-text'}`}>
-                                {fmtUSD(bd.estimated_tax)}
+                              <span className={`font-medium underline decoration-dotted ${hasST ? 'text-amber-800 dark:text-amber-300' : 'text-cs-text'}`}>
+                                {fmtUSD(bd.actual_tax_paid ?? bd.estimated_tax)}
                               </span>
                             </>
                           ) : (

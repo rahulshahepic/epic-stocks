@@ -99,6 +99,7 @@ def _resize_payoffs(inputs, exit_date, today):
                  if (s.date, s.id) < (sale.date, sale.id)]
         specs = [{
             "id": s.id, "date": s.date, "shares": s.shares, "price_per_share": s.price_per_share,
+            "lot_selection_method": s.lot_selection_method, "actual_tax_paid": s.actual_tax_paid,
             "loan_id": s.loan_id, "lot_overrides": lot_overrides.get(s.id),
             "rates": overrides.get(s.id, rates),
         } for s in prior]
@@ -119,7 +120,7 @@ def _resize_payoffs(inputs, exit_date, today):
                                   overrides.get(sale.id, rates), method)
         if shares > 0 and price > 0:
             values = {field: getattr(sale, field) for field in (
-                "id", "date", "loan_id", "notes", "is_generated", "actual_tax_paid", "lot_overrides",
+                "id", "date", "loan_id", "notes", "is_generated", "lot_selection_method", "actual_tax_paid", "lot_overrides",
                 *overrides.get(sale.id, rates),
             )}
             sales[sale.id] = SimpleNamespace(**values, shares=shares, price_per_share=price)

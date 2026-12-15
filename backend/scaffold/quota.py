@@ -9,6 +9,11 @@ reaches one has stopped tracking equity and started storing data.
 from fastapi import HTTPException
 from sqlalchemy import func
 
+# Each account has at most ROW_QUOTAS["OAuthGrant"] live families. Retired
+# refresh verifiers are bounded per family, rather than by user_id; when full
+# the family disconnects instead of forgetting a potentially replayed token.
+MAX_RETIRED_REFRESHES_PER_GRANT = 10_000
+
 ROW_QUOTAS = {
     "Grant": 1_000,
     "GrantVesting": 40_000,

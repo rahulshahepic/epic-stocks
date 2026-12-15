@@ -21,6 +21,8 @@ approving or merging a pull request. It applies to all contributors and agents.
   routine can resume the claim. The claimant owns review threads and the
   `Under Review`, `Waiting for Changes`, and `Ready to merge` labels.
   A new reviewer needs a recorded release or Rahul-authorized handoff.
+  On a promotion PR, record and label the people or assistants who prepared
+  the promotion itself. List carried feature authors and reviews separately.
 - Stay with a PR you implemented until it merges. Watch it for review
   findings, CI and conflicts (Claude subscribes to its activity in the same
   turn as the request). Fix findings, reply on each thread, push and request

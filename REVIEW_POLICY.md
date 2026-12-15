@@ -70,8 +70,8 @@ deployed scenarios.
   `Implemented by: Claude`, and `Implemented by: Muse`. Use the underlying
   identity for nicknames. Human implementers stay in the PR description.
   Apply and verify these labels before adding `Needs Review` or posting the
-  request. Reconcile them whenever the recorded implementers or carried PRs
-  change. Leave reviewer claims, routing labels, and review status alone.
+  request. Reconcile them whenever the implementers of that PR change.
+  Leave reviewer claims, routing labels, and review status alone.
 - Codex and ChatGPT are one identity for self-review. Claude and Muse are
   separate identities and can review each other's work. Use the underlying
   assistant identity when an agent has a nickname. A reviewer is eligible
@@ -88,17 +88,19 @@ deployed scenarios.
   supported. Keep the PR comment trigger for requests posted after labeling
   and for re-reviews. For an event without label filtering, check the live
   labels during routing. Before claiming, always verify the live authorship
-  in the description and any carried PRs. Missing labels on older PRs do
+  in the PR description. For promotions, also verify the carried PRs' review
+  evidence. Missing labels on older PRs do
   not establish eligibility. If a label contradicts the authorship record,
   stop and have the implementer or Rahul reconcile it before claiming.
-- For a promotion, list every carried feature PR and its recorded implementers.
-  Apply the union of the labels for assistants who implemented the carried
-  work or the promotion itself. Exclude all those implementers from review.
-  Prior independent feature review does not disqualify a
-  reviewer. If nobody is eligible, hold the promotion and ask Rahul to arrange
-  independent review. If a new carried change makes the current claimant
-  ineligible, record a release or authorized handoff before another eligible
-  reviewer takes over.
+- For a promotion, record the people or assistants who prepare or implement
+  the promotion itself, including its opener. Their names and applicable
+  labels determine who is independent of the promotion. List the carried
+  feature PRs and their implementers separately. A reviewer may have
+  implemented a carried feature if that feature independently cleared review
+  at the exact head that merged to staging. The promotion review verifies those
+  clearances and the release gates. If nobody is eligible, hold the promotion
+  and ask Rahul to arrange independent review. If a claimant becomes ineligible,
+  record a release or authorized handoff before another reviewer takes over.
 
 ### Transition from named requests
 

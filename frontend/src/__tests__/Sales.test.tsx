@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
-import Sales from '../app/pages/Sales.tsx'
+import Sales, { TaxCard } from '../app/pages/Sales.tsx'
 import { api } from '../api.ts'
 
 const MOCK_SALES = [
@@ -22,10 +22,12 @@ const MOCK_TAX = {
   net_gain: 1550.0,
   lt_shares: 100,
   lt_gain: 1550.0,
+  taxable_lt_gain: 1550.0,
   lt_rate: 0.2916,
   lt_tax: 451.98,
   st_shares: 0,
   st_gain: 0.0,
+  taxable_st_gain: 0.0,
   st_rate: 0.4845,
   st_tax: 0.0,
   unvested_shares: 0,
@@ -40,9 +42,11 @@ const MOCK_TAX_ST = {
   ...MOCK_TAX,
   lt_shares: 0,
   lt_gain: 0,
+  taxable_lt_gain: 0,
   lt_tax: 0,
   st_shares: 100,
   st_gain: 1550.0,
+  taxable_st_gain: 1550.0,
   st_rate: 0.4845,
   st_tax: 750.98,
   estimated_tax: 750.98,
@@ -88,6 +92,24 @@ function mockApi(opts: { failFetch?: boolean; stcg?: boolean; sales?: unknown[] 
 function renderSales() {
   return render(<MemoryRouter><Sales /></MemoryRouter>)
 }
+
+describe('TaxCard', () => {
+  it.each([
+    { winning: 'Long-term', losing: 'Short-term', ltGain: 400, stGain: -300, ltTax: 29.16, stTax: 0, rate: '29.16%' },
+    { winning: 'Short-term', losing: 'Long-term', ltGain: -300, stGain: 400, ltTax: 0, stTax: 48.45, rate: '48.45%' },
+  ])('shows the loss offset and the taxable $winning gain', ({ winning, losing, ltGain, stGain, ltTax, stTax, rate }) => {
+    render(<TaxCard breakdown={{
+      ...MOCK_TAX, lots: [], gross_proceeds: 2000, cost_basis: 1900, net_gain: 100,
+      lt_shares: 10, st_shares: 10, lt_gain: ltGain, st_gain: stGain,
+      taxable_lt_gain: ltGain > 0 ? 100 : 0, taxable_st_gain: stGain > 0 ? 100 : 0,
+      lt_tax: ltTax, st_tax: stTax, estimated_tax: ltTax + stTax, net_proceeds: 2000 - ltTax - stTax,
+    }} />)
+    expect(screen.getByText(`${winning} gain before offset`).parentElement).toHaveTextContent('$400.00')
+    expect(screen.getByText(`${losing} loss`).parentElement).toHaveTextContent('-$300.00')
+    expect(screen.getByText(`${winning} gain after offset × ${rate}`).parentElement)
+      .toHaveTextContent(`$100.00 → $${(ltTax + stTax).toFixed(2)}`)
+  })
+})
 
 describe('Sales', () => {
   it('shows loading initially', () => {

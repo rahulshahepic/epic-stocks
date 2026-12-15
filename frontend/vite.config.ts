@@ -74,24 +74,32 @@ function stagingAssetsPlugin(): Plugin {
   }
 }
 
+// Vite 8 rewrites Host by default for string-form proxies. Preserve the
+// browser's original Host so the backend can correctly enforce same-origin
+// cookie-authenticated writes in local development and screenshot/E2E runs.
+const backendProxy = {
+  target: process.env.VITE_BACKEND_ORIGIN || 'http://localhost:8000',
+  changeOrigin: false,
+}
+
 export default defineConfig({
   plugins: [react(), tailwindcss(), stagingAssetsPlugin()],
   server: {
     proxy: {
-      '/support': process.env.VITE_BACKEND_ORIGIN || 'http://localhost:8000',
-      '/privacy-policy': process.env.VITE_BACKEND_ORIGIN || 'http://localhost:8000',
-      '/terms': process.env.VITE_BACKEND_ORIGIN || 'http://localhost:8000',
-      '/privacy.md': process.env.VITE_BACKEND_ORIGIN || 'http://localhost:8000',
-      '/reviewer-login': process.env.VITE_BACKEND_ORIGIN || 'http://localhost:8000',
-      '/test-user-login': process.env.VITE_BACKEND_ORIGIN || 'http://localhost:8000',
-      '/api': process.env.VITE_BACKEND_ORIGIN || 'http://localhost:8000',
-      '/mcp-setup': process.env.VITE_BACKEND_ORIGIN || 'http://localhost:8000',
-      '/mcp/setup.json': process.env.VITE_BACKEND_ORIGIN || 'http://localhost:8000',
-      '/robots.txt': process.env.VITE_BACKEND_ORIGIN || 'http://localhost:8000',
-      '/llms.txt': process.env.VITE_BACKEND_ORIGIN || 'http://localhost:8000',
-      '/mcp-sitemap.xml': process.env.VITE_BACKEND_ORIGIN || 'http://localhost:8000',
-      '/.well-known': process.env.VITE_BACKEND_ORIGIN || 'http://localhost:8000',
-      '/oauth': process.env.VITE_BACKEND_ORIGIN || 'http://localhost:8000',
+      '/support': backendProxy,
+      '/privacy-policy': backendProxy,
+      '/terms': backendProxy,
+      '/privacy.md': backendProxy,
+      '/reviewer-login': backendProxy,
+      '/test-user-login': backendProxy,
+      '/api': backendProxy,
+      '/mcp-setup': backendProxy,
+      '/mcp/setup.json': backendProxy,
+      '/robots.txt': backendProxy,
+      '/llms.txt': backendProxy,
+      '/mcp-sitemap.xml': backendProxy,
+      '/.well-known': backendProxy,
+      '/oauth': backendProxy,
     },
   },
   test: {

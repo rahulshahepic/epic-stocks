@@ -32,6 +32,7 @@ from scaffold.auth import (
 from scaffold.client_ip import client_ip
 from scaffold.models import User
 from scaffold.quota import ROW_QUOTAS
+from scaffold import quota
 from scaffold.rate_limit import check_rate_ip_shared
 from . import consent as consent_page
 from . import scopes as scope_defs
@@ -552,7 +553,7 @@ def _client_secret_from(request: Request, form_secret: str | None) -> str | None
 
 
 def _issue(db: Session, request: Request, grant: OAuthGrant, user: User, *,
-           expected_refresh: str | None = None) -> JSONResponse:
+           expected_refresh: str | None = None, reviewer_locked=False) -> JSONResponse:
     """Mint a fresh pair and rotate the refresh token."""
     raw_refresh = new_secret()
     now = datetime.now(timezone.utc)
@@ -578,6 +579,13 @@ def _issue(db: Session, request: Request, grant: OAuthGrant, user: User, *,
         db.rollback()
         return _token_error("invalid_grant", "That connection is no longer current")
     if previous is not None:
+        # The successful UPDATE holds the family row lock, so simultaneous
+        # rotations cannot race this bound. Dropping history would reopen the
+        # replay gap; disconnect the family and require fresh consent instead.
+        if db.query(OAuthRetiredRefresh).filter_by(grant_id=grant.id).count() >= quota.MAX_RETIRED_REFRESHES_PER_GRANT:
+            from .connections import revoke_grant
+            revoke_grant(db, grant, lock_held=reviewer_locked)
+            return _token_error("invalid_grant", "This connection must be authorized again")
         # Publish the successor and the predecessor's verifier atomically.
         # Never store the raw token, and never insert a verifier on a lost CAS.
         db.add(OAuthRetiredRefresh(verifier=previous, grant_id=grant.id))
@@ -655,7 +663,7 @@ def token(request: Request, grant_type: str = Form(...),
 def _token_grant(db, request, grant_type, code, redirect_uri, client_id, code_verifier, presented_secret, refresh_token, *, reviewer_locked=False):
     if grant_type == "authorization_code":
         return _exchange_code(db, request, code, redirect_uri, client_id,
-                              code_verifier, presented_secret)
+                              code_verifier, presented_secret, reviewer_locked=reviewer_locked)
     if grant_type == "refresh_token":
         return _refresh(db, request, refresh_token, client_id, presented_secret, reviewer_locked=reviewer_locked)
     return _token_error("unsupported_grant_type", f"Unsupported grant_type '{grant_type}'")
@@ -663,7 +671,7 @@ def _token_grant(db, request, grant_type, code, redirect_uri, client_id, code_ve
 
 def _exchange_code(db: Session, request: Request, raw_code: str | None,
                    redirect_uri: str | None, client_id: str | None,
-                   verifier: str | None, presented_secret: str | None) -> JSONResponse:
+                   verifier: str | None, presented_secret: str | None, *, reviewer_locked=False) -> JSONResponse:
     if not raw_code or not verifier:
         return _token_error("invalid_request", "code and code_verifier are required")
 
@@ -733,7 +741,7 @@ def _exchange_code(db: Session, request: Request, raw_code: str | None,
     db.refresh(grant)
     audit.record(db, user_id=user.id, grant_id=grant.id,
                  client_name=grant.client_name, event=audit.CONNECTED)
-    return _issue(db, request, grant, user)
+    return _issue(db, request, grant, user, reviewer_locked=reviewer_locked)
 
 
 def _refresh(db: Session, request: Request, raw_refresh: str | None,
@@ -785,7 +793,8 @@ def _refresh(db: Session, request: Request, raw_refresh: str | None,
         revoke_grant(db, grant, lock_held=reviewer_locked)
         return _token_error("invalid_grant", "That connection is no longer current")
 
-    response = _issue(db, request, grant, user, expected_refresh=expected_refresh)
+    response = _issue(db, request, grant, user, expected_refresh=expected_refresh,
+                      reviewer_locked=reviewer_locked)
     if response.status_code != 200:
         # The compare-and-swap can lose to a simultaneous successful refresh.
         # Its transaction has rolled back. Re-read history and handle a proven

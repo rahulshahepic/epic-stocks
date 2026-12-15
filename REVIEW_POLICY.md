@@ -25,7 +25,8 @@ unavailable, and check relevant fixture and test-tool changes. See
 
 ### Issue follow-through
 
-For every PR linked to an issue, update the issue before requesting review.
+Before requesting review, update the issue that tracks the PR. If no issue
+exists, open one. A promotion can use the issues for its carried PRs.
 Link the PR and record exactly what it covers. Put each remaining acceptance
 criterion or follow-up on the issue as an unchecked checklist item. Keep the
 original scope visible. When the PR changes scope, refresh the issue before
@@ -36,8 +37,6 @@ issue update.
 Partial PRs use `Refs #<number>` rather than closing keywords. The reviewer
 checks that the issue reflects the current PR scope and requests changes if
 the record is missing, stale, or implies completion with work outstanding.
-Work directly requested by Rahul that has no GitHub issue should cite the
-request in the PR.
 
 After each merge, the implementer updates the issue with the merged PR,
 destination branch, and relevant verification. Close the issue as completed

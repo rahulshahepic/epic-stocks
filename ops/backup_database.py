@@ -381,6 +381,34 @@ def _commit(deploy_path):
     return None
 
 
+def fetch(store, environment, stamp, dest):
+    """Publish the whole verified run in one same-filesystem rename."""
+    if dest.is_symlink() or (dest.exists() and (not dest.is_dir() or any(dest.iterdir()))):
+        raise BackupError("Choose a new or empty restore directory with --dest")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    prefix = f"{environment}/{stamp}"
+    with tempfile.TemporaryDirectory(dir=dest.parent, prefix=".backup-fetch-") as temp:
+        bundle = Path(temp) / "restore"
+        bundle.mkdir(mode=0o700)
+        path = bundle / "manifest.json"
+        store.download(f"{prefix}/manifest.json", path)
+        try:
+            manifest = json.loads(path.read_text(encoding="utf-8"))
+            created = datetime.fromisoformat(manifest["created_at_utc"])
+        except (ValueError, KeyError, TypeError) as exc:
+            raise BackupError("Invalid backup manifest") from exc
+        if (type(manifest.get("format")) is not int or manifest["format"] != 1
+                or manifest.get("environment") != environment
+                or created.utcoffset() != timedelta(0) or created.strftime(STAMP_FORMAT) != stamp):
+            raise BackupError("Backup manifest does not match the selected environment, run or format")
+        for name, field in (("database.dump.age", "database_encrypted_sha256"),
+                            ("secrets.tar.age", "secrets_encrypted_sha256")):
+            store.download(f"{prefix}/{name}", bundle / name)
+            if sha256_file(bundle / name) != manifest.get(field):
+                raise BackupError(f"Downloaded {name} does not match its manifest")
+        bundle.rename(dest)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
@@ -394,7 +422,7 @@ def main(argv=None):
     p_fetch = sub.add_parser("fetch", help="Download one run's encrypted files")
     p_fetch.add_argument("--environment", choices=("staging", "production"), required=True)
     p_fetch.add_argument("--run", default="latest")
-    p_fetch.add_argument("--dest", type=Path, default=Path("."))
+    p_fetch.add_argument("--dest", type=Path, default=Path("restore"), help="New or empty directory (default: restore)")
     args = parser.parse_args(argv)
     try:
         if args.command == "run":
@@ -413,14 +441,10 @@ def main(argv=None):
         stamp = complete[0] if args.run == "latest" and complete else args.run
         if stamp not in complete:
             raise BackupError("No such complete backup run")
-        args.dest.mkdir(parents=True, exist_ok=True)
-        for name in ("manifest.json", "database.dump.age", "secrets.tar.age"):
-            store.download(f"{args.environment}/{stamp}/{name}", args.dest / name)
-        manifest = json.loads((args.dest / "manifest.json").read_text())
-        for name, field in (("database.dump.age", "database_encrypted_sha256"),
-                            ("secrets.tar.age", "secrets_encrypted_sha256")):
-            if sha256_file(args.dest / name) != manifest[field]:
-                raise BackupError(f"Downloaded {name} does not match its manifest")
+        try:
+            fetch(store, args.environment, stamp, args.dest)
+        except (OSError, http.client.HTTPException) as exc:
+            raise BackupError("Could not download or publish the restore directory") from exc
         print(f"Fetched {args.environment}/{stamp} into {args.dest}")
         return 0
     except BackupError as exc:

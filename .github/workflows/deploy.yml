@@ -6,6 +6,10 @@ on:
 permissions:
   contents: read
 jobs:
+  test-deploy-commit:
+    # The same-repository workflow and its checkouts use this run's commit.
+    uses: ./.github/workflows/test.yml
+
   caddy-validate:
     runs-on: ubuntu-latest
     steps:
@@ -23,7 +27,7 @@ jobs:
             caddy:2 caddy validate --config /etc/caddy/Caddyfile
 
   deploy:
-    needs: [caddy-validate]
+    needs: [caddy-validate, test-deploy-commit]
     runs-on: ubuntu-latest
     environment: ${{ github.ref_name == 'main' && 'production' || 'staging' }}
     steps:

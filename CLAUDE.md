@@ -17,7 +17,7 @@ this instruction is the explicit request. Pushing commits without a PR leaves
 work nobody can see or review. When Claude wrote changes, record an
 `Implemented by: Claude` line and apply the matching GitHub label. Record the
 other implementers and apply their assistant labels before requesting review.
-Follow the request and transition rules in REVIEW_POLICY.md.
+Use the unnamed exact-head request in REVIEW_POLICY.md for each new batch.
 Leave the existing claimant’s labels and threads in place.
 
 **Watch your own PR until it merges.** After posting the review request,

@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import Sales, { TaxCard } from '../app/pages/Sales.tsx'
-import { api } from '../api.ts'
+import { api, ConflictError } from '../api.ts'
 
 const MOCK_SALES = [
   {
@@ -169,6 +169,47 @@ describe('Sales', () => {
     await userEvent.click(screen.getByText('+ Sale'))
     await userEvent.click(screen.getByText('Cancel'))
     expect(screen.getByText('Sales')).toBeInTheDocument()
+  })
+
+  it('keeps unsaved edits retryable after a network failure and uses the loaded version', async () => {
+    mockApi()
+    const update = vi.spyOn(api, 'updateSale')
+      .mockRejectedValueOnce(new Error('Offline'))
+      .mockResolvedValueOnce({ ...MOCK_SALES[1], loan_id: null, version: 2, notes: 'Corrected' })
+    renderSales()
+    await userEvent.click((await screen.findAllByRole('button', { name: 'Edit sale' }))[0])
+    fireEvent.change(screen.getByLabelText('Notes (optional)'), { target: { value: 'Corrected' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByText('Offline')).toBeVisible()
+    expect(screen.getByLabelText('Notes (optional)')).toHaveValue('Corrected')
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await screen.findByText('2 sales')
+    expect(update).toHaveBeenCalledTimes(2)
+    expect(update).toHaveBeenLastCalledWith(2, expect.objectContaining({ version: 1, notes: 'Corrected' }))
+  })
+
+  it('shows a stale-version conflict and reloads instead of overwriting', async () => {
+    mockApi()
+    const update = vi.spyOn(api, 'updateSale').mockRejectedValueOnce(new ConflictError(2))
+    renderSales()
+    await userEvent.click((await screen.findAllByRole('button', { name: 'Edit sale' }))[0])
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByText(/This record was changed on another device/)).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Reload latest' }))
+    await screen.findByText('2 sales')
+    expect(update).toHaveBeenCalledOnce()
+  })
+
+  it('does not delete when confirmation is cancelled', async () => {
+    mockApi()
+    const remove = vi.spyOn(api, 'deleteSale').mockResolvedValue(undefined)
+    vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
+    renderSales()
+    await userEvent.click((await screen.findAllByRole('button', { name: 'Edit sale' }))[0])
+    fireEvent.click(screen.getByRole('button', { name: 'Delete sale' }))
+    expect(remove).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Delete sale' }))
+    await waitFor(() => expect(remove).toHaveBeenCalledWith(2))
   })
 
   it('shows Tax column header', async () => {

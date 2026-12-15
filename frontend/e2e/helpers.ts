@@ -37,11 +37,12 @@ export async function loginAs(page: Page, email: string, name = 'Test User') {
  * tight timeouts that fail fast on real bugs.
  */
 export async function navigateTo(page: Page, label: string) {
-  const mobileNav = page.getByRole('navigation', { name: 'Mobile navigation' })
-  const mobile = await mobileNav.isVisible()
-  const navigation = mobile
-    ? mobileNav
-    : page.getByRole('navigation', { name: 'Main navigation' })
+  // A route reset or viewport change can briefly unmount the responsive shell.
+  // Wait for whichever navigation is actually visible, rather than sampling
+  // mobile visibility once and then permanently choosing the desktop locator.
+  const navigation = page.getByRole('navigation', { name: 'Mobile navigation' })
+    .or(page.getByRole('navigation', { name: 'Main navigation' }))
+  await expect(navigation).toBeVisible({ timeout: 15_000 })
   if (!['Dashboard', 'Planning', 'Settings'].includes(label)) {
     await navigation.getByRole('button', { name: 'More', exact: true }).click()
   }

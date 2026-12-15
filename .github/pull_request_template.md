@@ -11,7 +11,14 @@ Use `Review request: head <full SHA>` and see REVIEW_POLICY.md for re-review rul
 
 ## Verification
 
-<!-- Add a row for each changed behavior or verification scenario. Attach or link the actual evidence. -->
+<!--
+Add a row for each changed behavior or verification scenario. Identify the tests
+that assert the changed cases (including material branches), E2E and accessibility
+coverage where applicable, and any updated README screenshots. Link the test
+results and visual evidence. Explain any coverage that is inapplicable if the
+reason is unclear from the diff. Missing applicable coverage blocks approval.
+See REVIEW_POLICY.md, Required coverage.
+-->
 
 | Scenario and entry point | Environment and commit/build | Expected | Observed and evidence |
 | --- | --- | --- | --- |

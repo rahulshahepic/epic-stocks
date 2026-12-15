@@ -3,7 +3,7 @@ Implemented by: <!-- Assistant name or GitHub handle. Repeat this line for each 
 Use `Implemented by: Codex` (includes ChatGPT), `Implemented by: Claude`, or `Implemented by: Muse`.
 For promotions, label assistants who prepared the promotion itself. List carried PRs and their implementers separately.
 After verifying authorship labels, add Needs Review and post an unnamed request.
-Use `Review request: head <full SHA>` and see REVIEW_POLICY.md for re-review rules. -->
+Use `Review request: head <full SHA>` and see REVIEW_POLICY.md for status transitions and re-review rules. -->
 
 ## Summary
 

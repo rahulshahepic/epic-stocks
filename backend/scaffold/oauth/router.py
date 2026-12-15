@@ -42,7 +42,7 @@ from .clients import (
 )
 from .settings import mcp_enabled
 from . import audit
-from .models import OAuthAuthCode, OAuthGrant
+from .models import OAuthAuthCode, OAuthGrant, OAuthRetiredRefresh
 from .tokens import (
     AUTH_CODE_TTL, REFRESH_TTL, canonical_resource, code_verifier, issuer,
     mint_access_token, new_secret, pkce_matches, refresh_verifier,
@@ -557,8 +557,17 @@ def _issue(db: Session, request: Request, grant: OAuthGrant, user: User, *,
     raw_refresh = new_secret()
     now = datetime.now(timezone.utc)
     rotation = update(OAuthGrant).where(OAuthGrant.id == grant.id)
-    if expected_refresh is not None:
+    if expected_refresh is None:
+        # Re-authorization also replaces a token in the existing grant family.
+        # Lock the row so we retire the verifier actually being replaced.
+        current = db.query(OAuthGrant).filter_by(id=grant.id).with_for_update().populate_existing().first()
+        if current is None:
+            db.rollback()
+            return _token_error("invalid_grant", "That connection is no longer current")
+        previous = current.refresh_token
+    else:
         # A refresh can replace only the verifier it already checked.
+        previous = expected_refresh
         rotation = rotation.where(OAuthGrant.refresh_token == expected_refresh)
     result = db.execute(rotation.values(
         refresh_token=refresh_verifier(raw_refresh),
@@ -568,15 +577,24 @@ def _issue(db: Session, request: Request, grant: OAuthGrant, user: User, *,
     if result.rowcount != 1:
         db.rollback()
         return _token_error("invalid_grant", "That connection is no longer current")
+    if previous is not None:
+        # Publish the successor and the predecessor's verifier atomically.
+        # Never store the raw token, and never insert a verifier on a lost CAS.
+        db.add(OAuthRetiredRefresh(verifier=previous, grant_id=grant.id))
+    # Snapshot before commit: a racing replay can revoke the grant as soon
+    # as this transaction publishes the retired verifier. Do not ORM-refresh
+    # a deleted grant while constructing the successful rotation response.
+    grant_id, scope, client_id = grant.id, grant.scope, grant.client_id
+    user_id, session_version = user.id, int(user.session_version)
     db.commit()
 
     access, expires_in = mint_access_token(
-        grant_id=grant.id,
-        user_id=user.id,
-        session_version=int(user.session_version),
-        scope=grant.scope,
+        grant_id=grant_id,
+        user_id=user_id,
+        session_version=session_version,
+        scope=scope,
         audience=canonical_resource(request, admin=_admin(request)),
-        client_id=grant.client_id,
+        client_id=client_id,
     )
     return JSONResponse(
         {
@@ -584,10 +602,21 @@ def _issue(db: Session, request: Request, grant: OAuthGrant, user: User, *,
             "token_type": "Bearer",
             "expires_in": expires_in,
             "refresh_token": raw_refresh,
-            "scope": grant.scope,
+            "scope": scope,
         },
         headers={"Cache-Control": "no-store"},
     )
+
+
+def _refresh_grant(db: Session, verifier: str) -> tuple[OAuthGrant | None, bool]:
+    """Locate a live family by its current or previously rotated verifier."""
+    grant = db.query(OAuthGrant).filter_by(refresh_token=verifier).populate_existing().first()
+    if grant is not None:
+        return grant, False
+    grant = db.query(OAuthGrant).join(
+        OAuthRetiredRefresh, OAuthRetiredRefresh.grant_id == OAuthGrant.id
+    ).filter(OAuthRetiredRefresh.verifier == verifier).populate_existing().first()
+    return grant, grant is not None
 
 
 @router.post("/token")
@@ -613,7 +642,7 @@ def token(request: Request, grant_type: str = Form(...),
     if grant_type == 'authorization_code' and code:
         row = db.query(OAuthAuthCode).filter_by(code=code_verifier_of(code)).first()
     elif grant_type == 'refresh_token' and refresh_token:
-        row = db.query(OAuthGrant).filter_by(refresh_token=refresh_verifier(refresh_token)).first()
+        row, _ = _refresh_grant(db, refresh_verifier(refresh_token))
     user = db.get(User, row.user_id) if row else None
     if not enabled and (row is None or not scope_defs.has_scope(row.scope, scope_defs.ADMIN_OPERATE)
                         or user is None or not _is_site_admin(user)):
@@ -708,17 +737,18 @@ def _exchange_code(db: Session, request: Request, raw_code: str | None,
 
 
 def _refresh(db: Session, request: Request, raw_refresh: str | None,
-             client_id: str | None, presented_secret: str | None, *, reviewer_locked=False) -> JSONResponse:
+             client_id: str | None, presented_secret: str | None, *, reviewer_locked=False,
+             replay_only=False) -> JSONResponse:
     if not raw_refresh:
         return _token_error("invalid_request", "refresh_token is required")
 
     expected_refresh = refresh_verifier(raw_refresh)
-    grant = db.query(OAuthGrant).filter(OAuthGrant.refresh_token == expected_refresh).first()
-    if grant is None:
+    grant, replayed = _refresh_grant(db, expected_refresh)
+    if grant is None or (replay_only and not replayed):
         return _token_error("invalid_grant", "That refresh token is not valid")
     if scope_defs.is_admin_scope(grant.scope) != _admin(request):
         return _token_error("invalid_grant", "That connection belongs to another MCP server")
-    if grant.refresh_expires_at and _aware(grant.refresh_expires_at) < datetime.now(timezone.utc):
+    if not replayed and grant.refresh_expires_at and _aware(grant.refresh_expires_at) < datetime.now(timezone.utc):
         return _token_error("invalid_grant", "That refresh token has expired")
     if client_id and client_id != grant.client_id:
         return _token_error("invalid_grant", "That token was issued to another client")
@@ -747,7 +777,22 @@ def _refresh(db: Session, request: Request, raw_refresh: str | None,
         revoke_grant(db, grant, lock_held=reviewer_locked)
         return _token_error("invalid_grant", "This connection was signed out. Connect again.")
 
-    return _issue(db, request, grant, user, expected_refresh=expected_refresh)
+    if replayed:
+        # Only a known predecessor, presented to the correct issuer by its
+        # authenticated client, is evidence of reuse. Revoke the entire live
+        # family (including outstanding access tokens and staging fixtures).
+        from .connections import revoke_grant
+        revoke_grant(db, grant, lock_held=reviewer_locked)
+        return _token_error("invalid_grant", "That connection is no longer current")
+
+    response = _issue(db, request, grant, user, expected_refresh=expected_refresh)
+    if response.status_code != 200:
+        # The compare-and-swap can lose to a simultaneous successful refresh.
+        # Its transaction has rolled back. Re-read history and handle a proven
+        # replay, but never retry minting for the losing request.
+        return _refresh(db, request, raw_refresh, client_id, presented_secret,
+                        reviewer_locked=reviewer_locked, replay_only=True)
+    return response
 
 
 def _aware(value: datetime) -> datetime:

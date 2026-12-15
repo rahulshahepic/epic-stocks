@@ -435,3 +435,126 @@ def test_rotation_restore_recovers_keys(client, db_session, make_client):
             text("SELECT encrypted_key FROM users WHERE id = :id"), {"id": victim_id}
         ).scalar()
     assert restored_key == victim_key
+
+
+@pytest.mark.parametrize("fault", ["empty", "private", "commit"])
+def test_rotation_failure_is_private_atomic_and_retryable(client, db_session, fault):
+    from cryptography.exceptions import InvalidTag
+    from sqlalchemy.orm import Session
+    from scaffold import crypto, rotate_master_key
+
+    def state():
+        with TEST_ENGINE.connect() as conn:
+            return (
+                conn.execute(text("SELECT id, encrypted_key FROM users ORDER BY id")).all(),
+                conn.execute(text("SELECT key, value FROM system_settings "
+                                  "WHERE key IN ('master_key', 'master_key_version') ORDER BY key")).all(),
+                crypto.ENCRYPTION_MASTER_KEY, crypto._master_key_version,
+            )
+
+    with _admin_env():
+        _register_admin(client)
+        before = state()
+        assert before[0] and len(before[1]) == 2
+        original = rotate_master_key.decrypt_user_key
+        commit = Session.commit
+
+        def verify(blob, master):
+            if master != before[2]:
+                if fault == "empty":
+                    raise InvalidTag()
+                raise RuntimeError("private-diagnostic")
+            return original(blob, master)
+
+        def fail_commit(session):
+            if session.scalar(text("SELECT value FROM system_settings WHERE key='master_key_version'")) != str(before[3]):
+                raise RuntimeError("private-diagnostic")
+            commit(session)
+
+        failure = (patch.object(Session, "commit", fail_commit) if fault == "commit"
+                   else patch.object(rotate_master_key, "decrypt_user_key", verify))
+        with failure, patch("scaffold.email_sender.email_configured", return_value=True), \
+                patch("scaffold.email_sender.send_email") as mail:
+            response = client.post("/api/admin/rotate-key")
+        steps = [event["step"] for event in _parse_sse(response.text)]
+        assert steps[-2:] == ["rollback", "error"] and "done" not in steps
+        assert "private-diagnostic" not in response.text + str(mail.call_args_list)
+        mail.assert_called_once()
+        assert state() == before
+        assert not _get_maintenance_state(db_session)
+        assert _get_snapshot(db_session) is None
+        retry = client.post("/api/admin/rotate-key")
+        assert _parse_sse(retry.text)[-1]["step"] == "done"
+        after = state()
+        assert after[3] == before[3] + 1
+        assert [original(row[1], after[2]) for row in after[0]] == [
+            original(row[1], before[2]) for row in before[0]
+        ]
+
+
+def test_rotation_preserves_interrupted_snapshot(client, db_session):
+    with _admin_env():
+        _register_admin(client)
+        _write_snapshot(db_session, {42: "previous"})
+        result = client.post("/api/admin/rotate-key")
+        assert [e["step"] for e in _parse_sse(result.text)] == ["error"]
+        assert _get_snapshot(db_session) == {42: "previous"}
+
+
+@pytest.mark.skipif(not os.getenv("TEST_POSTGRES_URL"), reason="CI supplies TEST_POSTGRES_URL")
+def test_rotation_excludes_second_operator_until_transaction_ends(client):
+    from fastapi import HTTPException
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+    from scaffold.routers import admin
+
+    engine = create_engine(os.environ["TEST_POSTGRES_URL"])
+    try:
+        with Session(engine) as first, Session(engine) as second:
+            assert admin._rotation_lock(first)
+            assert [e["step"] for e in admin.key_rotation_events(second)] == ["error"]
+            with pytest.raises(HTTPException) as caught:
+                admin.rotation_restore(db=second)
+            assert caught.value.status_code == 409
+            first.rollback()
+            assert admin._rotation_lock(second)
+    finally:
+        engine.dispose()
+
+
+def test_interrupted_rotation_recovers_after_stream_close(client):
+    from tests.conftest import TestSession
+    from scaffold.routers.admin import key_rotation_events
+
+    with _admin_env():
+        _register_admin(client)
+        with TestSession() as db:
+            events = key_rotation_events(db)
+            assert [next(events)["step"] for _ in range(4)] == [
+                "snapshot", "maintenance", "rotating", "smoke",
+            ]
+            events.close()
+        assert client.get("/api/admin/rotation-status").json() == {
+            "snapshot_exists": True, "maintenance_active": True,
+        }
+        assert client.post("/api/admin/rotation-restore").json()["restored"] >= 1
+        assert _parse_sse(client.post("/api/admin/rotate-key").text)[-1]["step"] == "done"
+
+
+@pytest.mark.parametrize("missing", ["master_key", "master_key_version"])
+def test_rotation_refuses_missing_key_metadata(client, db_session, missing):
+    from scaffold import crypto
+
+    with _admin_env():
+        _register_admin(client)
+        original = crypto.ENCRYPTION_MASTER_KEY
+        keys = text("SELECT id, encrypted_key FROM users ORDER BY id")
+        before = db_session.execute(keys).all()
+        db_session.execute(text("DELETE FROM system_settings WHERE key=:k"), {"k": missing})
+        db_session.commit()
+        response = client.post("/api/admin/rotate-key")
+        assert _parse_sse(response.text)[-1]["step"] == "error"
+        assert db_session.execute(keys).all() == before
+        assert crypto.ENCRYPTION_MASTER_KEY == original
+        assert not _get_maintenance_state(db_session)
+        assert _get_snapshot(db_session) is None

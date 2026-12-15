@@ -295,3 +295,44 @@ def test_restore_backup_wrong_user(client, make_client):
     with make_client("user2@example.com") as client2:
         resp = client2.post(f"/api/import/backups/{backups[0]['id']}/restore")
         assert resp.status_code == 404
+
+
+def test_bad_price_dates_do_not_replace_account_or_create_backup(client):
+    from tests.conftest import seed_grant
+
+    register_user(client)
+    seed_grant(client)
+    assert client.post("/api/prices", json={"effective_date": "2020-01-01", "price": 10}).status_code == 201
+    paths = ("/api/grants", "/api/prices", "/api/import/backups")
+    before = [client.get(path).json() for path in paths]
+    workbook = openpyxl.Workbook()
+    schedule = workbook.active
+    schedule.title = "Schedule"
+    schedule.append(["Year", "Type", "Shares", "Price", "Vest Start", "Periods", "Exercise Date"])
+    schedule.append([2021, "Purchase", 50, 2, "2022-01-01", 4, "2021-12-31"])
+    prices = workbook.create_sheet("Prices")
+    prices.append(["Date", "Price"])
+    prices.append(["2024-02-30", 15])
+    prices.append(["2025-01-01", 20])
+    prices.append(["2025-01-01", 25])
+    prices.append([123, 30])
+
+    def upload():
+        data = io.BytesIO()
+        workbook.save(data)
+        return client.post("/api/import/excel", files={"file": ("prices.xlsx", data.getvalue())})
+
+    rejected = upload()
+    assert rejected.status_code == 400
+    assert "Row 2: date is not a valid date" in rejected.json()["detail"]
+    assert "Row 5: date is not a valid date" in rejected.json()["detail"]
+    assert "Duplicate price: 2025-01-01" in rejected.json()["detail"]
+    assert [client.get(path).json() for path in paths] == before
+    prices["A2"] = "2024-02-29"
+    prices["A4"] = "2026-01-01"
+    prices.delete_rows(5)
+    assert upload().status_code == 201
+    assert [g["year"] for g in client.get(paths[0]).json()] == [2021]
+    assert {p["effective_date"] for p in client.get(paths[1]).json()} == {
+        "2024-02-29", "2025-01-01", "2026-01-01"}
+    assert len(client.get(paths[2]).json()) == 1

@@ -407,7 +407,7 @@ def test_prune_keeps_newest_seven_and_retention_and_drops_stale_partials(s3):
     fresh_partial = run_keys(1.5, complete=False)
     run_keys(3.5, complete=False)  # stale partial: removed
     other_env = run_keys(90, environment="production")
-    assert backup.prune(store, "staging", NOW, 30) == 3
+    assert backup.prune(store, "staging", NOW, 30) == (3, (NOW - timedelta(days=19)).isoformat())
     stamps = {k.split("/")[1] for k in FakeS3.objects if k.startswith("staging/")}
     assert stamps == set(recent) | {fresh_partial}
     assert other_env in {k.split("/")[1] for k in FakeS3.objects}
@@ -416,7 +416,7 @@ def test_prune_keeps_newest_seven_and_retention_and_drops_stale_partials(s3):
     # Fewer than seven complete runs: nothing is deleted however old, so a stopped timer can't empty the bucket.
     FakeS3.objects.clear()
     old = [run_keys(d) for d in (100, 200, 300)]
-    assert backup.prune(store, "staging", NOW, 30) == 0
+    assert backup.prune(store, "staging", NOW, 30) == (0, None)
     assert {k.split("/")[1] for k in FakeS3.objects} == set(old)
 
 
@@ -700,3 +700,53 @@ def test_backup_failure_does_not_abort_deploy(fake_host, failed_command):
     assert result.returncode == 0, result.stderr
     assert "::warning::Off-site backup setup failed" in result.stdout
     assert "app-deploy-continues" in result.stdout
+
+
+@pytest.mark.parametrize("outage", ["list", "delete", "sparse"])
+def test_marker_retention_follows_actual_archives_through_retry(host, tmp_path, monkeypatch, outage):
+    from services import backup_admin, tombstone_protocol as protocol
+    from services.tombstones import record_deletion
+
+    deploy, env, status = host
+    env["BACKUP_R2_ACCOUNT_ID"] = "a" * 32
+    snapshot = tmp_path / "host.json"
+    monkeypatch.setenv("APP_ENV", "staging")
+    monkeypatch.setenv("BACKUP_SETTINGS_DIR", str(tmp_path))
+    monkeypatch.setenv("DIAGNOSTICS_HOST_FILE", str(snapshot))
+    monkeypatch.setattr(collector, "command", lambda args: None)
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    path = tmp_path / protocol.FILE_NAME
+    old = [protocol.entry_for("google", f"deleted-{n}", now - timedelta(days=120),
+                              now - timedelta(days=60)) for n in range(10)]
+    backup_admin.write_json(path, {"version": 1, "entries": old})
+
+    def archive(days):
+        stamp = (now - timedelta(days=days)).strftime(backup.STAMP_FORMAT)
+        key = f"staging/{stamp}/manifest.json"
+        FakeS3.objects[key] = b"manifest"
+        return key
+
+    oldest = archive(90)
+    if outage != "sparse":
+        for day in range(1, 7):
+            archive(day)
+        FakeS3.fail = {"GET" if outage == "list" else "DELETE"}
+
+    def upload(at):
+        assert backup.run("staging", deploy, status, env=env, now=at, cmd=dump_cmd()) == 0
+        collector.collect("staging", snapshot, status)
+        assert backup_admin.status()["state"] == "succeeded"
+
+    upload(now)
+    assert oldest in FakeS3.objects
+    record_deletion("google", "new", now)
+    assert len(protocol.read_entries(path)) == 11
+    FakeS3.fail = set()
+    for day in range(1, 7):
+        archive(day)
+    upload(now + timedelta(seconds=1))
+    assert oldest not in FakeS3.objects
+    record_deletion("google", "newer", now)
+    kept = protocol.read_entries(path)
+    assert len(kept) == 7
+    assert protocol.subject_hash("google", "new") in {e["subject_hash"] for e in kept}

@@ -27,7 +27,6 @@ FILE_NAME = "deleted-accounts.json"
 VERSION = 1
 MAX_BYTES = 262144
 KEEP_NEWEST = 7
-DEFAULT_RETENTION_DAYS = 30
 _HASH_RE = re.compile(r"^[0-9a-f]{64}$")
 _ENTRY_KEYS = {"subject_hash", "account_created_at", "deleted_at"}
 
@@ -103,9 +102,7 @@ def entry_for(provider_name, subject, account_created_at, deleted_at):
 
 
 def prune_entries(entries, now, retention_days):
-    """Keep an entry exactly as long as a backup could resurrect its account:
-    the retention window, plus the newest KEEP_NEWEST entries regardless of
-    age — the same window + keep-newest floor the backups themselves use."""
+    """Keep entries within the verified archive window and the newest KEEP_NEWEST markers."""
     ordered = sorted(entries, key=lambda e: e["deleted_at"], reverse=True)
     kept = []
     for index, entry in enumerate(ordered):

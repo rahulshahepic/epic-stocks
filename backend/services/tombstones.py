@@ -23,35 +23,27 @@ def _aware(value):
     return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
 
 
-def _retention_days():
-    """Mirror the operator's backup retention: a tombstone only needs to
-    outlive the backups that could resurrect its account."""
-    try:
-        from services import backup_admin
-        observed, _ = backup_admin.snapshot()
-        settings, _, _ = backup_admin.current_settings(observed)
-        days = settings.get("retention_days")
-        if type(days) is int and days >= 1:
-            return days
-    except Exception:
-        pass
-    return protocol.DEFAULT_RETENTION_DAYS
+def _pruning_window(now):
+    """Only retire markers older than every complete archive in the last successful inventory."""
+    from services import backup_admin
+    from services.backup_protocol import backup_state, destination_id, timestamp
 
-
-def _backups_running():
-    """Pruning is only safe while backups verifiably run on schedule: the
-    window + keep-newest arithmetic assumes the host prunes its archives
-    the same way. When the host's status cannot be verified — diagnostics
-    stale, backups overdue or stopped — entries are kept, not pruned, so
-    a kept archive can never outlive its marker. The store's size cap
-    still bounds growth and fails loudly long before it matters."""
+    observed, _ = backup_admin.snapshot()
+    if (backup_state(observed, now) != "succeeded" or observed.get("last_result") != "success"
+            or observed.get("prune_error") or observed.get("pruned_runs") is None):
+        return None
+    oldest = timestamp(observed.get("oldest_retained_utc"))
+    if oldest is None or oldest > timestamp(observed["last_success_utc"]):
+        return None
     try:
-        from services import backup_admin
-        from services.backup_protocol import backup_state
-        observed, _ = backup_admin.snapshot()
-        return backup_state(observed, datetime.now(timezone.utc)) == "succeeded"
-    except Exception:
-        return False
+        settings, rev, _ = backup_admin.current_settings(observed)
+    except (OSError, ValueError):
+        return None
+    if (not settings["enabled"] or rev != observed.get("settings_revision")
+            or destination_id(settings) != observed.get("backup_destination_id")):
+        return None
+    # A sparse schedule can keep even very old archives among the newest seven.
+    return max(settings["retention_days"], protocol.KEEP_NEWEST, (now - oldest).days + 1)
 
 
 def record_deletion(provider_name, subject, account_created_at, deleted_at=None):
@@ -69,12 +61,10 @@ def record_deletion(provider_name, subject, account_created_at, deleted_at=None)
         entries = protocol.read_entries(path)
         entries = [e for e in entries if e["subject_hash"] != entry["subject_hash"]]
         entries.append(entry)
-        if _backups_running():
-            # The window never drops below the keep-newest count: the host
-            # keeps that many backup runs (about that many days at a daily
-            # cadence) even when the configured window is shorter.
-            window = max(_retention_days(), protocol.KEEP_NEWEST)
-            entries = protocol.prune_entries(entries, datetime.now(timezone.utc), window)
+        now = datetime.now(timezone.utc)
+        window = _pruning_window(now)
+        if window is not None:
+            entries = protocol.prune_entries(entries, now, window)
         write_json(path, {"version": protocol.VERSION, "entries": entries})
     return True
 

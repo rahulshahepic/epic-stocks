@@ -23,6 +23,28 @@ verify that the PR records the staging baseline or explains why it was
 unavailable, and check relevant fixture and test-tool changes. See
 [staging MCP validation](CLAUDE.md#staging-mcp-validation).
 
+### Issue follow-through
+
+Before requesting review, update the issue that tracks the PR. If no issue
+exists, open one. A promotion can use the issues for its carried PRs.
+Link the PR and record exactly what it covers. Put each remaining acceptance
+criterion or follow-up on the issue as an unchecked checklist item. Keep the
+original scope visible. When the PR changes scope, refresh the issue before
+requesting re-review. For promotions, update each carried issue with its
+promotion status. A PR description or verification table does not replace the
+issue update.
+
+Partial PRs use `Refs #<number>` rather than closing keywords. The reviewer
+checks that the issue reflects the current PR scope and requests changes if
+the record is missing, stale, or implies completion with work outstanding.
+
+After each merge, the implementer updates the issue with the merged PR,
+destination branch, and relevant verification. Close the issue as completed
+when the final change lands on the branch the issue requires (normally
+`main`) and all acceptance criteria are verified. Record the verification
+and closing PR on the issue, and verify its GitHub state. If verification
+depends on a deployed environment, keep that item open until it passes.
+
 ### Required coverage
 
 Before requesting review, add or extend automated tests for new or changed

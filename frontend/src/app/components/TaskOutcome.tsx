@@ -25,6 +25,6 @@ export default function TaskOutcome() {
   return <section role="status" className="mb-4 space-y-2 rounded-xl border border-cs-border bg-cs-surface p-4 text-sm text-cs-text">
     <div className="flex justify-between gap-3"><h2 className="font-semibold">{message}</h2><button aria-label="Dismiss saved result" onClick={() => { sequence.current++; setMessage('') }} className="min-h-11 px-2 text-xs underline">Dismiss</button></div>
     {summary.slice(0, 3).map(s => <p key={s} className="text-xs text-cs-text-2">{s}</p>)}
-    <div className="flex flex-wrap gap-4"><Link to="/" className="min-h-11 py-2 font-semibold text-cs-brand">See updated position →</Link><Link to="/retirement" className="min-h-11 py-2 font-semibold text-cs-brand">Review retirement</Link></div>
+    <div className="flex flex-wrap gap-4"><Link to="/" className="min-h-11 py-2 font-semibold text-rose-700 dark:text-rose-300">See updated position →</Link><Link to="/retirement" className="min-h-11 py-2 font-semibold text-rose-700 dark:text-rose-300">Review retirement</Link></div>
   </section>
 }

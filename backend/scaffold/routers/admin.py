@@ -25,7 +25,7 @@ router = APIRouter(prefix="/api/admin", tags=["admin"])
 
 _TEST_NOTIFY_LIMIT = 5
 
-# Fixed advisory lock key for key rotation (PostgreSQL session-level lock).
+# Fixed advisory lock key for key rotation (PostgreSQL transaction-level lock).
 _ROTATION_LOCK_KEY = 1234567890
 
 
@@ -1742,6 +1742,16 @@ def reenable_email(user_id: int, admin: User = Depends(get_admin_user), db: Sess
 # Encryption key rotation
 # ============================================================
 
+def _rotation_lock(db, *, wait=False) -> bool:
+    if db.get_bind().dialect.name != "postgresql":
+        return True
+    params = {"k": _ROTATION_LOCK_KEY}
+    if wait:
+        db.execute(text("SELECT pg_advisory_xact_lock(:k)"), params)
+        return True
+    return bool(db.scalar(text("SELECT pg_try_advisory_xact_lock(:k)"), params))
+
+
 def _get_snapshot(db) -> dict[int, str] | None:
     """Read the rotation snapshot from system_settings, or return None if absent."""
     row = db.execute(
@@ -1752,18 +1762,21 @@ def _get_snapshot(db) -> dict[int, str] | None:
     return {int(k): v for k, v in json.loads(row).items()}
 
 
-def _write_snapshot(db, snapshot: dict[int, str]) -> None:
-    value = json.dumps({str(k): v for k, v in snapshot.items()})
-    if db.execute(text("SELECT 1 FROM system_settings WHERE key = 'rotation_snapshot'")).scalar():
-        db.execute(text("UPDATE system_settings SET value = :v WHERE key = 'rotation_snapshot'"), {"v": value})
-    else:
-        db.execute(text("INSERT INTO system_settings (key, value) VALUES ('rotation_snapshot', :v)"), {"v": value})
-    db.commit()
+def _begin_rotation(db, snapshot: dict[int, str]) -> bool:
+    result = db.execute(
+        text("INSERT INTO system_settings (key, value) VALUES ('rotation_snapshot', :v) "
+             "ON CONFLICT (key) DO NOTHING"),
+        {"v": json.dumps(snapshot)},
+    )
+    if result.rowcount != 1:
+        db.rollback()
+        return False
+    set_maintenance(db, True)
+    return True
 
 
 def _delete_snapshot(db) -> None:
     db.execute(text("DELETE FROM system_settings WHERE key = 'rotation_snapshot'"))
-    db.commit()
 
 
 class RotationStatus(BaseModel):
@@ -1788,6 +1801,8 @@ def rotation_restore(admin: User = Depends(get_admin_user), db: Session = Depend
     Safe to call when rotation completed successfully and the snapshot row is
     stale — the endpoint just returns 404 if no snapshot exists.
     """
+    if not _rotation_lock(db):
+        raise HTTPException(status_code=409, detail="Another rotation is already in progress")
     snapshot = _get_snapshot(db)
     if snapshot is None:
         raise HTTPException(status_code=404, detail="No rotation snapshot found")
@@ -1797,8 +1812,6 @@ def rotation_restore(admin: User = Depends(get_admin_user), db: Session = Depend
             text("UPDATE users SET encrypted_key = :k WHERE id = :id"),
             {"k": enc_key, "id": uid},
         )
-    db.commit()
-
     _delete_snapshot(db)
     set_maintenance(db, False)
     return {"restored": len(snapshot)}
@@ -1817,7 +1830,6 @@ def rotate_key(admin: User = Depends(get_admin_user), db: Session = Depends(get_
 def key_rotation_events(db: Session):
     """Re-wrap and verify user keys, preserving the snapshot/rollback protocol."""
     import scaffold.crypto as crypto_module
-    import database as _db_module
     from scaffold.rotate_master_key import encrypt_user_key as _wrap, decrypt_user_key as _unwrap
 
     def event(step: str, msg: str) -> dict:
@@ -1828,89 +1840,55 @@ def key_rotation_events(db: Session):
         return
     old_master = crypto_module.ENCRYPTION_MASTER_KEY
 
-    # Acquire PostgreSQL advisory lock to prevent concurrent rotations across replicas.
-    # SQLite (test environment) skips this.
-    lock_acquired = False
-    if not _db_module._is_sqlite:
-        try:
-            lock_acquired = db.execute(
-                text("SELECT pg_try_advisory_lock(:k)"), {"k": _ROTATION_LOCK_KEY}
-            ).scalar()
-            if not lock_acquired:
-                yield event("error", "Another rotation is already in progress on another instance")
-                return
-        except Exception as exc:
-            logger.warning("Advisory lock unavailable: %s", exc)
+    # Serialize snapshot creation across replicas. The committed snapshot
+    # prevents another rotation until this one completes or is recovered.
+    if not _rotation_lock(db):
+        yield event("error", "Another rotation is already in progress")
+        return
 
-    # --- 1. Snapshot (persisted to DB so a crash doesn't lose old keys) ---
-    rows = db.execute(
+    snapshot = dict(db.execute(
         text("SELECT id, encrypted_key FROM users WHERE encrypted_key IS NOT NULL")
-    ).fetchall()
-    snapshot: dict[int, str] = {r[0]: r[1] for r in rows}
-    _write_snapshot(db, snapshot)
+    ).all())
+    if not _begin_rotation(db, snapshot):
+        yield event("error", "A rotation snapshot already exists. Check rotation status before retrying.")
+        return
+    # set_maintenance committed the recovery point. Reacquire before
+    # streaming progress, and stop if a restore already consumed it.
+    _rotation_lock(db, wait=True)
+    if _get_snapshot(db) != snapshot:
+        yield event("error", "Rotation interrupted. Check rotation status before retrying.")
+        return
     yield event("snapshot", f"Snapshotted {len(snapshot)} user key(s) to DB")
-
-    new_master = secrets.token_hex(32)
-
-    # --- 2. Enable maintenance (financial tables are encrypted; reads/writes
-    #        would fail mid-rotation — users table is not encrypted so login
-    #        still works during this window) ----------------------------
-    set_maintenance(db, True)
     yield event("maintenance", "Maintenance mode ON")
 
-    error_msg: str | None = None
+    error_msg = None
     try:
-        # --- 3. Re-wrap all user keys ---------------------------------
-        new_wrapped: dict[int, str] = {}
-        for uid, enc_key in snapshot.items():
-            raw = _unwrap(enc_key, old_master)
-            new_wrapped[uid] = _wrap(raw, new_master)
-
+        new_master = secrets.token_hex(32)
+        new_wrapped = {uid: _wrap(_unwrap(key, old_master), new_master)
+                       for uid, key in snapshot.items()}
         yield event("rotating", f"Re-wrapped {len(new_wrapped)} user key(s)")
 
-        # Write to DB
         for uid, new_enc in new_wrapped.items():
             db.execute(
                 text("UPDATE users SET encrypted_key = :k WHERE id = :id"),
                 {"k": new_enc, "id": uid},
             )
-        db.commit()
-
-        # --- 4. Smoke test -------------------------------------------
         for new_enc in new_wrapped.values():
-            _unwrap(new_enc, new_master)  # raises InvalidTag on failure
-
+            _unwrap(new_enc, new_master)
         yield event("smoke", "All user keys verified")
 
-        # --- 5. Persist new master key to system_settings -------------
-        crypto_module.update_master_key(new_master, db)
-        db.commit()
-        yield event("persist", "New key saved to DB — all replicas will reload automatically")
-
-    except Exception as exc:
-        error_msg = str(exc)
-        yield event("rollback", "Rolling back changes...")
-        try:
-            for uid, old_enc in snapshot.items():
-                db.execute(
-                    text("UPDATE users SET encrypted_key = :k WHERE id = :id"),
-                    {"k": old_enc, "id": uid},
-                )
-            db.commit()
-        except Exception:
-            pass
-    finally:
-        set_maintenance(db, False)
+        # Remove the old snapshot in the same commit as both levels of keys.
         _delete_snapshot(db)
-        # Release the advisory lock explicitly so it doesn't persist on the pooled connection
-        if lock_acquired and not _db_module._is_sqlite:
-            try:
-                db.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": _ROTATION_LOCK_KEY})
-                db.commit()
-            except Exception:
-                pass
-
+        crypto_module.update_master_key(new_master, db)
+    except Exception:
+        db.rollback()
+        error_msg = "Key rotation failed. Check rotation status before retrying."
+        _rotation_lock(db, wait=True)
+        if _get_snapshot(db) == snapshot:
+            _delete_snapshot(db)
+            set_maintenance(db, False)
     if error_msg:
+        yield event("rollback", "Rotation transaction rolled back")
         yield event("error", error_msg)
         # Notify all admins of the failure
         try:
@@ -1920,7 +1898,7 @@ def key_rotation_events(db: Session):
                 subject = "Key rotation failed — manual intervention may be required"
                 body = (
                     f"Key rotation failed with error:\n\n{error_msg}\n\n"
-                    "The database was rolled back automatically. If the app is still in "
+                    "If the app is still in "
                     "maintenance mode, log in to the admin panel and restore from the "
                     f"snapshot or disable maintenance manually.\n\n{app_url()}/admin#maintenance"
                 )
@@ -1929,6 +1907,7 @@ def key_rotation_events(db: Session):
         except Exception:
             pass
     else:
+        yield event("persist", "New key saved to DB — all replicas will reload automatically")
         yield event("done", "Rotation complete. New key is live on all replicas.")
 
 

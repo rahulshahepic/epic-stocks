@@ -174,3 +174,19 @@ def test_content_writes_respect_maintenance_mode(client):
         }}, ok=False)
     finally:
         call("admin_set_maintenance", {"active": False})
+
+
+def test_operator_rotation_failure_then_retry(client, db_session):
+    from cryptography.exceptions import InvalidTag
+    from unittest.mock import patch
+
+    _, call = _admin_session(client, OPERATOR)
+    with patch("scaffold.rotate_master_key.decrypt_user_key", side_effect=InvalidTag()):
+        assert "did not complete" in call("admin_rotate_key", ok=False)
+    assert call("admin_get_rotation_status")["result"] == {
+        "snapshot_exists": False, "maintenance_active": False,
+    }
+    result = call("admin_rotate_key")["result"]
+    assert result["completed"] and result["steps"][-1] == "done"
+    rows = db_session.query(AdminActionJournal).filter_by(action="rotate_key").order_by(AdminActionJournal.id)
+    assert [row.outcome for row in rows] == ["failed", "ok"]

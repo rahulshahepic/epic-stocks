@@ -18,7 +18,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from tests.conftest import register_user
 from scaffold.models import User
-from scaffold.oauth.models import OAuthAuthCode, OAuthGrant
+from scaffold.oauth.models import OAuthAuthCode, OAuthGrant, OAuthRetiredRefresh
 
 REDIRECT = "https://chatgpt.com/connector_platform_oauth_redirect"
 
@@ -446,23 +446,130 @@ def test_a_confidential_client_must_present_its_secret(client):
     assert resp.json()["error"] == "invalid_client"
 
 
-def test_refresh_rotates_and_kills_the_previous_token(client):
+def test_refresh_rotates_and_replay_revokes_only_the_affected_family(client, db_session):
     register_user(client)
     tokens = connect(client)
+    other = connect(client)
     first = tokens["refresh_token"]
 
-    refreshed = client.post("/oauth/token", data={
-        "grant_type": "refresh_token", "refresh_token": first,
-    })
+    def refresh(raw, **extra):
+        return client.post("/oauth/token", data={
+            "grant_type": "refresh_token", "refresh_token": raw, **extra,
+        })
+
+    def ping(access):
+        return client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "ping"},
+                           headers={"Authorization": f"Bearer {access}"})
+
+    refreshed = refresh(first)
     assert refreshed.status_code == 200
     second = refreshed.json()["refresh_token"]
     assert second != first
+    latest = refresh(second)
+    assert latest.status_code == 200
+    assert ping(latest.json()["access_token"]).status_code == 200
+    from scaffold.oauth.tokens import refresh_verifier
+    assert {row.verifier for row in db_session.query(OAuthRetiredRefresh)} == {
+        refresh_verifier(first), refresh_verifier(second),
+    }
 
-    reused = client.post("/oauth/token", data={
+    # Wrong client or resource, and random unknown tokens, must not disconnect.
+    assert refresh(first, client_id="not-this-client").status_code == 400
+    assert client.post("/admin-oauth/token", data={
         "grant_type": "refresh_token", "refresh_token": first,
-    })
+    }).status_code == 400
+    assert refresh("unknown-token").status_code == 400
+    assert db_session.query(OAuthGrant).count() == 2
+
+    # Even a token two rotations old must revoke the entire affected family.
+    reused = refresh(first)
     assert reused.status_code == 400
     assert reused.json()["error"] == "invalid_grant"
+    assert db_session.query(OAuthGrant).count() == 1
+    assert db_session.query(OAuthRetiredRefresh).count() == 0
+    assert refresh(latest.json()["refresh_token"]).status_code == 400
+    assert ping(tokens["access_token"]).status_code == 401
+    assert ping(latest.json()["access_token"]).status_code == 401
+    assert ping(other["access_token"]).status_code == 200
+
+
+def test_retired_token_requires_confidential_client_authentication(client, db_session):
+    register_user(client)
+    reg = register_client(client, auth_method="client_secret_post")
+    verifier, challenge = pkce_pair()
+    code = code_from(consent(client, authorize(client, reg["client_id"], challenge).text))
+    initial = client.post("/oauth/token", data={
+        "grant_type": "authorization_code", "code": code, "redirect_uri": REDIRECT,
+        "client_id": reg["client_id"], "code_verifier": verifier,
+        "client_secret": reg["client_secret"],
+    })
+    assert initial.status_code == 200
+    data = {"grant_type": "refresh_token", "refresh_token": initial.json()["refresh_token"],
+            "client_id": reg["client_id"]}
+    result = client.post("/oauth/token", data={**data, "client_secret": reg["client_secret"]})
+    assert result.status_code == 200
+    assert client.post("/oauth/token", data={**data, "client_secret": "wrong"}).status_code == 401
+    assert db_session.query(OAuthGrant).count() == 1
+    assert client.post("/oauth/token", data={**data, "client_secret": reg["client_secret"]}).status_code == 400
+    assert db_session.query(OAuthGrant).count() == 0
+
+
+def test_refresh_that_loses_rotation_to_committed_winner_revokes_family(client, db_session, monkeypatch):
+    from sqlalchemy import Update, update
+    from sqlalchemy.orm import Session
+    from scaffold.oauth.tokens import refresh_verifier
+
+    register_user(client)
+    tokens = connect(client)
+    grant = db_session.query(OAuthGrant).one()
+    grant_id, predecessor = grant.id, grant.refresh_token
+    winner = refresh_verifier("synthetic-winning-token")
+    execute = Session.execute
+    raced = False
+
+    def commit_winner_before_loser(self, statement, *args, **kwargs):
+        nonlocal raced
+        if not raced and isinstance(statement, Update) and statement.table.name == "oauth_grants":
+            raced = True
+            # Deterministic interleaving: the other request committed its
+            # rotation after this request's check, before its CAS statement.
+            execute(self, update(OAuthGrant).where(OAuthGrant.id == grant_id).values(refresh_token=winner))
+            self.add(OAuthRetiredRefresh(verifier=predecessor, grant_id=grant_id))
+            self.commit()
+        return execute(self, statement, *args, **kwargs)
+
+    monkeypatch.setattr(Session, "execute", commit_winner_before_loser)
+    loser = client.post("/oauth/token", data={
+        "grant_type": "refresh_token", "refresh_token": tokens["refresh_token"],
+    })
+    assert raced
+    assert loser.status_code == 400
+    assert loser.json()["error"] == "invalid_grant"
+    assert "access_token" not in loser.json()
+    assert db_session.query(OAuthGrant).count() == 0
+    assert db_session.query(OAuthRetiredRefresh).count() == 0
+    assert client.post("/oauth/token", data={
+        "grant_type": "refresh_token", "refresh_token": "synthetic-winning-token",
+    }).status_code == 400
+
+
+def test_reauthorization_retires_previous_verifier(client, db_session):
+    register_user(client)
+    tokens = connect(client)
+    grant = db_session.query(OAuthGrant).one()
+    verifier, challenge = pkce_pair()
+    code = code_from(consent(client, authorize(client, grant.client_id, challenge).text))
+    result = client.post("/oauth/token", data={
+        "grant_type": "authorization_code", "code": code, "redirect_uri": REDIRECT,
+        "client_id": grant.client_id, "code_verifier": verifier,
+    })
+    assert result.status_code == 200
+    assert db_session.query(OAuthGrant).count() == 1
+    assert db_session.query(OAuthRetiredRefresh).count() == 1
+    assert client.post("/oauth/token", data={
+        "grant_type": "refresh_token", "refresh_token": tokens["refresh_token"],
+    }).status_code == 400
+    assert db_session.query(OAuthGrant).count() == 0
 
 
 def test_refresh_replaces_only_the_verified_grant_version(client, db_session):

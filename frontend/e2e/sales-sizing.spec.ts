@@ -33,8 +33,12 @@ for (const theme of ['light', 'dark'] as const) for (const size of ['mobile', 'd
         await expect(page.getByRole('link', { name: 'See updated position →' })).toHaveCount(0)
       }
       if (date.endsWith('02') && size === 'mobile') await page.getByRole('main').screenshot({ path: info.outputPath(`sale-sizing-${theme}-mobile.png`), style: '.sticky,[aria-label="Mobile navigation"]{visibility:hidden!important}' })
+      const saleResponse = page.waitForResponse(response => response.url().endsWith('/api/sales') && response.request().method() === 'POST')
       await page.getByRole('button', { name: 'Record sale' }).click()
-      const saved = (await (await page.request.get('/api/sales')).json()).find((s: { date: string }) => s.date === date)
+      expect((await saleResponse).ok()).toBe(true)
+      const saleList = await page.request.get('/api/sales')
+      await expect(saleList).toBeOK()
+      const saved = (await saleList.json()).find((s: { date: string }) => s.date === date)
       expect(saved).toEqual(expect.objectContaining({ shares: 1, price_per_share: 100 }))
       const savedTax = await (await page.request.get(`/api/sales/${saved.id}/tax`)).json()
       expect(savedTax).toEqual(expect.objectContaining({ estimated_tax: tax, cost_basis: basis, lt_shares: 1, st_shares: 0 }))

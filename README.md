@@ -2299,6 +2299,7 @@ and desktop.
 Stock Records includes Events, Grants, Sales, Loans, Prices and Import / Export. The Dashboard also links directly to the holdings,
 price, loan or upcoming event behind a figure. Connect an assistant from **Settings → AI Connections** or from the Import page. Successful record
 edits show a result with links to the updated position and retirement.
+
 [Saved-record result (light)](screenshots/sale-outcome-light-mobile.png) · [Dark mode](screenshots/sale-outcome-dark-mobile.png)
 
 Release walkthroughs: [More navigation](screenshots/navigation-more-light-mobile.png),

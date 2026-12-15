@@ -121,6 +121,8 @@ Each object supports:
 
 Multiple providers show as separate "Sign in with X" buttons. Redirect URI to register in your IdP: `https://yourdomain.com/auth/callback`
 
+Sign-in uses the ID token directly, with no separate UserInfo call. Discovery and signing keys are cached only after validation. If the provider times out, returns unusable metadata or reports a server error, sign-in returns HTTP 503. Start a fresh sign-in when the provider recovers. Rejected codes and invalid tokens return HTTP 401. Check the server warning log for the provider name and HTTP status or failure class. Provider response bodies are omitted.
+
 **Example — Google + Azure Entra ID:**
 ```json
 [

@@ -46,5 +46,66 @@ class DeployWorkflowTests(unittest.TestCase):
         self.assertEqual(jobs["dependency-review"]["if"], "github.event_name == 'pull_request'")
 
 
+class DeploymentRecordTests(unittest.TestCase):
+    def test_staging_serializes_and_distinct_production_heads_can_await_approval(self):
+        workflow = read_workflow("deploy.yml")
+        self.assertNotIn("concurrency", workflow)
+        deploy = workflow["jobs"]["deploy"]
+        self.assertEqual(deploy["concurrency"], {
+            "group": "epic-deploy-${{ github.ref_name == 'main' && github.sha || 'staging' }}",
+            "queue": "max",
+        })
+        script = deploy["steps"][0]["with"]["script"]
+        self.assertLess(script.index("flock -w"), script.index("git fetch origin"))
+        self.assertLess(script.index("git rev-parse FETCH_HEAD"), script.index("docker network create"))
+
+    def test_only_successful_branch_deployments_can_tag(self):
+        jobs = read_workflow("deploy.yml")["jobs"]
+        tag = jobs["record-deployment"]
+        self.assertEqual(tag["needs"], "deploy")
+        self.assertEqual(tag["if"], "success() && github.ref_type == 'branch'")
+        self.assertEqual(tag["permissions"], {"contents": "write"})
+        for name, job in jobs.items():
+            if name != "record-deployment":
+                self.assertNotIn("permissions", job)
+        self.assertEqual(len(tag["steps"]), 1)
+        self.assertNotIn("environment", tag)
+
+    def test_create_readback_retry_and_failures(self):
+        import os
+        import subprocess
+
+        step = read_workflow("deploy.yml")["jobs"]["record-deployment"]["steps"][0]
+        self.assertEqual(step["env"]["GH_TOKEN"], "${{ github.token }}")
+        mock = """
+        gh() {
+          echo "$@" >&2
+          if [[ "$3" == POST ]]; then
+            return "$POST_STATUS"
+          fi
+          echo "$READ_SHA"
+          return "$GET_STATUS"
+        }
+        """
+        sha = "a" * 40
+        for branch, target in [("main", "production"), ("staging", "staging"), ("feature/test", "staging")]:
+            for post, get, observed, ok in [
+                (0, 0, sha, True), (1, 0, sha, True), (1, 0, "b" * 40, False),
+                (0, 0, "b" * 40, False), (1, 1, "", False), (0, 1, sha, False),
+            ]:
+                with self.subTest(branch=branch, post=post, get=get, observed=observed):
+                    env = dict(os.environ, GITHUB_REPOSITORY="example/demo", GITHUB_SHA=sha,
+                               GITHUB_REF_NAME=branch, GITHUB_RUN_ID="123", POST_STATUS=str(post),
+                               GET_STATUS=str(get), READ_SHA=observed)
+                    result = subprocess.run(["bash", "-ec", mock + step["run"]], env=env,
+                                            capture_output=True, text=True)
+                    self.assertEqual(result.returncode == 0, ok, result.stderr)
+                    tag = f"tags/deployed/{target}/123"
+                    self.assertEqual(result.stderr.splitlines()[:2], [
+                        f"api --method POST repos/example/demo/git/refs -f ref=refs/{tag} -f sha={sha}",
+                        f"api repos/example/demo/git/ref/{tag} --jq .object.sha",
+                    ])
+
+
 if __name__ == "__main__":
     unittest.main()

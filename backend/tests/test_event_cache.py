@@ -205,3 +205,57 @@ def test_price_changes_recompute_only_their_owner(client):
     assert resp.status_code == 201
     fan_out.assert_not_called()
     recompute.assert_called_once()
+
+
+def test_background_recompute_round_trips_encrypted_account(client, db_session, monkeypatch):
+    from scaffold.crypto import get_current_key
+    from scaffold.models import User
+    from tests.conftest import register_user, user_key
+    from tests.test_mcp_tools import GRANT, PRICES, LOAN
+    from app.calculation_inputs import load_calculation_inputs
+    from services import timeline_cache
+
+    register_user(client)
+    assert client.post("/api/grants", json=GRANT).status_code == 201
+    for price in PRICES:
+        assert client.post("/api/prices", json=price).status_code == 201
+    assert client.post("/api/loans", json=LOAN).status_code == 201
+    user = db_session.query(User).one()
+    monkeypatch.setattr(timeline_cache, "_cache", {})
+    with user_key(user):
+        inputs = load_calculation_inputs(user, db_session)
+        expected = inputs.timeline()
+    assert expected and expected[-1]["cum_shares"] == GRANT["shares"]
+    timeline_cache._cache.clear()
+    redis = MagicMock()
+    monkeypatch.setattr(ec, "_client", redis)
+    ec._do_recompute(user.id)
+    assert get_current_key() is None
+    redis.setex.assert_called_once()
+    key, ttl, payload = redis.setex.call_args.args
+    assert ttl == ec._TTL
+    redis.get.return_value = payload.encode()
+    with user_key(user):
+        assert inputs.timeline() == expected
+    redis.get.assert_called_once_with(key)
+    redis.setex.assert_called_once()
+
+
+def test_background_failure_clears_key_and_does_not_publish(client, monkeypatch):
+    from scaffold.crypto import get_current_key
+    from tests.conftest import register_user, seed_grant
+
+    register_user(client)
+    seed_grant(client)
+    uid = client.get("/api/me").json()["id"]
+    redis = MagicMock()
+    monkeypatch.setattr(ec, "_client", redis)
+    compute = MagicMock(side_effect=ValueError("synthetic calculation failure"))
+    monkeypatch.setattr("app.core.compute_timeline", compute)
+    ec._do_recompute(uid)
+    compute.assert_called_once()
+    assert get_current_key() is None
+    redis.setex.assert_not_called()
+    ec._do_recompute(uid + 1)
+    compute.assert_called_once()
+    redis.setex.assert_not_called()

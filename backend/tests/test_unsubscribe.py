@@ -694,3 +694,25 @@ class TestInvitationEmailProvenance:
             subject, text, html, _ = build_invitation_email(
                 "Alice", "tok", "ABCD-EFGH", "bob@test.com")
         assert "Alice" in subject and "Alice" in text and "Alice" in html
+
+
+def test_admin_reset_removes_received_access_and_preserves_other_guests(client, make_client):
+    with _admin_env():
+        _register_admin(client)
+        with make_client("owner@test.com") as owner, make_client("guest@test.com") as guest:
+            target = guest.get("/api/me").json()["id"]
+            reset = f"/api/admin/users/{target}/reset-invitations"
+            invite = owner.post("/api/sharing/invite", json={"email": "guest@test.com"}).json()
+            assert guest.post("/api/sharing/accept", json={"code": invite["short_code"]}).status_code == 200
+            assert guest.post("/api/sharing/invite", json={"email": "other@test.com"}).status_code == 200
+            assert owner.post("/api/sharing/invite", json={"email": "spare@test.com"}).status_code == 200
+            assert owner.post(reset).status_code == 403
+            assert len(guest.get("/api/me").json()["shared_accounts"]) == 1
+            assert client.post(reset).json() == {"revoked_sent": 1, "access_removed": 1}
+            assert guest.get("/api/me").json()["shared_accounts"] == []
+            assert guest.get(f"/api/sharing/view/{invite['id']}/dashboard").status_code == 404
+            assert guest.get("/api/sharing/sent").json()[0]["status"] == "revoked"
+            assert {i["invitee_email"]: i["status"] for i in owner.get("/api/sharing/sent").json()} == {
+                "guest@test.com": "revoked", "spare@test.com": "pending",
+            }
+            assert client.post(reset).json() == {"revoked_sent": 0, "access_removed": 0}

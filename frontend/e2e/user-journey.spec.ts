@@ -179,3 +179,23 @@ test.describe('Full user journey', () => {
     expect(download.suggestedFilename()).toBe('Vesting.xlsx')
   })
 })
+
+test('invalid price dates show row errors and allow a corrected import', async ({ page }) => {
+  await loginAs(page, 'price-retry@test.com', 'Price Import')
+  await resetUserData(page)
+  await navigateTo(page, 'Import')
+  const upload = async (file: string) => {
+    await page.locator('#import-file').setInputFiles(path.resolve(__dirname, '../../test_data', file))
+    const [response] = await Promise.all([
+      page.waitForResponse(r => r.url().includes('/api/import/excel') && r.request().method() === 'POST'),
+      page.getByRole('button', { name: 'Import' }).click(),
+    ])
+    return response.status()
+  }
+  expect(await upload('invalid_price_dates.xlsx')).toBe(400)
+  await expect(page.getByText(/Row 2: date is not a valid date/)).toBeVisible()
+  await expect(page.getByText(/Duplicate price: 2025-01-01/)).toBeVisible()
+  expect(await upload('fixture.xlsx')).toBe(201)
+  await expect(page.getByText('Imported')).toBeVisible()
+  await expect(page.getByText(/Duplicate price/)).toHaveCount(0)
+})

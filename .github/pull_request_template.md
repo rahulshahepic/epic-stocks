@@ -13,8 +13,8 @@ Use `Review request: head <full SHA>` and see REVIEW_POLICY.md for re-review rul
 
 <!-- Link the issue update that records this PR's scope and the remaining
 checklist items. For promotions, link the carried issues and their updates.
-Use Refs for partial fixes. For a direct request without an issue, cite the
-request. See REVIEW_POLICY.md, Issue follow-through. -->
+Use Refs for partial fixes. Open an issue if there is none.
+See REVIEW_POLICY.md, Issue follow-through. -->
 
 ## Verification
 

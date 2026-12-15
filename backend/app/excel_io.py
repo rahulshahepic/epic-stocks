@@ -100,21 +100,24 @@ def read_loans_from_excel(ws):
 
 def _transaction_rows(ws, columns):
     for i, row in enumerate(ws.iter_rows(min_row=2, max_col=columns, values_only=True), 2):
+        if all(value is None for value in row):
+            continue
         if i > 10_001:
             raise ValueError(f"{ws.title}: at most 10,000 rows are supported")
-        if any(value is not None for value in row):
-            yield i, row
+        yield i, row
 
 
 def read_loan_payments_from_excel(ws):
     payments = []
-    for i, row in _transaction_rows(ws, 4):
-        loan_num, paid_on, amount, notes = row
-        if loan_num is None:
+    has_link = ws.cell(1, 5).value == "Loans Row"
+    for i, row in _transaction_rows(ws, 5):
+        loan_num, paid_on, amount, notes, link = row
+        if loan_num is None and (not has_link or link is None):
             raise ValueError(f"LoanPayments row {i}: Loan # is required")
         payments.append({
             'row': i,
-            'loan_number': str(loan_num).strip(),
+            'loan_row': link if has_link else None,
+            'loan_number': str(loan_num).strip() if loan_num is not None else '',
             'date': paid_on,
             'amount': float(amount),
             'notes': str(notes or ''),
@@ -124,10 +127,12 @@ def read_loan_payments_from_excel(ws):
 
 def read_sales_from_excel(ws):
     sales = []
-    for i, row in _transaction_rows(ws, 5):
-        sold_on, shares, price, notes, loan_num = row
+    has_link = ws.cell(1, 6).value == "Loans Row"
+    for i, row in _transaction_rows(ws, 6):
+        sold_on, shares, price, notes, loan_num, link = row
         sales.append({
             'row': i,
+            'loan_row': link if has_link else None,
             'date': sold_on,
             'shares': int(shares),
             'price': float(price),

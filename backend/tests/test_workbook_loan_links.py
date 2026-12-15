@@ -88,9 +88,7 @@ def test_partial_restore_requires_original_loan_and_can_retry(account, sheet):
 
 
 def test_partial_import_cannot_create_unrestorable_backup(account):
-    current = next(row for row in snapshot(account)["loans"] if row["loan_number"] == "A")
-    change = account.put(f"/api/loans/{current['id']}", json={"loan_number": "", "version": current["version"]})
-    assert change.status_code == 200, change.text
+    clear_number(account)
     before = snapshot(account)
     result = upload(account, **entries("B"))
     assert result.status_code == 400
@@ -137,9 +135,92 @@ def test_sparse_transaction_sheet_is_bounded_and_keeps_row_numbers(account):
     assert rejected.status_code == 400
     assert "10,000" in rejected.json()["detail"]
     assert snapshot(account) == before
-    sheet.delete_rows(10_002)
+    sheet.cell(10_002, 1).value = None
     buf = io.BytesIO()
     book.save(buf)
     accepted = account.post("/api/import/excel", files={"file": ("large.xlsx", buf.getvalue())})
     assert accepted.status_code == 201, accepted.text
     assert [p["amount"] for p in snapshot(account)["loan-payments"]] == [45]
+
+
+def clear_number(account):
+    current = next(row for row in snapshot(account)["loans"] if row["loan_number"] == "A")
+    response = account.put(f"/api/loans/{current['id']}", json={"loan_number": "", "version": current["version"]})
+    assert response.status_code == 200
+    return current["id"]
+
+
+def test_unnumbered_export_retains_payoff_and_payment(account):
+    clear_number(account)
+    response = account.get("/api/export/excel")
+    assert response.status_code == 200
+    imported = account.post("/api/import/excel", files={"file": ("export.xlsx", response.content)})
+    assert imported.status_code == 201, imported.text
+    state = snapshot(account)
+    loan_id = next(l["id"] for l in state["loans"] if not l["loan_number"])
+    assert [p["loan_id"] for p in state["loan-payments"]] == [loan_id]
+    assert {s["shares"]: s["loan_id"] for s in state["sales"]} == {10: loan_id, 2: None}
+
+    book = openpyxl.load_workbook(io.BytesIO(response.content))
+    sales = book["Sales"]
+    linked = next(row for row in sales.iter_rows(min_row=2) if row[5].value)
+    actual = linked[5].value
+    for wrong in (999, 5 - actual):
+        linked[5].value = wrong
+        buf = io.BytesIO()
+        book.save(buf)
+        bad = account.post("/api/import/excel", files={"file": ("wrong.xlsx", buf.getvalue())})
+        assert bad.status_code == 400
+        assert "Loans row" in bad.json()["detail"]
+        assert snapshot(account) == state
+    linked[5].value = actual
+    del book["Loans"]
+    del book["InterestCheckpoints"]
+    del book["LoanPayments"]
+    buf = io.BytesIO()
+    book.save(buf)
+    rejected = account.post("/api/import/excel", files={"file": ("partial.xlsx", buf.getvalue())})
+    assert rejected.status_code == 400
+    assert "Loans row" in rejected.json()["detail"]
+    assert snapshot(account) == state
+
+
+def test_legacy_partial_unnumbered_restore(account, db_session):
+    import json
+    from scaffold.models import User, ImportBackup
+    from tests.conftest import user_key
+
+    original = clear_number(account)
+    user = db_session.query(User).one()
+    with user_key(user):
+        data = {"schema_version": 2, "included": {"loan_payments": True, "sales": True},
+                "loan_payments": [{"loan_id": original, "loan_number": "", "date": "2022-01-01", "amount": 42}],
+                "sales": [{"loan_id": original, "loan_number": "", "date": "2023-01-01", "shares": 6, "price": 10}]}
+        backup = ImportBackup(user_id=user.id, data_json=json.dumps(data))
+        db_session.add(backup)
+        db_session.commit()
+        restore = f"/api/import/backups/{backup.id}/restore"
+    result = account.post(restore)
+    assert result.status_code == 200, result.text
+    state = snapshot(account)
+    assert [(p["loan_id"], p["amount"]) for p in state["loan-payments"]] == [(original, 42)]
+    assert [(s["loan_id"], s["shares"]) for s in state["sales"]] == [(original, 6)]
+    assert upload(account, Loans=[loan(None)]).status_code == 201
+    before = snapshot(account)
+    assert account.post(restore).status_code == 422
+    assert snapshot(account) == before
+
+
+def test_duplicate_number_export_links_to_correct_row(account):
+    state = snapshot(account)
+    other = next(row for row in state["loans"] if row["loan_number"] == "B")
+    change = account.put(f"/api/loans/{other['id']}", json={"loan_number": "A", "amount": 2000,
+                                                          "version": other["version"]})
+    assert change.status_code == 200, change.text
+    exported = account.get("/api/export/excel")
+    result = account.post("/api/import/excel", files={"file": ("export.xlsx", exported.content)})
+    assert result.status_code == 201, result.text
+    after = snapshot(account)
+    target = next(row["id"] for row in after["loans"] if row["amount"] == 1000)
+    assert [p["loan_id"] for p in after["loan-payments"]] == [target]
+    assert {s["shares"]: s["loan_id"] for s in after["sales"]} == {10: target, 2: None}

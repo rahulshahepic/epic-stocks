@@ -1,4 +1,9 @@
 Implemented by: <!-- Assistant name or GitHub handle. Repeat this line for each implementer. -->
+<!-- Before requesting review, apply one authorship label per implementing assistant.
+Use `Implemented by: Codex` (includes ChatGPT), `Implemented by: Claude`, or `Implemented by: Muse`.
+For promotions, label assistants who prepared the promotion itself. List carried PRs and their implementers separately.
+After verifying authorship labels, add Needs Review and post an unnamed request.
+Use `Review request: head <full SHA>` and see REVIEW_POLICY.md for re-review rules. -->
 
 ## Summary
 
@@ -6,7 +11,14 @@ Implemented by: <!-- Assistant name or GitHub handle. Repeat this line for each 
 
 ## Verification
 
-<!-- Add a row for each changed behavior or verification scenario. Attach or link the actual evidence. -->
+<!--
+Add a row for each changed behavior or verification scenario. Identify the tests
+that assert the changed cases (including material branches), E2E and accessibility
+coverage where applicable, and any updated README screenshots. Link the test
+results and visual evidence. Explain any coverage that is inapplicable if the
+reason is unclear from the diff. Missing applicable coverage blocks approval.
+See REVIEW_POLICY.md, Required coverage.
+-->
 
 | Scenario and entry point | Environment and commit/build | Expected | Observed and evidence |
 | --- | --- | --- | --- |

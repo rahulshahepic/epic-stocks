@@ -662,6 +662,12 @@ After saving a sale, tap the tax amount to see the full breakdown:
 - Federal income tax, federal long-term/short-term capital gains tax, net investment income tax (3.8%), state income tax, state capital gains tax
 - Estimated total tax and net proceeds
 
+Within a sale, realized losses on vested lots offset gains from the other
+holding period before estimated capital-gains tax is calculated. When a loss
+reduces a gain, the breakdown shows the original gain, the loss, and the
+remaining gain to which the tax rate applies. The interest deduction estimate
+uses the remaining taxable gains so an offset does not use up the deduction.
+
 Tax rates are captured from your Settings at the time the sale is created and stored with the sale record. Changing your tax rates later does not retroactively change a saved sale's breakdown.
 
 ---
@@ -1337,7 +1343,7 @@ The backend creates `data/vesting.db` (SQLite) automatically on first run. The d
 | `SAMPLE_SYSTEM_METRICS` | No | Defaults to `1` for the Hetzner app's 15-minute CPU/RAM sampler. Set to `0` on request-billed, scale-to-zero hosts, whose process metrics are not comparable to VPS metrics. |
 | `REDIS_URL` | No | Redis connection string for the L2 timeline cache (e.g. `redis://redis:6379/0`). When set, computed timelines are cached and pre-warmed after data writes; survives restarts and is shared across replicas. The `redis` service in `docker-compose.yml` provides this automatically. |
 | `POSTGRES_PASSWORD` | Yes (local) | PostgreSQL password. **Auto-generated on production deploy.** |
-| `KEY_ENCRYPTION_KEY` | No | Enables per-user AES-256-GCM encryption. Set once, never changes. **Auto-generated on production deploy.** Wraps the operational master key stored in the database. |
+| `KEY_ENCRYPTION_KEY` | Required by `docker-compose.yml` and when `APP_ENV=production` | Wraps the operational master key used for per-user AES-256-GCM encryption. Use a key generated with `openssl rand -hex 32` when setting up a new database. Keep the existing key for an existing database. The hosted deploy reads its GitHub environment secret. |
 | `LEGACY_MASTER_KEY` | No | One-time migration aid. Set to the old `ENCRYPTION_MASTER_KEY` value on first deploy after upgrading to the two-level key hierarchy; unset after first successful boot. |
 | `ADMIN_EMAIL` | No | Semicolon-delimited email(s) granted admin access on login. |
 | `VAPID_PUBLIC_KEY` | No | Required for push notifications. **Auto-generated on production deploy.** |
@@ -1460,7 +1466,7 @@ Set secrets as GitHub Actions variables — the deploy workflow writes `.env` au
 | `TRUSTED_PROXY_HOPS` | Variable | Reverse proxies in front of the app (default `1`; `2` with Cloudflare). Keys anonymous rate limits on the real caller. |
 | `DB_POOL_SIZE` / `DB_MAX_OVERFLOW` | Variable | Optional PostgreSQL connection limits on the VPS; default to `10` / `20` in the deploy workflow. Size against Postgres `max_connections` when changing them. |
 
-Cryptographic secrets (JWT, encryption key, VAPID keys, Postgres password) are generated on the server on first deploy and stored in `/opt/epic-stocks/.secrets/`. They never appear in GitHub.
+JWT, VAPID, and Postgres credentials are generated on the server on first deploy and stored in `/opt/epic-stocks/.secrets/`. Configure `KEY_ENCRYPTION_KEY` in the GitHub environment separately. For a standalone Compose installation, put the key in the local `.env` before running Compose.
 
 #### Outgoing email sender
 
@@ -1490,9 +1496,9 @@ Delivery rechecks consent and skips users who changed addresses, opted out, were
 
 #### What the deploy workflow does
 
-1. Generates any missing server-side secrets into `/opt/epic-stocks/.secrets/`
-2. Creates a 2 GB swapfile if one doesn't exist (idempotent)
-3. `git reset --hard origin/main` — always matches the repo exactly
+1. Takes a lock for the VPS checkout, then checks that the remote branch tip matches the workflow run’s commit. A run whose commit is stale exits before changing the application.
+2. Generates any missing server-side secrets and creates a 2 GB swapfile if needed.
+3. Checks out the exact commit associated with the workflow run.
 4. `docker compose build && docker compose up -d`
 5. Polls `http://localhost/api/health` every 5 seconds for up to 60 seconds; prints diagnostics and exits 1 on failure
 
@@ -1834,7 +1840,7 @@ Cross-origin requests are accepted only from the native shell origins (`capacito
 | GET | `/.well-known/oauth-authorization-server` | RFC 8414. What this authorization server supports. No auth |
 | POST | `/oauth/register` | RFC 7591 dynamic client registration. Anonymous — it is what lets Claude on a phone connect. Redirect URIs must match an enabled rule in [AI Connections](#ai-connections-admin); refusals are logged for the admin |
 | GET/POST | `/oauth/authorize` | Consent screen, server-rendered. Needs an app session; a signed-out user is sent through `/login?next=` and returned here |
-| POST | `/oauth/token` | `authorization_code` and `refresh_token`. PKCE `S256` required; refresh tokens rotate on use |
+| POST | `/oauth/token` | `authorization_code` and `refresh_token`. PKCE `S256` required. Each refresh rotates the token only if it is still current. |
 | POST | `/oauth/revoke` | RFC 7009. Always 200 |
 | POST | `/mcp` | The account-data MCP server: JSON-RPC over Streamable HTTP (`initialize`, `tools/list`, `tools/call`, `ping`). Account read tools and separately scoped compensation, import proposal and equity write tools. Requires a connector token, never a session one |
 | GET | `/api/oauth/connections` | This account's live AI connections, for Settings |

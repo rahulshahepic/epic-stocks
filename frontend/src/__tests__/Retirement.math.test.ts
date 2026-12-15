@@ -210,7 +210,7 @@ describe('block bootstrap', () => {
     // Moderate should keep the absolute billionaire chance under 3% (vs the
     // ~3-4% the i.i.d. lognormal model produced for the same inputs).
     expect(modBn / mod.finalWealth.length).toBeLessThan(0.03)
-  })
+  }, 20_000) // Two 5,000-path runs take longer with V8 coverage enabled.
 })
 
 describe('projectedSpend (behavioral spending ramp)', () => {
@@ -1573,6 +1573,40 @@ describe('retirement withdrawal tax integrity', () => {
       // loss. The total should include growth and spending, with zero tax.
       expect(0.12 - (1 - remainingBasis)).toBeLessThan(0)
       expect(result.finalWealth[0]).toBeCloseTo(stocks + bonds, 10)
+    } finally { random.mockRestore() }
+  })
+
+  it('returns excess tax payments to cash when tax-funding sales realize a loss', () => {
+    const stockReturn = 0.01
+    const bondReturn = -0.05
+    const stateLTCGRate = 0.1
+    const month = HISTORICAL_RETURNS[0] // Zero inflation.
+    const random = vi.spyOn(Math, 'random').mockReturnValue(0)
+    try {
+      const result = simulate({
+        ...DEFAULT_PARAMS,
+        currentAge: 60, endAge: 61, paths: 1, seed: undefined,
+        taxableAdditional: 1, additionalBasis: 1,
+        stockPct: 0.5, bondPct: 0.5, rebalance: 'all',
+        healthInsurance: 0, ssMonthly: 0, stateLTCGRate,
+        scenario: 'custom', customStockShift: (stockReturn - month.stockReal) * 12,
+        customBondShift: (bondReturn - month.bondReal) * 12,
+      })
+
+      const stocks = 0.5 * (1 + stockReturn) ** 12
+      const bonds = 0.5 * (1 + bondReturn) ** 12
+      const marketValue = stocks + bonds
+      // Rebalancing sells appreciated stock and immediately reinvests the
+      // proceeds. Its gain raises the combined basis by the same amount.
+      const rebalanceGain = (stocks - marketValue / 2) * ((stocks - 0.5) / stocks)
+      const initialTax = rebalanceGain * stateLTCGRate
+      const fundingSaleLoss = initialTax * ((1 + rebalanceGain - marketValue) / marketValue)
+      // The pro-rata sale to pay the bill realizes a loss in aggregate. The
+      // final bill is still positive, but lower than the cash already paid.
+      expect(fundingSaleLoss).toBeGreaterThan(0)
+      expect(fundingSaleLoss).toBeLessThan(rebalanceGain)
+      const finalTax = (rebalanceGain - fundingSaleLoss) * stateLTCGRate
+      expect(result.finalWealth[0]).toBeCloseTo(marketValue - finalTax, 10)
     } finally { random.mockRestore() }
   })
 

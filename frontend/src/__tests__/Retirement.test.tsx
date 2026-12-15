@@ -531,6 +531,9 @@ describe('Retirement page', () => {
       sharedDob: '1980-04-15',
       sharedName: 'Alice',
       sharedParams: {
+        paths: 10,
+        seed: 42,
+        epicExitMode: 'manual',
         epicExit: 5,
         additional: 0,
         stockPct: 0.7,
@@ -554,6 +557,10 @@ describe('Retirement page', () => {
         </ViewingProvider>
       </MemoryRouter>,
     )
+    // The saved plan auto-runs 300ms after loading and hides the inputs when it
+    // finishes. Wait for that run (slow under CI coverage) before reopening them,
+    // so it cannot land mid-test.
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit plan assumptions' }, { timeout: 10000 }))
     await userEvent.click(screen.getByRole('tab', { name: /Advanced assumptions/ }))
     await userEvent.click(screen.getByRole('link', { name: 'Timing & spouse' }))
     const toggle = await screen.findByRole('checkbox', { name: /Include spouse/i }) as HTMLInputElement
@@ -567,8 +574,11 @@ describe('Retirement page', () => {
     const spouseClaim = screen.getByLabelText(/When spouse claims/i) as HTMLInputElement
     await waitFor(() => expect(spouseClaim.value).toBe('68'))
     await userEvent.click(screen.getByRole('link', { name: /^Social Security$/ }))
-    expect(screen.getByText(/Use the monthly amount shown at your full retirement age/)).toBeVisible()
-  })
+    await waitFor(() => {
+      expect(screen.getByRole('link', { name: /^Social Security$/ })).toHaveAttribute('aria-current', 'location')
+      expect(screen.getByText(/Use the monthly amount shown at your full retirement age/)).toBeVisible()
+    })
+  }, 20000)
 
   it('toggles spouse fields on/off', async () => {
     mockApi({ netCash: null, dob: '1980-04-15' })

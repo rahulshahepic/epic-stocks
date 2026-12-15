@@ -1,6 +1,10 @@
 """Tests for per-user column-level encryption."""
-import sys
 import os
+import subprocess
+import sys
+
+import pytest
+
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from tests.conftest import register_user, TEST_ENGINE, seed_grant
@@ -53,6 +57,50 @@ def test_wrong_key_fails():
 def test_encryption_enabled():
     from scaffold.crypto import encryption_enabled
     assert encryption_enabled() is True  # KEY_ENCRYPTION_KEY set in conftest
+
+
+@pytest.mark.parametrize(
+    ("app_env", "key", "starts"),
+    [
+        ("production", None, False),
+        ("production", "", False),
+        (" production ", " " * 64, False),
+        ("production", "74657374" * 8, True),
+        ("development", None, True),
+    ],
+)
+def test_app_startup_requires_encryption_key_in_production(tmp_path, app_env, key, starts):
+    database_path = tmp_path / "startup.db"
+    env = {
+        "APP_ENV": app_env,
+        "DATABASE_URL": f"sqlite:///{database_path}",
+        "JWT_SECRET": "test-only-startup-jwt-secret-0123456789",
+        "SAMPLE_SYSTEM_METRICS": "0",
+    }
+    if key is not None:
+        env["KEY_ENCRYPTION_KEY"] = key
+
+    result = subprocess.run(
+        [
+            sys.executable, "-c",
+            "from main import app\n"
+            "from starlette.testclient import TestClient\n"
+            "with TestClient(app) as client:\n"
+            "    client.get('/api/health').raise_for_status()\n",
+        ],
+        cwd=os.path.join(os.path.dirname(__file__), ".."),
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    if starts:
+        assert result.returncode == 0, result.stderr
+        assert database_path.exists()
+    else:
+        assert result.returncode != 0
+        assert "KEY_ENCRYPTION_KEY must be set when APP_ENV=production" in result.stderr
+        assert not database_path.exists()
 
 
 # ============================================================

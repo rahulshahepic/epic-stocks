@@ -8,7 +8,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 import sqlalchemy as sa
 
 revision = "b896c71ae204"
-down_revision = "a2e8c6f9041b"
+down_revision = "b991cb837d20"
 branch_labels = depends_on = None
 
 

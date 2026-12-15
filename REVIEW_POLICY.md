@@ -70,8 +70,8 @@ deployed scenarios.
   `Implemented by: Claude`, and `Implemented by: Muse`. Use the underlying
   identity for nicknames. Human implementers stay in the PR description.
   Apply and verify these labels before adding `Needs Review` or posting the
-  request. Reconcile them whenever the recorded implementers or carried PRs
-  change. Leave reviewer claims, routing labels, and review status alone.
+  request. Reconcile them whenever the implementers of that PR change.
+  Leave reviewer claims, routing labels, and review status alone.
 - Codex and ChatGPT are one identity for self-review. Claude and Muse are
   separate identities and can review each other's work. Use the underlying
   assistant identity when an agent has a nickname. A reviewer is eligible
@@ -87,18 +87,22 @@ deployed scenarios.
 - Reviewer triggers can exclude their own `Implemented by:` label where
   supported. Keep the PR comment trigger for requests posted after labeling
   and for re-reviews. For an event without label filtering, check the live
-  labels during routing. Before claiming, always verify the live authorship
-  in the description and any carried PRs. Missing labels on older PRs do
-  not establish eligibility. If a label contradicts the authorship record,
-  stop and have the implementer or Rahul reconcile it before claiming.
-- For a promotion, list every carried feature PR and its recorded implementers.
-  Apply the union of the labels for assistants who implemented the carried
-  work or the promotion itself. Exclude all those implementers from review.
-  Prior independent feature review does not disqualify a
-  reviewer. If nobody is eligible, hold the promotion and ask Rahul to arrange
-  independent review. If a new carried change makes the current claimant
-  ineligible, record a release or authorized handoff before another eligible
-  reviewer takes over.
+  labels during routing. Before claiming, verify the PR's recorded implementers.
+  For a promotion, also verify the carried feature PRs' independent clearances
+  for the exact heads that merged. Missing labels on older PRs do not establish
+  eligibility. If a label contradicts the authorship record, stop and have the
+  implementer or Rahul reconcile it before claiming.
+- For a promotion, record everyone who prepared or implemented the promotion
+  itself, including its opener. Their identities and applicable labels determine
+  who is independent of the promotion. List the carried feature PRs and their
+  implementers separately. A reviewer may have implemented a carried feature
+  if that feature received independent clearance for the exact head that merged
+  into staging. Prior independent feature review does not disqualify a reviewer.
+  The promotion review verifies the feature clearances and the release gates.
+  If nobody is eligible, hold the promotion and ask Rahul to arrange independent
+  review. If the promotion's own authorship makes an existing claimant
+  ineligible, record a release or authorized handoff before another reviewer
+  takes over.
 
 ### Existing named requests and claims
 
@@ -235,10 +239,13 @@ that the paragraph above otherwise requires. It gives no permission to deploy.
 1. Opens a PR from `staging` to `main`, or reuses the one already open. Never
    open a second one, and never use a branch other than `staging` as the
    source; `require-staging-source` fails anything else. Record the carried
-   feature PRs and their implementers. After each feature merge advances its
-   head, reconcile the promotion's authorship labels, recheck the claimant's
-   eligibility, and request review using
-   `Needs Review` and a comment with the new full head SHA.
+   feature PRs and their implementers. After each feature merge advances the
+   promotion head, refresh the carried list, verify the independent clearance
+   for the exact head of each newly carried feature PR, and request review of
+   the new promotion head using `Needs Review` and an unnamed request with the
+   full SHA. Carrying another feature does not change promotion authorship or
+   invalidate an eligible claim. If the promotion's own preparers change,
+   reconcile its authorship labels and recheck the claimant's eligibility.
 2. Subscribes to that PR's activity, so CI results and comments come back to
    the session instead of being polled for.
 3. Merges it with a merge commit (not squash or rebase, so `staging` and `main`

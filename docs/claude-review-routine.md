@@ -26,16 +26,19 @@ account. It does not identify the assistant.
   with the matching single `Review: Claude` label for a new claim.
 - If an unaddressed request on an unclaimed PR has conflicting legacy routing
   metadata, pause and ask for clarification before claiming.
-- Claude cannot review changes implemented by Claude. Codex and ChatGPT share
-  an identity. Muse is separate from Claude. Read all authorship lines and,
-  on promotions, verify authorship for every carried PR. If authorship is
-  unclear, take no PR write action and flag a stuck request on a scheduled run.
+- Claude cannot review a feature PR it helped implement or a promotion it
+  helped prepare. Codex and ChatGPT share an identity. Muse is separate from
+  Claude. Read all authorship lines. On promotions, verify the promotion's own
+  preparers and the independent clearance of each carried feature at its exact
+  merged head. Claude may review a promotion carrying a feature it implemented
+  if the feature has that separate clearance. If authorship is unclear, take
+  no PR write action and flag a stuck request on a scheduled run.
 - Never take over an established claim. Keep this routine's eligible claims
-  through fixes and the transition. If newly carried work makes Claude
-  ineligible on a promotion, record a release and leave review to an eligible
-  claimant. Deduplicate deliveries by request comment ID. The latest verdict
-  consumes earlier requests for that head. A later request can reopen review
-  on the same SHA.
+  through fixes and the transition. If the promotion's own authorship makes
+  Claude ineligible, record a release and leave review to an eligible claimant.
+  Deduplicate deliveries by request comment ID. The latest verdict consumes
+  earlier requests for that head. A later request can reopen review on the
+  same SHA.
 
 ### Claim and review
 
@@ -65,10 +68,10 @@ account. It does not identify the assistant.
   staging data changes, use isolated fictional data, record the starting state,
   restore it afterwards and document any changes that remain. Report the
   account type, what you tested, and any verification you could not perform.
-- For promotion PRs, verify the carried feature PRs' exact-head clearances,
-  reviewer ownership and status at merge. Respect every hold. A clearance from
-  the implementing side or a takeover without a handoff is invalid unless
-  Rahul explicitly authorized the exception under REVIEW_POLICY.md.
+- For promotion PRs, verify each carried feature PR's exact-head clearance,
+  reviewer ownership and status at merge. Check that each feature's claimant
+  was independent of the implementers of that feature. Respect every hold.
+  Verify any authorization or handoff against REVIEW_POLICY.md.
 
 ### Finish
 

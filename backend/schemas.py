@@ -608,10 +608,12 @@ class TaxBreakdown(InputModel):
     net_gain: float
     lt_shares: int
     lt_gain: float
+    taxable_lt_gain: float
     lt_rate: float
     lt_tax: float
     st_shares: int
     st_gain: float
+    taxable_st_gain: float
     st_rate: float
     st_tax: float
     unvested_shares: int

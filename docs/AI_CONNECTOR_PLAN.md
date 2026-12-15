@@ -353,7 +353,7 @@ account reference, and outcome. **No amounts, no prices, no share counts** —
 same rule as problem reports, and a test asserting on row contents. Shown on the
 Connections page as recent activity, and in the admin dashboard as counts only.
 
-This also knocks out the "Audit logging" line in the CLAUDE.md remaining-work
+This also knocks out the "Audit logging" line in the AGENTS.md remaining-work
 table for the surface where it matters most.
 
 ## 11. Build order
@@ -437,7 +437,7 @@ providers may connect, were specified above as `MCP_ENABLED` and
 `MCP_ALLOWED_REDIRECT_HOSTS` and are not: they are policy an admin changes from
 the admin page, stored in `system_settings` and `oauth_redirect_hosts` and
 seeded on. "Stop accepting connections from ChatGPT" should not be a redeploy,
-and the deployment rule in CLAUDE.md is that anything needing to happen on the
+and the deployment rule in AGENTS.md is that anything needing to happen on the
 server belongs in code rather than in a hand-edited environment.
 
 No new secret: the OAuth server signs with the existing `JWT_SECRET`.

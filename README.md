@@ -110,8 +110,9 @@ together.
 
 ## Contributing and review
 
-Contributors and coding agents must read [AGENTS.md](AGENTS.md),
-[CLAUDE.md](CLAUDE.md), and [the PR review policy](REVIEW_POLICY.md).
+Contributors and coding agents must read [AGENTS.md](AGENTS.md) and
+[the PR review policy](REVIEW_POLICY.md) from current staging. CLAUDE.md is a
+compatibility entry point to these same instructions.
 Open feature PRs against `staging`; production PRs must come from `staging`.
 Collaborator merges require Rahul's code-owner approval after review by
 ChatGPT/Codex or Claude. Rahul and agents using his authenticated account may

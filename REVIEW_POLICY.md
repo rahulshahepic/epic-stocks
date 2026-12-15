@@ -65,6 +65,13 @@ deployed scenarios.
 - Put an `Implemented by: <name>` line in the PR description for each
   implementer. Record human implementers by GitHub handle. Include every
   assistant that wrote changes, including changes made during review.
+- Mirror the implementing assistants in GitHub labels. Apply one label per
+  distinct assistant: `Implemented by: Codex` (including ChatGPT),
+  `Implemented by: Claude`, and `Implemented by: Muse`. Use the underlying
+  identity for nicknames. Human implementers stay in the PR description.
+  Apply and verify these labels before adding `Needs Review` or posting the
+  request. Reconcile them whenever the recorded implementers or carried PRs
+  change. Leave reviewer claims, routing labels, and review status alone.
 - Codex and ChatGPT are one identity for self-review. Claude and Muse are
   separate identities and can review each other's work. Use the underlying
   assistant identity when an agent has a nickname. A reviewer is eligible
@@ -77,36 +84,44 @@ deployed scenarios.
 
   The first eligible reviewer can claim it. The shared GitHub login identifies
   the account. The authorship and claim identify the assistants.
+- Reviewer triggers can exclude their own `Implemented by:` label where
+  supported. Keep the PR comment trigger for requests posted after labeling
+  and for re-reviews. For an event without label filtering, check the live
+  labels during routing. Before claiming, always verify the live authorship
+  in the description and any carried PRs. Missing labels on older PRs do
+  not establish eligibility. If a label contradicts the authorship record,
+  stop and have the implementer or Rahul reconcile it before claiming.
 - For a promotion, list every carried feature PR and its recorded implementers.
-  Exclude the implementers of the carried work and anyone who implemented the
-  promotion itself. Prior independent feature review does not disqualify a
+  Apply the union of the labels for assistants who implemented the carried
+  work or the promotion itself. Exclude all those implementers from review.
+  Prior independent feature review does not disqualify a
   reviewer. If nobody is eligible, hold the promotion and ask Rahul to arrange
   independent review. If a new carried change makes the current claimant
   ineligible, record a release or authorized handoff before another eligible
   reviewer takes over.
 
-### Transition from named requests
+### Existing named requests and claims
 
-Until the maintainer records the cutover in #908, apply exactly one
-`Review: <reviewer>` label for the eligible reviewer before adding `Needs Review`.
-Then post `Review request: <reviewer>, head <full SHA>` as the first line of the
-request comment. Direct re-review to the existing eligible claimant.
-Before recording it, update the active reviewer routines and remove any
-reviewer-specific trigger filters. Verify that at least one eligible routine
-or manual reviewer is available for each supported implementer, and that the
-routines handle both request formats. For the transition, accept a legacy
-`Review request: <reviewer>, head <full SHA>` with the matching single
-`Review: <reviewer>` label for a new claim. Apply the same independence checks.
+For every new review batch, use the unnamed exact-head request above. Do not
+apply a reviewer-specific routing label or name a reviewer in the request.
+Existing eligible claims survive the change and continue to own re-review.
+
+Keep accepting existing named requests. For a new claim on a legacy
+`Review request: <reviewer>, head <full SHA>` request, require the single
+matching `Review: <reviewer>` label and apply the same independence checks.
 A legacy request for an existing claim may name that claimant regardless of
-routing labels. Keep existing eligible claims through the cutover. After
-cutover, send the unaddressed request above and use eligibility and claim
-ownership to route it. An unaddressed request on an unclaimed PR with conflicting
-legacy routing metadata needs clarification before any claim is made.
+routing labels. An unnamed request on an unclaimed PR with conflicting legacy
+routing metadata needs clarification before any claim is made.
+
+Reviewer wake-up triggers must accept unnamed requests without requiring a
+reviewer-specific label. Keep at least one eligible routine or manual reviewer
+available for each supported implementer. See #908 for the live cutover evidence.
 
 ### Review ownership and re-review
 
 - **Request review.** The implementer adds `Needs Review` and posts the
-  exact-head review request after the final push for each review batch. An eligible
+  exact-head review request after the final push and after verifying the
+  authorship labels for each review batch. An eligible
   existing claimant owns re-review. A push alone does not request review. The
   implementer leaves the claimant's status labels and threads in place.
 - **Claim the PR before reviewing.** Read the current head, conversation and
@@ -221,7 +236,8 @@ that the paragraph above otherwise requires. It gives no permission to deploy.
    open a second one, and never use a branch other than `staging` as the
    source; `require-staging-source` fails anything else. Record the carried
    feature PRs and their implementers. After each feature merge advances its
-   head, recheck the claimant's eligibility and request review using
+   head, reconcile the promotion's authorship labels, recheck the claimant's
+   eligibility, and request review using
    `Needs Review` and a comment with the new full head SHA.
 2. Subscribes to that PR's activity, so CI results and comments come back to
    the session instead of being polled for.

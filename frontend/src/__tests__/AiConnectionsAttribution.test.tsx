@@ -34,6 +34,23 @@ beforeEach(() => {
   })
 })
 
+describe('AI usage table', () => {
+  it('exposes populated usage as a named keyboard-focusable region', async () => {
+    vi.spyOn(api, 'adminGetMcp').mockResolvedValue(settingsWith(BASE))
+    vi.spyOn(api, 'adminGetMcpUsage').mockResolvedValue({
+      users: [{ user_id: 1, email: 'fictional@example.test', connections: 0, clients: [],
+        last_used_at: null, calls_7d: 3, calls_30d: 5 }],
+      tools: [], calls_24h: 1, calls_7d: 3, calls_30d: 5,
+      errors_7d: 0, denied_7d: 0, audit_rows: 5,
+    })
+    render(<AiConnections onError={() => {}} />)
+    const region = await screen.findByRole('region', { name: 'AI connection usage by account' })
+    expect(region).toHaveAttribute('tabindex', '0')
+    expect(region).toContainElement(screen.getByRole('table'))
+    expect(screen.getByRole('cell', { name: 'fictional@example.test' })).toBeInTheDocument()
+  })
+})
+
 describe('AiConnections requester attribution (#826)', () => {
   it('shows the server-recorded connection and the authorizing account', async () => {
     vi.spyOn(api, 'adminGetMcp').mockResolvedValue(settingsWith(BASE))

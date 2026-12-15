@@ -3,6 +3,7 @@ import { api } from '../../../api.ts'
 import type { TestNotifyResult } from '../../../api.ts'
 import { useAppContext } from '../../contexts/AppContext.tsx'
 import ModalPortal from '../../components/ModalPortal.tsx'
+import { useDialogKeyboard } from './useDialogKeyboard.ts'
 
 /**
  * Send one user a test push/email. Everything it edits — the template, the
@@ -16,6 +17,7 @@ export function NotifyModal({ user, onClose, onSent, onError }: {
   onSent: () => void
   onError: (message: string) => void
 }) {
+  const keyboard = useDialogKeyboard(onClose)
   const [sender, setSender] = useState<string | null>(null)
   useEffect(() => {
     let active = true
@@ -50,7 +52,7 @@ export function NotifyModal({ user, onClose, onSent, onError }: {
 
   return (
     <ModalPortal><div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4">
-      <div className="w-full max-w-sm max-h-[90vh] overflow-y-auto rounded-lg bg-cs-surface p-5 shadow-xl ">
+      <div {...keyboard} role="dialog" aria-modal="true" aria-label={`Notify — ${user.userName}`} className="w-full max-w-sm max-h-[90vh] overflow-y-auto rounded-lg bg-cs-surface p-5 shadow-xl ">
         <div className="mb-3 flex items-center justify-between">
           <div>
             <h3 className="text-sm font-semibold text-cs-text">

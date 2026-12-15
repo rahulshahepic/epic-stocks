@@ -115,7 +115,7 @@ export function AiConnections({ onError }: { onError: (message: string) => void 
           disabled={settings === null || busy}
           onClick={() => run(() => api.adminSetMcpEnabled(!settings!.enabled), 'Failed to change the setting')}
           className={`ml-4 shrink-0 rounded-md px-3 py-1.5 text-xs font-semibold text-white transition-colors disabled:opacity-50 ${
-            settings?.enabled ? 'bg-green-600 hover:bg-green-700' : 'bg-cs-brand hover:bg-cs-brand-hover'
+            settings?.enabled ? 'bg-green-700 hover:bg-green-800' : 'bg-cs-brand hover:bg-cs-brand-hover'
           }`}
         >
           {settings === null ? 'Loading' : busy ? '…' : settings.enabled ? 'Turn off' : 'Turn on'}
@@ -159,7 +159,7 @@ export function AiConnections({ onError }: { onError: (message: string) => void 
                   <button
                     disabled={busy}
                     onClick={() => run(() => api.adminDeleteMcpHost(entry.id), 'Failed to remove the provider')}
-                    className="rounded-md px-2 py-1 text-xs text-red-600 hover:bg-red-50 disabled:opacity-50 dark:hover:bg-red-900/30"
+                    className="rounded-md px-2 py-1 text-xs text-red-700 dark:text-red-300 hover:bg-red-50 disabled:opacity-50 dark:hover:bg-red-900/30"
                   >
                     Remove
                   </button>
@@ -399,15 +399,15 @@ export function AiConnections({ onError }: { onError: (message: string) => void 
           )}
 
           {usage.users.length > 0 && (
-            <div className="mt-3 overflow-x-auto">
+            <div role="region" aria-label="AI connection usage by account" tabIndex={0} className="mt-3 overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead className="text-cs-muted">
                   <tr>
-                    <th className="pb-1 pr-3 font-medium">Account</th>
-                    <th className="pb-1 pr-3 font-medium">Assistants</th>
-                    <th className="pb-1 pr-3 font-medium">Last used</th>
-                    <th className="pb-1 pr-3 text-right font-medium">7d</th>
-                    <th className="pb-1 text-right font-medium">30d</th>
+                    <th scope="col" className="pb-1 pr-3 font-medium">Account</th>
+                    <th scope="col" className="pb-1 pr-3 font-medium">Assistants</th>
+                    <th scope="col" className="pb-1 pr-3 font-medium">Last used</th>
+                    <th scope="col" className="pb-1 pr-3 text-right font-medium">7d</th>
+                    <th scope="col" className="pb-1 text-right font-medium">30d</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-cs-border">

@@ -186,6 +186,8 @@ jobs:
             exit 1
           fi
           echo "No unaddressed high/critical advisories (allowlisted: $ALLOWED)"
+      - name: Validate published documentation and screenshot links
+        run: python3 scripts/test_check_documentation.py && python3 scripts/check_documentation.py
       - name: Run tests and collect frontend coverage
         run: cd frontend && time npm run test:coverage
       - name: Upload frontend coverage
@@ -364,6 +366,48 @@ jobs:
             frontend/test-results/**/invite-landing-*.png
             frontend/test-results/**/system-wide-notice-unsubscribe-*.png
           if-no-files-found: warn
+          retention-days: 14
+
+      - name: Verify each required workflow capture was produced
+        run: |
+          python3 - <<'PYTHON'
+          from pathlib import Path
+          results = Path("frontend/test-results")
+          expected = [
+              f"{name}-{theme}.png"
+              for theme in ("light", "dark")
+              for name in ("loan-payoff-preview", "loan-payoff-recorded", "loan-entry",
+                           "admin-report-retry", "account-delete-retry", "content-rate-retry",
+                           "growth-retry")
+          ]
+          expected += [
+              f"admin-{name}-{theme}-{size}.png"
+              for theme in ("light", "dark")
+              for size in ("mobile", "desktop")
+              for name in ("active-pauses", "usage", "blocked-sender")
+          ]
+          missing = [name for name in expected if not any(results.rglob(name))]
+          if missing:
+              raise SystemExit("Missing workflow evidence: " + ", ".join(missing))
+          print(f"Verified {len(expected)} required workflow capture files.")
+          PYTHON
+
+      - name: Upload workflow and recovery screenshots
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: workflow-recovery-pr-${{ github.event.pull_request.number }}
+          path: |
+            frontend/test-results/**/loan-payoff-*.png
+            frontend/test-results/**/admin-report-retry-*.png
+            frontend/test-results/**/loan-entry-*.png
+            frontend/test-results/**/account-delete-retry-*.png
+            frontend/test-results/**/content-rate-retry-*.png
+            frontend/test-results/**/growth-retry-*.png
+            frontend/test-results/**/admin-active-pauses-*.png
+            frontend/test-results/**/admin-usage-*.png
+            frontend/test-results/**/admin-blocked-sender-*.png
+          if-no-files-found: error
           retention-days: 14
 
       - name: Capture MCP Apps retirement screenshots

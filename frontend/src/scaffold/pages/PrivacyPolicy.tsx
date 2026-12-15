@@ -105,7 +105,7 @@ export default function PrivacyPolicy() {
                 href="https://github.com/rahulshahepic/epic-stocks"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="text-cs-brand hover:text-cs-brand-hover dark:hover:text-rose-300"
+                className="text-cs-brand underline hover:text-cs-brand-hover dark:hover:text-rose-300"
               >
                 github.com/rahulshahepic/epic-stocks
               </a>
@@ -189,7 +189,7 @@ export default function PrivacyPolicy() {
                 href="https://github.com/rahulshahepic/epic-stocks/blob/main/PRIVACY.md"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="text-cs-brand hover:text-cs-brand-hover dark:hover:text-rose-300"
+                className="text-cs-brand underline hover:text-cs-brand-hover dark:hover:text-rose-300"
               >
                 <code className="rounded bg-cs-raised px-1 text-xs ">PRIVACY.md</code>
               </a>{' '}
@@ -204,7 +204,7 @@ export default function PrivacyPolicy() {
                 href="https://github.com/rahulshahepic/epic-stocks/issues"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="text-cs-brand hover:text-cs-brand-hover dark:hover:text-rose-300"
+                className="text-cs-brand underline hover:text-cs-brand-hover dark:hover:text-rose-300"
               >
                 the GitHub repository
               </a>

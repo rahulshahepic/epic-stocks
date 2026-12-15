@@ -28,9 +28,13 @@ export function useAuth() {
   }, [])
 
   const logoutEverywhere = useCallback(async () => {
+    // A local sign-out is not proof that the other sessions were revoked.
+    // Leave the current session intact and the confirmation retryable unless
+    // the server actually acknowledges invalidating every device.
+    const response = await apiFetchRaw('/api/auth/logout-everywhere', { method: 'POST' })
+    if (!response.ok) throw new Error('Could not sign out all devices')
     await resetMeasurement()
     clearLocalSessionState()
-    await apiFetchRaw('/api/auth/logout-everywhere', { method: 'POST' }).catch(() => {})
     await platform.auth.clearSession()
     setAuthenticated(false)
     platform.auth.onUnauthorized()

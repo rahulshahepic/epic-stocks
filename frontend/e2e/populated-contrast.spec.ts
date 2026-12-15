@@ -32,12 +32,12 @@ async function seedPortfolio(page: Page, scenario: string) {
 
 async function expectTextContrast(page: Page, state: string) {
   await page.evaluate(() => document.fonts.ready)
-  const audit = await new AxeBuilder({ page }).withRules(['color-contrast']).analyze()
+  const audit = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
   const failures = audit.violations.flatMap(violation => violation.nodes.map(node => ({
     target: node.target,
     details: node.failureSummary,
   })))
-  expect(failures, `${state} text contrast`).toEqual([])
+  expect(failures, `${state} WCAG 2.1 A/AA`).toEqual([])
 }
 
 async function expectChartAxisContrast(chart: Locator) {

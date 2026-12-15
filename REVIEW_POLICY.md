@@ -181,16 +181,17 @@ the fix and passing with it.
   tests. Cover new or changed user workflows through their normal entry point
   with automated end-to-end tests. For new or changed UI, apply the unit, E2E,
   and accessibility requirements in [AGENTS.md](AGENTS.md#accessibility-testing).
-- Follow the [README screenshot requirements](AGENTS.md#readme-screenshots).
-  Refresh published images that show a changed screen and add an image when
-  the README introduces a new screen-based workflow it needs to illustrate.
+- Follow the [documentation screenshot requirements](AGENTS.md#documentation-screenshots).
+  Refresh published images that show a changed screen and add an image in the
+  relevant linked guide for a substantial new screen-based workflow. Keep the
+  README limited to representative critical journeys.
   Include the linked image in the same PR. Attach change-specific visual
   verification to the PR separately, as described below.
 - In the PR's Verification section, point to the applicable tests and their
-  results and to any changed README screenshots. Briefly explain why a type
+  results and to any changed published documentation screenshots. Briefly explain why a type
   of coverage does not apply when that is unclear from the diff.
 
-Missing applicable test coverage, published README screenshots, or verification
+Missing applicable test coverage, applicable published workflow screenshots, or verification
 evidence is a blocking finding. The claiming reviewer must request changes,
 identify the uncovered case or missing artifact, and withhold or remove
 `Ready to merge` using the review workflow below. Passing CI and a manual

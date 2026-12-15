@@ -331,7 +331,7 @@ function AccountSettings({ epicMode }: { epicMode: boolean }) {
         </button>
         {!logoutEverywhereConfirm ? (
           <button
-            onClick={() => setLogoutEverywhereConfirm(true)}
+            onClick={() => { setActionError(''); setLogoutEverywhereConfirm(true) }}
             className="rounded-md border border-cs-border-strong min-h-11 px-3 text-sm font-medium text-cs-text-2 hover:bg-cs-raised "
           >
             Sign Out Everywhere
@@ -339,13 +339,21 @@ function AccountSettings({ epicMode }: { epicMode: boolean }) {
         ) : (
           <div className="flex flex-wrap items-center gap-2">
             <button
-              onClick={logoutEverywhere}
+              onClick={async () => {
+                setActionLoading(true)
+                setActionError('')
+                try { await logoutEverywhere() }
+                catch { setActionError('Could not sign out all devices. Try again.') }
+                finally { setActionLoading(false) }
+              }}
+              disabled={actionLoading}
               className="rounded-md bg-gray-700 min-h-11 px-3 text-sm font-medium text-white hover:bg-gray-800"
             >
               Yes, sign out all devices
             </button>
             <button
-              onClick={() => setLogoutEverywhereConfirm(false)}
+              onClick={() => { setActionError(''); setLogoutEverywhereConfirm(false) }}
+              disabled={actionLoading}
               className="rounded-md min-h-11 px-3 text-sm text-cs-text-2 hover:text-cs-text-2 "
             >
               Cancel
@@ -375,7 +383,7 @@ function AccountSettings({ epicMode }: { epicMode: boolean }) {
               Reset All Data
             </button>
           ) : (
-            <div className="mt-2 flex items-center gap-2">
+            <div className="mt-2 flex flex-wrap items-center gap-2">
               <button
                 onClick={async () => {
                   setActionError('')
@@ -387,7 +395,7 @@ function AccountSettings({ epicMode }: { epicMode: boolean }) {
                   } catch { setActionError('Could not reset your data. Try again.') } finally { setActionLoading(false) }
                 }}
                 disabled={actionLoading}
-                className="rounded-md bg-red-600 min-h-11 px-3 text-sm font-medium text-white hover:bg-red-700 disabled:opacity-50"
+                className="rounded-md bg-red-700 min-h-11 px-3 text-sm font-medium text-white hover:bg-red-800 disabled:opacity-50"
               >
                 {actionLoading ? 'Resetting...' : 'Yes, delete all my data'}
               </button>
@@ -413,7 +421,7 @@ function AccountSettings({ epicMode }: { epicMode: boolean }) {
               Delete Account
             </button>
           ) : (
-            <div className="mt-2 flex items-center gap-2">
+            <div className="mt-2 flex flex-wrap items-center gap-2">
               <button
                 onClick={async () => {
                   setActionError('')
@@ -424,7 +432,7 @@ function AccountSettings({ epicMode }: { epicMode: boolean }) {
                   } catch { setActionError('Could not delete your account. Try again.') } finally { setActionLoading(false) }
                 }}
                 disabled={actionLoading}
-                className="rounded-md bg-red-600 min-h-11 px-3 text-sm font-medium text-white hover:bg-red-700 disabled:opacity-50"
+                className="rounded-md bg-red-700 min-h-11 px-3 text-sm font-medium text-white hover:bg-red-800 disabled:opacity-50"
               >
                 {actionLoading ? 'Deleting...' : 'Yes, delete my account'}
               </button>

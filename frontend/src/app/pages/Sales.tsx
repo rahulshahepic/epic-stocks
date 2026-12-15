@@ -62,7 +62,7 @@ export function TrancheTable({
     return s + (manual ? manualShares(l, manualAlloc) : l.allocated_shares)
   }, 0)
   return (
-    <div className="overflow-x-auto rounded-md border border-cs-border bg-cs-raised/50">
+    <div role="region" aria-label="Lot allocation table" tabIndex={0} className="overflow-x-auto rounded-md border border-cs-border bg-cs-raised/50">
       <div className="border-b border-cs-border px-1 sm:px-3 py-1.5 ">
         <span className="text-[10px] font-semibold uppercase tracking-wide text-cs-muted">
           Lot Allocation{saleDate ? ` at ${saleDate}` : ''}
@@ -573,14 +573,22 @@ export default function Sales() {
   }
 
   async function handleDelete(id: number) {
-    if (!confirm('Delete this sale?')) return
-    await api.deleteSale(id)
-    broadcastChange('sales')
-    setBreakdowns(prev => { const next = new Map(prev); next.delete(id); return next })
-    setExpanded(prev => { const next = new Set(prev); next.delete(id); return next })
-    reload()
-    setMode('list')
-    resetForm()
+    if (saving || !confirm('Delete this sale?')) return
+    setSaving(true)
+    setError('')
+    try {
+      await api.deleteSale(id)
+      broadcastChange('sales')
+      setBreakdowns(prev => { const next = new Map(prev); next.delete(id); return next })
+      setExpanded(prev => { const next = new Set(prev); next.delete(id); return next })
+      reload()
+      setMode('list')
+      resetForm()
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : 'Could not delete sale. Try again.')
+    } finally {
+      setSaving(false)
+    }
   }
 
   if (loading) return <p className="p-6 text-center text-sm text-cs-text-2">Loading...</p>
@@ -605,7 +613,7 @@ export default function Sales() {
             onDiscard={() => { setMode('list'); resetForm() }}
           />
         )}
-        {error && <p className="text-xs text-red-500">{error}</p>}
+        {error && <p role="alert" className="text-xs text-red-700 dark:text-red-300">{error}</p>}
 
         {/* Date + price */}
         <div className="grid grid-cols-2 gap-3">
@@ -756,7 +764,8 @@ export default function Sales() {
           {mode === 'edit' && editId != null && (
             <button
               onClick={() => handleDelete(editId)}
-              className="text-xs text-red-500 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
+              disabled={saving}
+              className="text-xs text-red-700 hover:text-red-800 dark:text-red-400 dark:hover:text-red-300 disabled:opacity-50"
             >
               Delete sale
             </button>

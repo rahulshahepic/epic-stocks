@@ -2,8 +2,8 @@ Implemented by: <!-- Assistant name or GitHub handle. Repeat this line for each 
 <!-- Before requesting review, apply one authorship label per implementing assistant.
 Use `Implemented by: Codex` (includes ChatGPT), `Implemented by: Claude`, or `Implemented by: Muse`.
 For promotions, include assistants from the carried PRs and the promotion itself.
-After verifying authorship labels, add Needs Review and post the exact-head request.
-See REVIEW_POLICY.md for the named-request transition and re-review rules. -->
+After verifying authorship labels, add Needs Review and post an unnamed request.
+Use `Review request: head <full SHA>` and see REVIEW_POLICY.md for re-review rules. -->
 
 ## Summary
 

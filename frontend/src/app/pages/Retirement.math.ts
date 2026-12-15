@@ -240,6 +240,8 @@ export interface AnnualTaxResult {
   state: number
   total: number
   magi: number
+  federalLossCarry: number  // unused modeled capital losses, in dollars
+  stateLossCarry: number
 }
 
 // Compute one year's federal+state+NIIT tax bill given the year's gross
@@ -262,30 +264,51 @@ export function computeAnnualTax({
   traditionalWithdrawal,
   ssTaxable,
   ltcg,
+  treasuryInterest = 0,
+  federalLossCarry = 0,
+  stateLossCarry = 0,
   status,
   stateLTCGRate,
 }: {
   traditionalWithdrawal: number  // gross from 401(k)/IRA — taxed as ordinary at fed + state
   ssTaxable: number              // 85% of SS gross — taxed as ordinary at fed only (WI exempts)
-  ltcg: number                   // long-term capital gains (taxable bucket sales)
+  ltcg: number                   // signed long-term capital gains (taxable bucket sales)
+  treasuryInterest?: number      // reinvested coupon, federal and NIIT; WI-exempt
+  federalLossCarry?: number       // positive prior unused losses
+  stateLossCarry?: number
   status: FilingStatus
   stateLTCGRate: number
 }): AnnualTaxResult {
-  const ordinaryGross = traditionalWithdrawal + ssTaxable
+  const ordinaryGross = traditionalWithdrawal + ssTaxable + treasuryInterest
   const stdDed = status === 'mfj' ? STD_DEDUCTION_MFJ : STD_DEDUCTION_SINGLE
-  const taxableOrd = Math.max(0, ordinaryGross - stdDed)
+  const netFederalGain = ltcg - federalLossCarry
+  const netStateGain = ltcg - stateLossCarry
+  // Only single and MFJ are supported. Keep the statutory annual $3,000
+  // amount in model real dollars, like the modeled annual income brackets.
+  // The deduction reduces MAGI even when the standard deduction shelters it;
+  // carryover is only consumed to the extent taxable income absorbs the loss.
+  const fedLoss = Math.max(0, -netFederalGain)
+  const fedDed = Math.min(3000, fedLoss)
+  const ordinaryAfterLoss = ordinaryGross - fedDed
+  const taxableOrd = Math.max(0, ordinaryAfterLoss - stdDed)
+  const nextFederalCarry = fedLoss - Math.min(fedDed, Math.max(0, ordinaryGross - stdDed))
   const fedOrdTiers = status === 'mfj' ? FED_ORDINARY_MFJ : FED_ORDINARY_SINGLE
   const ltcgTiers = status === 'mfj' ? FED_LTCG_MFJ : FED_LTCG_SINGLE
   const fedOrdinary = applyBrackets(taxableOrd, fedOrdTiers)
-  const fedLTCG = applyLTCGStacked(Math.max(0, ltcg), taxableOrd, ltcgTiers)
-  const magi = ordinaryGross + Math.max(0, ltcg)
+  const taxableGains = Math.max(0, netFederalGain - Math.max(0, stdDed - ordinaryAfterLoss))
+  const fedLTCG = applyLTCGStacked(taxableGains, taxableOrd, ltcgTiers)
+  const magi = ordinaryAfterLoss + Math.max(0, netFederalGain)
   const niitThr = status === 'mfj' ? NIIT_THRESHOLD_MFJ : NIIT_THRESHOLD_SINGLE
-  const niit = NIIT_RATE * Math.max(0, Math.min(Math.max(0, ltcg), magi - niitThr))
+  const netInvestmentIncome = treasuryInterest + Math.max(0, netFederalGain) - fedDed
+  const niit = NIIT_RATE * Math.max(0, Math.min(netInvestmentIncome, magi - niitThr))
   // State tax: WI brackets on traditional withdrawals (SS exempt, no std
   // deduction since it phases out for Epic-comp incomes), flat user rate on LTCG.
   const wiTiers = status === 'mfj' ? WI_ORDINARY_MFJ : WI_ORDINARY_SINGLE
-  const stateOrdinary = applyBrackets(Math.max(0, traditionalWithdrawal), wiTiers)
-  const stateLTCG = Math.max(0, ltcg) * stateLTCGRate
+  const stateLoss = Math.max(0, -netStateGain)
+  const stateDed = Math.min(3000, stateLoss)
+  const nextStateCarry = stateLoss - Math.min(stateDed, Math.max(0, traditionalWithdrawal))
+  const stateOrdinary = applyBrackets(Math.max(0, traditionalWithdrawal - stateDed), wiTiers)
+  const stateLTCG = Math.max(0, netStateGain) * stateLTCGRate
   const state = stateOrdinary + stateLTCG
   return {
     fedOrdinary,
@@ -294,6 +317,8 @@ export function computeAnnualTax({
     state,
     total: fedOrdinary + fedLTCG + niit + state,
     magi,
+    federalLossCarry: nextFederalCarry,
+    stateLossCarry: nextStateCarry,
   }
 }
 
@@ -345,6 +370,7 @@ export interface HistoricalReturn {
   year: number
   stockReal: number
   bondReal: number
+  bondInterestReal: number  // coupon portion, per opening market value
   inflation: number  // raw CPI for the month (used to erode nominal cost basis)
 }
 
@@ -1641,14 +1667,29 @@ const HISTORICAL_RAW: ReadonlyArray<readonly [number, number, number, number]> =
   [202609, -0.004549, -0.0209, 0.005851],
 ]
 
-export const HISTORICAL_RETURNS: ReadonlyArray<HistoricalReturn> = HISTORICAL_RAW.map(
-  ([period, nomS, nomB, infl]) => ({
-    year: period,
-    stockReal: (1 + nomS) / (1 + infl) - 1,
-    bondReal: (1 + nomB) / (1 + infl) - 1,
-    inflation: infl,
-  }),
-)
+// Recover opening yields backwards from the published September 2026 GS10
+// (4.99%, FRED https://fred.stlouisfed.org/series/GS10). The original return
+// tuples are rounded to six decimals. Invert the documented duration formula;
+// the backwards recurrence is stable (0.08 / (0.08 + 1/1200) < 1), with
+// at most ~0.0006 percentage point of accumulated input rounding error.
+const LAST_HISTORICAL_YIELD = 4.99
+export const HISTORICAL_RETURNS: ReadonlyArray<HistoricalReturn> = (() => {
+  const returns: HistoricalReturn[] = new Array(HISTORICAL_RAW.length)
+  let nextYield = LAST_HISTORICAL_YIELD
+  for (let i = HISTORICAL_RAW.length - 1; i >= 0; i--) {
+    const [period, nomS, nomB, infl] = HISTORICAL_RAW[i]
+    const openingYield = (nomB + 0.08 * nextYield) / (0.08 + 1 / 1200)
+    returns[i] = {
+      year: period,
+      stockReal: (1 + nomS) / (1 + infl) - 1,
+      bondReal: (1 + nomB) / (1 + infl) - 1,
+      bondInterestReal: openingYield / 1200 / (1 + infl),
+      inflation: infl,
+    }
+    nextYield = openingYield
+  }
+  return returns
+})()
 
 
 // Hypothetical life events live only in retirement scenarios. They never create
@@ -2403,7 +2444,10 @@ export function simulate(params: SimParams, marketPathSeed?: number): SimResult 
 
     // Annual income accumulators — reset each simulation year.
     let yearTradWithdrawal = 0
-    let yearLTCG = 0  // signed realized gains and losses under the current bucket model
+    let yearLTCG = 0  // signed realized gains and losses
+    let yearTreasuryInterest = 0
+    let federalLossCarry = 0
+    let stateLossCarry = 0
     let yearSSTaxable = 0
     let yearSpouseWorkGross = 0  // $M, spouse gross W-2 — added to ordinary income at year-end
     // Prior-year annual HI in $M — amortized 1/12 per month.
@@ -2488,8 +2532,18 @@ export function simulate(params: SimParams, marketPathSeed?: number): SimResult 
       // $ — so basis loses purchasing power each month. Using the sampled
       // month's actual CPI keeps each path internally consistent.
       taxArrears /= 1 + sample.inflation
+      federalLossCarry /= 1 + sample.inflation
+      stateLossCarry /= 1 + sample.inflation
       if (txSb > 0) txSb = Math.max(0, txSb / (1 + sample.inflation))
       if (txBb > 0) txBb = Math.max(0, txBb / (1 + sample.inflation))
+
+      // Treasury coupons are already part of the sampled total return.
+      // Reinvest them, raising basis by exactly that amount; only the remaining
+      // price change becomes a gain/loss on sale. Scenario shifts change price
+      // return, not the historical coupon. Tax-deferred buckets stay untouched.
+      const coupon = txB * sample.bondInterestReal
+      yearTreasuryInterest += coupon
+      txBb += coupon
 
       // Apply monthly growth directly to each sub-bucket.
       txS = Math.max(0, txS * (1 + stockR))
@@ -2689,13 +2743,19 @@ export function simulate(params: SimParams, marketPathSeed?: number): SimResult 
         // Retain any unpaid tax as a liability; never silently clamp it away.
         const priorTax = taxArrears
         let paid = 0
+        // Keep the opening carry unchanged through all tax-funding iterations.
+        // Apply its use once, to the final ledger after funding sales.
+        const annualTax = () => computeAnnualTax({
+          traditionalWithdrawal: (yearTradWithdrawal + yearSpouseWorkGross) * 1_000_000,
+          ssTaxable: yearSSTaxable * 1_000_000,
+          ltcg: yearLTCG * 1_000_000,
+          treasuryInterest: yearTreasuryInterest * 1_000_000,
+          federalLossCarry: federalLossCarry * 1_000_000,
+          stateLossCarry: stateLossCarry * 1_000_000,
+          status, stateLTCGRate,
+        })
         for (let step = 0; step < 64; step++) {
-          const bill = computeAnnualTax({
-            traditionalWithdrawal: (yearTradWithdrawal + yearSpouseWorkGross) * 1_000_000,
-            ssTaxable: yearSSTaxable * 1_000_000,
-            ltcg: yearLTCG * 1_000_000,
-            status, stateLTCGRate,
-          }).total / 1_000_000 + priorTax
+          const bill = annualTax().total / 1_000_000 + priorTax
           taxArrears = Math.max(0, bill - paid)
           if (taxArrears <= 1e-9) { taxArrears = 0; break }
           const unfunded = withdraw(taxArrears, age)
@@ -2705,12 +2765,10 @@ export function simulate(params: SimParams, marketPathSeed?: number): SimResult 
         }
         // Funding sales can also lower the bill. Return any excess payment
         // to cash while keeping the sales in the year's realized gains.
-        const finalTaxDue = computeAnnualTax({
-          traditionalWithdrawal: (yearTradWithdrawal + yearSpouseWorkGross) * 1_000_000,
-          ssTaxable: yearSSTaxable * 1_000_000,
-          ltcg: yearLTCG * 1_000_000,
-          status, stateLTCGRate,
-        }).total / 1_000_000 + priorTax
+        const settledTax = annualTax()
+        const finalTaxDue = settledTax.total / 1_000_000 + priorTax
+        federalLossCarry = settledTax.federalLossCarry / 1_000_000
+        stateLossCarry = settledTax.stateLossCarry / 1_000_000
         cash += Math.max(0, paid - finalTaxDue)
         taxArrears = Math.max(0, finalTaxDue - paid)
         if (taxArrears > 1e-9) recordShortfall(m)
@@ -2722,7 +2780,7 @@ export function simulate(params: SimParams, marketPathSeed?: number): SimResult 
           ownerAge: age, spouseAge, hasSpouse,
           preMedicareCost: spouseHasEHI ? 0 : hiK * 1000,
           zeroHIPost65: params.zeroHIPost65,
-          magi: (yearTradWithdrawal + yearSpouseWorkGross + yearSSTaxable + Math.max(0, yearLTCG)) * 1_000_000,
+          magi: settledTax.magi,
           status,
         }) / 1_000_000
 
@@ -2732,6 +2790,7 @@ export function simulate(params: SimParams, marketPathSeed?: number): SimResult 
         // Reset annual accumulators and advance year-start snapshot.
         yearTradWithdrawal = 0
         yearLTCG = 0
+        yearTreasuryInterest = 0
         yearSSTaxable = 0
         yearSpouseWorkGross = 0
         yearStartTaxableTotal = txS + txB

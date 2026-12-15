@@ -63,6 +63,14 @@ describe('HISTORICAL_RETURNS', () => {
     expect(latest.bondReal).toBeCloseTo((1 - 0.0209) / 1.005851 - 1, 9)
   })
 
+  it('separates September 2026 Treasury coupon from its price loss', () => {
+    const latest = HISTORICAL_RETURNS.at(-1)!
+    // FRED GS10 Aug 4.68%, Sep 4.99%; interest is 4.68% / 12.
+    expect(latest.bondInterestReal).toBeCloseTo(0.0039 / 1.005851, 10)
+    expect(latest.bondReal - latest.bondInterestReal).toBeLessThan(0)
+    expect(HISTORICAL_RETURNS.every(r => r.bondInterestReal >= 0)).toBe(true)
+  })
+
   it('arithmetic mean of monthly real stock returns is ~0.5–0.8% (≈ 7–10% annualised)', () => {
     const mean =
       HISTORICAL_RETURNS.reduce((s, r) => s + r.stockReal, 0) / HISTORICAL_RETURNS.length
@@ -648,6 +656,45 @@ describe('histogram', () => {
 
 describe('computeAnnualTax', () => {
   const noLTCG = { stateLTCGRate: 0 }
+
+  it('taxes Treasury interest federally and for NIIT but not in Wisconsin', () => {
+    const t = computeAnnualTax({ traditionalWithdrawal: 240_000, ssTaxable: 0,
+      ltcg: 0, treasuryInterest: 20_000, status: 'mfj', stateLTCGRate: 0.05 })
+    const ordinary = computeAnnualTax({ traditionalWithdrawal: 240_000, ssTaxable: 0,
+      ltcg: 0, status: 'mfj', stateLTCGRate: 0.05 })
+    expect(t.fedOrdinary - ordinary.fedOrdinary).toBeCloseTo(3_600 * 0.22 + 16_400 * 0.24, 2)
+    expect(t.state).toBeCloseTo(ordinary.state, 2)
+    expect(t.fedLTCG).toBe(0)
+    expect(t.niit).toBeCloseTo(380, 2)
+    expect(t.magi).toBe(260_000)
+  })
+
+  it('deducts $3k from ordinary income and carries the unused loss to the next year', () => {
+    const first = computeAnnualTax({ traditionalWithdrawal: 100_000, ssTaxable: 0,
+      ltcg: -20_000, status: 'mfj', stateLTCGRate: 0.05 })
+    const ordinary = computeAnnualTax({ traditionalWithdrawal: 100_000, ssTaxable: 0,
+      ltcg: 0, status: 'mfj', stateLTCGRate: 0.05 })
+    expect(ordinary.fedOrdinary - first.fedOrdinary).toBeCloseTo(360, 2)
+    expect(ordinary.state - first.state).toBeCloseTo(159, 2)
+    expect(first.magi).toBe(97_000)
+    expect(first.federalLossCarry).toBe(17_000)
+    expect(first.stateLossCarry).toBe(17_000)
+    const next = computeAnnualTax({ traditionalWithdrawal: 200_000, ssTaxable: 0,
+      ltcg: 30_000, federalLossCarry: first.federalLossCarry, stateLossCarry: first.stateLossCarry,
+      status: 'mfj', stateLTCGRate: 0.05 })
+    expect(next.fedLTCG).toBeCloseTo(1_950, 2)
+    expect(next.federalLossCarry).toBe(0)
+    expect(next.stateLossCarry).toBe(0)
+    expect(next.magi).toBe(213_000)
+  })
+
+  it('preserves loss carry if taxable income cannot absorb the ordinary deduction', () => {
+    const t = computeAnnualTax({ traditionalWithdrawal: 1_000, ssTaxable: 0,
+      treasuryInterest: 1_000, ltcg: -10_000, status: 'single', stateLTCGRate: 0.05 })
+    expect(t.total).toBe(0)
+    expect(t.federalLossCarry).toBe(10_000)
+    expect(t.stateLossCarry).toBe(9_000)
+  })
 
   it('zero income → zero tax', () => {
     const t = computeAnnualTax({ traditionalWithdrawal: 0, ssTaxable: 0, ltcg: 0, status: 'mfj', ...noLTCG })
@@ -1600,14 +1647,20 @@ describe('retirement withdrawal tax integrity', () => {
       // Rebalancing sells the appreciated asset (stock or bond) and
       // reinvests the proceeds. Its gain raises the combined basis.
       const winner = Math.max(stocks, bonds)
-      const rebalanceGain = (winner - marketValue / 2) * ((winner - 0.5) / winner)
-      const initialTax = rebalanceGain * stateLTCGRate
-      const fundingSaleLoss = initialTax * ((1 + rebalanceGain - marketValue) / marketValue)
+      let bondBasis = 0.5
+      for (let m = 0; m < 12; m++) {
+        bondBasis += 0.5 * (1 + bondReturn) ** m * month.bondInterestReal
+      }
+      const winnerBasis = stocks > bonds ? 0.5 : bondBasis
+      const rebalanceGain = (winner - marketValue / 2) * ((winner - winnerBasis) / winner)
+      const couponTax = Math.max(0, bondBasis - 0.5 - 0.0161) * 0.1
+      const initialTax = rebalanceGain * stateLTCGRate + couponTax
+      const fundingSaleLoss = initialTax * ((0.5 + bondBasis + rebalanceGain - marketValue) / marketValue)
       // The pro-rata sale to pay the bill realizes a loss in aggregate. The
       // final bill is still positive, but lower than the cash already paid.
       expect(fundingSaleLoss).toBeGreaterThan(0)
       expect(fundingSaleLoss).toBeLessThan(rebalanceGain)
-      const finalTax = (rebalanceGain - fundingSaleLoss) * stateLTCGRate
+      const finalTax = (rebalanceGain - fundingSaleLoss) * stateLTCGRate + couponTax
       expect(result.finalWealth[0]).toBeCloseTo(marketValue - finalTax, 10)
     } finally { random.mockRestore() }
   })
@@ -1633,12 +1686,85 @@ describe('retirement withdrawal tax integrity', () => {
       const equity = stocks + bonds
       // The $100k cash reserve covers $60k in annual spending. Refill sells
       // $60k of equity pro rata; the reserve covers the small tax without
-      // requiring a second sale. Both original cost bases were $450k.
+      // requiring a second sale. Reinvested coupons increase bond basis.
       expect(equity - 0.9).toBeGreaterThan(0.06)
       expect(bonds).toBeLessThan(0.45)
-      const taxableGain = 0.06 * (equity - 0.9) / equity
+      let bondBasis = 0.45
+      for (let m = 0; m < 12; m++) {
+        bondBasis += 0.45 * (1 + bondReturn) ** m * month.bondInterestReal
+      }
+      const taxableGain = 0.06 * (equity - 0.45 - bondBasis) / equity
       const tax = taxableGain * 0.1
       expect(result.finalWealth[0]).toBeCloseTo(equity + 0.04 - tax, 10)
+    } finally { random.mockRestore() }
+  })
+
+  it('carries actual year-one stock losses into later taxable gains without consuming them repeatedly', () => {
+    // Repeat a negative zero-inflation month for year 1, then a positive month
+    // for year 2. Every draw jumps to the forced sample.
+    const lossIdx = 107
+    const gainIdx = 2
+    let draws = 0
+    const random = vi.spyOn(Math, 'random').mockImplementation(() => {
+      const draw = draws++
+      if (draw === 0) return (lossIdx + 0.5) / HISTORICAL_RETURNS.length
+      if (draw % 2 === 1) return 0
+      return ((draw < 24 ? lossIdx : gainIdx) + 0.5) / HISTORICAL_RETURNS.length
+    })
+    try {
+      const result = simulate({
+        ...DEFAULT_PARAMS, currentAge: 60, endAge: 62, paths: 1, seed: undefined,
+        epicExit: 0, taxableAdditional: 1, additionalBasis: 1,
+        traditional: 0, roth: 0, defaultSpend: 120, minSpend: 120,
+        stockPct: 1, bondPct: 0, includeSpouse: false, healthInsurance: 0,
+        ssMonthly: 0, rebalance: 'none', scenario: 'historical', stateLTCGRate: 0.1,
+      })
+      let wealth = 1, basis = 1
+      const gains: number[] = []
+      for (const rate of [-0.013825, 0.057496]) {
+        let realized = 0
+        for (let m = 0; m < 12; m++) {
+          wealth *= 1 + rate
+          const soldBasis = basis * 0.01 / wealth
+          realized += 0.01 - soldBasis
+          wealth -= 0.01
+          basis -= soldBasis
+        }
+        gains.push(realized)
+      }
+      expect(gains[0]).toBeCloseTo(-0.011516944445573673, 10)
+      expect(gains[1]).toBeCloseTo(0.019543420660634567, 10)
+      // No ordinary income in year 1, so the entire loss carries. The state
+      // tax funding sale realizes additional gain; the federal bill is zero.
+      const expectedTax = (gains[0] + gains[1]) * 0.1 / (1 - 0.1 * (1 - basis / wealth))
+      expect(result.finalWealth[0]).toBeCloseTo(wealth - expectedTax, 8)
+    } finally { random.mockRestore() }
+  })
+
+  it('taxes a reinvested Treasury coupon even without spending, without double taxing basis', () => {
+    const coupon = HISTORICAL_RETURNS[0].bondInterestReal
+    const random = vi.spyOn(Math, 'random').mockReturnValue(0)
+    try {
+      const params = {
+        ...DEFAULT_PARAMS, currentAge: 60, endAge: 61, paths: 1, seed: undefined,
+        epicExit: 0, taxableAdditional: 1, additionalBasis: 1,
+        traditional: 0, roth: 0, defaultSpend: 0, minSpend: 0,
+        stockPct: 0, bondPct: 1, includeSpouse: false, healthInsurance: 0,
+        ssMonthly: 0, rebalance: 'none' as const, scenario: 'custom' as const,
+        customBondShift: (coupon - HISTORICAL_RETURNS[0].bondReal) * 12, stateLTCGRate: 0.1,
+      }
+      const grossAssets = (1 + coupon) ** 12
+      const interest = (grossAssets - 1) * 1_000_000
+      const taxable = interest - 16_100
+      // Single federal ordinary brackets; no WI tax on Treasury interest,
+      // no taxable price gain when funding the bill (basis tracks value).
+      expect(taxable).toBeGreaterThan(12_400)
+      const expectedTax = (12_400 * 0.1 + (taxable - 12_400) * 0.12) / 1_000_000
+      expect(simulate(params).finalWealth[0]).toBeCloseTo(grossAssets - expectedTax, 10)
+      expect(simulate({ ...params, additionalBasis: 0, taxableAdditional: 0, roth: 1 }).finalWealth[0])
+        .toBeCloseTo(grossAssets, 10)
+      expect(simulate({ ...params, additionalBasis: 0, taxableAdditional: 0, traditional: 1 }).finalWealth[0])
+        .toBeCloseTo(grossAssets, 10)
     } finally { random.mockRestore() }
   })
 
@@ -1860,14 +1986,15 @@ describe('retirement funding accounting', () => {
         rebalance: 'all' as const, includeSpouse: true }
       const noState = simulate(p)
       const taxed = simulate({ ...p, stateLTCGRate: 0.1 })
-      let stocks = 0.5, bonds = 0.5
+      let stocks = 0.5, bonds = 0.5, bondBasis = 0
       for (let m = 0; m < 12; m++) {
         stocks *= 1 + HISTORICAL_RETURNS[0].stockReal
+        bondBasis += bonds * HISTORICAL_RETURNS[0].bondInterestReal
         bonds *= 1 + HISTORICAL_RETURNS[0].bondReal
       }
       const gain = (stocks - bonds) / 2
-      // The bond purchase adds basis before the tax-funding sale.
-      const gainFraction = 1 - gain / (stocks + bonds)
+      // The bond purchase and reinvested coupons add basis before the funding sale.
+      const gainFraction = 1 - (gain + bondBasis) / (stocks + bonds)
       const expectedTax = gain * 0.1 / (1 - 0.1 * gainFraction)
       expect(noState.finalWealth[0] - taxed.finalWealth[0]).toBeCloseTo(expectedTax, 8)
     } finally { random.mockRestore() }
@@ -1877,11 +2004,23 @@ describe('retirement funding accounting', () => {
     const random = vi.spyOn(Math, 'random').mockReturnValue(0)
     try {
       const r = simulate({ ...base, taxableAdditional: 1, additionalBasis: 0, stateLTCGRate: 0.05 })
-      let beforeTax = 1
-      for (let m = 0; m < 12; m++) beforeTax = beforeTax * (1 + HISTORICAL_RETURNS[0].bondReal) - 0.1 / 12
-      const sale = (beforeTax - r.finalWealth[0]) * 1_000_000
+      let beforeTax = 1, basis = 0, grossInterest = 0, gain = 0
+      for (let m = 0; m < 12; m++) {
+        const coupon = beforeTax * HISTORICAL_RETURNS[0].bondInterestReal
+        grossInterest += coupon
+        basis += coupon
+        beforeTax *= 1 + HISTORICAL_RETURNS[0].bondReal
+        const soldBasis = basis * (0.1 / 12) / beforeTax
+        gain += 0.1 / 12 - soldBasis
+        basis -= soldBasis
+        beforeTax -= 0.1 / 12
+      }
+      const actualSale = beforeTax - r.finalWealth[0]
+      const sale = actualSale * 1_000_000
       const bill = computeAnnualTax({
-        traditionalWithdrawal: 0, ssTaxable: 0, ltcg: 100_000 + sale,
+        traditionalWithdrawal: 0, ssTaxable: 0,
+        ltcg: (gain + actualSale * (1 - basis / beforeTax)) * 1_000_000,
+        treasuryInterest: grossInterest * 1_000_000,
         status: 'single', stateLTCGRate: 0.05,
       }).total
       expect(sale).toBeCloseTo(bill, 2)

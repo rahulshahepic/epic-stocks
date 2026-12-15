@@ -8,7 +8,7 @@ from math import isfinite
 import xlrd
 
 
-def observations(path: str):
+def observations(path: str, *, include_yield=False):
     sheet = xlrd.open_workbook(path).sheet_by_name("Data")
     previous_month = date(1927, 11, 1)
     previous = None
@@ -45,7 +45,8 @@ def observations(path: str):
             stock_return = (price + dividends / 12) / previous_price - 1
             bond_return = previous_yield / 1200 + 8 * (previous_yield - yield_pct) / 100
             inflation = cpi / previous_cpi - 1
-            yield period, stock_return, bond_return, inflation
+            values = (period, stock_return, bond_return, inflation)
+            yield (*values, yield_pct) if include_yield else values
         previous = price, cpi, yield_pct
 
 
@@ -53,11 +54,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("workbook", help="Path to the published Shiller ie_data.xls workbook")
     args = parser.parse_args()
-    rows = list(observations(args.workbook))
+    rows = list(observations(args.workbook, include_yield=True))
     if not rows or rows[0][0] != 192801:
         raise ValueError("Workbook lacks the January 1928 starting observation")
 
-    for period, *values in rows:
+    print(f"  // LAST_HISTORICAL_YIELD = {rows[-1][-1]} (update the anchor after replacing the table)")
+    for period, *values, _ in rows:
         if period % 100 == 1:
             print(f"  // {period // 100}")
         decimals = ", ".join(str(round(value, 6) or 0.0) for value in values)

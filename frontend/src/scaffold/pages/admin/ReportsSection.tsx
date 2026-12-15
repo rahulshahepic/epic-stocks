@@ -11,6 +11,27 @@ export function ReportsSection({ reports, onReportsChanged }: {
 }) {
   const [expandedReport, setExpandedReport] = useState<number | null>(null)
   const [showResolvedReports, setShowResolvedReports] = useState(false)
+  const [pendingReport, setPendingReport] = useState<number | null>(null)
+  const [mutationError, setMutationError] = useState<{ id: number; message: string } | null>(null)
+  async function mutateReport(report: UserReportEntry, action: 'status' | 'delete') {
+    setPendingReport(report.id)
+    setMutationError(null)
+    try {
+      if (action === 'status') {
+        const next = report.status === 'resolved' ? 'new' : 'resolved'
+        await api.adminSetReportStatus(report.id, next)
+        onReportsChanged(prev => prev.map(x => x.id === report.id ? { ...x, status: next } : x))
+      } else {
+        await api.adminDeleteReport(report.id)
+        onReportsChanged(prev => prev.filter(x => x.id !== report.id))
+        setExpandedReport(null)
+      }
+    } catch {
+      setMutationError({ id: report.id, message: action === 'status' ? 'Could not update report status. Try again.' : 'Could not delete report. Try again.' })
+    } finally {
+      setPendingReport(null)
+    }
+  }
   const newReportCount = reports.filter(r => r.status === 'new').length
   const visibleReports = showResolvedReports ? reports : reports.filter(r => r.status === 'new')
 
@@ -20,7 +41,7 @@ export function ReportsSection({ reports, onReportsChanged }: {
         <>
           Problem Reports ({visibleReports.length})
           {newReportCount > 0 && (
-            <span className="ml-2 rounded-full bg-cs-brand px-2 py-0.5 text-[10px] font-semibold text-white">
+            <span className="ml-2 rounded-full bg-cs-raised px-2 py-0.5 text-[10px] font-semibold text-cs-text">
               {newReportCount} new
             </span>
           )}
@@ -52,7 +73,7 @@ export function ReportsSection({ reports, onReportsChanged }: {
               onClick={() => setExpandedReport(expandedReport === r.id ? null : r.id)}
             >
               <div className="min-w-0 flex-1">
-                <span className="font-mono font-medium text-cs-brand">{r.source}</span>
+                <span className="font-mono font-medium text-cs-brand dark:text-rose-300">{r.source}</span>
                 {r.path && <span className="ml-2 text-cs-muted">{r.path}</span>}
                 {r.error_ref && (
                   <span className="ml-2 font-mono text-cs-text-2">ref:{r.error_ref}</span>
@@ -94,23 +115,20 @@ export function ReportsSection({ reports, onReportsChanged }: {
                     {r.error_traceback}
                   </pre>
                 )}
+                {mutationError?.id === r.id && <p role="alert" className="text-xs text-red-700 dark:text-red-400">{mutationError.message}</p>}
+                {pendingReport === r.id && <p role="status" className="text-xs text-cs-text-2">Saving changes…</p>}
                 <div className="flex gap-3">
                   <button
-                    onClick={async () => {
-                      const next = r.status === 'resolved' ? 'new' : 'resolved'
-                      await api.adminSetReportStatus(r.id, next)
-                      onReportsChanged(prev => prev.map(x => x.id === r.id ? { ...x, status: next } : x))
-                    }}
-                    className="text-xs text-cs-brand hover:underline"
+                    onClick={() => mutateReport(r, 'status')}
+                    disabled={pendingReport !== null}
+                    className="text-xs text-cs-brand dark:text-rose-300 hover:underline disabled:opacity-60"
                   >
                     {r.status === 'resolved' ? 'Reopen' : 'Mark resolved'}
                   </button>
                   {!r.has_sensitive_material && <button
-                    onClick={async () => {
-                      await api.adminDeleteReport(r.id)
-                      onReportsChanged(prev => prev.filter(x => x.id !== r.id))
-                    }}
-                    className="text-xs text-red-500 hover:text-red-700 dark:text-red-400"
+                    onClick={() => mutateReport(r, 'delete')}
+                    disabled={pendingReport !== null}
+                    className="text-xs text-red-700 hover:text-red-800 dark:text-red-400 dark:hover:text-red-300 disabled:opacity-60"
                   >
                     Delete
                   </button>}

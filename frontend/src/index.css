@@ -45,6 +45,13 @@
   --cs-muted: #9E9089;
   --cs-brand: #E8334A;
   --cs-brand-hover: #D42A40;
+  /* The decorative crimson cannot serve as both small text on charcoal
+     and a white-label button fill. Keep the accent for artwork and charts,
+     but use separate accessible foreground and filled-control colors. */
+  --cs-brand-ink: #FDA4AF;
+  --cs-brand-ink-hover: #FECDD3;
+  --cs-brand-fill: #9F1239;
+  --cs-brand-fill-hover: #881337;
   --cs-brand-subtle: rgba(232, 51, 74, 0.1);
 
   --cs-chart-shares: #E8334A;
@@ -76,6 +83,17 @@
   --shadow-pop: var(--cs-shadow-pop);
   --font-sans: 'Inter', ui-sans-serif, system-ui, -apple-system, sans-serif;
   --font-serif: 'Lora', ui-serif, Georgia, serif;
+}
+
+/* Preserve explicit component dark overrides while making the common
+   brand text/fill utilities accessible in every default dark-mode state. */
+@layer utilities {
+  .dark .text-cs-brand:not([class*="dark:text-"]) { color: var(--cs-brand-ink); }
+  .dark .text-cs-brand-hover:not([class*="dark:text-"]) { color: var(--cs-brand-ink-hover); }
+  .dark .hover\:text-cs-brand-hover:hover:not([class*="dark:hover:text-"]) { color: var(--cs-brand-ink-hover); }
+  .dark .bg-cs-brand:not([class*="dark:bg-"]) { background-color: var(--cs-brand-fill); }
+  .dark .bg-cs-brand-hover:not([class*="dark:bg-"]) { background-color: var(--cs-brand-fill-hover); }
+  .dark .hover\:bg-cs-brand-hover:hover:not([class*="dark:hover:bg-"]) { background-color: var(--cs-brand-fill-hover); }
 }
 
 /* Paint the overscroll/rubber-band area with the app background instead of the

@@ -158,9 +158,17 @@ function PricesAccount() {
   }
 
   async function handleDelete(id: number) {
-    if (!confirm('Delete this price entry?')) return
-    await api.deletePrice(id)
-    reload()
+    if (saving || !confirm('Delete this price entry?')) return
+    setSaving(true)
+    setError('')
+    try {
+      await api.deletePrice(id)
+      reload()
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : 'Could not delete price. Try again.')
+    } finally {
+      setSaving(false)
+    }
   }
 
   // Growth starts from the latest applicable price, including tentative prices.
@@ -190,6 +198,10 @@ function PricesAccount() {
     }
     if (growthForm.through_date < growthForm.first_date) {
       setGrowthError('Through date must be after first date')
+      return
+    }
+    if (!Number.isFinite(growthForm.annual_growth_pct) || growthForm.annual_growth_pct <= 0 || growthForm.annual_growth_pct > 100) {
+      setGrowthError('Annual growth must be greater than 0% and no more than 100%.')
       return
     }
     setGrowthSaving(true)
@@ -226,7 +238,7 @@ function PricesAccount() {
   }, [announcementTarget, key])
 
   if (loading && !prices) return <p className="p-6 text-center text-sm text-cs-text-2">Loading...</p>
-  if (!prices) return <p className="p-6 text-center text-sm text-red-500">Failed to load prices</p>
+  if (!prices) return <p className="p-6 text-center text-sm text-red-700 dark:text-red-300">Failed to load prices</p>
 
   // ── Add / Edit form ───────────────────────────────────────────────────────
   if (mode === 'add' || mode === 'edit') {
@@ -247,7 +259,7 @@ function PricesAccount() {
             In Epic mode, you can add tentative estimates for any applicable date.
           </p>
         )}
-        {error && <p className="text-xs text-red-500">{error}</p>}
+        {error && <p role="alert" className="text-xs text-red-700 dark:text-red-300">{error}</p>}
         <div className="grid grid-cols-2 gap-3">
           <Field label="Applicable Date" type="date"
             value={form.effective_date}
@@ -324,7 +336,7 @@ function PricesAccount() {
           Project future share prices as annual % growth from the current price
           {basePrice > 0 ? ` (${fmtPrice(basePrice)})` : ''}.
         </p>
-        {growthError && <p className="text-xs text-red-500">{growthError}</p>}
+        {growthError && <p role="alert" className="text-xs text-red-700 dark:text-red-300">{growthError}</p>}
         <div className="grid grid-cols-3 gap-3">
           <Field label="Annual Growth %" type="number" step="0.1" min="0.1" max="100"
             value={growthForm.annual_growth_pct}
@@ -438,6 +450,7 @@ function PricesAccount() {
           </div>
         )}
       </div>
+      {error && <p role="alert" className="text-xs text-red-700 dark:text-red-300">{error}</p>}
       {epicMode && (
         <p className="rounded-md bg-rose-50 px-3 py-2 text-xs text-cs-brand dark:bg-indigo-900/20 dark:text-rose-300">
           {readOnly
@@ -479,7 +492,7 @@ function PricesAccount() {
                     {canEdit && (
                       <>
                         <button onClick={() => openEdit(p)} className="mr-2 text-cs-brand hover:text-cs-brand-hover dark:hover:text-rose-300">Edit</button>
-                        <button onClick={() => handleDelete(p.id)} className="text-red-500 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300">Del</button>
+                        <button onClick={() => handleDelete(p.id)} disabled={saving} className="text-red-700 hover:text-red-800 dark:text-red-400 dark:hover:text-red-300 disabled:opacity-50">Del</button>
                       </>
                     )}
                   </td>

@@ -122,7 +122,7 @@ request never reached the app; inspect its Ray ID in Security Events.
    discover only the intended tools and keep staging/production separate.
    A passing package-shape test alone does not establish host compatibility.
 
-The [README's AI Connections section](README.md#ai-connections-admin) describes
+The [administration guide's AI Connections section](docs/administration.md#ai-connections-admin) describes
 the diagnostic tools and how to revoke a connection.
 
 If a deployment does **not** want AI connectors at all, the better lever is the

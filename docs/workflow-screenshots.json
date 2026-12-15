@@ -1,0 +1,274 @@
+{
+  "account-safety.spec.ts": {
+    "capture_kind": "feature spec capture; verify assertions separately",
+    "pngs": [
+      "account-delete-retry-light.png"
+    ]
+  },
+  "account-workflows.spec.ts": {
+    "capture_kind": "feature spec capture; verify assertions separately",
+    "pngs": [
+      "invite-landing-dark-mobile.png",
+      "invite-landing-light-mobile.png",
+      "system-wide-notice-unsubscribe-dark-mobile.png",
+      "system-wide-notice-unsubscribe-light-mobile.png"
+    ]
+  },
+  "activation.spec.ts": {
+    "capture_kind": "feature spec capture; verify assertions separately",
+    "pngs": [
+      "onboarding-funnel-light-mobile.png"
+    ]
+  },
+  "admin-recovery.spec.ts": {
+    "capture_kind": "feature spec capture; verify assertions separately",
+    "pngs": [
+      "admin-report-retry-light.png"
+    ]
+  },
+  "compensation-notice.spec.ts": {
+    "capture_kind": "feature spec capture; verify assertions separately",
+    "pngs": [
+      "compensation-fictional-dark.png",
+      "compensation-fictional-light.png"
+    ]
+  },
+  "compensation-pay.spec.ts": {
+    "capture_kind": "feature spec capture; verify assertions separately",
+    "pngs": [
+      "compensation-pay-dark.png",
+      "compensation-pay-light.png"
+    ]
+  },
+  "content-workflows.spec.ts": {
+    "capture_kind": "feature spec capture; verify assertions separately",
+    "pngs": [
+      "content-rate-retry-light.png"
+    ]
+  },
+  "demo.spec.ts": {
+    "capture_kind": "feature spec capture; verify assertions separately",
+    "pngs": [
+      "demo-overview-light-mobile.png",
+      "demo-retirement-light-mobile.png",
+      "demo-sale-light-mobile.png"
+    ]
+  },
+  "first-use-cleanup.spec.ts": {
+    "capture_kind": "feature spec capture; verify assertions separately",
+    "pngs": [
+      "first-use-empty-light-mobile.png",
+      "first-use-sparse-light-mobile.png",
+      "first-use-trial-light-mobile.png"
+    ]
+  },
+  "import-followthrough.spec.ts": {
+    "capture_kind": "feature spec capture; verify assertions separately",
+    "pngs": [
+      "import-review-light-mobile.png",
+      "import-saved-dark-mobile.png",
+      "import-saved-light-mobile.png"
+    ]
+  },
+  "loan-payoff.spec.ts": {
+    "capture_kind": "feature spec capture; verify assertions separately",
+    "pngs": [
+      "loan-entry-light.png",
+      "loan-payoff-preview-light.png",
+      "loan-payoff-recorded-light.png"
+    ]
+  },
+  "magic-flows.spec.ts": {
+    "capture_kind": "feature spec capture; verify assertions separately",
+    "pngs": [
+      "magic-position-light-mobile.png",
+      "magic-price-light-mobile.png",
+      "magic-retirement-dark-mobile.png",
+      "magic-signup-light-mobile.png",
+      "planning-expenses-light-mobile.png"
+    ]
+  },
+  "missing-price.spec.ts": {
+    "capture_kind": "feature spec capture; verify assertions separately",
+    "pngs": [
+      "missing-price-dashboard-light-mobile.png",
+      "missing-price-retirement-light-mobile.png"
+    ]
+  },
+  "retirement-social-security.spec.ts": {
+    "capture_kind": "feature spec capture; verify assertions separately",
+    "pngs": [
+      "retirement-social-security-dark-mobile.png",
+      "retirement-social-security-light-mobile.png"
+    ]
+  },
+  "reviewer-management.spec.ts": {
+    "capture_kind": "feature spec capture; verify assertions separately",
+    "pngs": [
+      "reviewer-reset-confirm-dark-mobile.png",
+      "reviewer-reset-confirm-light-mobile.png"
+    ]
+  },
+  "rollout-hygiene.spec.ts": {
+    "capture_kind": "feature spec capture; verify assertions separately",
+    "pngs": [
+      "retirement-empty-light-mobile.png",
+      "summary-no-channel-dark-mobile.png"
+    ]
+  },
+  "sale-reconciliation.spec.ts": {
+    "capture_kind": "feature spec capture; verify assertions separately",
+    "pngs": [
+      "sale-sizing-manual-dark-mobile.png",
+      "sale-sizing-manual-light-mobile.png",
+      "sale-sizing-recorded-dark-mobile.png",
+      "sale-sizing-recorded-light-mobile.png"
+    ]
+  },
+  "sales-loss-offset.spec.ts": {
+    "capture_kind": "feature spec capture; verify assertions separately",
+    "pngs": [
+      "sales-dark-mobile.png",
+      "sales-light-mobile.png",
+      "sales-loss-offset-dark-mobile.png",
+      "sales-loss-offset-light-mobile.png"
+    ]
+  },
+  "sales-sizing.spec.ts": {
+    "capture_kind": "feature spec capture; verify assertions separately",
+    "pngs": [
+      "sale-outcome-dark-mobile.png",
+      "sale-outcome-light-mobile.png",
+      "sale-sizing-dark-mobile.png",
+      "sale-sizing-light-mobile.png",
+      "sale-target-dark-mobile.png",
+      "sale-target-light-mobile.png"
+    ]
+  },
+  "screenshots.spec.ts": {
+    "capture_kind": "dedicated screenshot fixture",
+    "pngs": [
+      "admin-ai-plugin-downloads-light-mobile.png",
+      "admin-ai-redirects-light-mobile.png",
+      "admin-ai-requests-light-mobile.png",
+      "admin-backups-dark-mobile.png",
+      "admin-backups-light-mobile.png",
+      "admin-dark-mobile.png",
+      "admin-edge-dark-mobile.png",
+      "admin-edge-light-mobile.png",
+      "admin-email-announcement-light-mobile.png",
+      "admin-email-sender-light-mobile.png",
+      "admin-light-mobile.png",
+      "admin-private-report-light-mobile.png",
+      "before-retirement-light-mobile.png",
+      "car-purchase-editor-light-mobile.png",
+      "chatgpt-plugin-dark-desktop.png",
+      "chatgpt-plugin-light-mobile.png",
+      "comp-calculator-light-desktop.png",
+      "comp-calculator-light-mobile.png",
+      "conditional-purchase-warning-light-mobile.png",
+      "connect-ai-chatgpt-dark-mobile.png",
+      "connect-ai-claude-light-mobile.png",
+      "connect-ai-muse-light-mobile.png",
+      "content-dark-mobile.png",
+      "content-light-mobile.png",
+      "dashboard-estimated-price-light-desktop.png",
+      "dashboard-estimated-price-light-mobile.png",
+      "dashboard-light-desktop.png",
+      "dashboard-light-mobile.png",
+      "directory-reviewer-admin-light-mobile.png",
+      "directory-reviewer-login-light-mobile.png",
+      "events-light-mobile.png",
+      "expense-funding-light-mobile.png",
+      "get-started-light-mobile.png",
+      "grants-filter-light-mobile.png",
+      "import-changes-checked-light-mobile.png",
+      "import-changes-light-mobile.png",
+      "import-evidence-light-mobile.png",
+      "import-export-mobile.png",
+      "internal-test-user-admin-light-mobile.png",
+      "internal-test-user-login-light-mobile.png",
+      "life-events-ownership-light-mobile.png",
+      "life-events-planner-light-desktop.png",
+      "life-events-planner-light-mobile.png",
+      "life-events-review-light-mobile.png",
+      "login-dark-mobile.png",
+      "login-light-desktop.png",
+      "login-light-mobile.png",
+      "mcp-compensation-dark-mobile.png",
+      "mcp-compensation-light-mobile.png",
+      "mcp-event-actions-dark-mobile.png",
+      "mcp-purchase-results-dark-mobile.png",
+      "mcp-purchase-results-light-mobile.png",
+      "mcp-retirement-comparison-dark-mobile.png",
+      "mcp-retirement-comparison-light-mobile.png",
+      "mcp-retirement-controls-dark-mobile.png",
+      "mcp-retirement-editor-light-mobile.png",
+      "mcp-retirement-fixed-dark-mobile.png",
+      "mcp-retirement-risk-details-dark-mobile.png",
+      "mcp-retirement-tabs-dark-mobile.png",
+      "mcp-standalone-comparison-dark.png",
+      "mcp-standalone-comparison-light.png",
+      "mcp-synthetic-portfolio-light-mobile.png",
+      "mcp-synthetic-retirement-dark-mobile.png",
+      "navigation-more-light-mobile.png",
+      "oauth-permissions-dark-desktop.png",
+      "oauth-permissions-light-mobile.png",
+      "prices-light-mobile.png",
+      "prices-tentative-light-mobile.png",
+      "privacy-dark-desktop.png",
+      "privacy-dark-mobile.png",
+      "privacy-light-desktop.png",
+      "privacy-light-mobile.png",
+      "public-privacy-light-mobile.png",
+      "public-terms-dark-mobile.png",
+      "public-terms-light-mobile.png",
+      "report-dark-mobile.png",
+      "report-import-files-mobile.png",
+      "report-light-mobile.png",
+      "retirement-advanced-light-mobile.png",
+      "retirement-appreciation-light-mobile.png",
+      "retirement-basic-light-mobile.png",
+      "retirement-date-comparison-light-mobile.png",
+      "retirement-light-desktop.png",
+      "retirement-light-mobile.png",
+      "retirement-purchase-details-dark-mobile.png",
+      "retirement-purchase-outcomes-dark-mobile.png",
+      "retirement-purchase-outcomes-light-mobile.png",
+      "retirement-risk-details-dark-mobile.png",
+      "rollout-dashboard-light-mobile.png",
+      "settings-ai-connections-light-mobile.png",
+      "settings-light-mobile.png",
+      "settings-sharing-light-mobile.png",
+      "system-wide-notices-light-mobile.png",
+      "trial-metrics-light-mobile.png",
+      "try-import-blocker-light-mobile.png",
+      "try-light-mobile.png",
+      "try-preview-events-light-mobile.png",
+      "try-preview-light-mobile.png",
+      "vesting-editor-light-mobile.png"
+    ]
+  },
+  "settings-navigation.spec.ts": {
+    "capture_kind": "feature spec capture; verify assertions separately",
+    "pngs": [
+      "settings-loans-light-desktop.png"
+    ]
+  },
+  "staging-mcp.spec.ts": {
+    "capture_kind": "feature spec capture; verify assertions separately",
+    "pngs": [
+      "mcp-public-setup-light-mobile.png",
+      "staging-connect-ai-light-mobile.png",
+      "staging-seed-light-mobile.png",
+      "staging-workspace-reset-dark-mobile.png"
+    ]
+  },
+  "tax-assumptions.spec.ts": {
+    "capture_kind": "feature spec capture; verify assertions separately",
+    "pngs": [
+      "tax-confirm-dark.png",
+      "tax-confirm-light.png"
+    ]
+  }
+}

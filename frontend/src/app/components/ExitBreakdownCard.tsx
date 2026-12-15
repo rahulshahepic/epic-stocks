@@ -69,7 +69,7 @@ export default function ExitBreakdownCard({ s }: { s: ExitSummary }) {
               />
               <p className="pl-2 text-[10px] text-cs-muted">
                 {fmt$(sale.proceeds)} proceeds
-                {sale.estimated_tax > 0 ? ` − ${fmt$(sale.estimated_tax)} tax` : ''}
+                {sale.actual_tax_paid != null ? ` − ${fmt$(sale.actual_tax_paid)} paid` : sale.estimated_tax > 0 ? ` − ${fmt$(sale.estimated_tax)} tax` : ''}
                 {sale.loan_payoff > 0 ? ` − ${fmt$(sale.loan_payoff)} loan` : ''}
               </p>
             </div>

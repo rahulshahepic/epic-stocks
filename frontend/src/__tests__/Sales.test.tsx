@@ -324,3 +324,29 @@ it('explains future generated repayments without mislabeling confirmed payoffs',
   expect(screen.getAllByText(/Planned by the app for loan repayment/)).toHaveLength(1)
   expect(screen.getByRole('link', {name: 'Repayment settings'})).toHaveAttribute('href', '/settings#loans')
 })
+
+describe('Recorded sale reconciliation', () => {
+  it.each([0, 125])('retains the estimate and reports the actual %s payment separately', actual => {
+    render(<TaxCard breakdown={{ ...MOCK_TAX, lots: [], actual_tax_paid: actual, net_proceeds: 2550 - actual }} />)
+    expect(screen.getByText('Estimated total tax').parentElement).toHaveTextContent('$451.98')
+    expect(screen.getByText('Actual tax paid').parentElement).toHaveTextContent('$' + actual.toFixed(2))
+    expect(screen.getByText('Net after tax').parentElement).toHaveTextContent(actual ? '$2,425.00' : '$2,550.00')
+  })
+
+  it('restores the selected order and keeps a zero payment when editing', async () => {
+    mockApi({ sales: [{ ...MOCK_SALES[0], lot_selection_method: 'lifo', actual_tax_paid: 0 }] })
+    const update = vi.spyOn(api, 'updateSale')
+    renderSales()
+    await userEvent.click((await screen.findAllByRole('button', { name: 'Edit sale' }))[0])
+    expect(screen.getByLabelText('Which shares to sell first')).toHaveValue('lifo')
+    const actual = screen.getByLabelText(/Actual tax paid/)
+    expect(actual).toHaveValue(0)
+    fireEvent.change(actual, { target: { value: '-5' } })
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
+    fireEvent.change(actual, { target: { value: '0' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(update).toHaveBeenCalledWith(1, expect.objectContaining({
+      actual_tax_paid: 0, lot_selection_method: 'lifo', lot_overrides: null,
+    })))
+  })
+})

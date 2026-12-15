@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 from database import get_db
 from scaffold.models import User, LoanPayment, Sale, TipAcceptance
 from scaffold.auth import get_current_user
+from app.sale_tax import effective_tax
 from app.tax_settings import investment_interest_years, tax_settings_or_defaults
 from app.date_utils import to_date
 from app.core import generate_all_events, compute_timeline
@@ -52,7 +53,8 @@ def _compute_scenario(
     _annotate_sale_taxes(enriched, timeline, ts_dict,
                          loan_grant_by_id=loan_grant_by_id, loan_payoff_method=loan_payoff_method,
                          lot_selection_method=lot_order, flexible_payoff_enabled=flexible_payoff_enabled,
-                         sale_loan_ids=sale_loan_ids)
+                         sale_loan_ids=sale_loan_ids,
+                         sale_lot_overrides={s.id: getattr(s, "lot_overrides", None) for s in sales})
     if deduct_interest:
         if deduction_interest is None:
             deduction_interest = projection.interest_for_deduction(ts_dict.get("investment_interest_method", "accrual"))
@@ -61,7 +63,7 @@ def _compute_scenario(
         e for e in enriched
         if e.get("event_type") in ("Sale", "Liquidation (projected)")
     ]
-    total_tax = sum(e.get("estimated_tax") or 0.0 for e in sale_events)
+    total_tax = sum(effective_tax(e) for e in sale_events)
     # _apply_interest_deduction annotates events but doesn't update estimated_tax.
     # Compute the tax savings from the deduction fields and subtract here.
     deduction_savings = 0.0
@@ -71,11 +73,11 @@ def _compute_scenario(
         deduction_savings = sum(
             e.get("interest_deduction_on_stcg", 0.0) * stcg_rate +
             e.get("interest_deduction_on_ltcg", 0.0) * ltcg_rate
-            for e in enriched
+            for e in enriched if e.get("actual_tax_paid") is None
         )
         total_tax -= deduction_savings
     net_cash = sum(
-        (e.get("gross_proceeds") or 0.0) - (e.get("estimated_tax") or 0.0)
+        (e.get("gross_proceeds") or 0.0) - (effective_tax(e))
         for e in sale_events
     ) + deduction_savings
     return total_tax, net_cash

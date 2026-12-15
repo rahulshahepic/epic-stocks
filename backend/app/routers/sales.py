@@ -8,11 +8,11 @@ from database import get_db
 from scaffold.models import (
     DEFAULT_LT_HOLDING_DAYS, DEFAULT_SALE_LOT_ORDER, User, Grant, Loan, Price, Sale, TaxSettings, GrantProgramSettings,
 )
-from schemas import SaleCreate, SaleUpdate, SaleOut, TaxSettingsRead, TaxSettingsUpdate, TaxBreakdown
+from schemas import SaleOrder, SalePreview, SaleCreate, SaleUpdate, SaleOut, TaxSettingsRead, TaxSettingsUpdate, TaxBreakdown
 from scaffold.auth import get_current_user
 from scaffold.quota import check_row_quota
 from app.sales_engine import compute_sale_tax, build_fifo_lots, compute_grossup_shares, is_long_term_holding
-from app.sale_tax import compute_all_sale_taxes, resolve_ordinary_sale_lot_order
+from app.sale_tax import effective_tax, compute_all_sale_taxes, resolve_ordinary_sale_lot_order
 from app.tax_settings import tax_settings_or_defaults
 from scaffold.crud import apply_update, get_owned, version_conflict
 from services.vesting import core_grant, vest_years
@@ -113,6 +113,7 @@ def _sale_specs_for_user(user: User, db: Session):
     loan_grant_by_id = {ln.id: (ln.grant_year, ln.grant_type) for ln in loans_db}
     specs = [{
         "id": s.id, "date": s.date, "shares": s.shares, "price_per_share": s.price_per_share,
+        "lot_selection_method": s.lot_selection_method, "actual_tax_paid": s.actual_tax_paid,
         "loan_id": s.loan_id, "lot_overrides": s.lot_overrides,
         "rates": {
             "federal_income_rate": s.federal_income_rate if s.federal_income_rate is not None else ts.federal_income_rate,
@@ -250,6 +251,8 @@ def _validate_payoff_coverage(
         "shares": sale_values["shares"],
         "price_per_share": sale_values["price_per_share"],
         "loan_id": loan.id,
+        "lot_selection_method": sale_values.get("lot_selection_method"),
+        "actual_tax_paid": sale_values.get("actual_tax_paid"),
         "lot_overrides": sale_values.get("lot_overrides"),
         "rates": rates,
     })
@@ -259,7 +262,7 @@ def _validate_payoff_coverage(
     )
     net = round(
         sale_values["shares"] * sale_values["price_per_share"]
-        - results[candidate_id]["estimated_tax"],
+        - effective_tax(results[candidate_id]),
         2,
     )
     if net < balance:
@@ -299,7 +302,11 @@ def create_sale(body: SaleCreate, user: User = Depends(get_current_user), db: Se
         _check_cash_out_allowed(user, body.date, db)
 
     check_row_quota(db, Sale, user.id)
-    sale = Sale(**body.model_dump(), user_id=user.id)
+    values = body.model_dump()
+    if body.loan_id is None and not body.lot_overrides and not body.lot_selection_method:
+        values["lot_selection_method"] = resolve_ordinary_sale_lot_order(
+            tax_settings_or_defaults(user, db).lot_selection_method)
+    sale = Sale(**values, user_id=user.id)
     db.add(sale)
     db.commit()
     db.refresh(sale)
@@ -321,13 +328,13 @@ def update_sale(sale_id: int, body: SaleUpdate, user: User = Depends(get_current
         _check_cash_out_allowed(user, new_date, db)
     elif sale.loan_id is not None and any(
         field in body.model_fields_set
-        for field in ("date", "shares", "price_per_share", "lot_overrides")
+        for field in ("date", "shares", "price_per_share", "lot_overrides", "actual_tax_paid", "lot_selection_method")
     ):
         loan = get_owned(db, Loan, sale.loan_id, user, "Loan")
         values = {
             field: getattr(sale, field)
             for field in (
-                "date", "shares", "price_per_share", "lot_overrides",
+                "date", "shares", "price_per_share", "lot_overrides", "actual_tax_paid", "lot_selection_method",
                 "federal_income_rate", "federal_lt_cg_rate",
                 "federal_st_cg_rate", "niit_rate", "state_income_rate",
                 "state_lt_cg_rate", "state_st_cg_rate", "lt_holding_days",
@@ -342,7 +349,7 @@ def update_sale(sale_id: int, body: SaleUpdate, user: User = Depends(get_current
     # computed figure, so they do not claim the row.
     if any(
         f in body.model_fields_set and getattr(body, f) != getattr(sale, f)
-        for f in ("date", "shares", "price_per_share", "lot_overrides")
+        for f in ("date", "shares", "price_per_share", "lot_overrides", "actual_tax_paid", "lot_selection_method")
     ):
         sale.is_generated = False
     apply_update(sale, body)
@@ -417,6 +424,10 @@ def get_tranche_allocation(
     sale_date: str = Query(...),
     shares: int = Query(default=0, ge=0, le=10_000_000),
     method: str = Query(default='epic_lifo'),
+    exclude_sale_id: int | None = None,
+    loan_id: int | None = None,
+    use_payoff_default: bool = False,
+    lt_holding_days: int | None = Query(None, ge=1, le=36500),
     grant_year: Optional[int] = Query(default=None),
     grant_type: Optional[str] = Query(default=None),
     user: User = Depends(get_current_user),
@@ -435,7 +446,16 @@ def get_tranche_allocation(
     ts = _get_tax_settings_dict(user, db)
     lt_days = int(ts.get("lt_holding_days", DEFAULT_LT_HOLDING_DAYS))
 
-    timeline = sale_aware_timeline(user, db, as_of)
+    if loan_id is not None:
+        from app.sale_tax import resolve_sale_lot_order
+        loan = get_owned(db, Loan, loan_id, user, "Loan")
+        default = tax_settings_or_defaults(user, db).loan_payoff_method
+        lot_order, grant_year, grant_type = resolve_sale_lot_order(
+            loan_id, default if use_payoff_default else lot_order, None, _flexible_payoff_enabled(db),
+            {loan_id: (loan.grant_year, loan.grant_type)},
+        )
+    lt_days = lt_holding_days or lt_days
+    timeline = sale_aware_timeline(user, db, as_of, exclude_sale_id)
     lots = build_fifo_lots(timeline, as_of, order=lot_order, lt_holding_days=lt_days,
                            grant_year=grant_year, grant_type=grant_type)
 
@@ -450,7 +470,7 @@ def get_tranche_allocation(
         hold_start = _to_date(lot[5]) if len(lot) > 5 else _to_date(vest_date)
         allocated = min(available, remaining)
         remaining -= allocated
-        vd = vest_date.isoformat() if hasattr(vest_date, 'isoformat') else str(vest_date)
+        vd = _to_date(vest_date).isoformat()
         hsd = hold_start.isoformat() if hasattr(hold_start, 'isoformat') else str(hold_start)
         lines.append({
             "vest_date": vd,
@@ -476,6 +496,7 @@ def estimate_sale(
     target_net_cash: float | None = Query(default=None, gt=0, le=100_000_000, allow_inf_nan=False),
     shares: int | None = Query(default=None, gt=0, le=10_000_000),
     sale_date: date | None = Query(default=None),
+    method: SaleOrder | None = None,
     loan_id: int | None = Query(default=None),
     grant_year: int | None = Query(default=None),
     grant_type: str | None = Query(default=None),
@@ -493,7 +514,7 @@ def estimate_sale(
     )
 
     ts = _get_tax_settings_dict(user, db)
-    method = _get_lot_selection_method(user, db)
+    method = method or _get_lot_selection_method(user, db)
     # Resolve loan balance if a loan_id was provided
     loan_balance = 0.0
     gy, gt = grant_year, grant_type
@@ -518,16 +539,53 @@ def estimate_sale(
     )
 
 
+@router.post("/estimate")
+def preview_sale(body: SalePreview, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Preview the editor's full set of choices without putting lots or rates in the URL."""
+    from app.sale_tax import resolve_sale_lot_order
+    from app.sales_engine import build_lots_from_overrides
+
+    if (body.shares is None) == (body.target_net_cash is None):
+        raise HTTPException(422, "Choose shares or target cash")
+    if body.exclude_sale_id is not None:
+        get_owned(db, Sale, body.exclude_sale_id, user, "Sale")
+    settings = tax_settings_or_defaults(user, db)
+    grants = {}
+    if body.loan_id is not None:
+        loan = get_owned(db, Loan, body.loan_id, user, "Loan")
+        grants[loan.id] = (loan.grant_year, loan.grant_type)
+    order, year, kind = resolve_sale_lot_order(
+        body.loan_id, body.lot_selection_method or settings.loan_payoff_method,
+        body.lot_selection_method or settings.lot_selection_method,
+        _flexible_payoff_enabled(db), grants,
+    )
+    rates = {key: getattr(body, key) if getattr(body, key) is not None else getattr(settings, key)
+             for key in WI_DEFAULTS if key.endswith("_rate") or key == "lt_holding_days"}
+    timeline = sale_aware_timeline(user, db, body.date, body.exclude_sale_id)
+    manual = None
+    if body.lot_overrides:
+        manual = build_lots_from_overrides(timeline, body.model_dump()["lot_overrides"], body.date)
+    return estimate_sale_from_timeline(
+        timeline, body.date, {**rates, "lot_selection_method": order},
+        price_per_share=body.price_per_share, shares=body.shares, target_net_cash=body.target_net_cash,
+        grant_year=year, grant_type=kind, manual=manual, actual=body.actual_tax_paid,
+    )
+
+
 def estimate_sale_from_timeline(timeline, as_of, ts, *, price_per_share, shares=None,
                                 target_net_cash=None, loan_balance=0.0, has_loan=False,
-                                grant_year=None, grant_type=None):
+                                grant_year=None, grant_type=None, manual=None, actual=None):
     """Stateless sale calculation shared by account and fictional previews."""
     lot_order = resolve_ordinary_sale_lot_order(ts.get("lot_selection_method"))
     lt_days = int(ts.get("lt_holding_days", DEFAULT_LT_HOLDING_DAYS))
-    lots = build_fifo_lots(timeline, as_of, order=lot_order,
+    lots = manual if manual is not None else build_fifo_lots(timeline, as_of, order=lot_order,
                            grant_year=grant_year, grant_type=grant_type, lt_holding_days=lt_days)
+    if as_of > date.today():
+        actual = None
     if shares is not None:
         shares_needed = shares
+    elif actual is not None:
+        shares_needed = math.ceil((target_net_cash + actual) / price_per_share)
     else:
         shares_needed = compute_grossup_shares(
             lots, target_net_cash or 0.0, price_per_share, as_of, ts, tax_unvested=True,
@@ -538,10 +596,10 @@ def estimate_sale_from_timeline(timeline, as_of, ts, *, price_per_share, shares=
     for attempt in range(20):
         sale_dict = {"date": as_of, "shares": shares_needed, "price_per_share": price_per_share}
         tax_result = compute_sale_tax(timeline, sale_dict, ts, lot_order=lot_order,
-                                      grant_year=grant_year, grant_type=grant_type)
+                                      grant_year=grant_year, grant_type=grant_type, prebuilt_lots=lots)
         gross_proceeds = round(shares_needed * price_per_share, 2)
         estimated_tax = round(tax_result.get("estimated_tax", 0.0), 2)
-        net_proceeds = round(gross_proceeds - estimated_tax, 2)
+        net_proceeds = round(gross_proceeds - (estimated_tax if actual is None else actual), 2)
         if not target or net_proceeds >= target or price_per_share <= 0 or attempt == 19:
             break
         shares_needed += max(1, math.ceil((target - net_proceeds) / price_per_share))

@@ -26,10 +26,15 @@ Every caller listed above goes through them now, so a sale's tax can never
 differ depending on which endpoint is asked.
 """
 import bisect
-from datetime import datetime
+from datetime import date, datetime
 
 from app.sales_engine import compute_sale_tax, build_lots_from_overrides
 from scaffold.models import DEFAULT_SALE_LOT_ORDER
+
+
+def effective_tax(record: dict) -> float:
+    actual = record.get("actual_tax_paid")
+    return actual if actual is not None else (record.get("estimated_tax") or 0.0)
 
 
 def _sort_key(e: dict):
@@ -55,8 +60,7 @@ def resolve_sale_lot_order(
 
     A payoff sale (loan_id set) draws only from its own loan's grant —
     same-tranche — unless flexible payoff is on for the account and
-    loan_payoff_method names an explicit fifo/lifo/epic_lifo order. An
-    ordinary sale always uses the account's lot_selection_method.
+    loan_payoff_method names an explicit fifo/lifo/epic_lifo order. Ordinary sales use their saved order or the account default.
     """
     if loan_id is not None:
         method = loan_payoff_method if flexible_payoff_enabled else 'same_tranche'
@@ -95,7 +99,8 @@ def compute_all_sale_taxes(
     results: dict = {}
     for spec in sorted(sale_specs, key=lambda s: s["date"]):
         lot_order, gy, gt = resolve_sale_lot_order(
-            spec.get("loan_id"), loan_payoff_method, spec.get("lot_selection_method", lot_selection_method),
+            spec.get("loan_id"), spec.get("lot_selection_method") or loan_payoff_method,
+            spec.get("lot_selection_method") or lot_selection_method,
             flexible_payoff_enabled, loan_grant_by_id,
         )
         prebuilt = None
@@ -106,6 +111,10 @@ def compute_all_sale_taxes(
             {"date": spec["date"], "shares": spec["shares"], "price_per_share": spec["price_per_share"]},
             spec["rates"], lot_order=lot_order, grant_year=gy, grant_type=gt, prebuilt_lots=prebuilt,
         )
+        actual = spec.get("actual_tax_paid")
+        result["actual_tax_paid"] = actual if spec["date"] <= date.today() else None
+        if result["actual_tax_paid"] is not None:
+            result["net_proceeds"] = round(result["gross_proceeds"] - actual, 2)
         results[spec["id"]] = result
 
         sale_date = spec["date"]

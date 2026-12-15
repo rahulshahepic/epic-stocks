@@ -619,7 +619,9 @@ Go to **Sales → + Sale**.
 The form adapts based on the date you enter:
 
 - **Plan Sale** (today or future date) — tax is a forward-looking estimate. No "actual tax paid" field.
-- **Record Sale** (past date) — an **Actual tax paid** field appears so you can enter what you actually remitted. This overrides the estimate for accurate historical records.
+- **Record Sale** (past date) — an **Actual tax paid** field appears so you can enter what you actually remitted. Enter **0** if you paid no tax. Leave it blank or clear a previous entry to use the estimate. The breakdown keeps the estimate for comparison. The actual payment determines historical net proceeds, dashboard totals and pre-exit cash, so modeled interest savings do not reduce that payment a second time.
+
+[Recorded tax and net proceeds (light)](screenshots/sale-sizing-recorded-light-mobile.png) · [Dark mode](screenshots/sale-sizing-recorded-dark-mobile.png)
 
 #### $ Target vs. # Shares
 
@@ -643,7 +645,11 @@ When you sell, the app needs to know which lots are consumed first. This matters
 | **FIFO** | Oldest lots first | Maximizing the proportion of long-term-qualified shares |
 | **Manual** | You set the share count for each lot individually | Full control — pick exactly which lots to sell |
 
-Your default method is set in **Settings → Stock, Tax & Loan Assumptions → Taxes → Manual Sale Lot Method**.
+Set the default in **Settings → Stock, Tax & Loan Assumptions → Taxes → Manual Sale Lot Method**. The sale editor uses the selected order for the estimate, share count and saved breakdown. Each new ordinary sale keeps its own method when you change the default. Older records without a saved choice continue to use the account default because their original choice is unknown. To fix an older record to a specific method, edit it, choose the method and save.
+
+For manual sales, allocate the displayed share count across the available lots. The editor excludes the sale being edited when checking availability. Changing the lots can change the share count required for a dollar target. Check the allocation total before saving. Loan repayments still follow the program’s payoff restrictions.
+
+[Manual allocation and a zero payment (light)](screenshots/sale-sizing-manual-light-mobile.png) · [Dark mode](screenshots/sale-sizing-manual-dark-mobile.png)
 
 > **Tax note:** The IRS may require you to elect a consistent lot identification method at time of sale. Consult a tax advisor before changing this for large or tax-sensitive sales.
 

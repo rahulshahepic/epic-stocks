@@ -343,6 +343,7 @@ class Sale(Base):
     state_lt_cg_rate: Mapped[float | None] = mapped_column(EncryptedFloat, nullable=True)
     state_st_cg_rate: Mapped[float | None] = mapped_column(EncryptedFloat, nullable=True)
     lt_holding_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    lot_selection_method: Mapped[str | None] = mapped_column(String, nullable=True)
     # Manual lot allocation: [{vest_date, grant_year, grant_type, basis_price, shares}, ...]
     # Encrypted: basis_price is a per-share dollar figure and shares is a holding size,
     # which is exactly what the other columns on this table are encrypted to protect.

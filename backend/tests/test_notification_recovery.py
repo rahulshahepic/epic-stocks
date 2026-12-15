@@ -151,7 +151,9 @@ def test_shared_summary_is_not_replayed_on_personal_retry(client, db_session, mo
 
     def send(address, *args, **kwargs):
         attempts.append(address)
-        return address == "viewer@example.com" or attempts.count(address) % 2 == 0
+        if address == "owner@example.com" and attempts.count(address) % 2:
+            raise TimeoutError
+        return True
 
     monkeypatch.setattr("scaffold.email_sender.send_email", send)
     for offset in (0, 1):
@@ -200,3 +202,86 @@ def test_postgres_lock_released_on_empty_batch(monkeypatch):
     finally:
         database.Base.metadata.drop_all(engine)
         engine.dispose()
+
+
+@pytest.mark.parametrize("channel", ["push", "resend", "smtp"])
+def test_permanent_rejection_finishes_without_claiming_delivery(client, db_session, monkeypatch, channel):
+    from smtplib import SMTPRecipientsRefused
+
+    account(client, "invalid@example.com", email=channel != "push", push=channel == "push")
+    monkeypatch.setattr(notifications, "VAPID_PRIVATE_KEY", _real_vapid_private_key())
+    if channel == "smtp":
+        monkeypatch.setenv("EMAIL_PROVIDER", "smtp")
+        monkeypatch.setenv("SMTP_HOST", "smtp.example.com")
+        monkeypatch.setenv("SMTP_FROM", "test@example.com")
+        smtp = MagicMock()
+        monkeypatch.setattr("smtplib.SMTP", smtp)
+        send = smtp.return_value.__enter__.return_value.sendmail
+        send.side_effect = SMTPRecipientsRefused({"invalid@example.com": (550, b"rejected")})
+    else:
+        monkeypatch.setenv("RESEND_API_KEY", "test")
+        monkeypatch.setenv("RESEND_FROM", "test@example.com")
+        send = MagicMock(return_value=httpx.Response(422, request=httpx.Request("POST", "https://example.com")))
+        monkeypatch.setattr(httpx, "post", send)
+    with push_transport(lambda req, calls: (403, {}, b"")) as calls:
+        assert jobs.run_due(NOW)["notifications"] == "completed"
+        check_delivery(db_session, "invalid@example.com", False)
+        assert jobs.run_due(NOW + timedelta(minutes=15))["notifications"] == "already_done_or_running"
+        assert len(calls) == int(channel == "push")
+        assert send.call_count == int(channel != "push")
+        assert db_session.query(PushSubscription).count() == int(channel == "push")
+
+
+def test_retry_skips_permanent_channels_and_other_rejected_accounts(client, db_session, monkeypatch):
+    account(client, "both@example.com", push=True)
+    account(client, "other@example.com")
+    monkeypatch.setattr(notifications, "VAPID_PRIVATE_KEY", _real_vapid_private_key())
+    monkeypatch.setenv("RESEND_API_KEY", "test")
+    monkeypatch.setenv("RESEND_FROM", "test@example.com")
+    post = MagicMock(return_value=httpx.Response(422, request=httpx.Request("POST", "https://example.com")))
+    monkeypatch.setattr(httpx, "post", post)
+    with push_transport(lambda req, calls: (429 if len(calls) == 1 else 201, {}, b"")) as calls:
+        assert jobs.run_due(NOW)["notifications"] == "failed"
+        assert jobs.run_due(NOW + timedelta(minutes=15))["notifications"] == "completed"
+        assert len(calls) == 2
+        assert post.call_count == 2
+        check_delivery(db_session, "both@example.com", True)
+        check_delivery(db_session, "other@example.com", False)
+
+
+@pytest.mark.parametrize("status,temporary", [(450, True), (550, False)])
+def test_smtp_temporary_and_permanent_replies(status, temporary):
+    import smtplib
+
+    assert notifications._retryable_delivery(smtplib.SMTPDataError(status, b"error")) is temporary
+    refused = smtplib.SMTPRecipientsRefused({"test@example.com": (status, b"error")})
+    assert notifications._retryable_delivery(refused) is temporary
+
+
+def test_pending_email_expires_on_next_day_and_respects_opt_out(client, db_session, monkeypatch):
+    import json
+
+    account(client, "first@example.com")
+    monkeypatch.setattr("scaffold.email_sender.email_configured", lambda: True)
+    send = MagicMock(side_effect=httpx.ConnectError("offline"))
+    monkeypatch.setattr("scaffold.email_sender.send_email", send)
+    key = "scheduled:notifications:pending"
+    assert jobs.run_due(NOW)["notifications"] == "failed"
+    user_id = db_session.query(User).one().id
+    assert json.loads(db_session.get(SystemSettings, key).value) == {
+        "day": NOW.date().isoformat(), "accounts": {str(user_id): ["email"]},
+    }
+    assert client.put("/api/notifications/email?enabled=false", json={}).is_success
+    assert jobs.run_due(NOW + timedelta(minutes=15))["notifications"] == "completed"
+    assert send.call_count == 1
+    db_session.expire_all()
+    assert db_session.get(SystemSettings, key) is None
+    assert client.put("/api/notifications/email?enabled=true", json={}).is_success
+    assert jobs.run_due(NOW + timedelta(days=1))["notifications"] == "failed"
+    account(client, "second@example.com")
+    send.side_effect = None
+    send.return_value = True
+    assert jobs.run_due(NOW + timedelta(days=2))["notifications"] == "completed"
+    assert send.call_count == 4
+    check_delivery(db_session, "second@example.com", True)
+    assert db_session.get(SystemSettings, key) is None

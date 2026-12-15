@@ -1,3 +1,4 @@
+from app.sale_tax import effective_tax
 from app.loan_state import loan_is_drawn, refinanced_loan_ids as _refinanced_loan_ids
 from datetime import date, datetime, timedelta
 from fastapi import APIRouter, Depends, Query, HTTPException
@@ -154,7 +155,7 @@ def _build_exit_summary(enriched, grants, loans_db, loan_payments, sales_db,
         sid = e.get("sale_id")
         s = sale_db_by_id.get(sid) if sid else None
         proceeds = e.get("gross_proceeds") or 0.0
-        tax = e.get("estimated_tax") or 0.0
+        tax = effective_tax(e)
         loan_payoff = 0.0
         if s and s.loan_id is not None:
             loan_payoff = max(0.0, loan_amount_by_id.get(s.loan_id, 0) - early_paid_by_loan.get(s.loan_id, 0.0))
@@ -165,7 +166,8 @@ def _build_exit_summary(enriched, grants, loans_db, loan_payments, sales_db,
             "shares": abs(e.get("vested_shares") or 0),
             "price_per_share": round(proceeds / abs(e.get("vested_shares") or 1), 2),
             "proceeds": round(proceeds, 2),
-            "estimated_tax": round(tax, 2),
+            "estimated_tax": e.get("estimated_tax") or 0.0,
+            "actual_tax_paid": e.get("actual_tax_paid"),
             "loan_payoff": round(loan_payoff, 2),
             "net": round(proceeds - tax - loan_payoff, 2),
         })
@@ -422,6 +424,8 @@ def _enrich_timeline(timeline: list, loans_db: list, loan_payments: list, sales:
             "gross_proceeds": round(s.shares * s.price_per_share, 2),
             "notes": s.notes,
             "sale_id": s.id,
+            "lot_selection_method": getattr(s, "lot_selection_method", None),
+            "actual_tax_paid": getattr(s, "actual_tax_paid", None) if sd <= date.today() else None,
             "is_generated": bool(s.is_generated),
             "loan_id": s.loan_id,
         })
@@ -522,6 +526,8 @@ def _annotate_sale_taxes(enriched: list, timeline: list, ts_dict: dict,
         sale_id = e.get("sale_id")
         sale_specs.append({
             "id": sale_id,
+            "lot_selection_method": e.get("lot_selection_method"),
+            "actual_tax_paid": e.get("actual_tax_paid"),
             "date": _to_date(e["date"]),
             "shares": shares,
             "price_per_share": round(e["gross_proceeds"] / shares, 10),
@@ -634,6 +640,8 @@ def _deduction_totals(enriched: list, ts: dict, cutoff: date | None = None) -> t
         if cutoff is not None and _to_date(e["date"]) > cutoff:
             break
         used += e.get("interest_deduction_applied", 0.0)
+        if e.get("actual_tax_paid") is not None:
+            continue  # The actual payment already reflects deductions.
         saved += (e.get("interest_deduction_on_stcg", 0.0) * st_rate
                   + e.get("interest_deduction_on_ltcg", 0.0) * lt_rate)
     return round(used, 2), round(saved, 2)
@@ -1026,6 +1034,7 @@ def _get_dashboard_data(user: User, db: Session, as_of: date | None = None, *,
             continue
         sale_specs.append({
             "id": s.id, "date": s.date, "shares": s.shares, "price_per_share": s.price_per_share,
+            "lot_selection_method": s.lot_selection_method, "actual_tax_paid": s.actual_tax_paid,
             "loan_id": s.loan_id, "lot_overrides": s.lot_overrides,
             "rates": ({
                     "federal_income_rate": s.federal_income_rate if s.federal_income_rate is not None else ts_row.federal_income_rate,
@@ -1057,7 +1066,7 @@ def _get_dashboard_data(user: User, db: Session, as_of: date | None = None, *,
             lot_selection_method, flexible_payoff_enabled,
         )
         for spec in sale_specs:
-            tax = results[spec["id"]]["estimated_tax"]
+            tax = effective_tax(results[spec["id"]])
             total_tax_paid += tax
             sale_taxes += tax
 
@@ -1125,6 +1134,7 @@ def _get_dashboard_data(user: User, db: Session, as_of: date | None = None, *,
                     else snapshot_projection.interest_for_deduction(method))
         realized = sorted(
             ({"date": spec["date"], "event_type": "Sale",
+              "actual_tax_paid": results[spec["id"]].get("actual_tax_paid"),
               "taxable_st_gain": results[spec["id"]]["taxable_st_gain"],
               "taxable_lt_gain": results[spec["id"]]["taxable_lt_gain"]}
              for spec in sale_specs), key=lambda e: e["date"])

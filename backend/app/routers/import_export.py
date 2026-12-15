@@ -32,7 +32,7 @@ _MAX_BACKUPS_PER_USER = 3
 SALE_BACKUP_FIELDS = (
     "federal_income_rate", "federal_lt_cg_rate", "federal_st_cg_rate", "niit_rate",
     "state_income_rate", "state_lt_cg_rate", "state_st_cg_rate", "lt_holding_days",
-    "actual_tax_paid", "lot_overrides", "sale_plan_id", "is_generated",
+    "actual_tax_paid", "lot_selection_method", "lot_overrides", "sale_plan_id", "is_generated",
 )
 
 logger = logging.getLogger(__name__)

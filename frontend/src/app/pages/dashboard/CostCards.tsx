@@ -98,7 +98,7 @@ export function CostCards({ cv, activeLoans, breakdowns, hasInterestDeduction, o
             <BreakdownRow
               label="Est. capital gains tax on sales"
               value={fmt$(breakdowns.tax.cgTaxFromSales)}
-              sub="Sum of estimated_tax across recorded sales"
+              sub="Actual tax where recorded, otherwise estimated tax"
             />
           )}
           {breakdowns.tax.deductionSavings > 0 && (

@@ -1576,9 +1576,10 @@ describe('retirement withdrawal tax integrity', () => {
     } finally { random.mockRestore() }
   })
 
-  it('returns excess tax payments to cash when tax-funding sales realize a loss', () => {
-    const stockReturn = 0.01
-    const bondReturn = -0.05
+  it.each([
+    { stockReturn: 0.01, bondReturn: -0.05 },
+    { stockReturn: -0.05, bondReturn: 0.01 },
+  ])('returns excess tax payments to cash when tax-funding sales realize a loss (%j)', ({ stockReturn, bondReturn }) => {
     const stateLTCGRate = 0.1
     const month = HISTORICAL_RETURNS[0] // Zero inflation.
     const random = vi.spyOn(Math, 'random').mockReturnValue(0)
@@ -1596,9 +1597,10 @@ describe('retirement withdrawal tax integrity', () => {
       const stocks = 0.5 * (1 + stockReturn) ** 12
       const bonds = 0.5 * (1 + bondReturn) ** 12
       const marketValue = stocks + bonds
-      // Rebalancing sells appreciated stock and immediately reinvests the
-      // proceeds. Its gain raises the combined basis by the same amount.
-      const rebalanceGain = (stocks - marketValue / 2) * ((stocks - 0.5) / stocks)
+      // Rebalancing sells the appreciated asset (stock or bond) and
+      // reinvests the proceeds. Its gain raises the combined basis.
+      const winner = Math.max(stocks, bonds)
+      const rebalanceGain = (winner - marketValue / 2) * ((winner - 0.5) / winner)
       const initialTax = rebalanceGain * stateLTCGRate
       const fundingSaleLoss = initialTax * ((1 + rebalanceGain - marketValue) / marketValue)
       // The pro-rata sale to pay the bill realizes a loss in aggregate. The
@@ -1607,6 +1609,36 @@ describe('retirement withdrawal tax integrity', () => {
       expect(fundingSaleLoss).toBeLessThan(rebalanceGain)
       const finalTax = (rebalanceGain - fundingSaleLoss) * stateLTCGRate
       expect(result.finalWealth[0]).toBeCloseTo(marketValue - finalTax, 10)
+    } finally { random.mockRestore() }
+  })
+
+  it('nets an underwater asset against gains when refilling the cash reserve', () => {
+    const stockReturn = 0.02
+    const bondReturn = -0.005
+    const month = HISTORICAL_RETURNS[0]
+    const random = vi.spyOn(Math, 'random').mockReturnValue(0)
+    try {
+      const result = simulate({
+        ...DEFAULT_PARAMS,
+        currentAge: 60, endAge: 61, paths: 1, seed: undefined,
+        epicExit: 0, taxableAdditional: 1, additionalBasis: 1,
+        traditional: 0, roth: 0, defaultSpend: 60, minSpend: 60,
+        stockPct: 0.45, bondPct: 0.45, includeSpouse: false,
+        healthInsurance: 0, ssMonthly: 0, rebalance: 'none',
+        scenario: 'custom', customStockShift: (stockReturn - month.stockReal) * 12,
+        customBondShift: (bondReturn - month.bondReal) * 12, stateLTCGRate: 0.1,
+      })
+      const stocks = 0.45 * (1 + stockReturn) ** 12
+      const bonds = 0.45 * (1 + bondReturn) ** 12
+      const equity = stocks + bonds
+      // The $100k cash reserve covers $60k in annual spending. Refill sells
+      // $60k of equity pro rata; the reserve covers the small tax without
+      // requiring a second sale. Both original cost bases were $450k.
+      expect(equity - 0.9).toBeGreaterThan(0.06)
+      expect(bonds).toBeLessThan(0.45)
+      const taxableGain = 0.06 * (equity - 0.9) / equity
+      const tax = taxableGain * 0.1
+      expect(result.finalWealth[0]).toBeCloseTo(equity + 0.04 - tax, 10)
     } finally { random.mockRestore() }
   })
 

@@ -142,7 +142,7 @@ export default function InviteLanding() {
  someone with no account and nothing to click. */}
         <p className="mt-6 text-xs text-cs-text-2">
           Something not working?{' '}
-          <ReportProblemLink className="font-medium text-cs-brand hover:text-cs-brand-hover" />
+          <ReportProblemLink className="font-medium text-cs-brand hover:text-cs-brand-hover dark:text-rose-300 dark:hover:text-rose-200" />
         </p>
       </div>
     </div>

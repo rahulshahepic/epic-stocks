@@ -136,7 +136,7 @@ function AssumptionsEditor({ section }: { section: string }) {
                     } catch { setTaxError('Could not save your down payment preference. Try again.') } finally { setTaxSaving(false) }
                   }}
                   disabled={taxSaving}
-                  className="min-h-11 rounded-md bg-cs-brand px-3 text-sm font-medium text-white hover:bg-cs-brand-hover disabled:opacity-50"
+                  className="min-h-11 rounded-md bg-cs-brand px-3 text-sm font-medium text-white hover:bg-cs-brand-hover disabled:opacity-50 dark:bg-red-700 dark:hover:bg-red-800"
                 >
                   {taxSaving ? 'Saving...' : 'Save'}
                 </button>
@@ -468,7 +468,7 @@ function AssumptionsEditor({ section }: { section: string }) {
                   } catch (error) { setTaxError(error instanceof Error ? error.message : 'Could not save these assumptions.') } finally { setTaxSaving(false) }
                 }}
                 disabled={taxSaving}
-                className="min-h-11 rounded-md bg-cs-brand px-3 text-sm font-medium text-white hover:bg-cs-brand-hover disabled:opacity-50"
+                className="min-h-11 rounded-md bg-cs-brand px-3 text-sm font-medium text-white hover:bg-cs-brand-hover disabled:opacity-50 dark:bg-red-700 dark:hover:bg-red-800"
               >
                 {taxSaving ? 'Saving...' : confirmSettings ? 'Confirm and save assumptions' : 'Save'}
               </button>

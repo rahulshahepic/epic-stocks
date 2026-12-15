@@ -38,3 +38,25 @@ describe('shared compensation results', () => {
     expect(exited).toMatchObject({ year: 2025, afterExit: true, comp: 0, totalTaxEquiv: 125000 })
   })
 })
+
+describe('compensation salary and rolling windows', () => {
+  it('prorates a leap-year salary change, carries the rate forward, and includes the cash bonus in the rolling averages', () => {
+    const prices = Array.from({ length: 6 }, (_, i) => ({
+      effective_date: `${2020 + i}-12-31`, price: 100,
+    })) as PriceEntry[]
+    const data = { prices, loans: [], payments: [], sales: [], grants: [] }
+    const pay: CompEvent[] = [
+      { id: 'previous', type: 'salary', effective_date: '2020-12-01', amount: 100000 },
+      { id: 'raise', type: 'salary', effective_date: '2024-07-01', amount: 160000 },
+      { id: 'bonus', type: 'bonus', date: '2024-12-01', amount: 12000 },
+    ]
+    const rows = compensationRows(data, 0.4, 0.2, false, null, pay, '2025-12-31')
+    const prorated = Math.round((182 * 100000 + 184 * 160000) / 366)
+    const leap = rows.find(row => row.year === 2024)!
+    expect(leap).toMatchObject({ salary: prorated, salaryIsProrated: true, bonus: 12000, totalComp: prorated + 12000 })
+    const current = rows.find(row => row.year === 2025)!
+    expect(current).toMatchObject({ salary: 160000, salaryIsProrated: false, bonus: 0, comp: 0, totalComp: 160000 })
+    expect(current.totalComp3y).toBeCloseTo((100000 + prorated + 12000 + 160000) / 3)
+    expect(current.totalComp5y).toBeCloseTo((300000 + prorated + 12000 + 160000) / 5)
+  })
+})

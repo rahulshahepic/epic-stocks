@@ -447,6 +447,9 @@ class GrowthPriceRequest(InputModel):
 
 
 # Sale
+SaleOrder = Literal["fifo", "lifo", "epic_lifo"]
+
+
 class SaleCreate(InputModel):
     date: date
     shares: Shares
@@ -464,6 +467,7 @@ class SaleCreate(InputModel):
     state_st_cg_rate: Optional[TaxRate] = None
     lt_holding_days: Optional[HoldingDays] = None
     # Manual lot overrides: [{vest_date, grant_year, grant_type, basis_price, shares}, ...]
+    lot_selection_method: SaleOrder | None = None
     lot_overrides: Optional[LotOverrides] = None
     # Groups related sales in a plan (payoff + cash-out from one decision)
     sale_plan_id: Optional[int] = None
@@ -487,9 +491,16 @@ class SaleUpdate(UpdateModel):
     state_lt_cg_rate: Optional[TaxRate] = None
     state_st_cg_rate: Optional[TaxRate] = None
     lt_holding_days: Optional[HoldingDays] = None
+    lot_selection_method: SaleOrder | None = None
     lot_overrides: Optional[LotOverrides] = None
     sale_plan_id: Optional[int] = None
     actual_tax_paid: Optional[TaxPaid] = None
+
+class SalePreview(SaleCreate):
+    shares: Shares | None = None
+    target_net_cash: Annotated[float, Field(gt=0, le=100_000_000)] | None = None
+    exclude_sale_id: int | None = None
+
 
 class SaleOut(SaleCreate):
     """See GrantOut: a read reports what is stored, bounds included.
@@ -515,6 +526,7 @@ class SaleOut(SaleCreate):
     state_st_cg_rate: Optional[float] = None
     lt_holding_days: Optional[int] = None
     lot_overrides: Optional[list] = None
+    lot_selection_method: str | None = None
     actual_tax_paid: Optional[float] = None
     model_config = {"from_attributes": True}
 
@@ -621,6 +633,7 @@ class TaxBreakdown(InputModel):
     unvested_rate: float
     unvested_tax: float
     estimated_tax: float
+    actual_tax_paid: float | None = None
     net_proceeds: float
     lots: list[LotSummary] = []
 

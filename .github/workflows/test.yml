@@ -186,6 +186,8 @@ jobs:
             exit 1
           fi
           echo "No unaddressed high/critical advisories (allowlisted: $ALLOWED)"
+      - name: Validate published documentation and screenshot links
+        run: python3 scripts/test_check_documentation.py && python3 scripts/check_documentation.py
       - name: Run tests and collect frontend coverage
         run: cd frontend && time npm run test:coverage
       - name: Upload frontend coverage
@@ -309,18 +311,21 @@ jobs:
             fi
             sleep 2
           done
+      - name: Test browser evidence checks
+        run: node --test scripts/browser-evidence.test.cjs
       - name: Run e2e tests
         env:
+          EVIDENCE_PHASE: normal
           E2E_BASE_URL: http://127.0.0.1:8000
           E2E_API_URL: http://127.0.0.1:8000
-        run: cd frontend && time npx playwright test
+        run: cd frontend && time npx playwright test --reporter=dot,../scripts/browser-evidence.cjs
       - name: Upload retirement Social Security screenshots
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: retirement-social-security-pr-${{ github.event.pull_request.number }}
           path: frontend/test-results/**/retirement-social-security-*.png
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: 14
 
       - name: Upload compensation card screenshots
@@ -329,7 +334,7 @@ jobs:
         with:
           name: mcp-apps-compensation-pr-${{ github.event.pull_request.number }}
           path: frontend/test-results/**/compensation-*.png
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: 14
 
       - name: Upload sale sizing and reviewer management screenshots
@@ -342,7 +347,7 @@ jobs:
             frontend/test-results/**/sale-target-*.png
             frontend/test-results/**/sale-outcome-*.png
             frontend/test-results/**/reviewer-reset-confirm-*.png
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: 14
 
       - name: Upload sales loss-offset screenshots
@@ -351,7 +356,7 @@ jobs:
         with:
           name: sales-loss-offset-pr-${{ github.event.pull_request.number }}
           path: frontend/test-results/**/sales-loss-offset-*.png
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: 14
 
       - name: Upload tax and account workflow screenshots
@@ -363,7 +368,25 @@ jobs:
             frontend/test-results/**/tax-confirm-*.png
             frontend/test-results/**/invite-landing-*.png
             frontend/test-results/**/system-wide-notice-unsubscribe-*.png
-          if-no-files-found: warn
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload workflow and recovery screenshots
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: workflow-recovery-pr-${{ github.event.pull_request.number }}
+          path: |
+            frontend/test-results/**/loan-payoff-*.png
+            frontend/test-results/**/admin-report-retry-*.png
+            frontend/test-results/**/loan-entry-*.png
+            frontend/test-results/**/account-delete-retry-*.png
+            frontend/test-results/**/content-rate-retry-*.png
+            frontend/test-results/**/growth-retry-*.png
+            frontend/test-results/**/admin-active-pauses-*.png
+            frontend/test-results/**/admin-usage-*.png
+            frontend/test-results/**/admin-blocked-sender-*.png
+          if-no-files-found: error
           retention-days: 14
 
       - name: Capture MCP Apps retirement screenshots
@@ -371,25 +394,31 @@ jobs:
         # produces visual evidence on GitHub runners without a local browser,
         # a live Claude/ChatGPT session, or real customer account data.
         env:
+          EVIDENCE_PHASE: cards
           E2E_BASE_URL: http://127.0.0.1:8000
           SCREENSHOT_BASE_URL: http://127.0.0.1:8000
           SCREENSHOT_EMAIL: synthetic-mcp-screenshots@example.test
         run: |
           cd frontend
-          npx playwright test --project=main e2e/screenshots.spec.ts \
+          npx playwright test --reporter=dot,../scripts/browser-evidence.cjs --project=main e2e/screenshots.spec.ts \
             --grep 'MCP Apps retirement card|settings page - (light|dark) - mobile' --workers=1
 
       - name: Upload MCP Apps retirement screenshots
-        if: always()
+        if: success()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: mcp-apps-retirement-pr-${{ github.event.pull_request.number }}
-          path: screenshots/mcp-apps-retirement-*.png
+          path: |
+            screenshots/mcp-apps-retirement-*.png
+            screenshots/mcp-retirement-risk-details-*-mobile.png
+            screenshots/settings-light-mobile.png
+            screenshots/settings-dark-mobile.png
           if-no-files-found: error
           retention-days: 14
 
       - name: Test isolated staging browser workspaces
         env:
+          EVIDENCE_PHASE: staging
           E2E_APP_ENV: staging
           E2E_BASE_URL: http://127.0.0.1:8000
           E2E_API_URL: http://127.0.0.1:8000
@@ -402,13 +431,15 @@ jobs:
           done
           rm -f screenshots/staging-seed-*.png screenshots/staging-connect-ai-*.png screenshots/staging-workspace-reset-*.png
           cd frontend
-          npx playwright test --project=main e2e/staging-mcp.spec.ts --workers=1
+          npx playwright test --reporter=dot,../scripts/browser-evidence.cjs --project=main e2e/staging-mcp.spec.ts --workers=1
       - name: Upload staging workspace screenshots
-        if: always()
+        if: success()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: staging-workspaces-pr-${{ github.event.pull_request.number }}
           path: |
+            screenshots/mcp-public-setup-*.png
+            screenshots/oauth-registration-recovery-*-mobile.png
             screenshots/staging-seed-*.png
             screenshots/staging-connect-ai-*.png
             screenshots/staging-workspace-reset-*.png
@@ -421,6 +452,7 @@ jobs:
         # Exercise the report with production-style encryption and a fictional
         # staging account. Leave the full browser suite's test setup unchanged.
         env:
+          EVIDENCE_PHASE: reporting
           E2E_APP_ENV: staging
           E2E_KEY_ENCRYPTION_KEY: "ffcfc0444d1c1cc2f616449f132454aeaa7da9f76d04ed9c291630b940eb9847"
           E2E_BASE_URL: http://127.0.0.1:8000
@@ -428,7 +460,16 @@ jobs:
         run: |
           docker compose -f docker-compose.e2e.yml up -d --no-deps --force-recreate --wait --wait-timeout 120 e2e-app
           cd frontend
-          npx playwright test --project=main e2e/reporting.spec.ts --workers=1
+          npx playwright test --reporter=dot,../scripts/browser-evidence.cjs --project=main e2e/reporting.spec.ts --workers=1
+
+      - name: Preserve browser attempts across suites
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: browser-attempts-${{ github.sha }}
+          path: browser-evidence/*.json
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Dump backend logs on failure
         if: failure()

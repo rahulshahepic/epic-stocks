@@ -661,3 +661,18 @@ def test_financial_advice_notice_is_advertised_and_in_results(client):
     for resource in mcp.rpc("resources/list")["result"]["resources"]:
         html = mcp.rpc("resources/read", {"uri": resource["uri"]})["result"]["contents"][0]["text"]
         assert FINANCIAL_NOTICE in html
+
+
+def test_recorded_tax_and_method_reach_connector(mcp, client):
+    sale = next(s for s in client.get("/api/sales").json() if s["loan_id"] is None)
+    for actual in (0, 115):
+        url = f"/api/sales/{sale['id']}"
+        response = client.put(url, json={"actual_tax_paid": actual, "lot_selection_method": "fifo"})
+        assert response.is_success
+        row = next(s for s in mcp.call("list_sales")["sales"] if s["id"] == sale["id"])
+        assert row["lot_selection_method"] == "fifo"
+        assert row["actual_tax_paid"] == actual
+        tax = mcp.call("get_tax_breakdown", sale_id=sale["id"])
+        assert tax["actual_tax_paid"] == actual
+        assert tax["estimated_tax"] == client.get(url + "/tax").json()["estimated_tax"]
+        assert tax["net_proceeds"] == 2000 - actual

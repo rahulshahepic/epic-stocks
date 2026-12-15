@@ -3,6 +3,7 @@ import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import Grants from '../app/pages/Grants.tsx'
+import { api } from '../api.ts'
 
 const MOCK_GRANTS = [
   {
@@ -114,4 +115,20 @@ describe('Grants', () => {
       expect(screen.getByText('Failed to load grants')).toBeInTheDocument()
     })
   })
+})
+
+it('keeps the grant available for retry when deletion is rejected and sends no request on cancel', async () => {
+  mockApi()
+  const confirmDelete = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValue(true)
+  const remove = vi.spyOn(api, 'deleteGrant').mockRejectedValueOnce(new Error('Fictional deletion rejection')).mockResolvedValue(undefined)
+  renderGrants()
+  await userEvent.click((await screen.findAllByText('Edit'))[0])
+  await userEvent.click(screen.getByRole('button', { name: 'Delete grant' }))
+  expect(remove).not.toHaveBeenCalled()
+  await userEvent.click(screen.getByRole('button', { name: 'Delete grant' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('Fictional deletion rejection')
+  expect(remove).toHaveBeenCalledTimes(1)
+  await userEvent.click(screen.getByRole('button', { name: 'Delete grant' }))
+  await waitFor(() => expect(remove).toHaveBeenCalledTimes(2))
+  expect(confirmDelete).toHaveBeenCalledTimes(3)
 })

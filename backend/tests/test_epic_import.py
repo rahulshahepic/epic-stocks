@@ -1685,3 +1685,20 @@ def test_printed_zero_total_is_checked_instead_of_treated_as_absent(skeleton, dr
     statement = Statement(date(2024, 2, 1), None, None, printed_total=0.0)
     findings = validate_draft(draft, statement, [], skeleton)
     assert any(f.code == 'C2' and f.severity == 'error' for f in findings)
+
+
+def test_draft_retains_recoverable_sales_and_reports_invalid_prices(skeleton, drafted):
+    payload = to_wizard_payload(drafted[0])
+    payload["prices"] = [None, {"price": 10},
+                         {"effective_date": "2025-01-01", "price": 10, "is_estimate": "no"},
+                         {"effective_date": "2024-01-01", "price": 12, "is_estimate": False}]
+    payload["sales"] = [None, {"shares": "abc"}, {"shares": 0},
+                        {"shares": 3, "price_per_share": "unknown"},
+                        {"shares": 4, "price_per_share": -1},
+                        {"shares": 5, "price_per_share": 15, "date": "2025-01-01"}]
+    draft, findings = draft_from_payload(payload, skeleton)
+    assert [(str(p.effective_date), p.price, p.is_estimate) for p in draft.prices] == [
+        ("2024-01-01", 12, False)]
+    assert [(s.shares, s.price_per_share) for s in draft.sales] == [(3, None), (4, None), (5, 15)]
+    warnings = {f.subject for f in findings if f.code == "R1" and f.severity == "warning"}
+    assert warnings == {f"prices[{i}]" for i in range(3)} | {f"sales[{i}]" for i in range(5)}

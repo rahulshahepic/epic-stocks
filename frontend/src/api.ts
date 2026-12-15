@@ -211,14 +211,24 @@ async function throwForStatus(
     throw new Error('Unauthorized')
   }
 
+  // HTTP 409 also represents domain conflicts (duplicate records, attached
+  // loans, user-owned repayment sales). Treat only the explicit version
+  // marker as an optimistic-concurrency conflict; preserve other details.
   if (resp.status === 409 && !resp.headers.has('Retry-After')) {
     let currentVersion = 0
+    let versionConflict = false
     try {
-      const body = await resp.json()
-      if (typeof body?.current_version === 'number') currentVersion = body.current_version
-    } catch { /* no json body */ }
-    logApiFailure(method, failedPath, 409)
-    throw new ConflictError(currentVersion)
+      const body = await resp.clone().json()
+      if (typeof body?.current_version === 'number') {
+        currentVersion = body.current_version
+        versionConflict = true
+      }
+      if (body?.detail === 'modified_elsewhere') versionConflict = true
+    } catch { /* no json body; use the ordinary error fallback */ }
+    if (versionConflict) {
+      logApiFailure(method, failedPath, 409)
+      throw new ConflictError(currentVersion)
+    }
   }
 
   let detail = fallbackLabel ? `${fallbackLabel} (${resp.status})` : `Error ${resp.status}`
@@ -341,6 +351,7 @@ export interface TimelineEvent {
   gross_proceeds?: number | null
   estimated_tax?: number | null
   st_shares?: number | null
+  actual_tax_paid?: number | null
   sale_id?: number | null
   is_generated?: boolean
   // 83(b) election (bonus/free grants with price=0 who elected 83b at grant time)
@@ -365,6 +376,7 @@ export interface TimelineEvent {
 }
 
 export interface ExitSaleSummary {
+  actual_tax_paid?: number | null
   date: string
   shares: number
   price_per_share: number
@@ -649,8 +661,14 @@ export const api = {
   // Sales
   getSaleLots: (sale_date: string) =>
     apiFetch<SaleLots>(`/api/sales/lots?sale_date=${encodeURIComponent(sale_date)}`),
-  getTrancheAllocation: (params: { sale_date: string; shares: number; method: string; grant_year?: number; grant_type?: string }) => {
+  previewSale: (data: Partial<SaleEntry> & { target_net_cash?: number; exclude_sale_id?: number }) =>
+    post<SaleEstimate>('/api/sales/estimate', data),
+  getTrancheAllocation: (params: { loan_id?: number; use_payoff_default?: boolean; exclude_sale_id?: number; lt_holding_days?: number; sale_date: string; shares: number; method: string; grant_year?: number; grant_type?: string }) => {
     const q = new URLSearchParams({ sale_date: params.sale_date, shares: String(params.shares), method: params.method })
+    if (params.loan_id != null) q.set('loan_id', String(params.loan_id))
+    if (params.use_payoff_default) q.set('use_payoff_default', 'true')
+    if (params.exclude_sale_id != null) q.set('exclude_sale_id', String(params.exclude_sale_id))
+    if (params.lt_holding_days != null) q.set('lt_holding_days', String(params.lt_holding_days))
     if (params.grant_year != null) q.set('grant_year', String(params.grant_year))
     if (params.grant_type != null) q.set('grant_type', params.grant_type)
     return apiFetch<TrancheAllocation>(`/api/sales/tranche-allocation?${q}`)
@@ -1229,6 +1247,7 @@ export interface SaleEntry {
   state_st_cg_rate?: number | null
   lt_holding_days?: number | null
   // Lot allocation + plan grouping + actual tax
+  lot_selection_method?: "fifo" | "lifo" | "epic_lifo" | null
   lot_overrides?: Array<{ vest_date: string; grant_year: number | null; grant_type: string | null; basis_price: number; shares: number }> | null
   sale_plan_id?: number | null
   actual_tax_paid?: number | null
@@ -1402,6 +1421,7 @@ export interface RotationEvent {
 }
 
 export interface TaxBreakdown {
+  actual_tax_paid?: number | null
   gross_proceeds: number
   cost_basis: number
   net_gain: number

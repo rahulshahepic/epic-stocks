@@ -238,6 +238,19 @@ describe('Settings', () => {
     })
   })
 
+  it('keeps the all-devices sign-out confirmation available when the server refuses it', async () => {
+    const fetcher = vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      if (String(input).includes('/api/auth/logout-everywhere')) return new Response(JSON.stringify({ detail: 'Offline' }), { status: 503 })
+      return new Response('{}', { status: 200 })
+    })
+    renderPage('#account')
+    await userEvent.click(await screen.findByRole('button', { name: 'Sign Out Everywhere' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Yes, sign out all devices' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not sign out all devices')
+    expect(screen.getByRole('button', { name: 'Yes, sign out all devices' })).toBeEnabled()
+    expect(fetcher).toHaveBeenCalledWith(expect.stringContaining('/api/auth/logout-everywhere'), expect.objectContaining({ method: 'POST' }))
+  })
+
   it('sign out calls logout endpoint', async () => {
     const spy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : (input as Request).url

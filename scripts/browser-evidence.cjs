@@ -1,0 +1,109 @@
+// Playwright reporter for the four CI invocations. No network data, error
+// messages, traces or browser storage belong in the uploaded attempt log.
+const fs = require('node:fs')
+const path = require('node:path')
+
+const themed = (...names) => names.flatMap(name => ['light', 'dark'].map(theme => name + '-' + theme))
+const mobile = (...names) => themed(...names).map(name => name + '-mobile')
+const both = (...names) => themed(...names).flatMap(name => [name + '-mobile', name + '-desktop'])
+const expected = {
+  normal: [
+    ...themed('loan-payoff-preview', 'loan-payoff-recorded', 'loan-entry', 'admin-report-retry',
+      'account-delete-retry', 'content-rate-retry', 'growth-retry', 'tax-confirm',
+      'compensation-fictional', 'compensation-pay'),
+    'compensation-ordinary-light',
+    ...mobile('sale-sizing', 'sale-target', 'sale-outcome', 'reviewer-reset-confirm',
+      'invite-landing', 'system-wide-notice-unsubscribe'),
+    ...both('admin-active-pauses', 'admin-usage', 'admin-blocked-sender',
+      'retirement-social-security', 'sales-loss-offset', 'sale-sizing-manual', 'sale-sizing-recorded'),
+  ],
+  cards: [...both('mcp-apps-retirement'), 'mcp-apps-retirement-comparison-light-desktop',
+    ...mobile('mcp-retirement-risk-details', 'settings')],
+  staging: [...both('staging-seed', 'staging-connect-ai', 'mcp-public-setup'),
+    ...mobile('oauth-registration-recovery'), 'staging-workspace-reset-dark-mobile'],
+  reporting: [],
+}
+
+function allowedSkip(test) {
+  switch (path.basename(test.location.file)) {
+    case 'screenshots.spec.ts':
+    case 'submission-demo.spec.ts':
+    case 'reporting.spec.ts':
+      return true
+    case 'staging-mcp.spec.ts':
+      return test.title.startsWith('staging fake account and MCP setup ') ||
+        test.title === 'mobile fictional workspace persists edits and confirms profile changes'
+    default:
+      return false
+  }
+}
+
+function captures(dir) {
+  const found = new Map()
+  if (fs.existsSync(dir)) {
+    for (const file of fs.readdirSync(dir, { recursive: true })) {
+      if (!file.endsWith('.png')) continue
+      const full = path.join(dir, file)
+      const stat = fs.lstatSync(full, { bigint: true })
+      if (stat.isFile()) found.set(full, String(stat.mtimeNs))
+    }
+  }
+  return found
+}
+
+class Evidence {
+  constructor(phase = process.env.EVIDENCE_PHASE, root = path.resolve(__dirname, '..')) {
+    // Playwright passes reporter options as the first argument.
+    this.phase = typeof phase === 'string' ? phase : process.env.EVIDENCE_PHASE
+    this.root = root
+    this.dir = path.join(root, this.phase === 'normal' ? 'frontend/test-results' : 'screenshots')
+    this.attempts = []
+    this.errors = []
+  }
+
+  onBegin() {
+    this.before = captures(this.dir)
+  }
+
+  onTestEnd(test, result) {
+    const file = path.basename(test.location.file)
+    this.attempts.push({ file, line: test.location.line, id: test.id, retry: result.retry,
+      status: result.status, duration: result.duration })
+    if (result.status === 'skipped' && !(this.phase === 'normal' && allowedSkip(test))) {
+      this.errors.push('Unexpected skip: ' + file + ':' + test.location.line)
+    }
+  }
+
+  onEnd() {
+    try {
+      const names = expected[this.phase]
+      if (!Array.isArray(names)) throw new Error('Unknown evidence phase')
+      if (!this.attempts.some(a => a.status === 'passed')) this.errors.push('No passing tests')
+      const fresh = new Set()
+      for (const [file, time] of captures(this.dir)) {
+        if (this.before.get(file) === time) continue
+        const png = fs.readFileSync(file)
+        if (png.subarray(0, 8).toString('hex') === '89504e470d0a1a0a' &&
+            png.subarray(-12).toString('hex') === '0000000049454e44ae426082') {
+          fresh.add(path.basename(file))
+        }
+      }
+      const missing = names.map(name => name + '.png').filter(file => !fresh.has(file))
+      if (missing.length) this.errors.push('Missing or stale screenshots: ' + missing.join(', '))
+      const output = path.join(this.root, 'browser-evidence')
+      fs.mkdirSync(output, { recursive: true })
+      fs.writeFileSync(path.join(output, this.phase + '.json'), JSON.stringify({
+        sha: process.env.GITHUB_SHA, phase: this.phase, attempts: this.attempts, missing,
+        errors: this.errors,
+      }, null, 2))
+      if (this.errors.length) throw new Error(this.errors.join('\n'))
+      console.log(this.phase + ': verified ' + names.length + ' fresh screenshots')
+    } catch (error) {
+      console.error(error.message)
+      return { status: 'failed' }
+    }
+  }
+}
+
+module.exports = Evidence
+module.exports.expected = expected

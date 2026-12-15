@@ -3,6 +3,7 @@ import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import Loans from '../app/pages/Loans.tsx'
+import { api } from '../api.ts'
 
 const MOCK_LOANS = [
   {
@@ -126,4 +127,22 @@ describe('Loans', () => {
       expect(screen.getByText('Failed to load loans')).toBeInTheDocument()
     })
   })
+  it('cancels deletion, preserves the form on failure, and returns to the list after success', async () => {
+    mockApi()
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValue(true)
+    const remove = vi.spyOn(api, 'deleteLoan').mockRejectedValueOnce(new Error('Fictional failure')).mockResolvedValueOnce(undefined)
+    renderLoans()
+    await userEvent.click((await screen.findAllByText('Edit'))[0])
+    const button = screen.getByRole('button', { name: 'Delete loan' })
+    await userEvent.click(button)
+    expect(remove).not.toHaveBeenCalled()
+    await userEvent.click(button)
+    expect(await screen.findByRole('alert')).toHaveTextContent('Fictional failure')
+    expect(screen.getByText('Edit Loan')).toBeVisible()
+    await userEvent.click(button)
+    await waitFor(() => expect(screen.getByText('Loans')).toBeVisible())
+    expect(remove).toHaveBeenCalledTimes(2)
+    expect(confirm).toHaveBeenCalledTimes(3)
+  })
+
 })

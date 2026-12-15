@@ -702,6 +702,7 @@ def shared_sale_tax(
     all_sales = db.query(Sale).filter(Sale.user_id == owner.id).order_by(Sale.date).all()
     specs = [{
         "id": s.id, "date": s.date, "shares": s.shares, "price_per_share": s.price_per_share,
+        "lot_selection_method": s.lot_selection_method, "actual_tax_paid": s.actual_tax_paid,
         "loan_id": s.loan_id, "lot_overrides": s.lot_overrides,
         "rates": {
             "federal_income_rate": s.federal_income_rate if s.federal_income_rate is not None else ts_row.federal_income_rate,

@@ -32,7 +32,7 @@ _MAX_BACKUPS_PER_USER = 3
 SALE_BACKUP_FIELDS = (
     "federal_income_rate", "federal_lt_cg_rate", "federal_st_cg_rate", "niit_rate",
     "state_income_rate", "state_lt_cg_rate", "state_st_cg_rate", "lt_holding_days",
-    "actual_tax_paid", "lot_overrides", "sale_plan_id", "is_generated",
+    "actual_tax_paid", "lot_selection_method", "lot_overrides", "sale_plan_id", "is_generated",
 )
 
 logger = logging.getLogger(__name__)
@@ -162,21 +162,26 @@ def _validate_sale(s: dict, row: int) -> list[str]:
     return errors
 
 
-def _validate_price(p: dict, row: int) -> list[str]:
+def _validate_price(p: dict, row: int, seen_dates: set[date]) -> list[str]:
     errors = []
-    d = p.get("date")
-    if d is None:
-        errors.append(f"Row {row}: date is required")
+    try:
+        d = _to_date(p.get("date"))
+    except ValueError:
+        d = None
+    if not isinstance(d, date):
+        message = "date is required" if p.get("date") is None else "date is not a valid date"
+        errors.append(f"Row {row}: {message}")
+    elif d in seen_dates:
+        errors.append(f"Duplicate price: {d.isoformat()} appears more than once in the Prices sheet")
     else:
-        try:
-            _to_date(d)
-        except Exception:
-            errors.append(f"Row {row}: date is not a valid date")
+        seen_dates.add(d)
     price = p.get("price")
     if not isinstance(price, (int, float)) or float(price) <= 0:
         errors.append(f"Row {row}: price must be positive")
+    if not isinstance(d, date):
+        return errors
     try:
-        price_values({"effective_date": _to_date(d), **{k: p[k] for k in
+        price_values({"effective_date": d, **{k: p[k] for k in
             ("is_estimate", "expected_announcement_date", "announced_date") if k in p}})
     except (ValueError, TypeError):
         errors.append(f"Row {row}: invalid price announcement fields")
@@ -291,8 +296,9 @@ def import_excel(
     all_errors = []
     for i, g in enumerate(grants_raw):
         all_errors.extend(_validate_grant(g, i + 2))
+    seen_price_dates: set[date] = set()
     for i, p in enumerate(prices_raw):
-        all_errors.extend(_validate_price(p, i + 2))
+        all_errors.extend(_validate_price(p, i + 2, seen_price_dates))
     for i, ln in enumerate(loans_raw):
         all_errors.extend(_validate_loan(ln, i + 2))
     for i, lp in enumerate(loan_payments_raw):
@@ -307,15 +313,6 @@ def import_excel(
         if key in seen_grants:
             all_errors.append(f"Duplicate grant: {key[1]} {key[0]} appears more than once in the Schedule sheet")
         seen_grants.add(key)
-
-    seen_price_dates: set[date] = set()
-    for p in prices_raw:
-        effective_date = _to_date(p["date"])
-        if effective_date in seen_price_dates:
-            all_errors.append(
-                f"Duplicate price: {effective_date.isoformat()} appears more than once in the Prices sheet"
-            )
-        seen_price_dates.add(effective_date)
 
     # Every loan must hang off a grant. A loan that resolves to none is invisible
     # to the payoff schedule, the interest pool and the cost basis, yet still

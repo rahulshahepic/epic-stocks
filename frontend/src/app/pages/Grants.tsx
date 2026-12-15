@@ -344,10 +344,19 @@ export default function Grants() {
   }
 
   async function handleDelete(id: number) {
-    if (!confirm('Delete this grant?')) return
-    await api.deleteGrant(id)
-    broadcastChange('grants')
-    reload()
+    if (saving || !confirm('Delete this grant?')) return
+    setSaving(true)
+    setError('')
+    try {
+      await api.deleteGrant(id)
+      broadcastChange('grants')
+      reload()
+      setMode('list')
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : 'Could not delete grant. Try again.')
+    } finally {
+      setSaving(false)
+    }
   }
 
   function openSellModal(g: GrantEntry) {
@@ -454,7 +463,7 @@ export default function Grants() {
             onDiscard={() => { setMode('list'); resetForm() }}
           />
         )}
-        {error && <p className="text-xs text-red-500">{error}</p>}
+        {error && <p role="alert" className="text-xs text-red-700 dark:text-red-300">{error}</p>}
 
         {/* Grant type selector — only for add mode */}
         {mode === 'add' && (
@@ -610,7 +619,8 @@ export default function Grants() {
           {mode === 'edit' && editId != null && (
             <button
               onClick={() => handleDelete(editId)}
-              className="text-xs text-red-500 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
+              disabled={saving}
+              className="text-xs text-red-700 hover:text-red-800 dark:text-red-400 dark:hover:text-red-300 disabled:opacity-50"
             >
               Delete grant
             </button>

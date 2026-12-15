@@ -144,3 +144,19 @@ it('records an announcement through the same row with its version', async () => 
   await waitFor(() => expect(save).toHaveBeenCalledWith(4, expect.objectContaining({version: 3,
     effective_date: '2020-01-01', announced_date: '2020-02-27', is_estimate: false, price: 112})))
 })
+
+it('keeps the price available for retry when deletion is rejected and sends no request on cancel', async () => {
+  mockApi()
+  const confirmDelete = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValue(true)
+  const remove = vi.spyOn(api, 'deletePrice').mockRejectedValueOnce(new Error('Fictional deletion rejection')).mockResolvedValue(undefined)
+  renderPrices()
+
+  await userEvent.click((await screen.findAllByText('Del'))[0])
+  expect(remove).not.toHaveBeenCalled()
+  await userEvent.click((await screen.findAllByText('Del'))[0])
+  expect(await screen.findByRole('alert')).toHaveTextContent('Fictional deletion rejection')
+  expect(remove).toHaveBeenCalledTimes(1)
+  await userEvent.click((await screen.findAllByText('Del'))[0])
+  await waitFor(() => expect(remove).toHaveBeenCalledTimes(2))
+  expect(confirmDelete).toHaveBeenCalledTimes(3)
+})

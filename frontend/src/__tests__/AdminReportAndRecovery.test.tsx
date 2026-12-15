@@ -56,6 +56,53 @@ describe('admin reports and recovery', () => {
     await waitFor(() => expect(onCleared).toHaveBeenCalledWith([]))
   })
 
+  it('exposes trace expansion with a real named button and expansion state', () => {
+    render(<ErrorLogSection errorLogs={[error]} onCleared={vi.fn()} />)
+    const toggle = screen.getByRole('button', { name: /Fictional error/ })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    fireEvent.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByText('Fictional trace')).toBeVisible()
+    fireEvent.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByText('Fictional trace')).not.toBeInTheDocument()
+  })
+
+  it('keeps a report unchanged after status and delete failures and permits retry', async () => {
+    const setStatus = vi.spyOn(api, 'adminSetReportStatus').mockRejectedValueOnce(new Error('offline')).mockResolvedValue(undefined)
+    const remove = vi.spyOn(api, 'adminDeleteReport').mockRejectedValueOnce(new Error('offline')).mockResolvedValue(undefined)
+    function Fixture() { const [rows, setRows] = useState([{ ...report, has_sensitive_material: false }]); return <ReportsSection reports={rows} onReportsChanged={setRows} /> }
+    render(<Fixture />)
+    fireEvent.click(screen.getByRole('button', { name: /Fictional report/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Mark resolved' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not update report status')
+    expect(screen.getByRole('button', { name: 'Mark resolved' })).toBeEnabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Mark resolved' }))
+    await screen.findByText('Nothing reported.')
+    fireEvent.click(screen.getByRole('button', { name: 'Show resolved' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Reopen' }))
+    await waitFor(() => expect(setStatus).toHaveBeenLastCalledWith(1, 'new'))
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not delete report')
+    expect(screen.getByRole('button', { name: /Fictional report/ })).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+    await screen.findByText('Nothing reported.')
+    expect(remove).toHaveBeenCalledTimes(2)
+  })
+
+  it('clearing errors rejects without losing entries, then succeeds on retry', async () => {
+    const clear = vi.spyOn(api, 'adminClearErrors').mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(undefined)
+    const onCleared = vi.fn()
+    render(<ErrorLogSection errorLogs={[error]} onCleared={onCleared} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Clear all' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not clear error logs')
+    expect(onCleared).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: /Fictional error/ })).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Clear all' }))
+    await waitFor(() => expect(onCleared).toHaveBeenCalledWith([]))
+    expect(clear).toHaveBeenCalledTimes(2)
+  })
+
   it('keeps the interrupted rotation warning on failure and only clears it after restore', async () => {
     const restore = vi.spyOn(api, 'adminRotationRestore').mockRejectedValueOnce(new Error('Fictional failure')).mockResolvedValueOnce({ restored: 3 })
     const notify = vi.spyOn(window, 'alert').mockImplementation(() => {})

@@ -1,4 +1,5 @@
 """Presentation of the authoritative dated position; no browser accounting rules."""
+from app.sale_tax import effective_tax
 from app.date_utils import to_date
 from app.sales_engine import build_fifo_lots
 
@@ -75,7 +76,7 @@ def dashboard_details(payload, cutoff, *, grants=(), timeline=(), next_timeline=
         loan = loan_by_id.get(sale.loan_id)
         payoff = max(0, loan.amount - payments.get(loan.id, 0)) if loan else 0
         proceeds = sale.shares * sale.price_per_share
-        tax = sale_results.get(sale.id, {}).get('estimated_tax', 0)
+        tax = effective_tax(sale_results.get(sale.id, {}))
         cash_sales.append(dict(id=sale.id, date=sale.date.isoformat(), shares=sale.shares,
                                price=sale.price_per_share, proceeds=round(proceeds, 2), tax=tax,
                                loanPayoff=round(payoff, 2), net=round(proceeds-tax-payoff, 2),
@@ -148,8 +149,9 @@ def dashboard_chart_data(timeline, loans, settings, projection, today):
         recorded_tax = sum(l.amount for l in loans if l.loan_type == 'Tax'
                            and l.id not in replaced and loan_is_drawn(l, when))
         if event.get('event_type') == 'Sale':
-            sale_tax += event.get('estimated_tax', 0) or 0
-        deduction_saved += ((event.get('interest_deduction_on_stcg', 0) or 0) * st_rate
+            sale_tax += effective_tax(event)
+        if event.get('actual_tax_paid') is None:
+            deduction_saved += ((event.get('interest_deduction_on_stcg', 0) or 0) * st_rate
                             + (event.get('interest_deduction_on_ltcg', 0) or 0) * cg_rate)
         tax.append(dict(date=when.isoformat(),
             estimated=round(event.get('cum_income', 0) * income_rate

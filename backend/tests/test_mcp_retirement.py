@@ -817,3 +817,39 @@ def test_simulation_path_bounds_are_discoverable_and_errors_explain_them(mcp):
     assert schema['paths']['minimum'] == 100
     assert schema['paths']['maximum'] == 100_000
     assert '100 to 100000' in mcp.error('show_retirement', overrides={'paths': 32})
+
+
+@pytest.mark.parametrize("scenarios, message", [
+    ([{"name": "Only"}], "2 or 3"),
+    ([{"name": "A", "extra": True}, {"name": "B"}], "Each scenario"),
+    ([{"name": "  "}, {"name": "B"}], "unique"),
+    ([{"name": "A", "overrides": 1}, {"name": "B"}], "overrides must be an object"),
+    ([{"name": "A", "recalculate_exit": 1}, {"name": "B"}], "true or false"),
+    ([{"name": "A"}, {"name": "A"}], "unique"),
+])
+def test_invalid_comparison_stops_before_simulation(mcp, client, monkeypatch, scenarios, message):
+    from unittest.mock import Mock
+    simulate = Mock(return_value={})
+    monkeypatch.setattr("app.mcp.retirement_tools.run", simulate)
+    before = client.get("/api/retirement/params").json()
+    assert message in mcp.error("compare_retirement_scenarios", scenarios=scenarios)
+    simulate.assert_not_called()
+    assert client.get("/api/retirement/params").json() == before
+
+
+@pytest.mark.parametrize("options, message", [
+    ({"events": []}, "at least one"),
+    ({"overrides": []}, "overrides must be an object"),
+    ({"recalculate_exit": 1}, "true or false"),
+    ({"recalculate_exit": True}, "equity:read"),
+])
+def test_invalid_life_plan_never_runs_baseline(client, monkeypatch, options, message):
+    from unittest.mock import Mock
+    register_user(client)
+    reader = Mcp(client, scope="comp:read")
+    simulate = Mock()
+    monkeypatch.setattr("app.mcp.retirement_tools.run", simulate)
+    event = {"id": "trip", "title": "Trip", "kind": "travel",
+             "date": "2032-01-01", "amountM": 0.01}
+    assert message in reader.error("plan_life_events", **{"events": [event], **options})
+    simulate.assert_not_called()

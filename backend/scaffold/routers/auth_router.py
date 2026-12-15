@@ -1,11 +1,14 @@
 import os
 from datetime import datetime, timezone
 from urllib.parse import urlparse
+
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from database import get_db
+from scaffold.providers.auth.oidc import ProviderUnavailable
 from scaffold.models import User, BlockedEmail, EmailPreference
 from scaffold.auth import create_token, get_admin_emails, set_session_cookies, clear_session_cookies, get_current_user
 from scaffold.crypto import encryption_enabled, generate_user_key, encrypt_user_key
@@ -143,7 +146,10 @@ def login_start(provider: str, code_challenge: str, redirect_uri: str, state: st
         p = get_provider(provider)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
-    return {"authorization_url": p.get_authorization_url(state, code_challenge, redirect_uri)}
+    try:
+        return {"authorization_url": p.get_authorization_url(state, code_challenge, redirect_uri)}
+    except (ProviderUnavailable, httpx.HTTPError):
+        raise HTTPException(503, "Sign-in provider unavailable. Try again later.") from None
 
 
 class CallbackRequest(BaseModel):
@@ -177,9 +183,11 @@ def auth_callback(body: CallbackRequest, request: Request, response: Response, d
     try:
         p = get_provider(body.provider)
         identity: UserIdentity = p.exchange_code(body.code, body.code_verifier, body.redirect_uri)
-    except ValueError as e:
-        logger.warning("Auth callback error for provider %r: %s", body.provider, e)
-        raise HTTPException(status_code=401, detail="Authentication failed") from e
+    except (ProviderUnavailable, httpx.HTTPError):
+        raise HTTPException(503, "Sign-in provider unavailable. Try again later.") from None
+    except ValueError:
+        logger.warning("Auth callback rejected by provider")
+        raise HTTPException(status_code=401, detail="Authentication failed") from None
     user = _upsert_user(identity, db)
     token = create_token(user.id, user.session_version)
     set_session_cookies(response, token)

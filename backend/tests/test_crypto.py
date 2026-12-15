@@ -65,7 +65,11 @@ def test_encryption_enabled():
         ("production", None, False),
         ("production", "", False),
         (" production ", " " * 64, False),
-        ("production", "74657374" * 8, True),
+        ("production", "ffcfc0444d1c1cc2f616449f132454aeaa7da9f76d04ed9c291630b940eb9847", True),
+        ("production", "74657374" * 8, False),
+        ("production", "0" * 63 + "1", False),
+        ("production", "z" * 64, False),
+        ("production", "01" * 33, False),
         ("development", None, True),
     ],
 )
@@ -99,7 +103,8 @@ def test_app_startup_requires_encryption_key_in_production(tmp_path, app_env, ke
         assert database_path.exists()
     else:
         assert result.returncode != 0
-        assert "KEY_ENCRYPTION_KEY must be set when APP_ENV=production" in result.stderr
+        expected = "must contain" if key and key.strip() else "must be set when APP_ENV=production"
+        assert f"KEY_ENCRYPTION_KEY {expected}" in result.stderr
         assert not database_path.exists()
 
 

@@ -10,7 +10,7 @@ from starlette.testclient import TestClient
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 # Enable encryption for tests using the two-level key hierarchy.
-os.environ["KEY_ENCRYPTION_KEY"] = "74657374" * 8  # 64 hex chars = 32 bytes, test-only
+os.environ["KEY_ENCRYPTION_KEY"] = "ffcfc0444d1c1cc2f616449f132454aeaa7da9f76d04ed9c291630b940eb9847"  # 64 hex chars = 32 bytes, test-only
 os.environ["LEGACY_MASTER_KEY"] = "6c656761" * 8  # 64 hex chars = 32 bytes, test-only
 os.environ["E2E_TEST"] = "1"
 os.environ["APP_ENV"] = "test"

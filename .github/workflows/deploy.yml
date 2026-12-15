@@ -200,6 +200,8 @@ jobs:
 
             git reset --hard "$deploy_sha"
             docker compose build
+            # Reject an incompatible key format while the previous app is still serving.
+            docker compose run --rm --no-deps app python -c 'import scaffold.crypto'
 
             # Generate VAPID keys if missing, using the built image.
             if [ -z "$VAPID_PRIVATE" ] || [ -z "$VAPID_PUBLIC" ]; then

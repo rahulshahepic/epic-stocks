@@ -409,7 +409,7 @@ jobs:
         # staging account. Leave the full browser suite's test setup unchanged.
         env:
           E2E_APP_ENV: staging
-          E2E_KEY_ENCRYPTION_KEY: "7465737474657374746573747465737474657374746573747465737474657374"
+          E2E_KEY_ENCRYPTION_KEY: "ffcfc0444d1c1cc2f616449f132454aeaa7da9f76d04ed9c291630b940eb9847"
           E2E_BASE_URL: http://127.0.0.1:8000
           E2E_API_URL: http://127.0.0.1:8000
         run: |

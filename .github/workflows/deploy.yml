@@ -33,9 +33,18 @@ jobs:
           host: ${{ vars.VPS_HOST }}
           username: ${{ secrets.VPS_USER }}
           key: ${{ secrets.VPS_SSH_KEY }}
+          command_timeout: 15m
           script: |
             set -euo pipefail
             cd ${{ vars.DEPLOY_PATH }}
+
+            # Serialize changes to this checkout after environment approval.
+            deploy_git_dir=$(git rev-parse --absolute-git-dir)
+            exec 9>>"$deploy_git_dir/epic-stocks-deploy.lock"
+            if ! flock -w 300 9; then
+              echo "::error::Could not acquire the deploy lock for this checkout within five minutes."
+              exit 1
+            fi
 
             # The production approval belongs to this workflow run's commit.
             deploy_sha='${{ github.sha }}'

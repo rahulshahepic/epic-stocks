@@ -146,8 +146,7 @@ class OIDCProvider:
         if self.config.client_secret:
             payload["client_secret"] = self.config.client_secret
         resp = httpx.post(self._oidc()["token_endpoint"], data=payload, timeout=10)
-        if resp.status_code == 429 or resp.is_server_error:
-            raise ProviderUnavailable
+        resp.raise_for_status()
         if resp.status_code != 200:
             raise ValueError("Token exchange failed")
         body = resp.json()

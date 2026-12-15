@@ -68,17 +68,18 @@ def provider(monkeypatch, signer):
 
 
 @pytest.mark.parametrize("failure", [
-    (503, {}), (None, None), (200, []), (200, {"issuer": ISSUER}), (200, b"not JSON"),
+    (404, {"detail": "private-provider-detail"}), (503, {}), (None, None), (200, []), (200, {"issuer": ISSUER}), (200, b"not JSON"),
     (200, {**CONFIG, "token_endpoint": "/relative"}),
     (200, {**CONFIG, "jwks_uri": "https://host:bad/keys"}),
     (200, {**CONFIG, "id_token_signing_alg_values_supported": "RS256"}),
 ])
-def test_discovery_retries_without_caching_failure(client, provider, failure):
+def test_discovery_retries_without_caching_failure(client, provider, failure, caplog):
     faults, calls = provider
     faults["/config"] = failure
     result = client.get("/api/auth/login", params=LOGIN)
     assert result.status_code == 503
     assert not result.cookies
+    _assert_warning(caplog, result, failure)
     for _ in range(2):
         url = urlsplit(client.get("/api/auth/login", params=LOGIN).json()["authorization_url"])
         assert url.hostname == "identity.example.test"
@@ -105,7 +106,7 @@ def test_callback_recovers_without_partial_session(client, db_session, provider,
     result = client.post("/api/auth/callback", json=CALLBACK)
     assert result.status_code == status
     assert not result.cookies and "access_token" not in result.json()
-    assert "private-provider-detail" not in result.text + caplog.text
+    _assert_warning(caplog, result, failure)
     assert db_session.query(User).count() == 0
     if failure == (200, {"id_token": "invalid"}):
         assert calls.count("/keys") == 2
@@ -124,3 +125,19 @@ def test_rotated_signer_refreshes_keys_once_and_reuses_new_set(client, provider,
         assert response.json() == {"ok": True} and response.cookies
     assert calls == ["/config", "/token", "/keys", "/keys", "/token"]
     assert db_session.query(User).count() == 1
+
+
+def _assert_warning(caplog, result, failure):
+    warnings = [r for r in caplog.records if r.name == "scaffold.routers.auth_router" and r.levelname == "WARNING"]
+    assert len(warnings) == 1
+    warning = warnings[0].getMessage()
+    assert "fixture" in warning
+    assert "private-provider-detail" not in result.text + caplog.text
+    if failure[0] is None:
+        assert "ReadTimeout" in warning
+    elif failure[0] != 200:
+        assert f"HTTP {failure[0]}" in warning
+    elif result.status_code == 503:
+        assert "ProviderUnavailable" in warning
+    else:
+        assert "rejected" in warning

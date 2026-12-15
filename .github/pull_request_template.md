@@ -9,6 +9,13 @@ Use `Review request: head <full SHA>` and see REVIEW_POLICY.md for re-review rul
 
 <!-- What changed and why? Link the issue and note Rahul's direct request or author association where required. -->
 
+## Issue status
+
+<!-- Link the issue update that records this PR's scope and the remaining
+checklist items. For promotions, link the carried issues and their updates.
+Use Refs for partial fixes. Open an issue if there is none.
+See REVIEW_POLICY.md, Issue follow-through. -->
+
 ## Verification
 
 <!--

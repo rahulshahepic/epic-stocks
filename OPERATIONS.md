@@ -273,6 +273,13 @@ Connects to the VPS via SSH (key stored in GitHub Actions secrets) and:
 4. `docker compose build` — passes `COMMIT_SHA` and `APP_ENV` as build args to the frontend stage. `VITE_COMMIT_SHA` is displayed as a 7-char short hash in Admin and Settings. `VITE_APP_ENV=staging` activates the staging visual identity (amber icon, renamed PWA, amber header banner). After the image is built and before taking down the current app, the workflow installs and restarts `epic-stocks-jobs.timer` from `ops/systemd/`. It remains enabled if a later deployment step fails. After the database is healthy, a one-off app container runs `alembic upgrade head`. The web app starts with `RUN_MIGRATIONS_ON_STARTUP=0` so it does not rerun migrations. Local PostgreSQL starts still run them by default.
 5. Polls `http://localhost/api/health` every 5 seconds for up to 60 seconds
 
+The remote script takes an exclusive `flock` in the deployment checkout's
+Git directory before checking the remote branch tip. A second run waits for
+up to five minutes, then fails before touching the application if it still
+cannot take the lock. The lock stays held until the script exits. The SSH
+command timeout includes this wait. Production runs waiting for GitHub
+environment approval have not connected to the VPS and hold no lock.
+
 In the VPS Compose stack, the app, PostgreSQL, and Redis use `restart: unless-stopped`.
 This recovers unexpected container exits while respecting an explicit operator stop.
 PostgreSQL data stays on `pg_data`; the proxy's maintenance files stay on the shared

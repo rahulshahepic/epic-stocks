@@ -4,7 +4,7 @@ import app.event_cache as ec
 
 
 def test_get_returns_none_without_redis():
-    assert ec._client is None
+    assert ec._cache.client is None
     assert ec.get(1, "abc") is None
 
 
@@ -27,32 +27,32 @@ def test_get_returns_cached_timeline():
     timeline = [{"event_type": "Vesting", "date": "2021-01-01"}]
     mock_redis.get.return_value = json.dumps(timeline).encode()
 
-    ec._client = mock_redis
+    ec._cache.client = mock_redis
     try:
         result = ec.get(42, "hash123")
         assert result[0]["event_type"] == "Vesting"
         assert result[0]["date"] == datetime(2021, 1, 1)
         mock_redis.get.assert_called_once_with(ec._key(42, "hash123"))
     finally:
-        ec._client = None
+        ec._cache.client = None
 
 
 def test_get_returns_none_on_cache_miss():
     mock_redis = MagicMock()
     mock_redis.get.return_value = None
 
-    ec._client = mock_redis
+    ec._cache.client = mock_redis
     try:
         assert ec.get(42, "hash123") is None
     finally:
-        ec._client = None
+        ec._cache.client = None
 
 
 def test_put_stores_serialized_timeline():
     mock_redis = MagicMock()
     timeline = [{"event_type": "Vesting", "date": "2021-01-01"}]
 
-    ec._client = mock_redis
+    ec._cache.client = mock_redis
     try:
         ec.put(42, "hash123", timeline)
         mock_redis.setex.assert_called_once()
@@ -61,29 +61,29 @@ def test_put_stores_serialized_timeline():
         assert args[1] == ec._TTL
         assert json.loads(args[2]) == timeline
     finally:
-        ec._client = None
+        ec._cache.client = None
 
 
 def test_get_returns_none_on_redis_error():
     mock_redis = MagicMock()
     mock_redis.get.side_effect = Exception("Connection refused")
 
-    ec._client = mock_redis
+    ec._cache.client = mock_redis
     try:
         assert ec.get(42, "hash123") is None  # graceful degradation
     finally:
-        ec._client = None
+        ec._cache.client = None
 
 
 def test_put_silently_fails_on_redis_error():
     mock_redis = MagicMock()
     mock_redis.setex.side_effect = Exception("Connection refused")
 
-    ec._client = mock_redis
+    ec._cache.client = mock_redis
     try:
         ec.put(42, "hash123", [])  # must not raise
     finally:
-        ec._client = None
+        ec._cache.client = None
 
 
 # ── Scheduling: coalescing and bounded threads ───────────────────────────────
@@ -113,13 +113,13 @@ class _Scheduler:
         self.calls = []
         self._real = ec._do_recompute
         ec._do_recompute = self.calls.append
-        ec._client = MagicMock()
+        ec._cache.client = MagicMock()
         return self
 
     def __exit__(self, *exc):
         _drain()
         ec._do_recompute = self._real
-        ec._client = None
+        ec._cache.client = None
         with ec._queue_lock:
             ec._pending.clear()
             ec._fan_out_pending = False
@@ -228,7 +228,7 @@ def test_background_recompute_round_trips_encrypted_account(client, db_session, 
     assert expected and expected[-1]["cum_shares"] == GRANT["shares"]
     timeline_cache._cache.clear()
     redis = MagicMock()
-    monkeypatch.setattr(ec, "_client", redis)
+    monkeypatch.setattr(ec._cache, "client", redis)
     ec._do_recompute(user.id)
     assert get_current_key() is None
     redis.setex.assert_called_once()
@@ -249,7 +249,7 @@ def test_background_failure_clears_key_and_does_not_publish(client, monkeypatch)
     seed_grant(client)
     uid = client.get("/api/me").json()["id"]
     redis = MagicMock()
-    monkeypatch.setattr(ec, "_client", redis)
+    monkeypatch.setattr(ec._cache, "client", redis)
     compute = MagicMock(side_effect=ValueError("synthetic calculation failure"))
     monkeypatch.setattr("app.core.compute_timeline", compute)
     ec._do_recompute(uid)
@@ -259,3 +259,44 @@ def test_background_failure_clears_key_and_does_not_publish(client, monkeypatch)
     ec._do_recompute(uid + 1)
     compute.assert_called_once()
     redis.setex.assert_not_called()
+
+
+def test_cold_outage_then_queued_recompute_and_cache_hit(monkeypatch):
+    from unittest.mock import Mock
+
+    import redis
+
+    down, up = MagicMock(), MagicMock()
+    down.ping.side_effect = redis.ConnectionError("offline")
+    factory = Mock(side_effect=[down, up])
+    monkeypatch.setattr(redis.Redis, "from_url", factory)
+    clock = Mock(return_value=100.0)
+    monkeypatch.setattr("scaffold.redis_connection.monotonic", clock)
+    published = []
+
+    def publish(uid):
+        ec.put(uid, "current", [{"shares": 2}])
+        published.append(uid)
+
+    monkeypatch.setattr(ec, "_do_recompute", publish)
+    try:
+        ec.init("redis://fixture.invalid")
+        assert ec.get(7, "current") is None
+        ec.schedule_recompute(7)
+        assert factory.call_count == 1
+        clock.return_value += 61
+        ec.schedule_recompute(7)
+        assert factory.call_count == 2
+        _wait_until(lambda: published, what="recompute after Redis recovery")
+        assert published == [7]
+        key, ttl, payload = up.setex.call_args.args
+        assert (key, ttl) == (ec._key(7, "current"), ec._TTL)
+        up.get.return_value = payload.encode()
+        assert ec.get(7, "current") == [{"shares": 2}]
+        down.close.assert_called_once()
+    finally:
+        ec.close()
+    clock.return_value += 61
+    assert ec.get(7, "current") is None
+    assert factory.call_count == 2
+    up.close.assert_called_once()

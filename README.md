@@ -372,11 +372,13 @@ Epic's stock purchase program is structured as a low-rate loan to buy stock — 
 
 Date fields use your browser’s calendar and keyboard controls. Browsers without a date picker accept dates as YYYY-MM-DD. Sliders are reserved for bounded estimates such as ages. Use numeric fields to enter specific dollar amounts and percentages.
 
-Use **Pay** to enter salary and bonuses, **Stock assumptions** to set the exit date and interest treatment, and **Results** to compare years. The selected year’s compensation stays visible as you change sections.
+Use **Pay** to enter salary and bonuses, **Stock assumptions** to set the exit date and interest treatment, and **Results** to compare years. The selected year’s compensation stays visible as you change sections. [Saved salary and bonus entries (light)](screenshots/compensation-pay-light.png) · [Dark mode](screenshots/compensation-pay-dark.png)
 
 In MCP, `calculate_compensation` returns the same annual results and `show_compensation` opens the calculator in chat. Both can compare a pretax annual offer and try a different exit date or interest deduction without saving. Use `update_compensation` to preview and confirm a correction to a saved salary or bonus.
 
 [Compensation MCP app screenshot](screenshots/mcp-compensation-light-mobile.png) · [Dark mode](screenshots/mcp-compensation-dark-mobile.png)
+
+When using a fictional test account, the calculation card keeps the account notice visible after recalculation. [Light mode](screenshots/compensation-fictional-light.png) · [Dark mode](screenshots/compensation-fictional-dark.png)
 
 
 The math, in plain English: if Epic loaned you $L to buy stock, and that stock grows by *r* % a year, then the appreciation on Epic's loan is *r* × *L*. The January 1 price change applies to outstanding principal as of December 31 of the previous year. Subtract the interest for the compensation year to estimate your comp from the program.
@@ -578,7 +580,7 @@ The **Retirement** tab runs a 100,000-path simulation of your retirement entirel
   - **Cautious** — stocks −3.5pp, bonds −1pp. Stress test for materially worse forward returns.
   - **Custom** — set the stocks and bonds shifts yourself in percentage points (e.g. `−2.5` trims 2.5pp/yr off historical stock returns).
 - **Simulate-until age** (slider) — sets the simulation horizon (years = end_age − age_at_retirement).
-- **SS FRA monthly benefit + claim age slider** (62-70) — Social Security adjusted by the SSA early/late formula. SS reduces the portfolio withdrawal in years it's active.
+- **SS FRA monthly benefit + claim age slider** (62-70) — Social Security adjusted by the SSA early/late formula. SS reduces the portfolio withdrawal in years it's active. [Both claim ages and personalized benefits (light)](screenshots/retirement-social-security-light-mobile.png) · [Dark mode](screenshots/retirement-social-security-dark-mobile.png)
 - **Include spouse** (toggle) — adds a spouse DOB, spouse FRA monthly benefit, and spouse claim-age slider. The spouse SS stream uses the SSA early/late formula at the spouse's claim age and is added on top of yours; the spouse DOB also drives the Medicare step-down for health insurance. For the spousal-benefit rule (50% of higher earner's PIA), enter that as the spouse's FRA monthly directly.
 
 **Persistence:** Every input change auto-saves (debounced) — there's a single status indicator at the top of the page (`Inputs save automatically` → `Saving…` → `All inputs saved`) and no per-field save annotations. Saved data re-loads on next visit. Shared viewers see the owner's saved scenario as the default; viewer edits run locally but are never written back, and the same header indicator surfaces that explicitly.
@@ -669,6 +671,8 @@ reduces a gain, the breakdown shows the original gain, the loss, and the
 remaining gain to which the tax rate applies. The interest deduction estimate
 uses the remaining taxable gains so an offset does not use up the deduction.
 
+[Loss offset breakdown (light)](screenshots/sales-loss-offset-light-mobile.png) · [Dark mode](screenshots/sales-loss-offset-dark-mobile.png)
+
 Tax rates are captured from your Settings at the time the sale is created and stored with the sale record. Changing your tax rates later does not retroactively change a saved sale's breakdown.
 
 ---
@@ -704,7 +708,7 @@ If you later change tax rates or add new share prices, the stored share count wi
 
 ### Investment Interest Deduction
 
-Toggle the deduction estimate on the **Dashboard**. In **Settings → Stock, Tax & Loan Assumptions → Taxes**, choose the investment interest method that matches the tax treatment you want to model. The default is **Accrual**. Changing the app setting changes projections.
+Toggle the deduction estimate on the **Dashboard**. In **Settings → Stock, Tax & Loan Assumptions → Taxes**, choose the investment interest method that matches the tax treatment you want to model. The default is **Accrual**. Changing the app setting changes projections. Changes to tax assumptions require a confirmation before saving. [Review changes (light)](screenshots/tax-confirm-light.png) · [Dark mode](screenshots/tax-confirm-dark.png)
 
 **Background:** Investment interest is interest paid on loans used to buy investments. Under IRS Form 4952 you can elect to deduct it against *net investment income* — and you may elect to treat net capital gains as investment income for this purpose. The trade-off: gains treated as investment income lose their preferential cap-gains rate and are taxed as ordinary income instead. For large enough interest amounts, the tax saving from reducing the gain can outweigh the rate difference; this estimate helps you model that.
 
@@ -942,7 +946,7 @@ They receive an email with a clickable link and a manual entry code. The link wo
 
 A financial advisor invited by multiple users can switch between them using the **account switcher** in the header. Viewers can also control whether they receive event notifications for shared accounts.
 
-Both the inviter and the viewer can revoke access at any time. Invitation tokens expire after 7 days; inviters can resend to extend. All emails include an unsubscribe link; recipients can opt out of invitation emails without needing an account.
+[Invitation landing in dark mode](screenshots/invite-landing-dark-mobile.png). Both the inviter and the viewer can revoke access at any time. Invitation tokens expire after 7 days; inviters can resend to extend. All emails include an unsubscribe link; recipients can opt out of invitation emails without needing an account.
 
 ---
 
@@ -1497,6 +1501,8 @@ Delivery rechecks consent and skips users who changed addresses, opted out, were
 ![System-wide notices under Notifications](screenshots/system-wide-notices-light-mobile.png)
 
 ![Unsubscribe choices from a system-wide notice](screenshots/system-wide-notice-unsubscribe-light-mobile.png)
+
+[Unsubscribe choices in dark mode](screenshots/system-wide-notice-unsubscribe-dark-mobile.png)
 
 #### What the deploy workflow does
 

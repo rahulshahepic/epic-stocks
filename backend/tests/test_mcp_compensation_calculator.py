@@ -97,3 +97,44 @@ def test_correct_legacy_year_only_bonus(mcp, db_session):
     result = mcp.confirm_write("update_compensation", id="legacy", changes={"amount": 5100})
     assert result["entry"]["date"] == "2021-12-31"
     assert result["entry"]["amount"] == 5100
+
+
+@pytest.mark.parametrize("invalid, message", [
+    ({"type": "bonus", "date": "2021-12-01", "amount": "NaN"}, "real number"),
+    ({"type": "bonus", "date": "2021-12-01", "amount": "Infinity"}, "real number"),
+    ({"type": "bonus", "date": "2021-12-01", "amount": -1}, "cannot be negative"),
+    ({"type": "bonus", "date": "2021-12-01", "amount": 500, "note": 42}, "note"),
+    ({"type": "salary", "effective_date": "2021-02-30", "amount": 100000}, "valid"),
+])
+def test_add_compensation_invalid_batch_is_atomic(mcp, invalid, message):
+    before = mcp.call("get_compensation")["entries"]
+    valid = {"type": "salary", "effective_date": "2021-01-01", "amount": 100000}
+    assert message in mcp.error("add_compensation", entries=[valid, invalid])
+    assert mcp.call("get_compensation")["entries"] == before
+    assert len(mcp.call("add_compensation", entries=[valid])["added"]) == 1
+
+
+def test_correction_preserves_type_and_rejects_stale_removal(mcp):
+    mcp.call("add_compensation", entries=[{"type": "salary", "effective_date": "2021-01-01", "amount": 100000}])
+    original, = mcp.call("get_compensation")["entries"]
+    entry_id = original["id"]
+    assert "allowed" in mcp.error("update_compensation", id=entry_id, changes={"date": "2021-06-01"})
+    assert "unique" in mcp.error("update_compensation", id="missing", changes={"amount": 110000})
+    assert mcp.call("get_compensation")["entries"] == [original]
+    removal = mcp.call("remove_compensation", ids=[entry_id])
+    mcp.confirm_write("update_compensation", id=entry_id, changes={"amount": 110000})
+    mcp.error("remove_compensation", ids=[entry_id], confirm=removal["confirm"])
+    assert mcp.call("get_compensation")["entries"] == [original | {"amount": 110000}]
+    assert mcp.confirm_write("remove_compensation", ids=[entry_id])["removed"] == 1
+    assert mcp.call("get_compensation")["entries"] == []
+
+
+def test_add_compensation_avoids_legacy_id_collision(mcp, db_session):
+    owner = db_session.query(User).one()
+    prior = {"id": "mcp-2", "type": "salary", "effective_date": "2021-01-01", "amount": 100000}
+    with user_key(owner):
+        owner.comp_entries = [prior]
+        db_session.commit()
+    added, = mcp.call("add_compensation", entries=[{"type": "bonus", "date": "2021-12-01", "amount": 500}])["added"]
+    assert added["id"] != prior["id"]
+    assert mcp.call("get_compensation")["entries"] == [prior, added]

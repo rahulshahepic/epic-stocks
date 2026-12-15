@@ -18,13 +18,18 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(notice).toBeVisible()
     const audit = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
     expect(audit.violations).toEqual([])
-    await page.screenshot({ path: testInfo.outputPath(`compensation-fictional-${theme}.png`) })
+    await page.setViewportSize({ width: 375, height: 1050 })
+    await card.locator('main').screenshot({ path: testInfo.outputPath(`compensation-fictional-${theme}.png`) })
   })
 }
 
 test('compensation without fictional account metadata hides the notice', async ({ page }, testInfo) => {
   const card = await compensationHost(page, 'light')
   await expect(card.getByRole('region', { name: 'Compensation results' })).toBeVisible()
+  await expect(card.getByRole('note')).toHaveCount(0)
+  await card.getByRole('spinbutton', { name: 'Annual offer ($)' }).fill('230000')
+  await card.getByRole('button', { name: 'Recalculate' }).click()
+  await expect(card.getByText('Offer is $10,000 above this year’s pretax equivalent.')).toBeVisible()
   await expect(card.getByRole('note')).toHaveCount(0)
   await page.screenshot({ path: testInfo.outputPath('compensation-ordinary-light.png') })
 })

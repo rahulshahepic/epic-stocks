@@ -428,7 +428,7 @@ function CompEventsEditor({ events, readOnly, onAdd, onEdit, onDelete }: {
         <span className="flex items-center gap-2">
           Salary & bonus
           {hasAnyData && (
-            <span className="rounded-full bg-cs-brand/10 px-1.5 py-0.5 text-[10px] text-cs-brand">
+            <span className="rounded-full bg-cs-surface px-1.5 py-0.5 text-[10px] text-cs-text-2">
               {events.length} {events.length === 1 ? 'entry' : 'entries'}
             </span>
           )}
@@ -560,7 +560,7 @@ function CompEventsEditor({ events, readOnly, onAdd, onEdit, onDelete }: {
                 <button
                   type="button"
                   onClick={openAddSalary}
-                  className="mt-2 text-[11px] text-cs-brand hover:underline"
+                  className="mt-2 min-h-11 text-xs font-medium text-cs-brand underline dark:text-red-300"
                 >
                   + Add salary change
                 </button>
@@ -705,7 +705,7 @@ function CompEventsEditor({ events, readOnly, onAdd, onEdit, onDelete }: {
                 <button
                   type="button"
                   onClick={openAddBonus}
-                  className="mt-2 text-[11px] text-cs-brand hover:underline"
+                  className="mt-2 min-h-11 text-xs font-medium text-cs-brand underline dark:text-red-300"
                 >
                   + Add bonus
                 </button>

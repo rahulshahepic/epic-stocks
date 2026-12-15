@@ -341,6 +341,18 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+      - name: Upload tax and account workflow screenshots
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: tax-account-workflows-pr-${{ github.event.pull_request.number }}
+          path: |
+            frontend/test-results/**/tax-confirm-*.png
+            frontend/test-results/**/invite-landing-*.png
+            frontend/test-results/**/system-wide-notice-unsubscribe-*.png
+          if-no-files-found: warn
+          retention-days: 14
+
       - name: Capture MCP Apps retirement screenshots
         # Uses the same synthetic Playwright MCP host as the E2E tests. This
         # produces visual evidence on GitHub runners without a local browser,

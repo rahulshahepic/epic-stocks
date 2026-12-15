@@ -1,6 +1,6 @@
 /**
  * Accessibility audit (axe-core) — runs on every major page.
- * Asserts zero critical/serious violations.
+ * Asserts zero WCAG 2.1 A/AA violations.
  */
 import { test, expect } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
@@ -16,21 +16,12 @@ test.describe('Accessibility audit', () => {
 
   async function auditPage(page: Parameters<typeof AxeBuilder>[0]['page'], label: string) {
     const results = await new AxeBuilder({ page })
-      .withTags(['wcag2a', 'wcag2aa'])
+      .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
       .analyze()
+    expect(results.violations.map(v => ({
+      id: v.id, impact: v.impact, nodes: v.nodes.map(n => ({ target: n.target, details: n.failureSummary })),
+    })), label).toEqual([])
 
-    const criticalOrSerious = results.violations.filter(
-      v => v.impact === 'critical' || v.impact === 'serious',
-    )
-
-    if (criticalOrSerious.length > 0) {
-      const summary = criticalOrSerious
-        .map(v => `[${v.impact}] ${v.id}: ${v.description}\n  ${v.nodes.slice(0, 2).map(n => n.html).join('\n  ')}`)
-        .join('\n\n')
-      throw new Error(`${label} has ${criticalOrSerious.length} critical/serious a11y violation(s):\n\n${summary}`)
-    }
-
-    expect(criticalOrSerious).toHaveLength(0)
   }
 
   test('Login page', async ({ page }) => {

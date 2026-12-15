@@ -370,7 +370,7 @@ export default function Events() {
           let capGainsValue: React.ReactNode = null
           if (e.event_type === 'Loan Payoff' && e.cash_due != null) {
             capGainsLabel = 'Amount due'
-            capGainsValue = <span className="text-yellow-600 dark:text-yellow-400">{fmt$(e.cash_due)} <span className={e.status === 'covered' ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'}>{e.status === 'covered' ? '\u2713' : '!'}</span></span>
+            capGainsValue = <span className="text-yellow-700 dark:text-yellow-400">{fmt$(e.cash_due)} <span className={e.status === 'covered' ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'}>{e.status === 'covered' ? '\u2713' : '!'}</span></span>
           } else if (e.event_type === 'Sale' && e.gross_proceeds != null) {
             capGainsLabel = 'Total from sale'
             capGainsValue = <span className="text-green-700 dark:text-green-300">{fmt$(e.gross_proceeds)}</span>
@@ -546,7 +546,7 @@ export default function Events() {
                       <td className="whitespace-nowrap px-3 py-2 text-cs-muted">
                         {e.grant_year ? `${e.grant_year} ${e.grant_type}` : '—'}
                       </td>
-                      <td className={`px-3 py-2 text-right ${e.event_type === 'Sale' ? 'text-red-600 opacity-70 dark:text-red-400' : 'text-cs-text-2'}`}>
+                      <td className={`px-3 py-2 text-right ${e.event_type === 'Sale' ? 'text-red-700 dark:text-red-400' : 'text-cs-text-2'}`}>
                         {e.event_type === 'Early Loan Payment'
                           ? (e.amount != null ? fmt$(e.amount) : '—')
                           : fmtNum(e.vested_shares ?? e.granted_shares)}
@@ -561,7 +561,7 @@ export default function Events() {
                       </td>
                       <td className="px-3 py-2 text-right text-purple-600 dark:text-purple-700">
                         {e.event_type === 'Loan Payoff' && e.cash_due != null
-                          ? <span className="text-yellow-600 dark:text-yellow-400">
+                          ? <span className="text-yellow-700 dark:text-yellow-400">
                             {fmt$(e.cash_due)}
                             {' '}
                             <span className={e.status === 'covered' ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'}>

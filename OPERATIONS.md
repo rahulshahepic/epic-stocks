@@ -88,7 +88,7 @@ Scope it to those paths and no further. The rest of the site keeps its AI-bot
 blocking, and the paths being opened are ones designed to face unauthenticated
 callers: `/oauth/register` is anonymous by necessity (it is what lets Claude on
 a phone connect), `/oauth/token` and `/admin-oauth/token` require PKCE, and both MCP endpoints require a connector
-token. Their own bounds are described in the README's AI Connections section.
+token. Their own bounds are described in the [AI Connections administration guide](docs/administration.md#ai-connections-admin).
 
 The current rules are zone-wide, so they cover both hostnames; deploy the
 admin MCP to production before connecting its production URL. On a phone,
@@ -122,7 +122,7 @@ request never reached the app; inspect its Ray ID in Security Events.
    discover only the intended tools and keep staging/production separate.
    A passing package-shape test alone does not establish host compatibility.
 
-The [README's AI Connections section](README.md#ai-connections-admin) describes
+The [administration guide's AI Connections section](docs/administration.md#ai-connections-admin) describes
 the diagnostic tools and how to revoke a connection.
 
 If a deployment does **not** want AI connectors at all, the better lever is the
@@ -349,7 +349,7 @@ These are the only values that need to be set in GitHub. Cryptographic secrets (
 | `ADMIN_EMAIL` | Secret | Semicolon-delimited admin email(s) |
 | `RESEND_API_KEY` | Secret | Resend email API key |
 | `RESEND_FROM` | Variable | Optional fallback for Resend before a sender is saved in Site Admin |
-| `OIDC_PROVIDERS` | Secret | JSON array of OIDC provider configs (see README for format) |
+| `OIDC_PROVIDERS` | Secret | JSON array of OIDC provider configs (see [OIDC provider configuration](docs/development-and-operations.md#oidc-provider-configuration)) |
 | `ACME_EMAIL` | Variable | Email for Let's Encrypt certificate notifications |
 | `DIAGNOSTICS_CF_ZONE_ID` | Variable | Optional Cloudflare zone ID for this environment's WAF summary |
 | `DIAGNOSTICS_CF_API_TOKEN` | Secret | Optional Analytics read token limited to the zone, never an edit/global token |
@@ -703,7 +703,7 @@ The optional GitHub environment variable `CHATGPT_UI_ORIGIN` is carried into the
 
 ## Public MCP setup discovery
 
-The exact public-document exception to the Cloudflare crawler challenge is versioned in `ops/cloudflare_mcp_discovery.json`; README → Public MCP discovery at Cloudflare documents scope and verification. It affects only GET/HEAD of the enumerated setup documents and credential-free connector packages on official hostnames. Keep OAuth and account authorization in the app, and do not exempt `/api/`, reset/seed mutations or arbitrary URL prefixes. The deployed app serves the setup documents before login; both staging and production retain separate MCP issuers and account stores.
+The exact public-document exception to the Cloudflare crawler challenge is versioned in `ops/cloudflare_mcp_discovery.json`; [Public MCP discovery at Cloudflare](docs/connecting-ai.md#public-mcp-discovery-at-cloudflare) documents scope and verification. It affects only GET/HEAD of the enumerated setup documents and credential-free connector packages on official hostnames. Keep OAuth and account authorization in the app, and do not exempt `/api/`, reset/seed mutations or arbitrary URL prefixes. The deployed app serves the setup documents before login; both staging and production retain separate MCP issuers and account stores.
 
 
 ## Optional onboarding collection

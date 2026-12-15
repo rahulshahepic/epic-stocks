@@ -29,7 +29,7 @@ const ADMIN_ME = { id: 1, email: 'admin@test.com', name: 'Admin', is_admin: true
 const EDITOR_ME = { id: 2, email: 'editor@test.com', name: 'Editor', is_admin: false, is_content_admin: true }
 const REGULAR_ME = { id: 3, email: 'regular@test.com', name: 'Regular', is_admin: false, is_content_admin: false }
 
-function mockApi(me: typeof ADMIN_ME) {
+function mockApi(me: typeof ADMIN_ME, rejectFirstRate = false) {
   const calls: Array<{ url: string; method: string; body?: unknown }> = []
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const url = typeof input === 'string' ? input : (input as Request).url
@@ -38,6 +38,10 @@ function mockApi(me: typeof ADMIN_ME) {
     calls.push({ url, method, body: bodyTxt ? JSON.parse(bodyTxt) : undefined })
     if (url.includes('/api/me')) return new Response(JSON.stringify(me), { status: 200 })
     if (url.includes('/api/content/grant-templates')) return new Response(JSON.stringify({ id: 42 }), { status: 201 })
+    if (url.includes('/api/content/loan-rates') && method === 'POST' && rejectFirstRate) {
+      rejectFirstRate = false
+      return new Response(JSON.stringify({ detail: 'Fictional duplicate rate' }), { status: 400 })
+    }
     if (url.includes('/api/content/grant-program-settings') && method === 'PUT') {
       return new Response(JSON.stringify({ id: 1 }), { status: 200 })
     }
@@ -147,7 +151,8 @@ describe('Content page', () => {
     })
   })
 
-  it('deletes a row from the edit modal', async () => {
+  it('deletes a row from the edit modal after confirmation', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
     const calls = mockApi(ADMIN_ME)
     renderContent()
     await waitFor(() => expect(screen.getByRole('heading', { name: 'Content Admin' })).toBeDefined())
@@ -174,4 +179,22 @@ describe('Content page', () => {
       expect((put?.body as { flexible_payoff_enabled: boolean }).flexible_payoff_enabled).toBe(true)
     })
   })
+  it('preserves the rate draft when a save is rejected, then retries', async () => {
+    const calls = mockApi(ADMIN_ME, true)
+    renderContent('#rates')
+    await userEvent.click(await screen.findByRole('button', { name: /Add rate/ }))
+    await userEvent.clear(screen.getByLabelText('Year'))
+    await userEvent.type(screen.getByLabelText('Year'), '2090')
+    await userEvent.clear(screen.getByLabelText('Rate (%)'))
+    await userEvent.type(screen.getByLabelText('Rate (%)'), '3.25')
+    await userEvent.click(screen.getByRole('button', { name: /^Save$/ }))
+    await waitFor(() => expect(screen.getByRole('dialog')).toBeVisible())
+    expect(screen.getByLabelText('Year')).toHaveValue(2090)
+    expect(screen.getByLabelText('Rate (%)')).toHaveValue(3.25)
+    expect(screen.getByText('Fictional duplicate rate')).toBeVisible()
+    await userEvent.click(screen.getByRole('button', { name: /^Save$/ }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(calls.filter(c => c.url.includes('/api/content/loan-rates') && c.method === 'POST')).toHaveLength(2)
+  })
+
 })

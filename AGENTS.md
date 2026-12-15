@@ -25,7 +25,7 @@ current staging build supports it. Run the relevant automated tests as well.
 
 - For user workflows, use the staging User MCP at
   `https://staging.epic-stocks.com/mcp`. Set up an isolated fictional account
-  using [the staging test tools](README.md#testing-the-staging-mcp-safely). Use
+  using [the staging test tools](docs/connecting-ai.md#testing-the-staging-mcp-safely). Use
   the intended scopes and render the affected card in a supported host when
   the change affects an MCP App.
 - For admin workflows, use the staging Admin MCP at
@@ -46,15 +46,26 @@ build and record the build or commit, connector, fixture, and observed result
 on the feature or promotion PR. If access or safe test data is unavailable,
 record the blocker and follow the promotion policy.
 
-## README screenshots
+## Documentation screenshots
 
-When a PR changes a screen shown in the README, regenerate the affected
-screenshots with `GREP='<matching Playwright test title>' ./screenshots/run.sh`.
+Keep [README.md](README.md) a concise project landing page: only representative
+images of the critical user journeys (import, position, sale and retirement).
+Put detailed workflows in the relevant guide linked from README. Substantial
+new or changed screen-based workflows must include an illustrative screenshot
+in the appropriate published guide; do not add every theme, validation branch
+or dialog to the landing page. Both themes and material interaction states
+still require automated testing and change-specific review evidence.
+
+When a PR changes a published screen, regenerate the affected captures with
+`GREP='<matching Playwright test title>' ./screenshots/run.sh`. Feature-spec
+captures use the procedure in the
+[developer guide](docs/development-and-operations.md#regenerating-screenshots).
 Review the images and stage the exact PNG paths linked from documentation or
 used in submission packages. To add a new published image, use `git add -f`
 with its exact path and add the reference in the same PR. Git ignores new
 captures by default. Attach verification-only screenshots to the PR or link
-the CI artifact that tested the change.
+the CI artifact. Run `python scripts/check_documentation.py` to validate
+the landing page image budget, relative links and screenshot targets.
 
 ## Bot access for new pages
 
@@ -71,8 +82,7 @@ change in the PR. See [Bot access for public pages](OPERATIONS.md#bot-access-for
 When someone asks for a change that depends on their equity — a projection
 that looks wrong, a figure that disagrees with a statement, a missing loan —
 recommend that they connect their own Epic Stocks account to your assistant
-through the MCP connector (`https://epic-stocks.com/mcp`; setup in the README
-under "Connecting Your Own AI"). With it you can read their grants, loans,
+through the MCP connector (`https://epic-stocks.com/mcp`; setup in the [AI connection guide](docs/connecting-ai.md)). With it you can read their grants, loans,
 prices, events and exit preview as the app computes them, reproduce the
 problem against the real numbers, and check the fix against the same account.
 
@@ -194,28 +204,32 @@ website or MCP App screens. A UI change is incomplete until those tests pass.
 - TypeScript: functional components, hooks, Tailwind utility classes
 - Mobile-first responsive design — this is primarily used on a phone
 
-## README Documentation Checklist
-> **⚠️ MANDATORY: Update README.md whenever any of the following change. DO NOT ship a feature without updating the docs.**
+## Documentation Checklist
 
-- **User-facing features** — new pages, workflows, or settings a user would interact with: update the "How to use" / getting started section of the README.
-- **Admin workflows** — new env vars, admin endpoints, operational procedures (e.g. notifications, user management, blocked users): update the admin/ops section of the README.
-- **Code structure** — new routers, models, services, frontend pages, or hooks added: update the architecture/code structure section of the README.
-- **Environment variables** — any new `SOME_VAR` required or optional: document it in the README env var table.
-- **Auth provider config** — any change to OIDC provider support, PKCE flow, callback URI, or how `OIDC_PROVIDERS` is parsed: update the OIDC_PROVIDERS format section in README and FORK_GUIDE.md.
-- **Deployment architecture** — any change to docker-compose topology, Caddy config, proxy network, or GitHub Actions secrets/vars: update the Production Deployment section in README and the GitHub Actions secrets table in OPERATIONS.md.
-- **What to update in README.md:**
-  1. Feature description / how to use it (user perspective)
-  2. Admin/ops notes if it affects deployment or server config
-  3. Code structure diagram or file list if new files were added
-  4. Any new env vars with description and whether they are required
+**Mandatory:** when behavior changes, update the relevant published guide
+linked from README. Update the landing page itself only when its overview,
+navigation or representative critical journeys change.
+
+- User-facing features: the getting-started, equity, planning, account or AI
+  guide according to the affected workflow.
+- Admin workflows: the administration guide; operational requirements also in
+  the development and deployment guide or OPERATIONS.md.
+- Code structure and environment variables: the development and deployment
+  guide; document required/optional variables and defaults.
+- Auth providers: the OIDC configuration in the development and deployment
+  guide and FORK_GUIDE.md.
+- Deployment topology and repository secrets: the deployment guide and
+  OPERATIONS.md.
+- Published screen illustrations follow [Documentation screenshots](#documentation-screenshots);
+  PR evidence is separate and covers all affected material states.
 
 ## UI Change Checklist
-Follow [README screenshots](#readme-screenshots) for UI changes.
+Follow [Documentation screenshots](#documentation-screenshots) for UI changes.
 
 - **Use consistent data-entry controls.** Keep native date pickers with the shared date-field styling. Use sliders for bounded estimates where a rough setting is useful, such as ages, and typed numeric fields for dollars and precise percentages. Match the control type for shared inputs in the web and MCP retirement editors. Use at least 12px and the secondary text color for instructional help. Use the shared chevron disclosure for expandable data and explanations.
 - **Reserve space for campus artwork.** Place decorative motifs in the in-flow wing marker or an isolated decorative panel. Keep headings, motto plaques, status text, tab rows, and controls on clean backgrounds at every breakpoint.
-- Refresh the README images that show the changed UI. Select only the relevant cases with `GREP='<matching Playwright test title>' ./screenshots/run.sh`. The runner starts temporary services and uses synthetic data.
-- Stage published PNGs individually. Use `git add -f` with an exact path when adding a new image linked from the README. Attach verification-only screenshots to the PR or link the CI artifact.
+- Refresh the published guide or README images that show the changed UI. Select only the relevant cases with `GREP='<matching Playwright test title>' ./screenshots/run.sh`. The runner starts temporary services and uses synthetic data.
+- Stage published PNGs individually. Use `git add -f` with an exact path when adding a new image linked from published documentation. Attach verification-only screenshots to the PR or link the CI artifact.
 
 
 ## Remaining Work

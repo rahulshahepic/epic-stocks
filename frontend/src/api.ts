@@ -211,14 +211,24 @@ async function throwForStatus(
     throw new Error('Unauthorized')
   }
 
+  // HTTP 409 also represents domain conflicts (duplicate records, attached
+  // loans, user-owned repayment sales). Treat only the explicit version
+  // marker as an optimistic-concurrency conflict; preserve other details.
   if (resp.status === 409 && !resp.headers.has('Retry-After')) {
     let currentVersion = 0
+    let versionConflict = false
     try {
-      const body = await resp.json()
-      if (typeof body?.current_version === 'number') currentVersion = body.current_version
-    } catch { /* no json body */ }
-    logApiFailure(method, failedPath, 409)
-    throw new ConflictError(currentVersion)
+      const body = await resp.clone().json()
+      if (typeof body?.current_version === 'number') {
+        currentVersion = body.current_version
+        versionConflict = true
+      }
+      if (body?.detail === 'modified_elsewhere') versionConflict = true
+    } catch { /* no json body; use the ordinary error fallback */ }
+    if (versionConflict) {
+      logApiFailure(method, failedPath, 409)
+      throw new ConflictError(currentVersion)
+    }
   }
 
   let detail = fallbackLabel ? `${fallbackLabel} (${resp.status})` : `Error ${resp.status}`

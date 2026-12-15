@@ -1,5 +1,5 @@
 import { DateInput } from '../../scaffold/components/ui/DateInput.tsx'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Navigate, useLocation } from 'react-router-dom'
 import { api } from '../../api.ts'
 import type {
@@ -26,7 +26,7 @@ const categories = [
   { hash: '#refinances', label: 'Loan Refinance Chains', description: 'Refinance dates, rates and due dates for purchase and tax loans' },
   { hash: '#settings', label: 'Program Settings', description: 'Fallback tax rates, the down-payment minimum and flexible loan payoff' },
 ]
-type WrapFn = (fn: () => Promise<unknown>, successMsg: string) => Promise<void>
+type WrapFn = (fn: () => Promise<unknown>, successMsg: string) => Promise<boolean>
 type Mode = 'add' | 'edit'
 
 function TabButton({ active, label, onClick }: { active: boolean; label: string; onClick: () => void }) {
@@ -35,7 +35,7 @@ function TabButton({ active, label, onClick }: { active: boolean; label: string;
       onClick={onClick}
       className={`whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
         active
-          ? 'bg-cs-brand text-white '
+          ? 'bg-cs-brand dark:bg-rose-800 text-white '
           : 'text-cs-text-2 hover:bg-cs-raised hover:text-cs-text'
       }`}
     >
@@ -56,18 +56,40 @@ function TextInput(props: React.InputHTMLAttributes<HTMLInputElement>) {
   )
 }
 
-function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
+function Modal({ title, onClose, busy, error, children }: { title: string; onClose: () => void; busy: boolean; error: string; children: React.ReactNode }) {
+  const dialog = useRef<HTMLDivElement>(null)
+  const close = useRef(onClose)
+  const saving = useRef(busy)
+  useEffect(() => { close.current = onClose; saving.current = busy }, [onClose, busy])
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
+    const opener = document.activeElement
+    dialog.current?.focus()
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !saving.current) close.current()
+      if (e.key !== 'Tab') return
+      const controls = dialog.current?.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href]')
+      if (!controls?.length) return
+      const first = controls[0], last = controls[controls.length - 1]
+      if (e.shiftKey ? document.activeElement === first || document.activeElement === dialog.current : document.activeElement === last) {
+        e.preventDefault()
+        ;(e.shiftKey ? last : first).focus()
+      }
+    }
     document.addEventListener('keydown', onKey)
-    return () => document.removeEventListener('keydown', onKey)
-  }, [onClose])
+    return () => {
+      document.removeEventListener('keydown', onKey)
+      if (opener instanceof HTMLElement) opener.focus()
+    }
+  }, [])
   return (
     <ModalPortal><div
+      ref={dialog}
       className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4"
-      onClick={onClose}
+      onClick={() => { if (!busy) onClose() }}
       role="dialog"
+      aria-label={title}
       aria-modal="true"
+      tabIndex={-1}
     >
       <div
         className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-lg bg-cs-surface p-5 shadow-xl "
@@ -75,8 +97,9 @@ function Modal({ title, onClose, children }: { title: string; onClose: () => voi
       >
         <div className="mb-4 flex items-center justify-between">
           <h3 className="text-sm font-semibold text-cs-text">{title}</h3>
-          <button onClick={onClose} aria-label="Close dialog" className="text-cs-text-2 hover:text-cs-text-2 ">✕</button>
+          <button onClick={onClose} disabled={busy} aria-label="Close dialog" className="text-cs-text-2 hover:text-cs-text-2 ">✕</button>
         </div>
+        {error && <p role="alert" className="mb-3 text-xs text-red-700 dark:text-red-400">{error}</p>}
         {children}
       </div>
     </div></ModalPortal>
@@ -117,10 +140,10 @@ function GrantTypeSelect({ value, onChange, nullable = false, required = true }:
 function FormActions({ mode, busy, onCancel, onDelete }: { mode: Mode; busy: boolean; onCancel: () => void; onDelete?: () => void }) {
   return (
     <div className="flex flex-wrap items-center gap-2 pt-3">
-      <button type="submit" disabled={busy} className="rounded-md bg-cs-brand px-3 py-1.5 text-xs font-medium text-white hover:bg-cs-brand-hover disabled:opacity-50">Save</button>
+      <button type="submit" disabled={busy} className="rounded-md bg-cs-brand dark:bg-rose-800 px-3 py-1.5 text-xs font-medium text-white hover:bg-cs-brand-hover dark:hover:bg-rose-900 disabled:opacity-50">Save</button>
       <button type="button" onClick={onCancel} disabled={busy} className="rounded-md border border-cs-border-strong px-3 py-1.5 text-xs font-medium text-cs-text-2 hover:bg-cs-raised disabled:opacity-50 ">Cancel</button>
       {mode === 'edit' && onDelete && (
-        <button type="button" onClick={onDelete} disabled={busy} className="ml-auto rounded-md border border-rose-300 px-3 py-1.5 text-xs font-medium text-cs-brand hover:bg-rose-50 disabled:opacity-50 dark:border-rose-900 dark:hover:bg-rose-950">Delete</button>
+        <button type="button" onClick={onDelete} disabled={busy} className="ml-auto rounded-md border border-rose-300 px-3 py-1.5 text-xs font-medium text-cs-brand dark:text-rose-300 hover:bg-rose-50 disabled:opacity-50 dark:border-rose-900 dark:hover:bg-rose-950">Delete</button>
       )}
     </div>
   )
@@ -128,7 +151,7 @@ function FormActions({ mode, busy, onCancel, onDelete }: { mode: Mode; busy: boo
 
 function AddButton({ onClick, label }: { onClick: () => void; label: string }) {
   return (
-    <button onClick={onClick} className="rounded-md bg-cs-brand px-3 py-1.5 text-xs font-medium text-white hover:bg-rose-800">
+    <button onClick={onClick} className="rounded-md bg-cs-brand dark:bg-rose-800 px-3 py-1.5 text-xs font-medium text-white hover:bg-rose-800">
       + {label}
     </button>
   )
@@ -178,8 +201,10 @@ export default function Content() {
       await fn()
       setNotice(successMsg)
       await reload()
+      return true
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Update failed')
+      return false
     } finally {
       setBusy(false)
     }
@@ -193,13 +218,13 @@ export default function Content() {
     >
       <h2 className="text-base font-semibold text-cs-text">{active?.label}</h2>
       <p className="text-xs text-cs-text-2">Saved changes take effect immediately.</p>
-      {error && <p role="alert" className="text-xs text-red-600 dark:text-red-400">{error}</p>}
+      {error && active?.hash === '#settings' && <p role="alert" className="text-xs text-red-600 dark:text-red-400">{error}</p>}
       {notice && <p role="status" className="text-xs text-green-700 dark:text-green-400">{notice}</p>}
 
-      {active?.hash === '#templates' && <TemplatesTab blob={blob} wrap={wrap} busy={busy} />}
-      {active?.hash === '#variants' && <VariantsTab blob={blob} wrap={wrap} busy={busy} />}
-      {active?.hash === '#rates' && <RatesTab blob={blob} wrap={wrap} busy={busy} />}
-      {active?.hash === '#refinances' && <RefinancesTab blob={blob} wrap={wrap} busy={busy} />}
+      {active?.hash === '#templates' && <TemplatesTab blob={blob} wrap={wrap} busy={busy} error={error} clearError={() => setError('')} />}
+      {active?.hash === '#variants' && <VariantsTab blob={blob} wrap={wrap} busy={busy} error={error} clearError={() => setError('')} />}
+      {active?.hash === '#rates' && <RatesTab blob={blob} wrap={wrap} busy={busy} error={error} clearError={() => setError('')} />}
+      {active?.hash === '#refinances' && <RefinancesTab blob={blob} wrap={wrap} busy={busy} error={error} clearError={() => setError('')} />}
       {active?.hash === '#settings' && <SettingsTab blob={blob} wrap={wrap} busy={busy} />}
     </SectionNavigation>
   )
@@ -209,7 +234,7 @@ export default function Content() {
 
 type TemplateDraft = GrantTemplateCreate & { id?: number }
 
-function TemplatesTab({ blob, wrap, busy }: { blob: ContentBlob; wrap: WrapFn; busy: boolean }) {
+function TemplatesTab({ blob, wrap, busy, error, clearError }: { blob: ContentBlob; wrap: WrapFn; busy: boolean; error: string; clearError: () => void }) {
   const [modal, setModal] = useState<{ mode: Mode; draft: TemplateDraft } | null>(null)
 
   const openAdd = () => setModal({
@@ -228,23 +253,21 @@ function TemplatesTab({ blob, wrap, busy }: { blob: ContentBlob; wrap: WrapFn; b
     },
   })
   const openEdit = (t: GrantTemplate) => setModal({ mode: 'edit', draft: { ...t } })
-  const close = () => setModal(null)
+  const close = () => { setModal(null); clearError() }
   const patch = (p: Partial<TemplateDraft>) => modal && setModal({ ...modal, draft: { ...modal.draft, ...p } })
 
   const handleSave = async () => {
     if (!modal) return
     const { id: _id, ...data } = modal.draft
     if (modal.mode === 'add') {
-      await wrap(() => api.createGrantTemplate(data), 'Grant template added')
+      if (await wrap(() => api.createGrantTemplate(data), 'Grant template added')) close()
     } else {
-      await wrap(() => api.updateGrantTemplate(modal.draft.id!, data), 'Grant template saved')
+      if (await wrap(() => api.updateGrantTemplate(modal.draft.id!, data), 'Grant template saved')) close()
     }
-    close()
   }
   const handleDelete = async () => {
-    if (!modal || modal.mode !== 'edit' || modal.draft.id == null) return
-    await wrap(() => api.deleteGrantTemplate(modal.draft.id!), 'Grant template removed')
-    close()
+    if (!modal || modal.mode !== 'edit' || modal.draft.id == null || !confirm('Delete this content record?')) return
+    if (await wrap(() => api.deleteGrantTemplate(modal.draft.id!), 'Grant template removed')) close()
   }
 
   return (
@@ -271,7 +294,7 @@ function TemplatesTab({ blob, wrap, busy }: { blob: ContentBlob; wrap: WrapFn; b
                 onClick={() => openEdit(t)}
                 className="cursor-pointer border-t border-cs-border hover:bg-cs-raised "
               >
-                <td className="px-2 py-1">{t.year}</td>
+                <td className="px-2 py-1"><button type="button" onClick={e => { e.stopPropagation(); openEdit(t) }} aria-label={`Edit ${t.year} ${t.type} template`} className="text-cs-brand dark:text-rose-300 underline">{t.year}</button></td>
                 <td className="px-2 py-1">{t.type}</td>
                 <td className="px-2 py-1">{t.vest_start}</td>
                 <td className="px-2 py-1">{t.periods}</td>
@@ -283,6 +306,8 @@ function TemplatesTab({ blob, wrap, busy }: { blob: ContentBlob; wrap: WrapFn; b
 
       {modal && (
         <Modal
+          busy={busy}
+          error={error}
           title={modal.mode === 'add' ? 'Add grant template' : `Edit ${modal.draft.year} ${modal.draft.type}`}
           onClose={close}
         >
@@ -341,7 +366,7 @@ function TemplatesTab({ blob, wrap, busy }: { blob: ContentBlob; wrap: WrapFn; b
 
 type VariantDraft = Omit<BonusScheduleVariant, 'id'> & { id?: number }
 
-function VariantsTab({ blob, wrap, busy }: { blob: ContentBlob; wrap: WrapFn; busy: boolean }) {
+function VariantsTab({ blob, wrap, busy, error, clearError }: { blob: ContentBlob; wrap: WrapFn; busy: boolean; error: string; clearError: () => void }) {
   const [modal, setModal] = useState<{ mode: Mode; draft: VariantDraft } | null>(null)
 
   const openAdd = () => setModal({
@@ -356,23 +381,21 @@ function VariantsTab({ blob, wrap, busy }: { blob: ContentBlob; wrap: WrapFn; bu
     },
   })
   const openEdit = (v: BonusScheduleVariant) => setModal({ mode: 'edit', draft: { ...v } })
-  const close = () => setModal(null)
+  const close = () => { setModal(null); clearError() }
   const patch = (p: Partial<VariantDraft>) => modal && setModal({ ...modal, draft: { ...modal.draft, ...p } })
 
   const handleSave = async () => {
     if (!modal) return
     const { id: _id, ...data } = modal.draft
     if (modal.mode === 'add') {
-      await wrap(() => api.createBonusVariant(data), 'Bonus variant added')
+      if (await wrap(() => api.createBonusVariant(data), 'Bonus variant added')) close()
     } else {
-      await wrap(() => api.updateBonusVariant(modal.draft.id!, data), 'Bonus variant saved')
+      if (await wrap(() => api.updateBonusVariant(modal.draft.id!, data), 'Bonus variant saved')) close()
     }
-    close()
   }
   const handleDelete = async () => {
-    if (!modal || modal.mode !== 'edit' || modal.draft.id == null) return
-    await wrap(() => api.deleteBonusVariant(modal.draft.id!), 'Bonus variant removed')
-    close()
+    if (!modal || modal.mode !== 'edit' || modal.draft.id == null || !confirm('Delete this content record?')) return
+    if (await wrap(() => api.deleteBonusVariant(modal.draft.id!), 'Bonus variant removed')) close()
   }
 
   return (
@@ -402,7 +425,7 @@ function VariantsTab({ blob, wrap, busy }: { blob: ContentBlob; wrap: WrapFn; bu
               >
                 <td className="px-2 py-1">{v.grant_year}</td>
                 <td className="px-2 py-1">{v.grant_type}</td>
-                <td className="px-2 py-1">{v.variant_code}</td>
+                <td className="px-2 py-1"><button type="button" onClick={e => { e.stopPropagation(); openEdit(v) }} aria-label={`Edit ${v.grant_year} ${v.variant_code} variant`} className="text-cs-brand dark:text-rose-300 underline">{v.variant_code}</button></td>
                 <td className="px-2 py-1">{v.periods}</td>
                 <td className="px-2 py-1">{v.is_default ? 'yes' : ''}</td>
               </tr>
@@ -413,6 +436,8 @@ function VariantsTab({ blob, wrap, busy }: { blob: ContentBlob; wrap: WrapFn; bu
 
       {modal && (
         <Modal
+          busy={busy}
+          error={error}
           title={modal.mode === 'add' ? 'Add bonus variant' : `Edit variant ${modal.draft.variant_code}`}
           onClose={close}
         >
@@ -438,7 +463,7 @@ function VariantsTab({ blob, wrap, busy }: { blob: ContentBlob; wrap: WrapFn; bu
 
 type RateDraft = LoanRateCreate & { id?: number }
 
-function RatesTab({ blob, wrap, busy }: { blob: ContentBlob; wrap: WrapFn; busy: boolean }) {
+function RatesTab({ blob, wrap, busy, error, clearError }: { blob: ContentBlob; wrap: WrapFn; busy: boolean; error: string; clearError: () => void }) {
   const [kind, setKind] = useState<'interest' | 'tax' | 'purchase_original'>('interest')
   const [modal, setModal] = useState<{ mode: Mode; draft: RateDraft } | null>(null)
 
@@ -456,23 +481,21 @@ function RatesTab({ blob, wrap, busy }: { blob: ContentBlob; wrap: WrapFn; busy:
     },
   })
   const openEdit = (r: LoanRateRow) => setModal({ mode: 'edit', draft: { ...r } })
-  const close = () => setModal(null)
+  const close = () => { setModal(null); clearError() }
   const patch = (p: Partial<RateDraft>) => modal && setModal({ ...modal, draft: { ...modal.draft, ...p } })
 
   const handleSave = async () => {
     if (!modal) return
     const { id: _id, ...data } = modal.draft
     if (modal.mode === 'add') {
-      await wrap(() => api.createLoanRate(data), 'Loan rate added')
+      if (await wrap(() => api.createLoanRate(data), 'Loan rate added')) close()
     } else {
-      await wrap(() => api.updateLoanRate(modal.draft.id!, data), 'Loan rate saved')
+      if (await wrap(() => api.updateLoanRate(modal.draft.id!, data), 'Loan rate saved')) close()
     }
-    close()
   }
   const handleDelete = async () => {
-    if (!modal || modal.mode !== 'edit' || modal.draft.id == null) return
-    await wrap(() => api.deleteLoanRate(modal.draft.id!), 'Loan rate removed')
-    close()
+    if (!modal || modal.mode !== 'edit' || modal.draft.id == null || !confirm('Delete this content record?')) return
+    if (await wrap(() => api.deleteLoanRate(modal.draft.id!), 'Loan rate removed')) close()
   }
 
   const draftKind = modal?.draft.loan_kind ?? kind
@@ -505,7 +528,7 @@ function RatesTab({ blob, wrap, busy }: { blob: ContentBlob; wrap: WrapFn; busy:
                 className="cursor-pointer border-t border-cs-border hover:bg-cs-raised "
               >
                 {kind === 'tax' && <td className="px-2 py-1">{r.grant_type}</td>}
-                <td className="px-2 py-1">{r.year}</td>
+                <td className="px-2 py-1"><button type="button" onClick={e => { e.stopPropagation(); openEdit(r) }} aria-label={`Edit ${r.year} ${r.loan_kind} rate`} className="text-cs-brand dark:text-rose-300 underline">{r.year}</button></td>
                 <td className="px-2 py-1">{(r.rate * 100).toFixed(3)}%</td>
               </tr>
             ))}
@@ -515,6 +538,8 @@ function RatesTab({ blob, wrap, busy }: { blob: ContentBlob; wrap: WrapFn; busy:
 
       {modal && (
         <Modal
+          busy={busy}
+          error={error}
           title={modal.mode === 'add' ? `Add ${draftKind} rate` : `Edit ${draftKind} rate ${modal.draft.year}`}
           onClose={close}
         >
@@ -552,7 +577,7 @@ function RatesTab({ blob, wrap, busy }: { blob: ContentBlob; wrap: WrapFn; busy:
 
 type RefiDraft = LoanRefinanceCreate & { id?: number }
 
-function RefinancesTab({ blob, wrap, busy }: { blob: ContentBlob; wrap: WrapFn; busy: boolean }) {
+function RefinancesTab({ blob, wrap, busy, error, clearError }: { blob: ContentBlob; wrap: WrapFn; busy: boolean; error: string; clearError: () => void }) {
   const [modal, setModal] = useState<{ mode: Mode; draft: RefiDraft } | null>(null)
 
   const openAdd = () => setModal({
@@ -571,23 +596,21 @@ function RefinancesTab({ blob, wrap, busy }: { blob: ContentBlob; wrap: WrapFn; 
     },
   })
   const openEdit = (r: LoanRefinanceRow) => setModal({ mode: 'edit', draft: { ...r } })
-  const close = () => setModal(null)
+  const close = () => { setModal(null); clearError() }
   const patch = (p: Partial<RefiDraft>) => modal && setModal({ ...modal, draft: { ...modal.draft, ...p } })
 
   const handleSave = async () => {
     if (!modal) return
     const { id: _id, ...data } = modal.draft
     if (modal.mode === 'add') {
-      await wrap(() => api.createLoanRefinance(data), 'Refinance added')
+      if (await wrap(() => api.createLoanRefinance(data), 'Refinance added')) close()
     } else {
-      await wrap(() => api.updateLoanRefinance(modal.draft.id!, data), 'Refinance saved')
+      if (await wrap(() => api.updateLoanRefinance(modal.draft.id!, data), 'Refinance saved')) close()
     }
-    close()
   }
   const handleDelete = async () => {
-    if (!modal || modal.mode !== 'edit' || modal.draft.id == null) return
-    await wrap(() => api.deleteLoanRefinance(modal.draft.id!), 'Refinance removed')
-    close()
+    if (!modal || modal.mode !== 'edit' || modal.draft.id == null || !confirm('Delete this content record?')) return
+    if (await wrap(() => api.deleteLoanRefinance(modal.draft.id!), 'Refinance removed')) close()
   }
 
   const sorted = [...blob.loan_refinances_all].sort((a, b) =>
@@ -629,7 +652,7 @@ function RefinancesTab({ blob, wrap, busy }: { blob: ContentBlob; wrap: WrapFn; 
                 <td className="px-2 py-1">{r.chain_kind}</td>
                 <td className="px-2 py-1">{r.grant_year} {r.grant_type}{r.chain_kind === 'tax' && r.orig_loan_year != null ? ` / orig ${r.orig_loan_year}` : ''}</td>
                 <td className="px-2 py-1">{r.order_idx}</td>
-                <td className="px-2 py-1">{r.date}</td>
+                <td className="px-2 py-1"><button type="button" onClick={e => { e.stopPropagation(); openEdit(r) }} aria-label={`Edit ${r.grant_year} ${r.date} refinance`} className="text-cs-brand dark:text-rose-300 underline">{r.date}</button></td>
                 <td className="px-2 py-1">{(r.rate * 100).toFixed(3)}%</td>
                 <td className="px-2 py-1">{r.due_date}</td>
               </tr>
@@ -640,6 +663,8 @@ function RefinancesTab({ blob, wrap, busy }: { blob: ContentBlob; wrap: WrapFn; 
 
       {modal && (
         <Modal
+          busy={busy}
+          error={error}
           title={modal.mode === 'add' ? 'Add refinance' : `Edit refinance ${modal.draft.date}`}
           onClose={close}
         >
@@ -741,7 +766,7 @@ function SettingsTab({ blob, wrap, busy }: { blob: ContentBlob; wrap: WrapFn; bu
         <button
           type="submit"
           disabled={busy}
-          className="rounded-md bg-cs-brand px-3 py-1.5 text-xs font-medium text-white hover:bg-cs-brand-hover disabled:opacity-50"
+          className="rounded-md bg-cs-brand dark:bg-rose-800 px-3 py-1.5 text-xs font-medium text-white hover:bg-cs-brand-hover dark:hover:bg-rose-900 disabled:opacity-50"
         >
           Save settings
         </button>

@@ -626,6 +626,10 @@ Two ways to size a sale:
 - **$ Target** — enter the net cash you want to receive *after tax*. The app works backwards to find the share count where after-tax proceeds ≥ your target. Useful when you need a specific dollar amount (e.g. to cover a tax bill or a loan balance).
 - **# Shares** — enter shares directly. Gross proceeds, estimated tax, and net proceeds update as you type.
 
+[Target net-cash sizing (light)](screenshots/sale-target-light-mobile.png) · [Dark mode](screenshots/sale-target-dark-mobile.png)
+
+[Share-count estimate at the long-term holding boundary (light)](screenshots/sale-sizing-light-mobile.png) · [Dark mode](screenshots/sale-sizing-dark-mobile.png)
+
 #### Lot Selection Methods
 
 When you sell, the app needs to know which lots are consumed first. This matters because lots held longer may qualify for the lower long-term capital gains rate.
@@ -2296,6 +2300,8 @@ Stock Records includes Events, Grants, Sales, Loans, Prices and Import / Export.
 price, loan or upcoming event behind a figure. Connect an assistant from **Settings → AI Connections** or from the Import page. Successful record
 edits show a result with links to the updated position and retirement.
 
+[Saved-record result (light)](screenshots/sale-outcome-light-mobile.png) · [Dark mode](screenshots/sale-outcome-dark-mobile.png)
+
 Release walkthroughs: [More navigation](screenshots/navigation-more-light-mobile.png),
 [position](screenshots/magic-position-light-mobile.png),
 [retirement results](screenshots/magic-retirement-dark-mobile.png),
@@ -2329,6 +2335,8 @@ Vite's proxy target; use port 8100 where port 8000 is reserved. Optional
 
 ![Fictional reviewer sign-in](screenshots/directory-reviewer-login-light-mobile.png)
 ![Reviewer administration](screenshots/directory-reviewer-admin-light-mobile.png)
+
+[Confirm fictional reviewer reset (light)](screenshots/reviewer-reset-confirm-light-mobile.png) · [Dark mode](screenshots/reviewer-reset-confirm-dark-mobile.png)
 
 ## Internal test users
 

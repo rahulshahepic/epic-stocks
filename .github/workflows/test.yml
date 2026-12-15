@@ -332,6 +332,19 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+      - name: Upload sale sizing and reviewer management screenshots
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: sale-sizing-reviewer-pr-${{ github.event.pull_request.number }}
+          path: |
+            frontend/test-results/**/sale-sizing-*.png
+            frontend/test-results/**/sale-target-*.png
+            frontend/test-results/**/sale-outcome-*.png
+            frontend/test-results/**/reviewer-reset-confirm-*.png
+          if-no-files-found: warn
+          retention-days: 14
+
       - name: Upload sales loss-offset screenshots
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2

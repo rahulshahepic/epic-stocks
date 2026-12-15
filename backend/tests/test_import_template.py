@@ -213,6 +213,14 @@ def test_template_fill_and_import(client):
     for col in range(1, 9):
         wl.cell(row=2, column=col).value = None
 
+    # Leaving the template payment after removing its loan must fail atomically.
+    buf = io.BytesIO()
+    wb.save(buf)
+    rejected = client.post("/api/import/excel", files={"file": ("orphan.xlsx", buf.getvalue())})
+    assert rejected.status_code == 400
+    assert "LoanPayments row 2" in rejected.json()["detail"]
+    assert client.get("/api/grants").json() == []
+    wb["LoanPayments"].delete_rows(2)
     buf = io.BytesIO()
     wb.save(buf)
     buf.seek(0)

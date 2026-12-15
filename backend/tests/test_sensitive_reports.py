@@ -102,7 +102,8 @@ def test_encrypted_storage_no_report_content_in_email_and_authenticated_original
     )).one()
     assert b"25.50" not in sealed and REPORTER.encode() not in sealed
     assert b"made-up-grants.csv" not in metadata and CSV not in original
-    assert len(base64.b64decode(wrapped)) == 60
+    assert wrapped.startswith("v2:")
+    assert len(base64.b64decode(wrapped[3:])) == 76
     assert client.get(_path(report_id)).status_code == 403
     assert client.get(_path(report_id, docid)).status_code == 403
 

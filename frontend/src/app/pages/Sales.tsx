@@ -255,7 +255,7 @@ export function TaxRateFields({ rates, onChange, onReset }: {
       <div className="flex items-center justify-between">
         <span className="text-xs font-medium text-cs-text-2">Tax rates for this sale</span>
         {onReset && (
-          <button type="button" onClick={onReset} className="text-[10px] text-rose-600 hover:text-cs-brand">
+          <button type="button" onClick={onReset} className="text-xs min-h-11 text-rose-700 hover:underline dark:text-rose-300">
             Reset to defaults
           </button>
         )}
@@ -728,7 +728,7 @@ export default function Sales() {
           <button
             onClick={event => { if (!reportDateErrors(event.currentTarget.closest('[role="dialog"], main'))) void handleSave() }}
             disabled={saving || form.shares <= 0}
-            className="rounded-md bg-cs-brand px-3 py-1.5 text-xs font-medium text-white hover:bg-cs-brand-hover disabled:opacity-50"
+            className="min-h-11 rounded-md bg-cs-brand px-3 py-1.5 text-xs font-medium text-white hover:bg-cs-brand-hover disabled:opacity-50 dark:bg-red-700 dark:hover:bg-red-800"
           >
             {saving ? 'Saving…' : mode === 'add' ? (isRecording ? 'Record sale' : 'Plan sale') : 'Save'}
           </button>

@@ -626,6 +626,10 @@ Two ways to size a sale:
 - **$ Target** — enter the net cash you want to receive *after tax*. The app works backwards to find the share count where after-tax proceeds ≥ your target. Useful when you need a specific dollar amount (e.g. to cover a tax bill or a loan balance).
 - **# Shares** — enter shares directly. Gross proceeds, estimated tax, and net proceeds update as you type.
 
+[Target net-cash sizing (light)](screenshots/sale-target-light-mobile.png) · [Dark mode](screenshots/sale-target-dark-mobile.png)
+
+[Share-count estimate at the long-term holding boundary (light)](screenshots/sale-sizing-light-mobile.png) · [Dark mode](screenshots/sale-sizing-dark-mobile.png)
+
 #### Lot Selection Methods
 
 When you sell, the app needs to know which lots are consumed first. This matters because lots held longer may qualify for the lower long-term capital gains rate.
@@ -1344,7 +1348,7 @@ The backend creates `data/vesting.db` (SQLite) automatically on first run. The d
 | `SAMPLE_SYSTEM_METRICS` | No | Defaults to `1` for the Hetzner app's 15-minute CPU/RAM sampler. Set to `0` on request-billed, scale-to-zero hosts, whose process metrics are not comparable to VPS metrics. |
 | `REDIS_URL` | No | Redis connection string for the L2 timeline cache (e.g. `redis://redis:6379/0`). When set, computed timelines are cached and pre-warmed after data writes; survives restarts and is shared across replicas. The `redis` service in `docker-compose.yml` provides this automatically. |
 | `POSTGRES_PASSWORD` | Yes (local) | PostgreSQL password. **Auto-generated on production deploy.** |
-| `KEY_ENCRYPTION_KEY` | Required by `docker-compose.yml` and when `APP_ENV=production` | Wraps the operational master key used for per-user AES-256-GCM encryption. Use a key generated with `openssl rand -hex 32` when setting up a new database. Keep the existing key for an existing database. The hosted deploy reads its GitHub environment secret. |
+| `KEY_ENCRYPTION_KEY` | Required by `docker-compose.yml` and when `APP_ENV=production` | Wraps the operational master key used for per-user AES-256-GCM encryption. Use a key generated with `openssl rand -hex 32` when setting up a new database. Keep the exact existing key for an existing database. Startup requires 64 hex characters and rejects obvious repeats. See the upgrade precautions in OPERATIONS.md before migrating. The hosted deploy reads its GitHub environment secret. |
 | `LEGACY_MASTER_KEY` | No | One-time migration aid. Set to the old `ENCRYPTION_MASTER_KEY` value on first deploy after upgrading to the two-level key hierarchy; unset after first successful boot. |
 | `ADMIN_EMAIL` | No | Semicolon-delimited email(s) granted admin access on login. |
 | `VAPID_PUBLIC_KEY` | No | Required for push notifications. **Auto-generated on production deploy.** |
@@ -1781,7 +1785,7 @@ All authenticated endpoints accept a valid `session` cookie (set automatically b
 
 The Bearer header exists for a client that cannot use cookies — a native shell, whose WebView origin is not this server's, so the cookie is never attached. Such a client obtains the token by passing `return_token: true` to `POST /api/auth/callback`; the web app never asks, so no readable copy of the credential is handed to script on the page. Bearer tokens carry the same `session_version` check as cookies, so "sign out everywhere" revokes both.
 
-**Connector tokens are a separate kind.** A token issued by an OAuth endpoint carries `typ: "mcp"` and is accepted only at its audience-bound `/mcp` or `/admin-mcp` endpoint; a session token is accepted only by app routes. Presenting either in the other's place is a 401. Without that split, one leaked assistant credential would be a full account session, admin endpoints included. Connector tokens are additionally bound to this server by an audience claim and checked against their grant row on every request, so disconnecting takes effect immediately rather than at the next expiry.
+**Connector tokens are a separate kind.** A token issued by an OAuth endpoint carries `typ: "mcp"` and is accepted only at its audience-bound `/mcp` or `/admin-mcp` endpoint; a session token is accepted only by app routes. Presenting either in the other's place is a 401. Without that split, one leaked assistant credential would be a full account session, admin endpoints included. Connector tokens are additionally bound to this server by an audience claim and checked against their grant row on every request, so disconnecting takes effect immediately rather than at the next expiry. Refresh tokens rotate on each refresh; presenting a known retired refresh token at its original issuer with the correct client authentication disconnects that connection and invalidates its current access and refresh tokens. The assistant must authorize a new connection; other connections are unaffected. Retired tokens are stored only as keyed verifiers and are erased with the grant. After 10,000 rotations a connection must be reauthorized, rather than discarding replay history.
 
 Cross-origin requests are accepted only from the native shell origins (`capacitor://localhost`, `https://localhost`) with credentials disallowed — those clients authenticate by Bearer, never by cookie. The PWA is served from the same origin as the API and never reaches CORS at all.
 
@@ -1944,7 +1948,7 @@ This application stores sensitive financial data. Read **[PRIVACY.md](PRIVACY.md
 
 - **BFF auth / XSS protection** — the JWT is stored in an `HttpOnly; Secure; SameSite=Lax` session cookie, not in `localStorage` or a JS variable. JavaScript cannot read it, so a successful XSS attack cannot exfiltrate the credential and replay it from an external origin.
 - **Data isolation** — every API query filters by authenticated user ID. Users cannot see each other's data.
-- **Encryption at rest** — all sensitive user data is encrypted per-user with AES-256-GCM: grants, loans, prices, sale prices, sale notes, actual tax paid, loan payment amounts, loan payment notes, tax rates, date of birth, retirement scenario parameters, and import backup snapshots. Two-level key hierarchy: `KEY_ENCRYPTION_KEY` (env var, set once) wraps an operational master key stored encrypted in the database. Each user gets a unique key wrapped by the master key. The master key can be rotated live from the admin panel; all replicas pick it up automatically within seconds.
+- **Encryption at rest** — all sensitive user data is encrypted per-user with AES-256-GCM: grants, loans, prices, sale prices, sale notes, actual tax paid, loan payment amounts, loan payment notes, tax rates, date of birth, retirement scenario parameters, and import backup snapshots. Two-level key hierarchy: `KEY_ENCRYPTION_KEY` (env var, set once) wraps an operational master key stored encrypted in the database. The master key and private support keys use versioned AES-GCM wrapping with a fresh salt and scrypt for each key. Each user gets a unique key wrapped by the master key. The master key can be rotated live from the admin panel; all replicas pick it up automatically within seconds.
 - **Open source** — users can audit the code, self-host, or fork.
 - **Data portability** — users can export their financial records to Excel at any time; account preferences are not a complete part of this export.
 
@@ -2296,6 +2300,8 @@ Stock Records includes Events, Grants, Sales, Loans, Prices and Import / Export.
 price, loan or upcoming event behind a figure. Connect an assistant from **Settings → AI Connections** or from the Import page. Successful record
 edits show a result with links to the updated position and retirement.
 
+[Saved-record result (light)](screenshots/sale-outcome-light-mobile.png) · [Dark mode](screenshots/sale-outcome-dark-mobile.png)
+
 Release walkthroughs: [More navigation](screenshots/navigation-more-light-mobile.png),
 [position](screenshots/magic-position-light-mobile.png),
 [retirement results](screenshots/magic-retirement-dark-mobile.png),
@@ -2329,6 +2335,8 @@ Vite's proxy target; use port 8100 where port 8000 is reserved. Optional
 
 ![Fictional reviewer sign-in](screenshots/directory-reviewer-login-light-mobile.png)
 ![Reviewer administration](screenshots/directory-reviewer-admin-light-mobile.png)
+
+[Confirm fictional reviewer reset (light)](screenshots/reviewer-reset-confirm-light-mobile.png) · [Dark mode](screenshots/reviewer-reset-confirm-dark-mobile.png)
 
 ## Internal test users
 

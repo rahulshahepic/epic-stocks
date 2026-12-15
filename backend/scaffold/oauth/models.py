@@ -1,10 +1,12 @@
-"""The three tables the authorization server needs.
+"""The authorization server and its associated tables.
 
 Secrets are never stored in a usable form, following the invitation-token rule:
 `oauth_auth_codes.code`, `oauth_grants.refresh_token` and
 `oauth_clients.client_secret` hold HMAC verifiers, so a database read yields
 nothing redeemable. Lookup hashes what the caller presents and compares — still
 a single indexed equality match.
+
+Retired refresh tokens are also HMAC verifiers, linked to the live grant.
 
 oauth_clients has no user_id on purpose: dynamic client registration happens
 before anyone signs in, so a client row belongs to nobody. Grants and codes do
@@ -96,6 +98,21 @@ class OAuthGrant(Base):
     refresh_expires_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now, index=True)
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class OAuthRetiredRefresh(Base):
+    """HMAC verifiers of superseded tokens, for the life of their grant.
+
+    The grant is the token family. Deleting it (including account deletion)
+    cascades to the retired verifiers; none of these can redeem a token.
+    """
+
+    __tablename__ = "oauth_retired_refreshes"
+
+    verifier: Mapped[str] = mapped_column(String(64), primary_key=True)
+    grant_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("oauth_grants.id", ondelete="CASCADE"), nullable=False, index=True
+    )
 
 
 class OAuthRedirectHost(Base):

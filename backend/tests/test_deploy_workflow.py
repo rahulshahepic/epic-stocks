@@ -14,6 +14,12 @@ def read_workflow(filename):
 
 
 class DeployWorkflowTests(unittest.TestCase):
+    def test_key_format_checked_before_downtime(self):
+        workflow = (WORKFLOWS / "deploy.yml").read_text()
+        check = workflow.index("docker compose run --rm --no-deps app python -c 'import scaffold.crypto'")
+        self.assertLess(workflow.index("docker compose build"), check)
+        self.assertLess(check, workflow.index("docker compose down"))
+
     def test_push_and_manual_deploy_require_tests_before_environment_approval(self):
         workflow = read_workflow("deploy.yml")
         self.assertEqual(set(workflow["on"]["push"]["branches"]), {"staging", "main"})

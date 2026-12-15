@@ -33,12 +33,14 @@ import base64
 import hashlib
 import json
 import os
+import re
 import secrets
 import time
 from contextvars import ContextVar
 from datetime import date
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
 from sqlalchemy import String
 from sqlalchemy.types import TypeDecorator
 
@@ -47,10 +49,16 @@ from sqlalchemy.types import TypeDecorator
 _KEK: str = os.getenv("KEY_ENCRYPTION_KEY", "")
 if os.getenv("APP_ENV", "").strip().lower() == "production" and not _KEK.strip():
     raise RuntimeError("KEY_ENCRYPTION_KEY must be set when APP_ENV=production.")
-if _KEK and len(_KEK) < 64:
+# Format and obvious placeholder checks cannot prove randomness.
+if _KEK and (
+    not re.fullmatch(r"[0-9a-fA-F]{64}", _KEK)
+    or len(set(bytes.fromhex(_KEK))) < 16
+    or bytes.fromhex(_KEK[:32]) == bytes.fromhex(_KEK[32:])
+):
     raise RuntimeError(
-        "KEY_ENCRYPTION_KEY must be at least 64 hex characters (32 bytes). "
-        "Generate with: python -c \"import secrets; print(secrets.token_hex(32))\""
+        "KEY_ENCRYPTION_KEY must contain 64 random hex characters (32 bytes). "
+        "For existing databases keep the original key and stop the upgrade. "
+        "For a new database generate with: python -c \"import secrets; print(secrets.token_hex(32))\""
     )
 
 # ── Operational master key ────────────────────────────────────────────────────
@@ -272,15 +280,13 @@ def decrypt_user_key(encrypted: str) -> bytes:
 def wrap_support_key(key: bytes, binding: bytes) -> str:
     if not encryption_enabled():
         raise RuntimeError("Support encryption is not configured")
-    nonce = os.urandom(12)
-    return base64.b64encode(nonce + _kek_aesgcm().encrypt(nonce, key, binding)).decode()
+    return _seal_key(key, binding)
 
 
 def unwrap_support_key(wrapped: str, binding: bytes) -> bytes:
     if not encryption_enabled():
         raise RuntimeError("Support encryption is not configured")
-    data = base64.b64decode(wrapped, validate=True)
-    return _kek_aesgcm().decrypt(data[:12], data[12:], binding)
+    return _open_key(wrapped, binding)
 
 
 def set_current_key(key: bytes | bytearray | None):
@@ -359,9 +365,29 @@ def decrypt_value(ciphertext: str, key: bytes) -> str:
 
 # ── Internal helpers ──────────────────────────────────────────────────────────
 
-def _kek_aesgcm() -> AESGCM:
-    key = hashlib.sha256(_KEK.encode()).digest()
-    return AESGCM(key)
+_WRAP_V2 = "v2:"
+
+
+def _wrapping_cipher(salt: bytes) -> AESGCM:
+    # Fixed parameters per version. Never take work factors from stored data.
+    kdf = Scrypt(salt=salt, length=32, n=2**15, r=8, p=1)
+    return AESGCM(kdf.derive(_KEK.encode()))
+
+
+def _seal_key(raw: bytes, binding: bytes | None) -> str:
+    salt, nonce = os.urandom(16), os.urandom(12)
+    ciphertext = _wrapping_cipher(salt).encrypt(nonce, raw, binding)
+    return _WRAP_V2 + base64.b64encode(salt + nonce + ciphertext).decode()
+
+
+def _open_key(wrapped: str, binding: bytes | None) -> bytes:
+    if wrapped.startswith(_WRAP_V2):
+        data = base64.b64decode(wrapped[len(_WRAP_V2):], validate=True)
+        return _wrapping_cipher(data[:16]).decrypt(data[16:28], data[28:], binding)
+    # Legacy envelopes are unprefixed strict base64. Unknown versions fail closed.
+    data = base64.b64decode(wrapped, validate=True)
+    legacy = AESGCM(hashlib.sha256(_KEK.encode()).digest())
+    return legacy.decrypt(data[:12], data[12:], binding)
 
 
 def _master_aesgcm() -> AESGCM:
@@ -370,14 +396,11 @@ def _master_aesgcm() -> AESGCM:
 
 
 def _encrypt_with_kek(plaintext: str) -> str:
-    nonce = os.urandom(12)
-    ct = _kek_aesgcm().encrypt(nonce, plaintext.encode(), None)
-    return base64.b64encode(nonce + ct).decode()
+    return _seal_key(plaintext.encode(), None)
 
 
 def _decrypt_with_kek(ciphertext: str) -> str:
-    data = base64.b64decode(ciphertext)
-    return _kek_aesgcm().decrypt(data[:12], data[12:], None).decode()
+    return _open_key(ciphertext, None).decode()
 
 
 # ── SQLAlchemy TypeDecorators ─────────────────────────────────────────────

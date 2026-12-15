@@ -110,8 +110,9 @@ together.
 
 ## Contributing and review
 
-Contributors and coding agents must read [AGENTS.md](AGENTS.md),
-[CLAUDE.md](CLAUDE.md), and [the PR review policy](REVIEW_POLICY.md).
+Contributors and coding agents must read [AGENTS.md](AGENTS.md) and
+[the PR review policy](REVIEW_POLICY.md) from current staging. CLAUDE.md is a
+compatibility entry point to these same instructions.
 Open feature PRs against `staging`; production PRs must come from `staging`.
 Collaborator merges require Rahul's code-owner approval after review by
 ChatGPT/Codex or Claude. Rahul and agents using his authenticated account may
@@ -1427,7 +1428,10 @@ The login page fetches available providers from the backend at `GET /api/auth/pr
 
 ### Production Deployment
 
-The deploy pipeline lives in `.github/workflows/deploy.yml` and runs on every push to `main`.
+The deploy pipeline lives in `.github/workflows/deploy.yml`. Pushes to `staging` or
+`main`, and manual Deploy runs, must pass the shared Test workflow on the exact
+run commit before the VPS job can start. On `main`, the production environment
+then waits for the required approval.
 
 The VPS Compose stack restarts the app and PostgreSQL after unexpected container exits
 unless the services were explicitly stopped. The backend CI and E2E database services
@@ -1515,9 +1519,11 @@ The app uses a shared Caddy reverse proxy. Each deployed app writes a `caddy/app
 
 #### Branch strategy
 
-PRs to `main` must originate from the `staging` branch — enforced by `.github/workflows/branch-check.yml`. CI (`.github/workflows/test.yml`) runs **on pull requests only** — backend lint (`ruff`) and tests (pytest), import-boundary contracts (`lint-imports`), frontend type-check (`tsc -b`, tests included), frontend lint (`eslint`), frontend tests (vitest + npm audit), Caddy config validation, and E2E tests (Playwright). Both linters are expected to report zero. It deliberately has no `push:` trigger: branch protection already requires those checks on the incoming PR, so re-running them on the merge commit would double the cost for no extra signal. `pip-audit` runs weekly via `.github/workflows/security-audit.yml`.
+PRs to `main` must originate from the `staging` branch, enforced by `.github/workflows/branch-check.yml`. `.github/workflows/test.yml` runs directly on pull requests and is reusable via `workflow_call`. It runs backend lint (`ruff`) and tests (pytest), import-boundary contracts (`lint-imports`), frontend type-check (`tsc -b`, tests included), frontend lint (`eslint`), frontend tests (Vitest + npm audit), Caddy config validation, and E2E tests (Playwright). Dependency review runs only on pull requests, and `pip-audit` runs weekly via `.github/workflows/security-audit.yml`.
 
-**Cache warming.** Because CI runs only on PRs, the shared caches need populating separately: GitHub scopes a cache written during a PR run to that PR's own ref, and other PRs can restore only what was written on their *base* branch. `.github/workflows/warm-cache.yml` runs on pushes to `staging` and `main` and installs the dependencies without running any tests, so later PRs restore instead of reinstalling. Its cache keys must stay byte-identical to the ones in `test.yml` — if they drift, restores miss silently and every PR quietly goes back to installing 323 npm packages three times (once in `frontend`, once in `e2e`, once more inside the e2e Docker image).
+On a push to `staging` or `main`, or on a manual run, Deploy calls Test on the exact commit it will deploy. The VPS job starts only after the called tests and Deploy's Caddy check pass. Production still requires the separate GitHub environment approval.
+
+**Cache warming.** GitHub scopes caches written during PR runs to the PR's own ref. `.github/workflows/warm-cache.yml` runs on pushes to `staging` and `main` and installs dependencies without running tests, so later PRs can restore a cache from their base branch. Keep its cache keys identical to the ones in `test.yml`.
 
 For the full ops guide — uptime monitoring, backup strategy, SSH hardening, and incident runbook — see **[OPERATIONS.md](OPERATIONS.md)**.
 
@@ -1528,6 +1534,9 @@ For the full ops guide — uptime monitoring, backup strategy, SSH hardening, an
 #### Running Tests
 
 ```bash
+# From the repo root, install backend and test dependencies
+python -m pip install -r backend/requirements.txt pytest pytest-asyncio pytest-cov httpx PyYAML==6.0.3
+
 # Backend unit tests
 pytest backend/tests/ -v
 
@@ -1750,7 +1759,7 @@ epic-stocks/
 ├── .env.example             # Environment variable template
 ├── .github/workflows/
 │   ├── deploy.yml           # Deploy to VPS on push to main
-│   ├── test.yml             # CI: ruff, pytest, lint-imports, tsc, eslint, vitest, npm audit, Caddy validate, E2E
+│   ├── test.yml             # PR CI and reusable tests called by Deploy
 │   ├── security-audit.yml   # Weekly pip-audit (scheduled + workflow_dispatch)
 │   └── branch-check.yml     # Enforce PRs to main come from staging
 ├── Dockerfile               # Multi-stage build (frontend + backend)

@@ -117,7 +117,7 @@ user-initiated actions back into that system.
 ### Users
 
 ~15,000 employees who hold Epic equity. Auth is Azure Entra ID only (see
-`CLAUDE.md` → OIDC_PROVIDERS). The `subject_claim` must be `"oid"` (the
+`AGENTS.md` → OIDC_PROVIDERS). The `subject_claim` must be `"oid"` (the
 immutable Entra Object ID, not `sub` which is per-app-scoped). User identity
 maps to equity data via an employee identifier that Epic's Entra configuration
 exposes as a claim — most likely `employeeId` or `onPremisesSamAccountName`.

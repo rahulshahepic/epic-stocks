@@ -173,11 +173,26 @@ available for each supported implementer. See #908 for the live cutover evidence
 
 ### Review ownership and re-review
 
-- **Request review.** The implementer adds `Needs Review` and posts the
-  exact-head review request after the final push and after verifying the
-  authorship labels for each review batch. An eligible
-  existing claimant owns re-review. A push alone does not request review. The
-  implementer leaves the claimant's status labels and threads in place.
+Use one review status at a time. Authorship, holds, and review claims are
+independent of these labels. A claim lives in the conversation.
+
+| Status | Next action |
+| --- | --- |
+| `Needs Review` | An eligible reviewer picks up the current-head request. An existing claimant owns re-review. |
+| `Under Review` | The claimant is reviewing the requested head. |
+| `Waiting for Changes` | The implementer addresses the claimant's blocking findings. |
+| `Ready to merge` | The claimant cleared the current head. Merge once the remaining gates pass. |
+
+- **Request review.** After the final push and authorship check, add
+  `Needs Review` and post the exact-head request once. When handing back
+  addressed findings, the implementer then removes `Waiting for Changes`
+  from the verdict being answered. The implementer may also remove
+  `Ready to merge` when its clearance belongs to an older head. Before
+  either removal, verify the request, live head and claimant and confirm
+  the label still belongs to the superseded verdict. Leave the claimant,
+  their threads and any active `Under Review` alone. A push alone does not
+  request review. If another session is already moving the same request,
+  let it finish.
 - **Claim the PR before reviewing.** Read the current head, conversation and
   labels from GitHub. For a new claim, verify your eligibility,
   `Needs Review`, and a valid request from Rahul's account for the current head. Treat the request comment ID as the unit of deduplication. A verdict
@@ -195,6 +210,13 @@ available for each supported implementer. See #908 for the live cutover evidence
   change, and the GitHub login alone does not identify a reviewer. If two
   sessions try to claim the same PR, the first valid claim in the timeline
   wins. Confirm ownership before changing review status or posting a verdict.
+- **Start the requested review.** Once the claimant has confirmed ownership
+  and the exact request, set `Under Review` and remove `Needs Review` and
+  stale verdict labels for that batch. Use targeted label changes. If GitHub
+  delivers events mid-transition, re-read the live head, request and claim
+  before acting. Preserve any newer review request. If review stops before a
+  verdict, the claimant clears `Under Review` and restores `Needs Review`
+  when the current-head request is still pending.
 - **Keep the claim through fixes.** The claim survives new commits,
   `Needs Review`, and `Waiting for Changes`. The implementer watches the PR
   until it merges, replies to outstanding findings and names the new head
@@ -218,12 +240,13 @@ available for each supported implementer. See #908 for the live cutover evidence
   On an older PR with no claim comment, use the latest reviewer's activity
   and status to identify the active reviewer. Ask Rahul to assign a reviewer
   if ownership is unclear.
-- **Clear the exact head.** The claimant posts a clearance naming the full
-  head SHA and records the validation, resolves addressed threads, removes
-  in-progress or blocking labels, and sets `Ready to merge`. Recheck the
-  head before merging. A new head invalidates the earlier clearance. If the
-  claimant sees the change before a fresh request, they remove their stale
-  `Ready to merge` and wait for the current-head request.
+- **Record the verdict.** Recheck ownership, head and the pending request.
+  Record blocking findings before setting `Waiting for Changes`. Post exact-head
+  clearance and verification evidence and resolve addressed threads before
+  setting `Ready to merge`. In either case clear `Under Review` and any other
+  status left over from the reviewed batch. Preserve newer requests. A new
+  head invalidates earlier clearance. If no fresh request is pending, the
+  claimant can remove their stale `Ready to merge` and wait.
 
 Only `@rahulshahepic` is a code owner. When a collaborator merges a PR, it must
 have a current approving code-owner review from that account, following the
@@ -249,7 +272,7 @@ Rahul gives agents authenticated through his account standing authorization to
 merge completed implementation PRs into `staging` after the claiming reviewer
 has cleared the current head in the PR conversation and set `Ready to merge`.
 Every required CI check must pass, all review threads must be resolved, and
-`Under Review`, `Waiting for Changes`, and explicit holds must be clear.
+`Needs Review`, `Under Review`, `Waiting for Changes`, and explicit holds must be clear.
 Continue through that merge and the promotion steps below in the same run
 without asking for another staging approval. If another agent already merged,
 verify the merged head and continue from the existing promotion PR.
@@ -320,9 +343,9 @@ that the paragraph above otherwise requires. It gives no permission to deploy.
      #639 did, reviewed and merged with a merge commit like any other.
      Promotion resumes after its staging `Deploy` run succeeds;
    - the promotion's claiming reviewer has cleared its current head and set
-     `Ready to merge`. All review threads are resolved, both `Under Review`
-     and `Waiting for Changes` are clear, and Rahul has not asked to hold the
-     release;
+     `Ready to merge`. All review threads are resolved, `Needs Review`,
+     `Under Review`, and `Waiting for Changes` are clear, and Rahul has not
+     asked to hold the release;
    - no carried feature PR has a promotion hold under the issue-author rule
      unless Rahul gave the go-ahead on that feature PR or on the promotion PR;
    - every carried feature PR has a clearance comment from its claiming

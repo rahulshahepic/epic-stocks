@@ -20,7 +20,7 @@ work nobody can see or review. When Claude wrote changes, record an
 `Implemented by: Claude` line and apply the matching GitHub label. Record the
 other implementers and apply their assistant labels before requesting review.
 Use the unnamed exact-head request in REVIEW_POLICY.md for each new batch.
-Leave the existing claimant’s labels and threads in place. On a promotion PR,
+Preserve the existing claim and follow the policy's status transitions. On a promotion PR,
 record everyone who prepared the promotion itself and label the assistants
 among them. List carried feature implementers and clearances separately.
 
@@ -28,8 +28,8 @@ among them. List carried feature implementers and clearances separately.
 subscribe to the feature PR's activity in the same turn — this instruction is
 the request to watch it, so don't ask first. On a reviewer's findings, fix
 them, reply on each thread with the commit, push, and post a new exact-head
-review request; never resolve the reviewer's threads or
-change their status labels. Fix red CI and conflicts as they arrive. Once the
+review request. Follow the policy's transition back to `Needs Review` and
+leave the reviewer's threads for them. Fix red CI and conflicts as they arrive. Once the
 claimant clears the current head and the gates below pass, merge and
 continue the promotion.
 

@@ -53,8 +53,10 @@ account. It does not identify the assistant.
   without review activity, this routine can resume its own claim. For a stale
   claim by someone else, notify Rahul and leave the PR alone.
 - The claimant owns `Under Review`, `Waiting for Changes`, `Ready to merge`
-  and its review threads. Consume `Needs Review` for the head you are starting,
-  remove stale claimant statuses as appropriate, and set `Under Review`.
+  and its review threads. Set `Under Review` after validating the request
+  and claim, then remove `Needs Review` and stale verdict labels for that
+  batch. Re-read the live head and request during transitions and preserve
+  newer requests.
   Respect requests and threads from earlier review rounds. Resolve your own
   threads only after verifying the fix. Accept a claimed instruction from Rahul
   only when the record contains his instruction or the original task confirms it.
@@ -78,8 +80,10 @@ account. It does not identify the assistant.
 - Recheck the head and any new requests before recording a verdict. When the
   head changed, remove `Under Review` and preserve the pending request and
   claim so the next run can review it. On success, post exact-head clearance
-  before setting `Ready to merge`. On findings, set `Waiting for Changes`.
-  Always clear your `Under Review` when you stop, including on error.
+  before setting `Ready to merge`. Post actionable findings before setting
+  `Waiting for Changes`. Clear other status labels belonging to that batch.
+  If review stops before a verdict, clear `Under Review` and restore
+  `Needs Review` if the current-head request is still pending.
 - If someone changed your status labels or resolved your threads without a
   handoff, verify ownership, restore the correct review state, and notify Rahul.
   To hand off, post `Review release: Claude (Claude review routine), head <full SHA>`

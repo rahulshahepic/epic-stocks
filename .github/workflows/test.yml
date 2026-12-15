@@ -1,18 +1,11 @@
 name: Test
 on:
   pull_request:
-# No `push:` trigger. Branch protection on main and staging already requires
-# the `backend`, `frontend`, `e2e`, and `caddy-validate` checks to pass on the
-# incoming PR, and all merges to main must come from staging (enforced by
-# branch-check.yml). Re-running the same tests on the merge commit doubles CI
-# cost with no additional signal — the PR run already tested the same code.
-#
-# The consequence to know about: a cache written by a PR run is scoped to that
-# PR's ref, and other PRs can only restore caches written on their base branch.
-# With nothing running on staging, every restore here missed and every run
-# re-installed from scratch. warm-cache.yml now populates these caches on pushes
-# to staging/main — keep its cache keys byte-identical to the ones below, or the
-# restores go back to silently missing.
+  workflow_call:
+# Deploy calls this workflow on the exact commit it will deploy. Keep direct
+# PR runs so branch protection still receives the existing check names.
+# warm-cache.yml populates caches on pushes to staging/main. Keep cache keys
+# byte-identical to the keys below so PR runs can restore base-branch caches.
 jobs:
   backend:
     runs-on: ubuntu-latest
@@ -43,7 +36,7 @@ jobs:
       - name: Install deps
         run: |
           echo "::group::pip install"
-          time pip install -r backend/requirements.txt pytest pytest-asyncio pytest-cov httpx ruff==0.16.6
+          time pip install -r backend/requirements.txt pytest pytest-asyncio pytest-cov httpx PyYAML==6.0.3 ruff==0.16.6
           echo "::endgroup::"
       - name: Check import boundaries
         run: |
@@ -214,6 +207,8 @@ jobs:
   # Both main and staging require dependency-review. See REVIEW_POLICY.md
   # for the full list of checks on each branch.
   dependency-review:
+    # There is no proposed dependency diff on a push or manual Deploy.
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     permissions:
       contents: read

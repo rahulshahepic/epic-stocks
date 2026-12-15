@@ -1427,7 +1427,10 @@ The login page fetches available providers from the backend at `GET /api/auth/pr
 
 ### Production Deployment
 
-The deploy pipeline lives in `.github/workflows/deploy.yml` and runs on every push to `main`.
+The deploy pipeline lives in `.github/workflows/deploy.yml`. Pushes to `staging` or
+`main`, and manual Deploy runs, must pass the shared Test workflow on the exact
+run commit before the VPS job can start. On `main`, the production environment
+then waits for the required approval.
 
 The VPS Compose stack restarts the app and PostgreSQL after unexpected container exits
 unless the services were explicitly stopped. The backend CI and E2E database services

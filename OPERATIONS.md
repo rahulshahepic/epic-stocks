@@ -212,7 +212,11 @@ The app uses the BFF (Backend For Frontend) session cookie pattern. The JWT neve
 
 ### Dependency auditing (CI)
 
-`.github/workflows/test.yml` runs on every push to `main`/`staging` and on every PR:
+The Test workflow runs directly on every PR and is called by Deploy on the
+exact commit for pushes to `main` or `staging` and for manual Deploy runs. A
+failed or cancelled test workflow blocks the VPS job. The production
+environment approval follows successful tests. Dependency review remains a
+PR-only check because it compares the proposed dependency changes.
 - `npm audit --audit-level=high` on frontend dependencies
 - `caddy validate` against the Caddyfile (catches syntax errors before deploy)
 - E2E tests via Playwright (depends on backend + frontend passing)

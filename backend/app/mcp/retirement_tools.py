@@ -229,7 +229,7 @@ def _compare(ctx: ToolContext, args: dict):
     if not isinstance(scenarios, list) or not 2 <= len(scenarios) <= MAX_SCENARIOS:
         raise ValueError("Provide 2 or 3 retirement scenarios")
     names = set()
-    results = []
+    prepared = []
     for item in scenarios:
         if not isinstance(item, dict) or set(item) - {"name", "overrides", "recalculate_exit", "annual_appreciation"}:
             raise ValueError("Each scenario needs a name and may supply overrides, recalculate_exit and annual_appreciation")
@@ -238,10 +238,6 @@ def _compare(ctx: ToolContext, args: dict):
             raise ValueError("Scenario names must be unique and 1-60 characters")
         names.add(name)
         recalc = item.get("recalculate_exit", EQUITY_READ in ctx.connector.scopes)
-        saved = owner.retirement_params or {}
-        if "recalculate_exit" not in item and EQUITY_READ in ctx.connector.scopes:
-            if "epicExit" not in saved and "epicExit" not in (item.get("overrides") or {}):
-                recalc = True
         if type(recalc) is not bool:
             raise ValueError("recalculate_exit must be true or false")
         if "overrides" in item and not isinstance(item["overrides"], dict):
@@ -249,8 +245,11 @@ def _compare(ctx: ToolContext, args: dict):
         appreciation = _appreciation_args(item)
         if (recalc or appreciation) and EQUITY_READ not in ctx.connector.scopes:
             raise ValueError("Date-specific Epic exit projections require equity:read")
-        result = run(owner, overrides=item.get("overrides"),
-                     recalculate_exit=recalc, **appreciation)
+        prepared.append((name, item.get("overrides"), recalc, appreciation))
+
+    results = []
+    for name, overrides, recalc, appreciation in prepared:
+        result = run(owner, overrides=overrides, recalculate_exit=recalc, **appreciation)
         results.append({"name": name, **result,
                         "canProjectExit": EQUITY_READ in ctx.connector.scopes})
     return {"scenarios": results, "saved": False,

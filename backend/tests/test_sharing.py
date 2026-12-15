@@ -570,3 +570,48 @@ class TestAcceptanceNotification:
         remaining = self._accepted_invite_with_push(
             client, db_session, make_client, PushResult.SENT)
         assert remaining == 1
+
+
+def test_expired_invite_blocks_access_until_resend(client, make_client, db_session):
+    from datetime import datetime, timedelta, timezone
+    from scaffold.models import Invitation
+
+    register_user(client, "alice@test.com")
+    invite = _invite(client, "bob@test.com").json()
+    row = db_session.get(Invitation, invite["id"])
+    row.expires_at = datetime.now(timezone.utc) - timedelta(days=1)
+    row.last_sent_at = row.expires_at - timedelta(days=1)
+    db_session.commit()
+    old = invite["short_code"]
+    info = client.get("/api/sharing/invite-info", params={"code": old}).json()
+    assert not info["valid"] and "expired" in info["reason"]
+    with make_client("bob@test.com") as bob:
+        assert bob.post("/api/sharing/accept", json={"code": old}).status_code == 410
+        assert bob.get("/api/me").json()["shared_accounts"] == []
+        fresh = client.post(f"/api/sharing/invite/{invite['id']}/resend")
+        assert fresh.status_code == 200
+        assert fresh.json()["short_code"] == old
+        code = client.get("/api/sharing/sent").json()[0]["short_code"]
+        assert bob.post("/api/sharing/accept", json={"code": code}).status_code == 200
+        assert len(bob.get("/api/me").json()["shared_accounts"]) == 1
+
+
+def test_decline_before_and_after_acceptance(client, make_client):
+    register_user(client, "alice@test.com")
+    for accepted in (False, True):
+        invite = _invite(client, "bob@test.com").json()
+        path = f"/api/sharing/decline/{invite['id']}"
+        code = invite["short_code"]
+        with make_client("bob@test.com") as bob:
+            if accepted:
+                assert bob.post("/api/sharing/accept", json={"code": code}).status_code == 200
+            with make_client("carol@test.com") as other:
+                assert other.post(path).status_code == 404
+            assert bob.post(path).status_code == 204
+            assert bob.post(path).status_code == 404
+            assert bob.get("/api/me").json()["shared_accounts"] == []
+            assert bob.get(f"/api/sharing/view/{invite['id']}/dashboard").status_code == 404
+            assert bob.post("/api/sharing/accept", json={"code": code}).status_code == 410
+            info = client.get("/api/sharing/invite-info", params={"code": code}).json()
+            assert not info["valid"] and "declined" in info["reason"]
+        assert client.get("/api/sharing/sent").json()[0]["status"] == "declined"

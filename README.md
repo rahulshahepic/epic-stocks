@@ -1834,7 +1834,7 @@ Cross-origin requests are accepted only from the native shell origins (`capacito
 | GET | `/.well-known/oauth-authorization-server` | RFC 8414. What this authorization server supports. No auth |
 | POST | `/oauth/register` | RFC 7591 dynamic client registration. Anonymous — it is what lets Claude on a phone connect. Redirect URIs must match an enabled rule in [AI Connections](#ai-connections-admin); refusals are logged for the admin |
 | GET/POST | `/oauth/authorize` | Consent screen, server-rendered. Needs an app session; a signed-out user is sent through `/login?next=` and returned here |
-| POST | `/oauth/token` | `authorization_code` and `refresh_token`. PKCE `S256` required; refresh tokens rotate on use |
+| POST | `/oauth/token` | `authorization_code` and `refresh_token`. PKCE `S256` required. Each refresh rotates the token only if it is still current. |
 | POST | `/oauth/revoke` | RFC 7009. Always 200 |
 | POST | `/mcp` | The account-data MCP server: JSON-RPC over Streamable HTTP (`initialize`, `tools/list`, `tools/call`, `ping`). Account read tools and separately scoped compensation, import proposal and equity write tools. Requires a connector token, never a session one |
 | GET | `/api/oauth/connections` | This account's live AI connections, for Settings |

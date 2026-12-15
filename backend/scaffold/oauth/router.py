@@ -21,6 +21,7 @@ from urllib.parse import quote, urlencode, urlparse
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from pydantic import BaseModel, Field
+from sqlalchemy import update
 from sqlalchemy.orm import Session
 
 from database import get_db
@@ -550,12 +551,23 @@ def _client_secret_from(request: Request, form_secret: str | None) -> str | None
     return secret or None
 
 
-def _issue(db: Session, request: Request, grant: OAuthGrant, user: User) -> JSONResponse:
+def _issue(db: Session, request: Request, grant: OAuthGrant, user: User, *,
+           expected_refresh: str | None = None) -> JSONResponse:
     """Mint a fresh pair and rotate the refresh token."""
     raw_refresh = new_secret()
-    grant.refresh_token = refresh_verifier(raw_refresh)
-    grant.refresh_expires_at = datetime.now(timezone.utc) + REFRESH_TTL
-    grant.last_used_at = datetime.now(timezone.utc)
+    now = datetime.now(timezone.utc)
+    rotation = update(OAuthGrant).where(OAuthGrant.id == grant.id)
+    if expected_refresh is not None:
+        # A refresh can replace only the verifier it already checked.
+        rotation = rotation.where(OAuthGrant.refresh_token == expected_refresh)
+    result = db.execute(rotation.values(
+        refresh_token=refresh_verifier(raw_refresh),
+        refresh_expires_at=now + REFRESH_TTL,
+        last_used_at=now,
+    ))
+    if result.rowcount != 1:
+        db.rollback()
+        return _token_error("invalid_grant", "That connection is no longer current")
     db.commit()
 
     access, expires_in = mint_access_token(
@@ -700,9 +712,8 @@ def _refresh(db: Session, request: Request, raw_refresh: str | None,
     if not raw_refresh:
         return _token_error("invalid_request", "refresh_token is required")
 
-    grant = db.query(OAuthGrant).filter(
-        OAuthGrant.refresh_token == refresh_verifier(raw_refresh)
-    ).first()
+    expected_refresh = refresh_verifier(raw_refresh)
+    grant = db.query(OAuthGrant).filter(OAuthGrant.refresh_token == expected_refresh).first()
     if grant is None:
         return _token_error("invalid_grant", "That refresh token is not valid")
     if scope_defs.is_admin_scope(grant.scope) != _admin(request):
@@ -736,7 +747,7 @@ def _refresh(db: Session, request: Request, raw_refresh: str | None,
         revoke_grant(db, grant, lock_held=reviewer_locked)
         return _token_error("invalid_grant", "This connection was signed out. Connect again.")
 
-    return _issue(db, request, grant, user)
+    return _issue(db, request, grant, user, expected_refresh=expected_refresh)
 
 
 def _aware(value: datetime) -> datetime:

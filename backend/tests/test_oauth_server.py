@@ -465,6 +465,58 @@ def test_refresh_rotates_and_kills_the_previous_token(client):
     assert reused.json()["error"] == "invalid_grant"
 
 
+def test_refresh_replaces_only_the_verified_grant_version(client, db_session):
+    from sqlalchemy import event
+
+    register_user(client)
+    tokens = connect(client)
+    updates = []
+
+    def capture_rotation(conn, cursor, statement, parameters, context, executemany):
+        if statement.startswith("UPDATE oauth_grants SET refresh_token"):
+            updates.append(statement.partition(" WHERE ")[2])
+
+    engine = db_session.get_bind()
+    event.listen(engine, "before_cursor_execute", capture_rotation)
+    try:
+        response = client.post("/oauth/token", data={
+            "grant_type": "refresh_token", "refresh_token": tokens["refresh_token"],
+        })
+    finally:
+        event.remove(engine, "before_cursor_execute", capture_rotation)
+
+    assert response.status_code == 200
+    assert len(updates) == 1
+    assert "oauth_grants.id = " in updates[0]
+    assert "oauth_grants.refresh_token = " in updates[0]
+
+
+def test_refresh_returns_no_tokens_when_rotation_did_not_replace_a_grant(client, monkeypatch):
+    from types import SimpleNamespace
+
+    from sqlalchemy import Update
+    from sqlalchemy.orm import Session
+
+    register_user(client)
+    tokens = connect(client)
+    execute = Session.execute
+
+    def without_current_grant(self, statement, *args, **kwargs):
+        if isinstance(statement, Update) and statement.table.name == "oauth_grants":
+            return SimpleNamespace(rowcount=0)
+        return execute(self, statement, *args, **kwargs)
+
+    monkeypatch.setattr(Session, "execute", without_current_grant)
+    response = client.post("/oauth/token", data={
+        "grant_type": "refresh_token", "refresh_token": tokens["refresh_token"],
+    })
+
+    assert response.status_code == 400
+    assert response.json()["error"] == "invalid_grant"
+    assert "access_token" not in response.json()
+    assert "refresh_token" not in response.json()
+
+
 def test_unsupported_grant_type_is_a_clean_error(client):
     resp = client.post("/oauth/token", data={"grant_type": "password"})
     assert resp.status_code == 400

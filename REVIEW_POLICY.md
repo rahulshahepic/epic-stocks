@@ -23,6 +23,56 @@ verify that the PR records the staging baseline or explains why it was
 unavailable, and check relevant fixture and test-tool changes. See
 [staging MCP validation](CLAUDE.md#staging-mcp-validation).
 
+### Issue follow-through
+
+Before requesting review, update the issue that tracks the PR. If no issue
+exists, open one. A promotion can use the issues for its carried PRs.
+Link the PR and record exactly what it covers. Put each remaining acceptance
+criterion or follow-up on the issue as an unchecked checklist item. Keep the
+original scope visible. When the PR changes scope, refresh the issue before
+requesting re-review. For promotions, update each carried issue with its
+promotion status. A PR description or verification table does not replace the
+issue update.
+
+Partial PRs use `Refs #<number>` rather than closing keywords. The reviewer
+checks that the issue reflects the current PR scope and requests changes if
+the record is missing, stale, or implies completion with work outstanding.
+
+After each merge, the implementer updates the issue with the merged PR,
+destination branch, and relevant verification. Close the issue as completed
+when the final change lands on the branch the issue requires (normally
+`main`) and all acceptance criteria are verified. Record the verification
+and closing PR on the issue, and verify its GitHub state. If verification
+depends on a deployed environment, keep that item open until it passes.
+
+### Required coverage
+
+Before requesting review, add or extend automated tests for new or changed
+behavior, including bug regressions and material branches such as error,
+fallback, and financial reconciliation paths. Existing tests count if their
+assertions exercise the changed case and verify its outcome. Identify those
+tests in the PR. For a reproducible bug, show the regression failing before
+the fix and passing with it.
+
+- Cover changed business logic and edge cases with focused unit or integration
+  tests. Cover new or changed user workflows through their normal entry point
+  with automated end-to-end tests. For new or changed UI, apply the unit, E2E,
+  and accessibility requirements in [CLAUDE.md](CLAUDE.md#accessibility-testing).
+- Follow the [README screenshot requirements](AGENTS.md#readme-screenshots).
+  Refresh published images that show a changed screen and add an image when
+  the README introduces a new screen-based workflow it needs to illustrate.
+  Include the linked image in the same PR. Attach change-specific visual
+  verification to the PR separately, as described below.
+- In the PR's Verification section, point to the applicable tests and their
+  results and to any changed README screenshots. Briefly explain why a type
+  of coverage does not apply when that is unclear from the diff.
+
+Missing applicable test coverage, published README screenshots, or verification
+evidence is a blocking finding. The claiming reviewer must request changes,
+identify the uncovered case or missing artifact, and withhold or remove
+`Ready to merge` using the review workflow below. Passing CI and a manual
+review of the code do not satisfy missing automated coverage.
+
 ### Verification evidence
 
 Before requesting review, record the scenario, normal entry point, environment,
@@ -65,6 +115,13 @@ deployed scenarios.
 - Put an `Implemented by: <name>` line in the PR description for each
   implementer. Record human implementers by GitHub handle. Include every
   assistant that wrote changes, including changes made during review.
+- Mirror the implementing assistants in GitHub labels. Apply one label per
+  distinct assistant: `Implemented by: Codex` (including ChatGPT),
+  `Implemented by: Claude`, and `Implemented by: Muse`. Use the underlying
+  identity for nicknames. Human implementers stay in the PR description.
+  Apply and verify these labels before adding `Needs Review` or posting the
+  request. Reconcile them whenever the implementers of that PR change.
+  Leave reviewer claims, routing labels, and review status alone.
 - Codex and ChatGPT are one identity for self-review. Claude and Muse are
   separate identities and can review each other's work. Use the underlying
   assistant identity when an agent has a nickname. A reviewer is eligible
@@ -77,36 +134,48 @@ deployed scenarios.
 
   The first eligible reviewer can claim it. The shared GitHub login identifies
   the account. The authorship and claim identify the assistants.
-- For a promotion, list every carried feature PR and its recorded implementers.
-  Exclude the implementers of the carried work and anyone who implemented the
-  promotion itself. Prior independent feature review does not disqualify a
-  reviewer. If nobody is eligible, hold the promotion and ask Rahul to arrange
-  independent review. If a new carried change makes the current claimant
-  ineligible, record a release or authorized handoff before another eligible
-  reviewer takes over.
+- Reviewer triggers can exclude their own `Implemented by:` label where
+  supported. Keep the PR comment trigger for requests posted after labeling
+  and for re-reviews. For an event without label filtering, check the live
+  labels during routing. Before claiming, verify the PR's recorded implementers.
+  For a promotion, also verify the carried feature PRs' independent clearances
+  for the exact heads that merged. Missing labels on older PRs do not establish
+  eligibility. If a label contradicts the authorship record, stop and have the
+  implementer or Rahul reconcile it before claiming.
+- For a promotion, record everyone who prepared or implemented the promotion
+  itself, including its opener. Their identities and applicable labels determine
+  who is independent of the promotion. List the carried feature PRs and their
+  implementers separately. A reviewer may have implemented a carried feature
+  if that feature received independent clearance for the exact head that merged
+  into staging. Prior independent feature review does not disqualify a reviewer.
+  The promotion review verifies the feature clearances and the release gates.
+  If nobody is eligible, hold the promotion and ask Rahul to arrange independent
+  review. If the promotion's own authorship makes an existing claimant
+  ineligible, record a release or authorized handoff before another reviewer
+  takes over.
 
-### Transition from named requests
+### Existing named requests and claims
 
-Until the maintainer records the cutover in #908, apply exactly one
-`Review: <reviewer>` label for the eligible reviewer before adding `Needs Review`.
-Then post `Review request: <reviewer>, head <full SHA>` as the first line of the
-request comment. Direct re-review to the existing eligible claimant.
-Before recording it, update the active reviewer routines and remove any
-reviewer-specific trigger filters. Verify that at least one eligible routine
-or manual reviewer is available for each supported implementer, and that the
-routines handle both request formats. For the transition, accept a legacy
-`Review request: <reviewer>, head <full SHA>` with the matching single
-`Review: <reviewer>` label for a new claim. Apply the same independence checks.
+For every new review batch, use the unnamed exact-head request above. Do not
+apply a reviewer-specific routing label or name a reviewer in the request.
+Existing eligible claims survive the change and continue to own re-review.
+
+Keep accepting existing named requests. For a new claim on a legacy
+`Review request: <reviewer>, head <full SHA>` request, require the single
+matching `Review: <reviewer>` label and apply the same independence checks.
 A legacy request for an existing claim may name that claimant regardless of
-routing labels. Keep existing eligible claims through the cutover. After
-cutover, send the unaddressed request above and use eligibility and claim
-ownership to route it. An unaddressed request on an unclaimed PR with conflicting
-legacy routing metadata needs clarification before any claim is made.
+routing labels. An unnamed request on an unclaimed PR with conflicting legacy
+routing metadata needs clarification before any claim is made.
+
+Reviewer wake-up triggers must accept unnamed requests without requiring a
+reviewer-specific label. Keep at least one eligible routine or manual reviewer
+available for each supported implementer. See #908 for the live cutover evidence.
 
 ### Review ownership and re-review
 
 - **Request review.** The implementer adds `Needs Review` and posts the
-  exact-head review request after the final push for each review batch. An eligible
+  exact-head review request after the final push and after verifying the
+  authorship labels for each review batch. An eligible
   existing claimant owns re-review. A push alone does not request review. The
   implementer leaves the claimant's status labels and threads in place.
 - **Claim the PR before reviewing.** Read the current head, conversation and
@@ -220,9 +289,13 @@ that the paragraph above otherwise requires. It gives no permission to deploy.
 1. Opens a PR from `staging` to `main`, or reuses the one already open. Never
    open a second one, and never use a branch other than `staging` as the
    source; `require-staging-source` fails anything else. Record the carried
-   feature PRs and their implementers. After each feature merge advances its
-   head, recheck the claimant's eligibility and request review using
-   `Needs Review` and a comment with the new full head SHA.
+   feature PRs and their implementers. After each feature merge advances the
+   promotion head, refresh the carried list, verify the independent clearance
+   for the exact head of each newly carried feature PR, and request review of
+   the new promotion head using `Needs Review` and an unnamed request with the
+   full SHA. Carrying another feature does not change promotion authorship or
+   invalidate an eligible claim. If the promotion's own preparers change,
+   reconcile its authorship labels and recheck the claimant's eligibility.
 2. Subscribes to that PR's activity, so CI results and comments come back to
    the session instead of being polled for.
 3. Merges it with a merge commit (not squash or rebase, so `staging` and `main`

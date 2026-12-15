@@ -2,9 +2,11 @@
 
 ## Collaboration and review
 
-Complete the PR's Verification section before requesting review. Attach evidence
-of the specific behavior as required by the
-[verification policy](REVIEW_POLICY.md#verification-evidence).
+Complete the PR's Verification section before requesting review. The
+[required coverage](REVIEW_POLICY.md#required-coverage) and
+[verification evidence](REVIEW_POLICY.md#verification-evidence) are merge
+requirements. Request changes when an applicable test, README screenshot, or
+verification artifact is missing.
 
 Read and follow [REVIEW_POLICY.md](REVIEW_POLICY.md) for every PR. It requires
 independent review, restricts required code-owner approval to
@@ -14,9 +16,13 @@ merge without a formal approving review. Existing CI rules still apply.
 **Always open a pull request.** Whenever you push a branch, open a PR for it
 (base `staging`, per REVIEW_POLICY.md) in the same turn, without being asked —
 this instruction is the explicit request. Pushing commits without a PR leaves
-work nobody can see or review. Record `Implemented by: Claude` when Claude wrote changes and list any other
-implementers. Follow the request and transition rules in REVIEW_POLICY.md.
-Leave the existing claimant’s labels and threads in place.
+work nobody can see or review. When Claude wrote changes, record an
+`Implemented by: Claude` line and apply the matching GitHub label. Record the
+other implementers and apply their assistant labels before requesting review.
+Use the unnamed exact-head request in REVIEW_POLICY.md for each new batch.
+Leave the existing claimant’s labels and threads in place. On a promotion PR,
+record everyone who prepared the promotion itself and label the assistants
+among them. List carried feature implementers and clearances separately.
 
 **Watch your own PR until it merges.** After posting the review request,
 subscribe to the feature PR's activity in the same turn — this instruction is

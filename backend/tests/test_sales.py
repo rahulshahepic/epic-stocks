@@ -300,6 +300,70 @@ def test_fifo_mixed_lt_and_st():
     assert result["unvested_shares"] == 0
 
 
+@pytest.mark.parametrize(
+    ("lt_basis", "st_basis", "lt_gain", "st_gain", "lt_tax", "st_tax"),
+    [
+        (60.0, 130.0, 400.0, -300.0, 29.16, 0.0),
+        (130.0, 60.0, -300.0, 400.0, 0.0, 48.45),
+        (60.0, 140.0, 400.0, -400.0, 0.0, 0.0),
+        (60.0, 150.0, 400.0, -500.0, 0.0, 0.0),
+        (60.0, 90.0, 400.0, 100.0, 116.64, 48.45),
+    ],
+)
+def test_sale_tax_nets_vested_gains_and_losses_across_holding_periods(
+    lt_basis, st_basis, lt_gain, st_gain, lt_tax, st_tax,
+):
+    from app.routers.sales import estimate_sale_from_timeline
+
+    events = [
+        _make_vesting_event(date(2022, 1, 1), 10, lt_basis),
+        _make_vesting_event(date(2023, 1, 1), 10, st_basis),
+    ]
+    sale_date = date(2023, 6, 1)
+    sale = {"date": sale_date, "shares": 21, "price_per_share": 100.0}
+    result = compute_sale_tax(events, sale, WI_DEFAULTS)
+
+    assert result["lt_gain"] == lt_gain
+    assert result["st_gain"] == st_gain
+    assert result["net_gain"] == lt_gain + st_gain
+    assert result["lt_tax"] == lt_tax
+    assert result["st_tax"] == st_tax
+    assert result["unvested_tax"] == 44.65
+    estimate = estimate_sale_from_timeline(
+        events, sale_date, WI_DEFAULTS, price_per_share=100.0, shares=21,
+    )
+    assert estimate["shares_needed"] == 21
+    assert estimate["estimated_tax"] == round(lt_tax + st_tax + 44.65, 2)
+    assert estimate["net_proceeds"] == round(2100 - lt_tax - st_tax - 44.65, 2)
+
+
+@pytest.mark.parametrize("event_type", ["Sale", "Liquidation (projected)"])
+def test_interest_deduction_offsets_only_netted_sale_gains(event_type):
+    from app.routers.events import _annotate_sale_taxes, _apply_interest_deduction, _deduction_totals
+
+    timeline = [
+        _make_vesting_event(date(2022, 1, 1), 10, 60.0),
+        _make_vesting_event(date(2023, 1, 1), 10, 130.0),
+    ]
+    sale = {
+        "date": date(2023, 6, 1), "event_type": event_type,
+        "sale_id": 1, "vested_shares": -20, "gross_proceeds": 2000.0,
+    }
+    _annotate_sale_taxes([sale], timeline, WI_DEFAULTS)
+    next_sale = {
+        "date": date(2024, 6, 1), "event_type": "Sale",
+        "taxable_st_gain": 0.0, "taxable_lt_gain": 400.0,
+    }
+    _apply_interest_deduction([sale, next_sale], {2023: 400.0})
+
+    assert sale["lt_gain"] == 400.0
+    assert sale["st_gain"] == -300.0
+    assert sale["interest_deduction_on_stcg"] == 0.0
+    assert sale["interest_deduction_on_ltcg"] == 100.0
+    assert _deduction_totals([sale], WI_DEFAULTS) == (100.0, sale["estimated_tax"])
+    assert next_sale["interest_deduction_applied"] == 300.0
+
+
 def test_fifo_purchase_grant_sorts_before_later_rsu():
     """
     FIFO should use hold_start_date (acquisition date) as the sort key, not vest_date.

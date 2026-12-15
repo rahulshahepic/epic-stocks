@@ -1537,6 +1537,79 @@ describe('retirement withdrawal tax integrity', () => {
     expect(roth.finalWealth[0] - traditional.finalWealth[0]).toBeGreaterThan(taxOnSpendingOnly)
   })
 
+  it.each([
+    { allocation: 0.5, stockReturn: -0.02, bondReturn: 0.01 },
+    { allocation: 0.5, stockReturn: 0.01, bondReturn: -0.02 },
+  ])('offsets taxable gains with realized losses in the same year (%j)', ({
+    allocation, stockReturn, bondReturn,
+  }) => {
+    // Repeat the first historical month, which has zero inflation, and
+    // specify the exact monthly returns through the custom scenario.
+    const month = HISTORICAL_RETURNS[0]
+    const random = vi.spyOn(Math, 'random').mockReturnValue(0)
+    try {
+      const result = simulate({
+        ...DEFAULT_PARAMS,
+        currentAge: 60, endAge: 61, paths: 1, seed: undefined,
+        epicExit: 0, taxableAdditional: 1, additionalBasis: 1,
+        traditional: 0, roth: 0, defaultSpend: 120, minSpend: 120,
+        stockPct: allocation, bondPct: 1 - allocation, includeSpouse: false,
+        healthInsurance: 0, ssMonthly: 0, rebalance: 'none',
+        scenario: 'custom', customStockShift: (stockReturn - month.stockReal) * 12,
+        customBondShift: (bondReturn - month.bondReal) * 12, stateLTCGRate: 0.1,
+      })
+      let stocks = allocation
+      let bonds = 1 - allocation
+      let remainingBasis = 1
+      for (let i = 0; i < 12; i++) {
+        stocks *= 1 + stockReturn
+        bonds *= 1 + bondReturn
+        const remainingFraction = 1 - 0.01 / (stocks + bonds)
+        stocks *= remainingFraction
+        bonds *= remainingFraction
+        remainingBasis *= remainingFraction
+      }
+      // There are gains in one bucket, but the year's aggregate sale is a
+      // loss. The total should include growth and spending, with zero tax.
+      expect(0.12 - (1 - remainingBasis)).toBeLessThan(0)
+      expect(result.finalWealth[0]).toBeCloseTo(stocks + bonds, 10)
+    } finally { random.mockRestore() }
+  })
+
+  it('returns excess tax payments to cash when tax-funding sales realize a loss', () => {
+    const stockReturn = 0.01
+    const bondReturn = -0.05
+    const stateLTCGRate = 0.1
+    const month = HISTORICAL_RETURNS[0] // Zero inflation.
+    const random = vi.spyOn(Math, 'random').mockReturnValue(0)
+    try {
+      const result = simulate({
+        ...DEFAULT_PARAMS,
+        currentAge: 60, endAge: 61, paths: 1, seed: undefined,
+        taxableAdditional: 1, additionalBasis: 1,
+        stockPct: 0.5, bondPct: 0.5, rebalance: 'all',
+        healthInsurance: 0, ssMonthly: 0, stateLTCGRate,
+        scenario: 'custom', customStockShift: (stockReturn - month.stockReal) * 12,
+        customBondShift: (bondReturn - month.bondReal) * 12,
+      })
+
+      const stocks = 0.5 * (1 + stockReturn) ** 12
+      const bonds = 0.5 * (1 + bondReturn) ** 12
+      const marketValue = stocks + bonds
+      // Rebalancing sells appreciated stock and immediately reinvests the
+      // proceeds. Its gain raises the combined basis by the same amount.
+      const rebalanceGain = (stocks - marketValue / 2) * ((stocks - 0.5) / stocks)
+      const initialTax = rebalanceGain * stateLTCGRate
+      const fundingSaleLoss = initialTax * ((1 + rebalanceGain - marketValue) / marketValue)
+      // The pro-rata sale to pay the bill realizes a loss in aggregate. The
+      // final bill is still positive, but lower than the cash already paid.
+      expect(fundingSaleLoss).toBeGreaterThan(0)
+      expect(fundingSaleLoss).toBeLessThan(rebalanceGain)
+      const finalTax = (rebalanceGain - fundingSaleLoss) * stateLTCGRate
+      expect(result.finalWealth[0]).toBeCloseTo(marketValue - finalTax, 10)
+    } finally { random.mockRestore() }
+  })
+
   it('funds taxable rebalancing tax even when the cash bucket is empty', () => {
     const base = {
       ...DEFAULT_PARAMS,

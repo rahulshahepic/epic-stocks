@@ -206,23 +206,23 @@ def _already_notified_today(user: User, today: date) -> bool:
     return user.last_notified_at.date() >= today
 
 
-def send_daily_notifications(today: date | None = None, *, extra_events=None):
+def send_daily_notifications(today: date | None = None, *, extra_events=None) -> bool:
     """Check all users and send push + email notifications as appropriate.
 
+    Return False when the scheduler should retry undelivered personal events.
     Uses last_notified_at to ensure at most one notification batch per user per day.
     In multi-replica deployments, uses a PostgreSQL advisory lock so only one
     replica runs this job per firing.
     """
     today = today or date.today()
     db = SessionLocal()
-    lock_acquired = False
     try:
         import database as _db_module
         from sqlalchemy import text as _text
         if not _db_module._is_sqlite:
-            lock_acquired = db.execute(_text("SELECT pg_try_advisory_lock(111111111)")).scalar()
+            lock_acquired = db.execute(_text("SELECT pg_try_advisory_xact_lock(111111111)")).scalar()
             if not lock_acquired:
-                return  # another replica is running this job
+                return False  # another replica is running this job
 
         # Get all users who have push subscriptions OR email notifications enabled
         push_user_ids = {row[0] for row in db.query(PushSubscription.user_id).distinct().all()}
@@ -230,7 +230,7 @@ def send_daily_notifications(today: date | None = None, *, extra_events=None):
         all_user_ids = push_user_ids | email_user_ids
 
         if not all_user_ids:
-            return
+            return True
 
         users = db.query(User).filter(User.id.in_(all_user_ids), User.is_synthetic.is_(False)).all()
 
@@ -239,6 +239,7 @@ def send_daily_notifications(today: date | None = None, *, extra_events=None):
 
         from scaffold.crypto import encryption_enabled, decrypt_user_key, set_current_key
 
+        retry_needed = False
         delivered_announcements = set()
         for user in users:
             if _already_notified_today(user, today):
@@ -263,6 +264,7 @@ def send_daily_notifications(today: date | None = None, *, extra_events=None):
 
             # Push notifications
             announcement_sent = False
+            failed = False
             if user.id in push_user_ids:
                 payload = build_notification_payload(events, target_date=target_date)
                 if payload:
@@ -270,6 +272,7 @@ def send_daily_notifications(today: date | None = None, *, extra_events=None):
                     for sub in subs:
                         result = send_push(sub, payload)
                         announcement_sent |= result is PushResult.SENT
+                        failed |= result is PushResult.FAILED and bool(VAPID_PRIVATE_KEY)
                         if result is PushResult.GONE:
                             db.delete(sub)
 
@@ -278,7 +281,14 @@ def send_daily_notifications(today: date | None = None, *, extra_events=None):
                 from scaffold.email_sender import build_event_email, send_email, email_configured
                 if email_configured():
                     subject, text, html, hdrs = build_event_email(events, recipient_email=user.email)
-                    announcement_sent |= bool(send_email(user.email, subject, text, html, headers=hdrs))
+                    try:
+                        sent = bool(send_email(user.email, subject, text, html, headers=hdrs))
+                    except Exception:
+                        # Keep processing other accounts and commit their delivery markers.
+                        logger.warning("Daily event email delivery failed")
+                        sent = False
+                    announcement_sent |= sent
+                    failed |= not sent
 
             if announcement_sent:
                 for event in events:
@@ -290,11 +300,18 @@ def send_daily_notifications(today: date | None = None, *, extra_events=None):
                         user.price_reminder_year = event["_price_reminder_year"]
                 delivered_announcements.update(pid for e in events
                                                for pid in e.get("_reminder_price_ids", ()))
-            user.last_notified_at = datetime.now(timezone.utc)
+                user.last_notified_at = datetime.combine(today, datetime.now(timezone.utc).timetz())
+            elif failed:
+                retry_needed = True
 
         # ── Shared-data notifications ──────────────────────────────────────
         # Viewers who have accepted invitations with notify_enabled get notified
         # about events in the inviter's data.
+        # Shared summaries are a separate best-effort batch. A personal
+        # delivery retry must not resend them to every viewer.
+        shared_key = "scheduled:notifications:shared_attempted"
+        shared = db.get(SystemSettings, shared_key)
+        run_shared = shared is None or shared.value < today.isoformat()
         try:
             from scaffold.models import Invitation
 
@@ -302,7 +319,7 @@ def send_daily_notifications(today: date | None = None, *, extra_events=None):
                 Invitation.status == "accepted",
                 Invitation.notify_enabled == 1,
                 Invitation.invitee_id.isnot(None),
-            ).all()
+            ).all() if run_shared else []
 
             # Group by viewer (invitee_id)
             viewer_events: dict[int, list[dict]] = {}
@@ -372,10 +389,16 @@ def send_daily_notifications(today: date | None = None, *, extra_events=None):
         except Exception:
             logger.exception("Error sending shared-data notifications")
 
+        if run_shared and retry_needed:
+            if shared is None:
+                db.add(SystemSettings(key=shared_key, value=today.isoformat()))
+            else:
+                shared.value = today.isoformat()
         if delivered_announcements:
             db.query(Price).filter(Price.id.in_(delivered_announcements)).update(
                 {Price.announcement_notified_at: datetime.now(timezone.utc)}, synchronize_session=False)
         db.commit()
+        return not retry_needed
     except Exception:
         logger.exception("Error in daily notification check")
         raise
@@ -386,14 +409,6 @@ def send_daily_notifications(today: date | None = None, *, extra_events=None):
             _clear_key(None)
         except Exception:
             pass
-        # Explicitly release the advisory lock so it doesn't persist on pooled connections
-        if lock_acquired:
-            try:
-                from sqlalchemy import text as _text
-                db.execute(_text("SELECT pg_advisory_unlock(111111111)"))
-                db.commit()
-            except Exception:
-                pass
         db.close()
 
 

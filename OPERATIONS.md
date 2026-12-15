@@ -521,7 +521,7 @@ sudo apt-get update -q && sudo apt-get install -y -q age
 docker run -d --name pg -e POSTGRES_PASSWORD=scratch postgres:16-alpine && sleep 5
 export BACKUP_R2_ACCOUNT_ID=… BACKUP_BUCKET=epic-stocks-backup-staging \
        BACKUP_ACCESS_KEY_ID=… BACKUP_SECRET_ACCESS_KEY=…
-python3 ops/backup_database.py fetch --environment staging --dest restore
+python3 ops/backup_database.py fetch --environment staging --dest restore || exit 1
 cat > key.txt   # paste the three lines from the password manager, then press Ctrl-D
 age -d -i key.txt restore/database.dump.age | docker exec -i pg pg_restore -U postgres -d postgres --no-owner
 docker exec pg psql -U postgres -c "select count(*) from users;"
@@ -541,7 +541,7 @@ python3 ops/backup_database.py list  --environment production
 python3 ops/backup_database.py fetch --environment production --run latest --dest ./restore
 ```
 
-`fetch` checks both files against the manifest's SHA-256s. Then:
+Use a new or empty directory for each fetch. The default is now `./restore`. The command checks the manifest format, environment and UTC run timestamp, then verifies both encrypted files against the manifest's SHA-256 hashes in a private temporary directory beside the destination. It publishes the directory in one rename. A failed download leaves previous restores untouched. **Stop on any error.** Check storage access and free space, then retry with a fresh path and use that same path below. Continue only after the command prints the expected run and exits successfully.
 
 1. **Prepare the server.** On a new or rebuilt host, run Deploy once to provision the checkout, `.env`, containers and an empty database. Before restoring on any host, stop the app and the scheduled jobs: `ssh root@HOST 'systemctl stop epic-stocks-jobs.timer epic-stocks-jobs.service && cd /opt/epic-stocks && docker compose stop app'`.
 2. **Restore the secrets** (skip if the server's own `.secrets/` survived):

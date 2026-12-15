@@ -10,6 +10,10 @@ The ChatGPT plugin uses the same price writes and shows applicable/announcement 
 
 Nothing is sent on a price's applicable date (January 1): Epic announces the price later and backdates it. Once a price's expected announcement date (March 1 by default) has passed and it is still a tentative estimate, the daily notification sends one **Update your share price** reminder that opens the Prices page; it is not sent if you have already confirmed the price, and moving the expected announcement date re-arms it. Several overdue estimates produce one reminder. A reminder that fails to deliver stays pending for the next run. Shared viewers do not get it. Other event notifications identify monetary values using a tentative price. On the dashboard, a **Next Event** that is an estimated price change reads *Share Price (est.)* with the expected announcement date. The shared `backend/services/price_state.py` handles status validation and price metadata; the Alembic migration adds announcement dates without changing encrypted price values.
 
+Use **+ Estimate** to project annual growth from the latest prior price. Review the projected amounts and any replacements before applying. A failed request keeps the preview available for retry without changing saved prices.
+
+![Growth estimator retaining its preview after a fictional test rejection](../screenshots/growth-retry-light.png)
+
 ## Understanding Your Equity
 
 A quick primer on the concepts the app uses throughout. If you're already familiar with equity compensation, skip ahead to [For Users](getting-started.md#for-users).
@@ -25,6 +29,8 @@ An equity **grant** is a promise from your employer to give you company shares u
 | **Free grant** | Same tax treatment as a catch-up grant — $0 cost basis, FMV at vest taxed as ordinary income. |
 | **Bonus / RSU grant** | Shares awarded as bonus compensation on a vesting schedule. The first bonus was issued pre-tax with $0 cost basis, so FMV at each vest is taxed as ordinary income. Later bonus grants were issued post-tax at FMV — effectively a purchase funded by your bonus — so the cost basis equals the grant-time price and vesting only lifts the sale restriction. A three-year bonus from 2021 on vests 34%, 33%, then the rest, each part rounded down, as the agreements word it. |
 | **Developer Bonus Shares** | A developer-specific bonus offered to people who started in 2020 and 2021. $0 cost basis, so FMV at each vest is taxed as ordinary income. Vests 20% a year over five years; both cohorts share a first vest date of 30 September 2022. |
+
+If a grant has an attached loan, deletion is rejected. Remove or reassign the loan first; the grant remains available for editing while you resolve the dependency.
 
 ### Vesting
 
@@ -161,7 +167,7 @@ On the dashboard, open **Your position → Earnings and borrowing costs** for th
 |-------|------|
 | ![Sales](../screenshots/sales-light-mobile.png) | ![Sales Dark](../screenshots/sales-dark-mobile.png) |
 
-Go to **Sales → + Sale**.
+Go to **Sales → + Sale**. When deleting a sale, a failed request leaves the original record and editor intact; a successful deletion returns you to the list.
 
 #### Plan Sale vs. Record Sale
 

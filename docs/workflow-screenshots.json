@@ -95,6 +95,12 @@
       "missing-price-retirement-light-mobile.png"
     ]
   },
+  "record-recovery.spec.ts": {
+    "capture_kind": "feature spec capture; verify assertions separately",
+    "pngs": [
+      "growth-retry-light.png"
+    ]
+  },
   "retirement-social-security.spec.ts": {
     "capture_kind": "feature spec capture; verify assertions separately",
     "pngs": [

@@ -184,6 +184,17 @@ describe('transient account contention', () => {
     await expect(apiFetch('/api/grants/1', { method: 'PUT', body: '{}' })).rejects.toThrow('modified_elsewhere')
     expect(fetch).toHaveBeenCalledOnce()
   })
+  it('preserves a business-rule conflict instead of mislabeling it a stale edit', async () => {
+    const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(
+      '{"detail":"Remove or reassign this grant’s loans before deleting it"}', { status: 409 }))
+    await expect(apiFetch('/api/grants/1', { method: 'DELETE' })).rejects.toThrow('Remove or reassign')
+    expect(fetch).toHaveBeenCalledOnce()
+  })
+  it('recognizes an actual version conflict even without a current_version field', async () => {
+    const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{"detail":"modified_elsewhere"}', { status: 409 }))
+    await expect(apiFetch('/api/grants/1', { method: 'PUT', body: '{}' })).rejects.toThrow('modified_elsewhere')
+    expect(fetch).toHaveBeenCalledOnce()
+  })
   it('stops after bounded busy retries and preserves the useful refusal message', async () => {
     const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response('{"detail":"Synthetic account is busy"}', { status: 409, headers: { 'Retry-After': '1' } }))
     await expect(apiFetch('/api/retirement/params', { method: 'PUT', body: '{}' })).rejects.toThrow('Synthetic account is busy')

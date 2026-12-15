@@ -69,7 +69,7 @@ def timestamp(value):
     try:
         parsed = datetime.fromisoformat(value)
         return parsed.astimezone(timezone.utc) if parsed.tzinfo else None
-    except ValueError:
+    except (ValueError, OverflowError):
         return None
 
 
@@ -101,7 +101,7 @@ def safe_status(value, environment):
     result = {"environment": environment}
     for key in ("configured", "credentials_configured", "enabled"):
         result[key] = value.get(key) if type(value.get(key)) is bool else None
-    for key in ("last_attempt_utc", "last_success_utc"):
+    for key in ("last_attempt_utc", "last_success_utc", "oldest_retained_utc"):
         parsed = timestamp(value.get(key))
         result[key] = parsed.isoformat() if parsed else None
     allowed = {"success", "failed", "running", "unconfigured", "disabled"}

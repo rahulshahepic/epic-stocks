@@ -585,6 +585,19 @@ The deploy job will print diagnostics and exit 1. Steps to investigate:
 
 ### Rolling back after a failed deploy
 
+For deployments with rollback tags, locate the last healthy Deploy run for the
+environment and compare its commit with the result of
+`git ls-remote origin refs/tags/deployed/production/<run-id>` (use `staging`
+for non-main branches). Use the run ID from the Actions URL. A successful
+deployment records the run commit even if the branch later advances.
+
+Only the separate record-deployment job gets `contents: write` via the automatic
+GitHub token. It needs no VPS credentials or new secret. If this job fails,
+the VPS job already succeeded. Check the running build and tag permissions
+before treating the failure as an outage. A retry accepts an existing tag only
+at the expected commit. Never move a conflicting tag. Do not redeploy to
+repair a missing tag.
+
 Record the failed Deploy run, the last healthy release SHA, and the current
 and target Alembic revisions. For a code-only failure on a shared environment,
 revert through the usual PR and Deploy workflow. An older run that includes

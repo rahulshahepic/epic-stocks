@@ -187,9 +187,10 @@ independent of these labels. A claim lives in the conversation.
   `Needs Review` and post the exact-head request once. When handing back
   addressed findings, the implementer then removes `Waiting for Changes`
   from the verdict being answered. The implementer may also remove
-  `Ready to merge` when its clearance belongs to an older head. Before
-  either removal, verify the request, live head and claimant and confirm
-  the label still belongs to the superseded verdict. Leave the claimant,
+  `Ready to merge` when its clearance belongs to an older head or a newer
+  request explicitly reopens review of the same head. Before either removal,
+  verify the request, live head and claimant and confirm the label still
+  belongs to the superseded verdict. Leave the claimant,
   their threads and any active `Under Review` alone. A push alone does not
   request review. If another session is already moving the same request,
   let it finish.

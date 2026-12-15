@@ -86,14 +86,14 @@ def test_redis_l2_cache_hit():
     key = tc._hash(_grants(), _prices(), [], 10.0)
     mock_redis.get.return_value = json.dumps(cached_tl).encode()
 
-    ec._client = mock_redis
+    ec._cache.client = mock_redis
     tc._cache.clear()
     try:
         result = tc.get_timeline(1, _grants(), _prices(), [], 10.0)
         assert result == cached_tl
         mock_redis.get.assert_called_once_with(ec._key(1, key))
     finally:
-        ec._client = None
+        ec._cache.client = None
         tc._cache.clear()
 
 
@@ -105,14 +105,14 @@ def test_redis_l2_write_on_compute():
     mock_redis = MagicMock()
     mock_redis.get.return_value = None
 
-    ec._client = mock_redis
+    ec._cache.client = mock_redis
     tc._cache.clear()
     try:
         result = tc.get_timeline(1, _grants(), _prices(), [], 10.0)
         assert len(result) > 0
         mock_redis.setex.assert_called_once()
     finally:
-        ec._client = None
+        ec._cache.client = None
         tc._cache.clear()
 
 
@@ -123,7 +123,7 @@ def test_dropped_prewarm_cannot_serve_stale_timeline():
 
     redis = MagicMock()
     redis.get.return_value = None
-    ec._client = redis
+    ec._cache.client = redis
     tc._cache.clear()
     try:
         before = tc.get_timeline(1, _grants(), _prices(), [], 10.0)
@@ -135,5 +135,5 @@ def test_dropped_prewarm_cannot_serve_stale_timeline():
         assert tc._cache[1][0] == tc._hash(_grants(), updated, [], 10.0)
         redis.setex.assert_called_once()
     finally:
-        ec._client = None
+        ec._cache.client = None
         tc._cache.clear()

@@ -554,3 +554,139 @@ def test_sign_in_budget_is_the_most_generous():
 
     src = inspect.getsource(auth_router)
     assert 'max_calls=300' in src, "auth_callback budget changed — see the office-network note"
+
+
+def _wait_for_counter(expected):
+    import time
+    deadline = time.monotonic() + 5
+    while rate_limit._counters.client is not expected:
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
+
+
+def test_shared_counters_recover_from_first_ping_failure(client, monkeypatch):
+    from unittest.mock import Mock
+    import main
+    import redis
+    from tests.conftest import register_user
+
+    register_user(client)
+    monkeypatch.delenv("E2E_TEST", raising=False)
+    monkeypatch.setenv("REDIS_URL", "redis://fixture.invalid")
+    monkeypatch.setattr(main, "_MUTATION_LIMIT", 1)
+    monkeypatch.setattr(rate_limit, "_counters", rate_limit.RedisConnection(decode_responses=True))
+    monkeypatch.setattr(rate_limit, "_calls", rate_limit.defaultdict(list))
+    down = Mock()
+    down.ping.side_effect = redis.ConnectionError("offline")
+    up = _FakeRedis()
+    up.ping = Mock(return_value=True)
+    factory = Mock(side_effect=[down, up])
+    monkeypatch.setattr(redis.Redis, "from_url", factory)
+    clock = Mock(return_value=100.0)
+    monkeypatch.setattr("scaffold.redis_connection.monotonic", clock)
+
+    # Keep both Redis increments in the same fixed window without changing JWT time.
+    import time
+    monkeypatch.setattr(rate_limit, "time", Mock(time=lambda: 1800000001.0, monotonic=time.monotonic))
+
+    def write(day):
+        return client.post("/api/prices", json={"effective_date": f"2020-01-0{day}", "price": 5.0})
+
+    assert write(1).status_code == 201
+    assert write(2).status_code == 429
+    assert factory.call_count == 1
+    clock.return_value += 61
+    assert write(3).status_code == 429  # triggering request still uses fallback
+    _wait_for_counter(up)
+    assert write(4).status_code == 201
+    assert factory.call_count == 2
+    assert write(5).status_code == 429
+    assert any(":mutations:" in key and count == 2 for key, count in up.store.items())
+    assert len(client.get("/api/prices").json()) == 2
+    down.close.assert_called_once()
+
+
+def test_one_reconnecting_probe_keeps_concurrent_network_limits_active(monkeypatch, caplog):
+    from unittest.mock import Mock
+    import redis
+
+    monkeypatch.delenv("E2E_TEST", raising=False)
+    monkeypatch.setenv("REDIS_URL", "redis://fixture.invalid")
+    monkeypatch.setattr(rate_limit, "_calls", rate_limit.defaultdict(list))
+    monkeypatch.setattr(rate_limit, "_counters", rate_limit.RedisConnection(decode_responses=True))
+    clock = Mock(return_value=100.0)
+    monkeypatch.setattr("scaffold.redis_connection.monotonic", clock)
+    started, release = threading.Event(), threading.Event()
+
+    def probe():
+        started.set()
+        assert release.wait(5)
+
+    up = _FakeRedis()
+    up.ping = probe
+    factory = Mock(side_effect=[ValueError("private fixture detail"), up])
+    monkeypatch.setattr(redis.Redis, "from_url", factory)
+    assert rate_limit._redis() is None
+    assert "private fixture detail" not in caplog.text
+    clock.return_value += 29
+    assert rate_limit._redis() is None
+    factory.assert_called_once()
+    clock.return_value += 1
+    assert rate_limit._redis() is None
+    try:
+        assert started.wait(5)
+        rate_limit.check_rate_ip_shared("2001:db8::1", "probe", 1, 60)
+        with pytest.raises(HTTPException) as exc:
+            rate_limit.check_rate_ip_shared("2001:db8::2", "probe", 1, 60)
+        assert exc.value.status_code == 429
+        assert int(exc.value.headers["Retry-After"]) > 0
+    finally:
+        release.set()
+    _wait_for_counter(up)
+    rate_limit.check_rate_ip_shared("2001:db8::3", "probe", 1, 60)
+    assert any(":probe:ip:2001:db8::/64:" in key for key in up.store)
+    assert factory.call_count == 2
+
+
+@pytest.mark.asyncio
+async def test_slow_redis_retry_does_not_block_async_mutations(monkeypatch):
+    import asyncio
+    from unittest.mock import Mock
+    import redis
+
+    monkeypatch.delenv("E2E_TEST", raising=False)
+    monkeypatch.setenv("REDIS_URL", "redis://fixture.invalid")
+    monkeypatch.setattr(rate_limit, "_calls", rate_limit.defaultdict(list))
+    counters = rate_limit.RedisConnection(decode_responses=True)
+    monkeypatch.setattr(rate_limit, "_counters", counters)
+    clock = Mock(return_value=100.0)
+    monkeypatch.setattr("scaffold.redis_connection.monotonic", clock)
+    started, release, timed_out = threading.Event(), threading.Event(), threading.Event()
+
+    def probe():
+        started.set()
+        if not release.wait(2):
+            timed_out.set()
+
+    up = _FakeRedis()
+    up.ping = probe
+    factory = Mock(side_effect=[redis.ConnectionError("offline"), up])
+    monkeypatch.setattr(redis.Redis, "from_url", factory)
+    assert await asyncio.to_thread(rate_limit._redis) is None
+    clock.return_value += 30
+
+    async def concurrent_request():
+        assert await asyncio.to_thread(started.wait, 3)
+        try:
+            assert not timed_out.is_set()
+            with pytest.raises(HTTPException) as exc:
+                rate_limit.check_rate_shared(19, "mutations", 1, 60)
+            assert exc.value.status_code == 429
+        finally:
+            release.set()
+
+    other = asyncio.create_task(concurrent_request())
+    rate_limit.check_rate_shared(19, "mutations", 1, 60)
+    await other
+    await asyncio.to_thread(_wait_for_counter, up)
+    assert factory.call_count == 2

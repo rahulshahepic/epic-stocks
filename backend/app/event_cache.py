@@ -15,31 +15,27 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from typing import Optional
 
-import redis
+from scaffold.redis_connection import RedisConnection
 from services.vesting import core_grant
 
 logger = logging.getLogger(__name__)
 
-_client: Optional[redis.Redis] = None
+_cache = RedisConnection(decode_responses=False)
+_url = None
 _TTL = 86400  # 24 hours
 
 
 def init(url: str) -> None:
-    global _client
-    r = redis.Redis.from_url(url, decode_responses=False, socket_connect_timeout=3, socket_timeout=3)
-    r.ping()
-    _client = r
-    logger.info("Redis cache connected")
+    global _url
+    _url = url
+    if _cache.get(url) is not None:
+        logger.info("Redis cache connected")
 
 
 def close() -> None:
-    global _client
-    if _client:
-        try:
-            _client.close()
-        except Exception:
-            pass
-        _client = None
+    global _url
+    _url = None
+    _cache.close()
 
 
 _CACHE_VERSION = os.getenv("VITE_COMMIT_SHA", "dev")
@@ -50,10 +46,11 @@ def _key(user_id: int, data_hash: str) -> str:
 
 
 def get(user_id: int, data_hash: str) -> Optional[list]:
-    if not _client:
+    client = _cache.get(_url)
+    if client is None:
         return None
     try:
-        raw = _client.get(_key(user_id, data_hash))
+        raw = client.get(_key(user_id, data_hash))
         if not raw:
             return None
         timeline = json.loads(raw)
@@ -72,14 +69,15 @@ def get(user_id: int, data_hash: str) -> Optional[list]:
 
 
 def put(user_id: int, data_hash: str, timeline: list) -> None:
-    if not _client:
+    client = _cache.get(_url)
+    if client is None:
         return
     try:
         def _json_default(v):
             if isinstance(v, datetime):
                 return v.strftime("%Y-%m-%d")
             return str(v)
-        _client.setex(_key(user_id, data_hash), _TTL, json.dumps(timeline, default=_json_default))
+        client.setex(_key(user_id, data_hash), _TTL, json.dumps(timeline, default=_json_default))
     except Exception:
         logger.debug("Redis put failed for user %s", user_id, exc_info=True)
 
@@ -198,7 +196,7 @@ def schedule_recompute(user_id: int) -> None:
 
     Repeated calls for the same user coalesce into one pending recompute.
     """
-    if not _client:
+    if _cache.get(_url) is None:
         return
     with _queue_lock:
         _pending.add(user_id)
@@ -207,12 +205,13 @@ def schedule_recompute(user_id: int) -> None:
 
 
 def redis_info() -> dict:
-    if not _client:
+    client = _cache.get(_url)
+    if client is None:
         return {"connected": False}
     try:
-        mem = _client.info("memory")
-        keyspace = _client.info("keyspace")
-        timeline_keys = _client.keys("timeline:*")
+        mem = client.info("memory")
+        keyspace = client.info("keyspace")
+        timeline_keys = client.keys("timeline:*")
         db_info = next(iter(keyspace.values()), {}) if keyspace else {}
         return {
             "connected": True,
@@ -233,7 +232,7 @@ def schedule_fan_out() -> None:
     Concurrent calls collapse into a single pending fan-out; the user list is
     read once, when the dispatcher picks the work up.
     """
-    if not _client:
+    if _cache.get(_url) is None:
         return
     global _fan_out_pending
     with _queue_lock:

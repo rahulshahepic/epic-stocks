@@ -23,6 +23,34 @@ verify that the PR records the staging baseline or explains why it was
 unavailable, and check relevant fixture and test-tool changes. See
 [staging MCP validation](CLAUDE.md#staging-mcp-validation).
 
+### Required coverage
+
+Before requesting review, add or extend automated tests for new or changed
+behavior, including bug regressions and material branches such as error,
+fallback, and financial reconciliation paths. Existing tests count if their
+assertions exercise the changed case and verify its outcome. Identify those
+tests in the PR. For a reproducible bug, show the regression failing before
+the fix and passing with it.
+
+- Cover changed business logic and edge cases with focused unit or integration
+  tests. Cover new or changed user workflows through their normal entry point
+  with automated end-to-end tests. For new or changed UI, apply the unit, E2E,
+  and accessibility requirements in [CLAUDE.md](CLAUDE.md#accessibility-testing).
+- Follow the [README screenshot requirements](AGENTS.md#readme-screenshots).
+  Refresh published images that show a changed screen and add an image when
+  the README introduces a new screen-based workflow it needs to illustrate.
+  Include the linked image in the same PR. Attach change-specific visual
+  verification to the PR separately, as described below.
+- In the PR's Verification section, point to the applicable tests and their
+  results and to any changed README screenshots. Briefly explain why a type
+  of coverage does not apply when that is unclear from the diff.
+
+Missing applicable test coverage, published README screenshots, or verification
+evidence is a blocking finding. The claiming reviewer must request changes,
+identify the uncovered case or missing artifact, and withhold or remove
+`Ready to merge` using the review workflow below. Passing CI and a manual
+review of the code do not satisfy missing automated coverage.
+
 ### Verification evidence
 
 Before requesting review, record the scenario, normal entry point, environment,

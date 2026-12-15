@@ -271,6 +271,23 @@ def generate_user_key() -> bytes:
     return AESGCM.generate_key(bit_length=256)
 
 
+def provision_user_key(connection) -> str | None:
+    """Keep the committed master stable until the user write commits."""
+    if not encryption_enabled():
+        return None
+    if connection.dialect.name != "postgresql":
+        return encrypt_user_key(generate_user_key())
+
+    from sqlalchemy import text
+    from scaffold.rotate_master_key import encrypt_user_key as wrap
+
+    # A replica's cached key may predate the rotation we just waited for.
+    blob = connection.execute(text(
+        "SELECT value FROM system_settings WHERE key = 'master_key' FOR SHARE"
+    )).scalar_one()
+    return wrap(generate_user_key(), _decrypt_with_kek(blob))
+
+
 def encrypt_user_key(raw_key: bytes) -> str:
     nonce = os.urandom(12)
     ct = _master_aesgcm().encrypt(nonce, raw_key, None)

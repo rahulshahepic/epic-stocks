@@ -11,7 +11,7 @@ from database import get_db
 from scaffold.providers.auth.oidc import ProviderUnavailable
 from scaffold.models import User, BlockedEmail, EmailPreference
 from scaffold.auth import create_token, get_admin_emails, set_session_cookies, clear_session_cookies, get_current_user
-from scaffold.crypto import encryption_enabled, generate_user_key, encrypt_user_key
+from scaffold.crypto import encryption_enabled, provision_user_key
 import logging
 
 logger = logging.getLogger(__name__)
@@ -73,7 +73,10 @@ def _ensure_user_key(user, db) -> None:
     readable — they carry no $ENC$ prefix, so the decorators pass them through.
     """
     if encryption_enabled() and not user.encrypted_key:
-        user.encrypted_key = encrypt_user_key(generate_user_key())
+        key = provision_user_key(db.connection())
+        db.query(User).filter(User.id == user.id, User.encrypted_key.is_(None)).update(
+            {User.encrypted_key: key}, synchronize_session=False,
+        )
         db.commit()
 
 
@@ -96,14 +99,12 @@ def _upsert_user(identity, db: Session) -> User:
         User.google_id == identity.provider_sub,
     ).first()
     if not user:
-        enc_key = encrypt_user_key(generate_user_key()) if encryption_enabled() else None
         user = User(
             email=email,
             provider_name=identity.provider_name,
             google_id=identity.provider_sub,
             name=identity.name,
             picture=identity.picture,
-            encrypted_key=enc_key,
         )
         db.add(user)
         db.commit()
@@ -275,14 +276,12 @@ if os.getenv("E2E_TEST") == "1":
         for _attempt in range(3):
             user = db.query(User).filter(User.email == body.email).first()
             if not user:
-                enc_key = encrypt_user_key(generate_user_key()) if encryption_enabled() else None
                 try:
                     user = User(
                         email=body.email,
                         provider_name="test",
                         google_id=f"test-{body.email}",
                         name=body.name,
-                        encrypted_key=enc_key,
                     )
                     db.add(user)
                     db.flush()  # raises IntegrityError if concurrent worker won the race

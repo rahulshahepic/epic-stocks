@@ -13,8 +13,9 @@ approving or merging a pull request. It applies to all contributors and agents.
 
 - Work on a feature branch and open a PR to `staging`; promote to `main` only
   from `staging`. Keep all required CI checks passing.
-- Record each implementer on an `Implemented by:` line. Add `Needs Review`
-  and post the exact-head request described in REVIEW_POLICY.md, following the
+- Record each implementer on an `Implemented by:` line and apply the matching
+  assistant authorship labels. Verify the labels before adding `Needs Review`
+  and posting the exact-head request described in REVIEW_POLICY.md, following the
   transition rules there. The existing eligible claimant owns re-review. The
   claim survives pushes and `Waiting for Changes`. A subsequent run of the same review
   routine can resume the claim. The claimant owns review threads and the

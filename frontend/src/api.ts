@@ -1407,10 +1407,12 @@ export interface TaxBreakdown {
   net_gain: number
   lt_shares: number
   lt_gain: number
+  taxable_lt_gain: number
   lt_rate: number
   lt_tax: number
   st_shares: number
   st_gain: number
+  taxable_st_gain: number
   st_rate: number
   st_tax: number
   unvested_shares: number

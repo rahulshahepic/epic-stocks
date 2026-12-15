@@ -663,8 +663,10 @@ After saving a sale, tap the tax amount to see the full breakdown:
 - Estimated total tax and net proceeds
 
 Within a sale, realized losses on vested lots offset gains from the other
-holding period before estimated capital-gains tax is calculated. The
-breakdown still shows each holding period's gain or loss before that offset.
+holding period before estimated capital-gains tax is calculated. When a loss
+reduces a gain, the breakdown shows the original gain, the loss, and the
+remaining gain to which the tax rate applies. The interest deduction estimate
+uses the remaining taxable gains so an offset does not use up the deduction.
 
 Tax rates are captured from your Settings at the time the sale is created and stored with the sale record. Changing your tax rates later does not retroactively change a saved sale's breakdown.
 

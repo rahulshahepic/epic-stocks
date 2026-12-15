@@ -14,8 +14,10 @@ merge without a formal approving review. Existing CI rules still apply.
 **Always open a pull request.** Whenever you push a branch, open a PR for it
 (base `staging`, per REVIEW_POLICY.md) in the same turn, without being asked —
 this instruction is the explicit request. Pushing commits without a PR leaves
-work nobody can see or review. Record `Implemented by: Claude` when Claude wrote changes and list any other
-implementers. Follow the request and transition rules in REVIEW_POLICY.md.
+work nobody can see or review. When Claude wrote changes, record an
+`Implemented by: Claude` line and apply the matching GitHub label. Record the
+other implementers and apply their assistant labels before requesting review.
+Follow the request and transition rules in REVIEW_POLICY.md.
 Leave the existing claimant’s labels and threads in place.
 
 **Watch your own PR until it merges.** After posting the review request,

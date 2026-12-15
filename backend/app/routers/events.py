@@ -544,6 +544,8 @@ def _annotate_sale_taxes(enriched: list, timeline: list, ts_dict: dict,
         e["st_shares"] = result["st_shares"]
         e["lt_gain"] = result["lt_gain"]
         e["st_gain"] = result["st_gain"]
+        e["taxable_lt_gain"] = result["taxable_lt_gain"]
+        e["taxable_st_gain"] = result["taxable_st_gain"]
 
     # Annotate the projected liquidation event (if present), against
     # everything real that came before it.
@@ -561,6 +563,8 @@ def _annotate_sale_taxes(enriched: list, timeline: list, ts_dict: dict,
         e["st_shares"] = result["st_shares"]
         e["lt_gain"] = result["lt_gain"]
         e["st_gain"] = result["st_gain"]
+        e["taxable_lt_gain"] = result["taxable_lt_gain"]
+        e["taxable_st_gain"] = result["taxable_st_gain"]
 
 
 # Events at which gains are realized. Vesting is not one: under 83(b) it is no
@@ -579,7 +583,7 @@ def _apply_interest_deduction(enriched: list, interest_by_year: dict[int, float]
     the rate of the gain it offsets. Excluded years do not add to the pool.
 
     `interest_by_year` comes from `Projection.interest_for_deduction()`.
-    Sale events need `st_gain`/`lt_gain` from `_annotate_sale_taxes`.
+    Sale events need `taxable_st_gain`/`taxable_lt_gain`, after loss offsets.
 
     Adds to every event:
       interest_deduction_applied, interest_deduction_on_stcg,
@@ -605,8 +609,8 @@ def _apply_interest_deduction(enriched: list, interest_by_year: dict[int, float]
         ded_stcg = 0.0
         ded_ltcg = 0.0
         if event.get('event_type') in _TAXABLE_EVENT_TYPES and event_year not in excl and available > 0:
-            st = max(0.0, event.get('st_gain') or 0.0)
-            lt = max(0.0, event.get('lt_gain') or 0.0)
+            st = event.get('taxable_st_gain') or 0.0
+            lt = event.get('taxable_lt_gain') or 0.0
             ded_stcg = min(available, st)
             available -= ded_stcg
             ded_ltcg = min(available, lt)
@@ -1121,7 +1125,8 @@ def _get_dashboard_data(user: User, db: Session, as_of: date | None = None, *,
                     else snapshot_projection.interest_for_deduction(method))
         realized = sorted(
             ({"date": spec["date"], "event_type": "Sale",
-              "st_gain": results[spec["id"]]["st_gain"], "lt_gain": results[spec["id"]]["lt_gain"]}
+              "taxable_st_gain": results[spec["id"]]["taxable_st_gain"],
+              "taxable_lt_gain": results[spec["id"]]["taxable_lt_gain"]}
              for spec in sale_specs), key=lambda e: e["date"])
         _apply_interest_deduction(realized, interest, excluded_years=excluded_years)
         interest_deduction_total, tax_savings_from_deduction = _deduction_totals(realized, _ts_dict(ts_row))

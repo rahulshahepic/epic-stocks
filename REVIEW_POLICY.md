@@ -173,8 +173,10 @@ available for each supported implementer. See #908 for the live cutover evidence
 
 ### Review ownership and re-review
 
-Use one review status at a time. Authorship, holds, and review claims are
-independent of these labels. A claim lives in the conversation.
+One review status should remain after each transition. Labels can overlap
+briefly while GitHub updates them or a newer request arrives during review.
+Authorship, holds, and review claims are independent of these labels. A claim
+lives in the conversation.
 
 | Status | Next action |
 | --- | --- |
@@ -224,19 +226,21 @@ independent of these labels. A claim lives in the conversation.
   when asking for re-review. A Claude implementer subscribes to the PR's
   activity in the same turn as its first review request.
   The claimant reviews the new head, resolves addressed threads, and
-  controls `Under Review`, `Waiting for Changes`, and `Ready to merge`.
+  controls `Under Review`, `Waiting for Changes`, and `Ready to merge`
+  except for the implementer's superseded-label cleanup under **Request review**.
   Other reviewers can share advisory findings in comments. A later run of the
   same named review routine resumes the same claim once the earlier run has
   finished or two hours pass with no review activity (review comments,
   review-label changes, or thread updates). Record which run is resuming,
   then recheck the current head and outstanding threads. If a routine
   encounters another reviewer's stale claim, notify Rahul so he can authorize
-  a handoff. The claimant retains control of the labels and threads until the
-  same routine resumes or an explicit handoff is recorded.
+  a handoff. The claimant keeps the claim and its threads until the same routine
+  resumes or an explicit handoff is recorded. The implementer may still perform
+  the narrow status transition under **Request review**.
 - **Record an explicit handoff.** A different reviewer or routine can take over
   only after the claimant posts a release or Rahul authorizes a replacement.
-  Record the handoff and new claim in the PR conversation before changing
-  labels, resolving the prior reviewer's threads, or issuing a verdict.
+  The incoming reviewer records the handoff and new claim in the PR conversation
+  before changing status labels, resolving threads, or issuing a verdict.
   A delay, a push, or a new review request leaves the existing claim in place.
   On an older PR with no claim comment, use the latest reviewer's activity
   and status to identify the active reviewer. Ask Rahul to assign a reviewer

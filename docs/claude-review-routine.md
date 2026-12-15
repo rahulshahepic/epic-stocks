@@ -53,7 +53,9 @@ account. It does not identify the assistant.
   without review activity, this routine can resume its own claim. For a stale
   claim by someone else, notify Rahul and leave the PR alone.
 - The claimant owns `Under Review`, `Waiting for Changes`, `Ready to merge`
-  and its review threads. Set `Under Review` after validating the request
+  and its review threads. The implementer may retire superseded verdict labels
+  as described under **Request review** in REVIEW_POLICY.md. Set `Under Review`
+  after validating the request
   and claim, then remove `Needs Review` and stale verdict labels for that
   batch. Re-read the live head and request during transitions and preserve
   newer requests.
@@ -84,8 +86,9 @@ account. It does not identify the assistant.
   `Waiting for Changes`. Clear other status labels belonging to that batch.
   If review stops before a verdict, clear `Under Review` and restore
   `Needs Review` if the current-head request is still pending.
-- If someone changed your status labels or resolved your threads without a
-  handoff, verify ownership, restore the correct review state, and notify Rahul.
+- If someone changed status labels or resolved threads outside their authority,
+  verify ownership, restore the correct review state, and notify Rahul. Treat
+  an implementer's valid re-request transition as authorized.
   To hand off, post `Review release: Claude (Claude review routine), head <full SHA>`
   and stop changing labels.
 - Merge only when authorized by REVIEW_POLICY.md and every applicable review,

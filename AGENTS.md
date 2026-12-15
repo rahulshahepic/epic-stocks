@@ -19,7 +19,8 @@ approving or merging a pull request. It applies to all contributors and agents.
   The existing eligible claimant owns re-review. The
   claim survives pushes and `Waiting for Changes`. A subsequent run of the same review
   routine can resume the claim. The claimant owns review threads and the
-  `Under Review`, `Waiting for Changes`, and `Ready to merge` labels.
+  `Under Review`, `Waiting for Changes`, and `Ready to merge` labels, with
+  the implementer exception under **Request review** in REVIEW_POLICY.md.
   A new reviewer needs a recorded release or Rahul-authorized handoff.
   On a promotion PR, record everyone who prepared the promotion itself and
   label the assistants among them. List carried feature implementers and

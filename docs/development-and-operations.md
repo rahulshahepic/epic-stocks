@@ -290,6 +290,28 @@ and financial result checks with the local SQLite test setup:
 E2E_LOCAL=1 PLAYWRIGHT_SPECS="e2e/site-accessibility.spec.ts e2e/populated-contrast.spec.ts" ./e2e.sh
 ```
 
+#### Browser evidence in CI
+
+The e2e job runs Playwright four times. The normal suite checks 61 named
+captures. The card and settings run supplies a synthetic screenshot account
+and checks nine images. The staging run enables fictional workspaces and
+checks 15 images. The encrypted reporting run exercises private attachments
+and deletion with a disposable encryption key.
+
+The normal run skips the staging-only workspace cases and encrypted reporting
+until those dedicated runs. The screenshot catalog is opt-in except for the
+selected card and settings tests. The submission recording is a separate
+opt-in task. Other skips fail CI, as does any skip in a dedicated run.
+
+When adding a required capture, update [the reporter](../scripts/browser-evidence.cjs),
+its [tests](../scripts/browser-evidence.test.cjs) and the matching upload paths in
+[test.yml](../.github/workflows/test.yml). Run `node --test scripts/browser-evidence.test.cjs`.
+An unchanged checkout image cannot satisfy a capture requirement. The
+`browser-attempts-<commit>` artifact records test IDs, locations, timings,
+retries, outcomes and missing filenames for 14 days. Match the location to
+the job log for failure details. The artifact excludes browser storage,
+request data and raw errors.
+
 #### Regenerating Screenshots
 
 First-time setup:

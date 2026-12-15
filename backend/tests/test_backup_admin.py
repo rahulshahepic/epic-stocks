@@ -150,3 +150,52 @@ def test_handoff_rejects_symlinks_and_oversized_files(host_settings, tmp_path):
     (directory / "settings.json").unlink()
     (directory / "settings.json").write_text("x" * 8193)
     assert backup_admin.status()["state"] == "invalid_settings"
+
+
+@pytest.mark.parametrize("fault", [
+    "legacy", "future", "invalid", "overflow", "pending", "destination", "corrupt", "prune_error", "missing_count",
+])
+def test_unverified_inventory_keeps_markers(host_settings, fault):
+    from services.tombstones import _pruning_window
+
+    directory, snapshot = host_settings
+    now = datetime.now(timezone.utc)
+    settings = {"version": 1, "environment": "staging", **SETTINGS}
+    path = directory / "settings.json"
+    backup_admin.write_json(path, settings)
+    inventory = {"oldest_retained_utc": (now - timedelta(days=50)).isoformat(), "pruned_runs": 0}
+    observed(snapshot, **inventory)
+    assert _pruning_window(now) == 51
+    if fault == "pending":
+        backup_admin.write_json(path, {**settings, "retention_days": 1})
+    elif fault == "corrupt":
+        path.write_text("{")
+    elif fault == "destination":
+        inventory["backup_destination_id"] = "f" * 64
+    elif fault == "prune_error":
+        inventory["prune_error"] = "DELETE failed: HTTP 500"
+    elif fault == "missing_count":
+        del inventory["pruned_runs"]
+    elif fault == "legacy":
+        del inventory["oldest_retained_utc"]
+    else:
+        inventory["oldest_retained_utc"] = {
+            "future": (now + timedelta(days=1)).isoformat(),
+            "invalid": "invalid", "overflow": "0001-01-01T00:00:00+10:00",
+        }[fault]
+    observed(snapshot, **inventory)
+    assert _pruning_window(now) is None
+
+
+def test_admin_mcp_and_http_report_same_retained_archive(client, host_settings):
+    from tests.test_mcp_admin import _admin_session
+    from scaffold.oauth.scopes import ADMIN_READ, ADMIN_OPERATE
+
+    _, limited = _admin_session(client, [ADMIN_READ])
+    assert "admin:operate" in limited("admin_get_backups", {}, ok=False)
+    _, call = _admin_session(client, [ADMIN_READ, ADMIN_OPERATE])
+    oldest = (datetime.now(timezone.utc) - timedelta(days=45)).isoformat()
+    observed(host_settings[1], oldest_retained_utc=oldest, pruned_runs=1)
+    status = call("admin_get_backups")["result"]
+    assert status["backup"]["oldest_retained_utc"] == oldest
+    assert status == client.get("/api/admin/backups").json()

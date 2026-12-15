@@ -203,11 +203,11 @@ def test_entries_survive_while_backups_are_unverified(tmp_path, monkeypatch):
         backup_admin.write_json(folder / protocol.FILE_NAME,
                                 {"version": protocol.VERSION, "entries": old})
 
-    monkeypatch.setattr(tombstones_module, "_backups_running", lambda: False)
+    monkeypatch.setattr(tombstones_module, "_pruning_window", lambda now: None)
     assert record_deletion("google", "sub-new", datetime.now(timezone.utc)) is True
     assert len(_entries(path)) == 11
 
-    monkeypatch.setattr(tombstones_module, "_backups_running", lambda: True)
+    monkeypatch.setattr(tombstones_module, "_pruning_window", lambda now: 30)
     assert record_deletion("google", "sub-newer", datetime.now(timezone.utc)) is True
     kept = _entries(path)
     kept_subjects = {e["subject_hash"] for e in kept}

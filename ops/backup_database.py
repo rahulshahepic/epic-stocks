@@ -259,6 +259,7 @@ def prune(store, environment, now, retention_days):
             runs.setdefault(parts[1], []).append(key)
     complete = sorted((s for s, keys in runs.items() if f"{environment}/{s}/manifest.json" in keys), reverse=True)
     deleted = 0
+    retained = set(complete)
     for stamp, keys in runs.items():
         age = now - datetime.strptime(stamp, STAMP_FORMAT).replace(tzinfo=timezone.utc)
         if stamp in complete:
@@ -270,7 +271,11 @@ def prune(store, environment, now, retention_days):
             for key in sorted(keys, key=lambda k: not k.endswith("manifest.json")):
                 store.delete(key)
             deleted += 1
-    return deleted
+            retained.discard(stamp)
+    oldest = None
+    if now.strftime(STAMP_FORMAT) in retained:
+        oldest = datetime.strptime(min(retained), STAMP_FORMAT).replace(tzinfo=timezone.utc).isoformat()
+    return deleted, oldest
 
 
 def write_status(path, **fields):
@@ -353,9 +358,9 @@ def run(environment, deploy_path, status_path=STATUS_FILE, env=os.environ, now=N
         write_status(status_path, **context, last_attempt_utc=attempt, duration_seconds=round(time.monotonic() - started, 3),
                      last_result="failed", error=str(exc)[:120] if isinstance(exc, BackupError) else type(exc).__name__)
         raise
-    deleted, prune_error = None, None
+    deleted = oldest = prune_error = None
     try:
-        deleted = prune(store, environment, now, cfg["retention_days"])
+        deleted, oldest = prune(store, environment, now, cfg["retention_days"])
     except (BackupError, OSError, ValueError, ET.ParseError) as exc:
         prune_error = str(exc)[:120] if isinstance(exc, BackupError) else type(exc).__name__
         print(f"Backup uploaded; retention cleanup failed: {prune_error}", file=sys.stderr)
@@ -363,6 +368,7 @@ def run(environment, deploy_path, status_path=STATUS_FILE, env=os.environ, now=N
     write_status(status_path, **context, last_attempt_utc=attempt, last_result="success", last_success_utc=attempt,
                  last_run=stamp, last_success_run=stamp, error=None, database_plaintext_bytes=plain_size,
                  database_encrypted_bytes=encrypted_size, pruned_runs=deleted, prune_error=prune_error,
+                 oldest_retained_utc=oldest,
                  secrets_encrypted_bytes=len(secrets_blob), duration_seconds=duration, last_success_duration_seconds=duration,
                  backup_destination_id=destination_id(settings) if settings else None)
     print(f"Uploaded {prefix} ({plain_size} database bytes); "

@@ -25,6 +25,9 @@ def pg():
     engine = create_engine(url, connect_args={'options': f'-csearch_path={schema}'})
     Base.metadata.create_all(engine)
     factory = sessionmaker(bind=engine)
+    from scaffold.crypto import initialize_master_key
+    with factory() as db:
+        initialize_master_key(db)
     def run(fn, *args, **kwargs):
         with factory() as db:
             out = fn(db, *args, **kwargs)

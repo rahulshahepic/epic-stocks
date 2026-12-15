@@ -558,3 +558,115 @@ def test_rotation_refuses_missing_key_metadata(client, db_session, missing):
         assert crypto.ENCRYPTION_MASTER_KEY == original
         assert not _get_maintenance_state(db_session)
         assert _get_snapshot(db_session) is None
+
+
+def test_rotation_includes_provisioning_during_snapshot_commit(client, db_session, monkeypatch):
+    from scaffold import crypto
+    from scaffold.models import User
+    from scaffold.routers import admin
+    from scaffold.routers.auth_router import _ensure_user_key
+    from tests.conftest import TestSession
+
+    original = admin._begin_rotation
+    expected = {}
+
+    def provision(db, snapshot):
+        assert original(db, snapshot)
+        # The recovery commit released the first transaction's locks.
+        with TestSession() as other:
+            other.add(User(email="new@example.invalid", google_id="new"))
+            other.commit()
+            legacy = other.query(User).filter_by(google_id="legacy").one()
+            _ensure_user_key(legacy, other)
+            for user in other.query(User).all():
+                expected[user.id] = crypto.decrypt_user_key(user.encrypted_key)
+        return True
+
+    with _admin_env():
+        _register_admin(client)
+        db_session.add(User(email="legacy@example.invalid", google_id="legacy"))
+        db_session.flush()
+        db_session.execute(text("UPDATE users SET encrypted_key=NULL WHERE google_id='legacy'"))
+        db_session.commit()
+        monkeypatch.setattr(admin, "_begin_rotation", provision)
+        assert _parse_sse(client.post("/api/admin/rotate-key").text)[-1]["step"] == "done"
+        assert len(expected) == 3
+        assert {u.id: crypto.decrypt_user_key(u.encrypted_key)
+                for u in db_session.query(User).all()} == expected
+
+
+@pytest.mark.skipif(not os.getenv("TEST_POSTGRES_URL"), reason="CI supplies TEST_POSTGRES_URL")
+def test_postgres_key_writers_and_rotation_exclude_each_other(monkeypatch):
+    from uuid import uuid4
+    from sqlalchemy import create_engine
+    from sqlalchemy.exc import OperationalError
+    from sqlalchemy.orm import Session
+    from database import Base
+    from scaffold import crypto
+    from scaffold.models import User
+    from scaffold.routers.admin import key_rotation_events
+
+    url = os.environ["TEST_POSTGRES_URL"]
+    schema = "rotation_" + uuid4().hex
+    raw = create_engine(url)
+    with raw.begin() as conn:
+        conn.execute(text(f"CREATE SCHEMA {schema}"))
+    engine = create_engine(url, connect_args={"options": f"-csearch_path={schema}"})
+    try:
+        Base.metadata.create_all(engine)
+        with Session(engine) as admin, Session(engine) as writer:
+            crypto.initialize_master_key(admin)
+            old = crypto.ENCRYPTION_MASTER_KEY
+            writer.add(User(email="before@example.invalid", google_id="before"))
+            writer.flush()
+            before = crypto.decrypt_user_key(writer.query(User).one().encrypted_key)
+            with pytest.raises(OperationalError) as blocked:
+                admin.execute(text("SELECT value FROM system_settings "
+                                   "WHERE key='master_key' FOR UPDATE NOWAIT"))
+            assert blocked.value.orig.pgcode == "55P03"
+            admin.rollback()
+            writer.commit()
+
+            events = key_rotation_events(admin)
+            assert [next(events)["step"] for _ in range(3)] == [
+                "snapshot", "maintenance", "rotating",
+            ]
+            writer.execute(text("SET LOCAL lock_timeout = '250ms'"))
+            with pytest.raises(OperationalError) as blocked:
+                crypto.provision_user_key(writer.connection())
+            assert blocked.value.orig.pgcode == "55P03"
+            writer.rollback()
+            assert list(events)[-1]["step"] == "done"
+
+            # A second replica still has the previous master cached.
+            with monkeypatch.context() as stale:
+                stale.setattr(crypto, "ENCRYPTION_MASTER_KEY", old)
+                writer.add(User(email="after@example.invalid", google_id="after"))
+                writer.commit()
+            keys = {u.google_id: crypto.decrypt_user_key(u.encrypted_key)
+                    for u in writer.query(User).all()}
+            assert keys["before"] == before
+            assert len(keys["after"]) == 32
+    finally:
+        engine.dispose()
+        with raw.begin() as conn:
+            conn.execute(text(f"DROP SCHEMA {schema} CASCADE"))
+        raw.dispose()
+
+
+def test_stale_legacy_login_cannot_replace_provisioned_key(client, db_session):
+    from scaffold.models import User
+    from scaffold.routers.auth_router import _ensure_user_key
+    from tests.conftest import TestSession
+
+    register_user(client, "legacy@example.invalid")
+    db_session.execute(text("UPDATE users SET encrypted_key=NULL"))
+    db_session.commit()
+    stale = db_session.query(User).one()
+    assert stale.encrypted_key is None
+    with TestSession() as winner:
+        user = winner.query(User).one()
+        _ensure_user_key(user, winner)
+        original = user.encrypted_key
+    _ensure_user_key(stale, db_session)
+    assert original and stale.encrypted_key == original

@@ -4,18 +4,18 @@ from sqlalchemy.orm import Mapped, mapped_column, reconstructor, relationship, v
 from database import Base
 from scaffold.crypto import (
     EncryptedFloat, EncryptedInt, EncryptedString, EncryptedDate, EncryptedJSON,
-    encryption_enabled, encrypt_user_key, generate_user_key,
+    provision_user_key,
 )
 
 
-def _new_user_key() -> str | None:
+def _new_user_key(context) -> str | None:
     """Per-user data key for a row being inserted, or None when encryption is off.
 
     A column default rather than something each caller remembers: a user without
     a key writes plaintext, and that is exactly the failure the encrypted columns
     exist to prevent.
     """
-    return encrypt_user_key(generate_user_key()) if encryption_enabled() else None
+    return provision_user_key(context.connection)
 
 
 class User(Base):

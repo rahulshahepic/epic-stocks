@@ -1846,9 +1846,8 @@ def key_rotation_events(db: Session):
         yield event("error", "Another rotation is already in progress")
         return
 
-    snapshot = dict(db.execute(
-        text("SELECT id, encrypted_key FROM users WHERE encrypted_key IS NOT NULL")
-    ).all())
+    user_keys = text("SELECT id, encrypted_key FROM users WHERE encrypted_key IS NOT NULL")
+    snapshot = dict(db.execute(user_keys).all())
     if not _begin_rotation(db, snapshot):
         yield event("error", "A rotation snapshot already exists. Check rotation status before retrying.")
         return
@@ -1863,9 +1862,16 @@ def key_rotation_events(db: Session):
 
     error_msg = None
     try:
+        # Wait for key writers, then include accounts provisioned across
+        # the snapshot commit. Later writers wait for the new master.
+        if db.get_bind().dialect.name == "postgresql":
+            db.execute(text(
+                "SELECT value FROM system_settings WHERE key = 'master_key' FOR UPDATE"
+            )).scalar_one()
+        current = dict(db.execute(user_keys).all())
         new_master = secrets.token_hex(32)
         new_wrapped = {uid: _wrap(_unwrap(key, old_master), new_master)
-                       for uid, key in snapshot.items()}
+                       for uid, key in current.items()}
         yield event("rotating", f"Re-wrapped {len(new_wrapped)} user key(s)")
 
         for uid, new_enc in new_wrapped.items():

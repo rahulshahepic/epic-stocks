@@ -251,6 +251,40 @@ describe('Admin', () => {
     })
   })
 
+  it('shows the three disabling actions when operational switches are active', async () => {
+    mockFetch({
+      '/api/admin/stats': STATS, '/api/admin/users': USERS_RESPONSE, '/api/admin/blocked': [],
+      '/api/admin/maintenance': { active: true }, '/api/admin/epic-mode': { active: true },
+      '/api/admin/flexible-payoff': { active: true },
+    })
+    renderPage('#maintenance')
+    for (const name of ['Disable Maintenance', 'Disable Epic Mode', 'Disable']) {
+      expect(await screen.findByRole('button', { name: new RegExp(`^${name}$`) })).toBeEnabled()
+    }
+  })
+
+  it('offers a keyboard-operable unblock control for an invitation-blocked user', async () => {
+    mockFetch({
+      '/api/admin/stats': STATS, '/api/admin/users': USERS_RESPONSE, '/api/admin/blocked': [],
+      '/api/admin/users/2/detail': { ...USER_DETAIL_REGULAR, sending_blocked: true, sending_block_reason: 'Test block' },
+    })
+    renderPage('#users')
+    const opener = await screen.findByRole('button', { name: /user@test.com/ })
+    await userEvent.click(opener)
+    const dialog = await screen.findByRole('dialog', { name: 'user@test.com' })
+    const unblock = await screen.findByRole('button', { name: 'Unblock Sending' })
+    expect(unblock).toBeEnabled()
+    expect(screen.getByText('Blocked — Test block')).toBeInTheDocument()
+    expect(dialog).toHaveFocus()
+    await userEvent.tab()
+    expect(screen.getByRole('button', { name: /^Close$/ })).toHaveFocus()
+    await userEvent.tab({ shift: true })
+    expect(screen.getByRole('button', { name: 'Delete User' })).toHaveFocus()
+    await userEvent.keyboard('{Escape}')
+    expect(dialog).not.toBeInTheDocument()
+    expect(opener).toHaveFocus()
+  })
+
   it('delete requires confirmation click in user detail card', async () => {
     mockFetch({ '/api/admin/stats': STATS, '/api/admin/users': USERS_RESPONSE, '/api/admin/blocked': [], '/api/admin/users/2/detail': USER_DETAIL_REGULAR })
     renderPage('#users')
@@ -298,6 +332,11 @@ describe('Admin', () => {
     await waitFor(() => {
       expect(screen.getByRole('button', { name: 'Send' })).toBeInTheDocument()
     })
+    const notify = screen.getByRole('dialog', { name: 'Notify — User' })
+    expect(notify).toHaveFocus()
+    await userEvent.keyboard('{Escape}')
+    expect(notify).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Send Notification' })).toHaveFocus()
   })
 
   it('Notify button opens modal scoped to that user', async () => {

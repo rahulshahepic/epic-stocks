@@ -338,7 +338,7 @@ captures in the PR or link the relevant CI artifact.
 
 ### Project Structure
 
-`frontend/src/scaffold/components/SectionNavigation.tsx` provides the category list, desktop sidebar and hash navigation used by Settings, Site Admin, Content Admin, Retirement assumptions and the Compensation Calculator.
+`frontend/src/scaffold/components/SectionNavigation.tsx` provides the category list, desktop sidebar and hash navigation used by Settings, Site Admin, Content Admin, Retirement assumptions and the Compensation Calculator. Site Admin's user-detail and notification dialogs use `frontend/src/scaffold/pages/admin/useDialogKeyboard.ts` for local keyboard navigation, initial focus and restoring the opener.
 
 Problem reporting uses `frontend/src/scaffold/components/ReportProblem.tsx`, `backend/scaffold/routers/reports.py` and `backend/scaffold/sensitive_reports.py`. Browser Admin and the admin MCP share the support service. The [architecture notes](problem-reporting.md) cover encryption, permissions, audit and lifecycle.
 

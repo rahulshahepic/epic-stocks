@@ -3,6 +3,7 @@ import { api } from '../../../api.ts'
 import type { AdminUser, UserDetail } from '../../../api.ts'
 import { formatDate } from './format.ts'
 import ModalPortal from '../../components/ModalPortal.tsx'
+import { useDialogKeyboard } from './useDialogKeyboard.ts'
 
 /**
  * One user's record, and the actions an admin can take on it. Fetches its own
@@ -16,6 +17,7 @@ export function UserDetailModal({ user, onClose, onChanged, onNotify, onError }:
   onNotify: (u: { id: number; name: string | null; email: string }) => void
   onError: (message: string) => void
 }) {
+  const keyboard = useDialogKeyboard(onClose)
   const [detail, setDetail] = useState<UserDetail | null>(null)
   const [loading, setLoading] = useState(true)
   const [action, setAction] = useState('')
@@ -49,7 +51,7 @@ export function UserDetailModal({ user, onClose, onChanged, onNotify, onError }:
 
   return (
     <ModalPortal><div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4" onClick={() => onClose()}>
-      <div className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-lg bg-cs-surface p-5 shadow-xl " onClick={e => e.stopPropagation()}>
+      <div {...keyboard} role="dialog" aria-modal="true" aria-label={user.email} className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-lg bg-cs-surface p-5 shadow-xl " onClick={e => e.stopPropagation()}>
         <div className="mb-4 flex items-center justify-between">
           <div>
             <h3 className="text-sm font-semibold text-cs-text">
@@ -90,8 +92,8 @@ export function UserDetailModal({ user, onClose, onChanged, onNotify, onError }:
                 <p>Email notifications: {detail.email_notifications_enabled === null
                   ? 'Not configured'
                   : detail.email_notifications_enabled
-                    ? <span className="text-green-600 dark:text-green-400">Enabled</span>
-                    : <span className="text-red-500">Disabled (unsubscribed)</span>}
+                    ? <span className="text-green-700 dark:text-green-400">Enabled</span>
+                    : <span className="text-red-700 dark:text-red-400">Disabled (unsubscribed)</span>}
                 {detail.email_notifications_enabled === false && (
                   <button
                     onClick={async () => {
@@ -101,13 +103,13 @@ export function UserDetailModal({ user, onClose, onChanged, onNotify, onError }:
                       setAction('')
                     }}
                     disabled={!!action}
-                    className="ml-2 text-rose-600 hover:text-rose-800 underline "
+                    className="ml-2 text-cs-brand hover:text-cs-brand-hover underline "
                   >re-enable</button>
                 )}
                 </p>
                 <p>Invitation opt-out: {detail.invitation_opt_out
-                  ? <span className="text-red-500">Yes</span>
-                  : <span className="text-green-600 dark:text-green-400">No</span>}
+                  ? <span className="text-red-700 dark:text-red-400">Yes</span>
+                  : <span className="text-green-700 dark:text-green-400">No</span>}
                 {detail.invitation_opt_out && (
                   <button
                     onClick={async () => {
@@ -117,13 +119,13 @@ export function UserDetailModal({ user, onClose, onChanged, onNotify, onError }:
                       setAction('')
                     }}
                     disabled={!!action}
-                    className="ml-2 text-rose-600 hover:text-rose-800 underline "
+                    className="ml-2 text-cs-brand hover:text-cs-brand-hover underline "
                   >clear</button>
                 )}
                 </p>
                 <p>Sending invitations: {detail.sending_blocked
-                  ? <span className="text-red-500">Blocked{detail.sending_block_reason ? ` — ${detail.sending_block_reason}` : ''}</span>
-                  : <span className="text-green-600 dark:text-green-400">Allowed</span>}
+                  ? <span className="text-red-700 dark:text-red-400">Blocked{detail.sending_block_reason ? ` — ${detail.sending_block_reason}` : ''}</span>
+                  : <span className="text-green-700 dark:text-green-400">Allowed</span>}
                 </p>
               </div>
             </div>
@@ -185,7 +187,7 @@ export function UserDetailModal({ user, onClose, onChanged, onNotify, onError }:
                       setAction('')
                     }}
                     disabled={!!action}
-                    className="rounded px-3 py-1.5 text-xs font-medium text-white bg-green-600 hover:bg-green-700 disabled:opacity-50"
+                    className="rounded px-3 py-1.5 text-xs font-medium text-white bg-green-700 hover:bg-green-800 disabled:opacity-50"
                   >
                     Unblock Sending
                   </button>
@@ -200,7 +202,7 @@ export function UserDetailModal({ user, onClose, onChanged, onNotify, onError }:
                       setAction('')
                     }}
                     disabled={!!action}
-                    className="rounded px-3 py-1.5 text-xs font-medium text-white bg-amber-600 hover:bg-amber-700 disabled:opacity-50"
+                    className="rounded px-3 py-1.5 text-xs font-medium text-white bg-amber-700 hover:bg-amber-800 disabled:opacity-50"
                   >
                     Block Sending
                   </button>
@@ -223,7 +225,7 @@ export function UserDetailModal({ user, onClose, onChanged, onNotify, onError }:
                       }
                     }}
                     disabled={!!action}
-                    className="rounded px-3 py-1.5 text-xs font-medium text-white bg-orange-600 hover:bg-orange-700 disabled:opacity-50"
+                    className="rounded px-3 py-1.5 text-xs font-medium text-white bg-orange-700 hover:bg-orange-800 disabled:opacity-50"
                   >
                     Reset Invitations
                   </button>
@@ -245,7 +247,7 @@ export function UserDetailModal({ user, onClose, onChanged, onNotify, onError }:
                       }
                     }}
                     disabled={!!action}
-                    className="rounded px-3 py-1.5 text-xs font-medium text-white bg-sky-600 hover:bg-sky-700 disabled:opacity-50"
+                    className="rounded px-3 py-1.5 text-xs font-medium text-white bg-sky-700 hover:bg-sky-800 disabled:opacity-50"
                   >
                     {isContentAdmin ? 'Revoke Content Admin' : 'Make Content Admin'}
                   </button>
@@ -268,7 +270,7 @@ export function UserDetailModal({ user, onClose, onChanged, onNotify, onError }:
                       }
                     }}
                     className={`rounded px-3 py-1.5 text-xs font-medium text-white ${
-                      confirmDelete === detail.id ? 'bg-red-600 hover:bg-red-700' : 'bg-gray-400 hover:bg-gray-500'
+                      confirmDelete === detail.id ? 'bg-red-600 hover:bg-red-700' : 'bg-gray-600 hover:bg-gray-700'
                     }`}
                   >
                     {confirmDelete === detail.id ? 'Confirm Delete' : 'Delete User'}

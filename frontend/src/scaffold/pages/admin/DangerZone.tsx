@@ -60,7 +60,7 @@ export function DangerZone({
             }}
             className={`ml-4 shrink-0 rounded-md px-3 py-1.5 text-xs font-semibold text-white transition-colors disabled:opacity-50 ${
               maintenanceActive
-                ? 'bg-green-600 hover:bg-green-700'
+                ? 'bg-green-700 hover:bg-green-800'
                 : 'bg-red-600 hover:bg-red-700'
             }`}
           >
@@ -106,7 +106,7 @@ export function DangerZone({
             }}
             className={`ml-4 shrink-0 rounded-md px-3 py-1.5 text-xs font-semibold text-white transition-colors disabled:opacity-50 ${
               epicModeActive
-                ? 'bg-green-600 hover:bg-green-700'
+                ? 'bg-green-700 hover:bg-green-800'
                 : 'bg-cs-brand hover:bg-cs-brand-hover'
             }`}
           >
@@ -153,7 +153,7 @@ export function DangerZone({
             }}
             className={`ml-4 shrink-0 rounded-md px-3 py-1.5 text-xs font-semibold text-white transition-colors disabled:opacity-50 ${
               flexiblePayoffActive
-                ? 'bg-green-600 hover:bg-green-700'
+                ? 'bg-green-700 hover:bg-green-800'
                 : 'bg-cs-brand hover:bg-cs-brand-hover'
             }`}
           >

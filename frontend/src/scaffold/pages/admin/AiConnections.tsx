@@ -399,15 +399,15 @@ export function AiConnections({ onError }: { onError: (message: string) => void 
           )}
 
           {usage.users.length > 0 && (
-            <div className="mt-3 overflow-x-auto">
+            <div role="region" aria-label="AI connection usage by account" tabIndex={0} className="mt-3 overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead className="text-cs-muted">
                   <tr>
-                    <th className="pb-1 pr-3 font-medium">Account</th>
-                    <th className="pb-1 pr-3 font-medium">Assistants</th>
-                    <th className="pb-1 pr-3 font-medium">Last used</th>
-                    <th className="pb-1 pr-3 text-right font-medium">7d</th>
-                    <th className="pb-1 text-right font-medium">30d</th>
+                    <th scope="col" className="pb-1 pr-3 font-medium">Account</th>
+                    <th scope="col" className="pb-1 pr-3 font-medium">Assistants</th>
+                    <th scope="col" className="pb-1 pr-3 font-medium">Last used</th>
+                    <th scope="col" className="pb-1 pr-3 text-right font-medium">7d</th>
+                    <th scope="col" className="pb-1 text-right font-medium">30d</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-cs-border">

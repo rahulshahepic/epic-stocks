@@ -380,6 +380,12 @@ jobs:
                            "admin-report-retry", "account-delete-retry", "content-rate-retry",
                            "growth-retry")
           ]
+          expected += [
+              f"admin-{name}-{theme}-{size}.png"
+              for theme in ("light", "dark")
+              for size in ("mobile", "desktop")
+              for name in ("active-pauses", "usage", "blocked-sender")
+          ]
           missing = [name for name in expected if not any(results.rglob(name))]
           if missing:
               raise SystemExit("Missing workflow evidence: " + ", ".join(missing))
@@ -398,6 +404,9 @@ jobs:
             frontend/test-results/**/account-delete-retry-*.png
             frontend/test-results/**/content-rate-retry-*.png
             frontend/test-results/**/growth-retry-*.png
+            frontend/test-results/**/admin-active-pauses-*.png
+            frontend/test-results/**/admin-usage-*.png
+            frontend/test-results/**/admin-blocked-sender-*.png
           if-no-files-found: error
           retention-days: 14
 

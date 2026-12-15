@@ -28,6 +28,11 @@ jobs:
 
   deploy:
     needs: [caddy-validate, test-deploy-commit]
+    # Distinct production commits must be able to await approval independently.
+    # The checkout lock serializes them after approval.
+    concurrency:
+      group: epic-deploy-${{ github.ref_name == 'main' && github.sha || 'staging' }}
+      queue: max
     runs-on: ubuntu-latest
     environment: ${{ github.ref_name == 'main' && 'production' || 'staging' }}
     steps:
@@ -298,3 +303,30 @@ jobs:
             if [ "${{ github.ref_name }}" = "staging" ]; then
               docker compose exec -T app python -m directory_reviewer_smoke
             fi
+
+  record-deployment:
+    needs: deploy
+    if: success() && github.ref_type == 'branch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Create and verify rollback tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          target=staging
+          if [[ "$GITHUB_REF_NAME" == main ]]; then target=production; fi
+          tag="tags/deployed/$target/$GITHUB_RUN_ID"
+          api="repos/$GITHUB_REPOSITORY/git"
+          # A retry of this run may already have created the correct tag.
+          if ! gh api --method POST "$api/refs" -f "ref=refs/$tag" -f "sha=$GITHUB_SHA" >/dev/null; then
+            echo "Checking for an existing deployment tag."
+          fi
+          actual=$(gh api "$api/ref/$tag" --jq .object.sha)
+          if [[ "$actual" != "$GITHUB_SHA" ]]; then
+            echo "::error::Unexpected commit for $tag. Refusing to move it."
+            exit 1
+          fi
+          echo "$tag verified at $actual"

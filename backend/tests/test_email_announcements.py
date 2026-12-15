@@ -8,6 +8,7 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 
 from scaffold import email_announcements as announcements
+from scaffold.email_sender import send_email as real_send_email
 from scaffold.models import BlockedEmail, EmailPreference, User
 from scaffold.oauth.models import AdminActionJournal, AdminActionRequest
 from scaffold.oauth.scopes import ADMIN_OPERATE, ADMIN_READ
@@ -301,3 +302,66 @@ def test_notices_migration_defaults_on_for_existing_and_new_users():
             migration.upgrade()
         db.exec_driver_sql("INSERT INTO users (id) VALUES (3)")
         assert db.exec_driver_sql("SELECT announcement_email_enabled FROM users ORDER BY id").scalars().all() == [1, 0, 1]
+
+
+@pytest.mark.parametrize("provider,problem,expected", [
+    ("resend", 422, "failed"),
+    ("resend", 408, "uncertain"),
+    ("resend", 409, "uncertain"),
+    ("resend", 503, "uncertain"),
+    ("smtp", "rejected", "failed"),
+    ("smtp", "disconnect", "uncertain"),
+])
+def test_provider_retry_only_after_definite_rejection(client, db_session, monkeypatch, provider, problem, expected):
+    import smtplib
+    from unittest.mock import MagicMock
+
+    import httpx
+
+    monkeypatch.setenv("EMAIL_PROVIDER", provider)
+    monkeypatch.setenv("SMTP_HOST", "smtp.example.test")
+    monkeypatch.setenv("SMTP_FROM", "sender@example.com")
+    recipient = "recipient@example.com"
+    _user(client, recipient)
+    _user(client, "optout@example.com", notices=False)
+    register_user(client, "admin@example.com")
+    row = client.post(URL, json=DRAFT).json()
+    assert row["recipient_count"] == 1
+    path = f"{URL}/{row['id']}"
+    assert client.post(path + "/approve", json={"expected_round": 0}).status_code == 200
+
+    deliveries = []
+
+    def post(url, *, json, **kwargs):
+        deliveries.extend(json["to"])
+        assert json["headers"]["List-Unsubscribe-Post"] == "List-Unsubscribe=One-Click"
+        status = problem if len(deliveries) == 1 else 200
+        return httpx.Response(status, request=httpx.Request("POST", url))
+
+    def sendmail(sender, recipients, message):
+        deliveries.extend(recipients)
+        assert "List-Unsubscribe-Post: List-Unsubscribe=One-Click" in message
+        if len(deliveries) == 1:
+            if problem == "rejected":
+                raise smtplib.SMTPDataError(550, b"Rejected")
+            raise smtplib.SMTPServerDisconnected()
+
+    smtp = MagicMock()
+    smtp.return_value.__enter__.return_value.sendmail.side_effect = sendmail
+    monkeypatch.setattr(smtplib, "SMTP", smtp)
+    monkeypatch.setattr(httpx, "post", post)
+    monkeypatch.setattr("scaffold.email_sender.send_email", real_send_email)
+    assert announcements.dispatch(db_session, pause=0)
+    first = client.get(path).json()
+    assert first["counts"][expected] == 1 and first["counts"]["accepted"] == 0
+    retry = client.post(path + "/approve", json={"retry": True, "expected_round": 1})
+    if expected == "failed":
+        assert retry.status_code == 200
+        assert announcements.dispatch(db_session, pause=0)
+        assert client.get(path).json()["counts"]["accepted"] == 1
+        assert deliveries == [recipient, recipient]
+    else:
+        assert retry.status_code == 400
+        assert client.get(path).json()["counts"]["uncertain"] == 1
+        assert deliveries == [recipient]
+    assert not announcements.dispatch(db_session, pause=0)

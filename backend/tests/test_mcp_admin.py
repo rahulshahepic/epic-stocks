@@ -710,7 +710,8 @@ def test_revoke_needs_admin_write(client):
 
 def test_the_journal_records_targets_before_and_after_from_both_surfaces(client, db_session):
     from scaffold.models import UserReport
-    db_session.add(UserReport(message="secret report body 4111", source="manual", status="new"))
+    from scaffold.oauth.models import AdminActionJournal
+    db_session.add(UserReport(message="secret report body journal-canary-4111", source="manual", status="new"))
     db_session.commit()
     with patch.dict(os.environ, {"ADMIN_EMAIL": "admin@example.com"}):
         _, call = _admin_session(client, WRITE)
@@ -723,16 +724,23 @@ def test_the_journal_records_targets_before_and_after_from_both_surfaces(client,
         rid = call("admin_request_redirect_rule", {"label": "X", "pattern": "https://x.example/cb"})["request"]["id"]
         client.post(f"/api/admin/mcp/requests/{rid}/approve")
 
+        # Reproduce the CI timestamp that matched the old four-digit report marker.
+        entry = db_session.query(AdminActionJournal).filter_by(action="set_report_status").one()
+        entry.at = datetime(2026, 12, 15, 12, 21, 1, 814111)
+        db_session.commit()
         log = call("admin_audit_log", {"limit": 50})["records"]
         disables = [e for e in log if e["action"] == "disable_redirect_rule"]
         assert {(e["target_id"], e["via"]) for e in disables} == {(a, "mcp"), (b, "browser")}
         assert all(e["before"]["enabled"] is True and e["after"]["enabled"] is False for e in disables)
         triage = next(e for e in log if e["action"] == "set_report_status")
+        assert ".814111" in triage["at_utc"]
         assert triage["before"] == {"id": report_id, "status": "new"} and triage["after"]["status"] == "resolved"
         approval = next(e for e in log if e["action"] == "approve_add_redirect_rule")
         assert approval["via"] == "browser" and approval["request_id"] == rid and approval["outcome"] == "ok"
         assert next(e for e in log if e["action"] == "request_add_redirect_rule")["request_id"] == rid
-        assert "4111" not in json.dumps(log) and "secret report body" not in json.dumps(log)
+        serialized = json.dumps(log)
+        assert "journal-canary-4111" not in serialized
+        assert "secret report body" not in serialized
         assert call("admin_audit_log", {"via": "browser", "target_id": b})["records"][0]["target_id"] == b
         assert client.get("/api/admin/mcp/journal").json()[0]["id"] == log[0]["id"]
 

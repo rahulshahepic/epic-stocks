@@ -87,38 +87,39 @@ deployed scenarios.
 - Reviewer triggers can exclude their own `Implemented by:` label where
   supported. Keep the PR comment trigger for requests posted after labeling
   and for re-reviews. For an event without label filtering, check the live
-  labels during routing. Before claiming, always verify the live authorship
-  in the PR description. For promotions, also verify the carried PRs' review
-  evidence. Missing labels on older PRs do
-  not establish eligibility. If a label contradicts the authorship record,
-  stop and have the implementer or Rahul reconcile it before claiming.
-- For a promotion, record the people or assistants who prepare or implement
-  the promotion itself, including its opener. Their names and applicable
-  labels determine who is independent of the promotion. List the carried
-  feature PRs and their implementers separately. A reviewer may have
-  implemented a carried feature if that feature independently cleared review
-  at the exact head that merged to staging. The promotion review verifies those
-  clearances and the release gates. If nobody is eligible, hold the promotion
-  and ask Rahul to arrange independent review. If a claimant becomes ineligible,
-  record a release or authorized handoff before another reviewer takes over.
+  labels during routing. Before claiming, verify the PR's recorded implementers.
+  For a promotion, also verify the carried feature PRs' independent clearances
+  for the exact heads that merged. Missing labels on older PRs do not establish
+  eligibility. If a label contradicts the authorship record, stop and have the
+  implementer or Rahul reconcile it before claiming.
+- For a promotion, record everyone who prepared or implemented the promotion
+  itself, including its opener. Their identities and applicable labels determine
+  who is independent of the promotion. List the carried feature PRs and their
+  implementers separately. A reviewer may have implemented a carried feature
+  if that feature received independent clearance for the exact head that merged
+  into staging. Prior independent feature review does not disqualify a reviewer.
+  The promotion review verifies the feature clearances and the release gates.
+  If nobody is eligible, hold the promotion and ask Rahul to arrange independent
+  review. If the promotion's own authorship makes an existing claimant
+  ineligible, record a release or authorized handoff before another reviewer
+  takes over.
 
-### Transition from named requests
+### Existing named requests and claims
 
-Until the maintainer records the cutover in #908, apply exactly one
-`Review: <reviewer>` label for the eligible reviewer before adding `Needs Review`.
-Then post `Review request: <reviewer>, head <full SHA>` as the first line of the
-request comment. Direct re-review to the existing eligible claimant.
-Before recording it, update the active reviewer routines and remove any
-reviewer-specific trigger filters. Verify that at least one eligible routine
-or manual reviewer is available for each supported implementer, and that the
-routines handle both request formats. For the transition, accept a legacy
-`Review request: <reviewer>, head <full SHA>` with the matching single
-`Review: <reviewer>` label for a new claim. Apply the same independence checks.
+For every new review batch, use the unnamed exact-head request above. Do not
+apply a reviewer-specific routing label or name a reviewer in the request.
+Existing eligible claims survive the change and continue to own re-review.
+
+Keep accepting existing named requests. For a new claim on a legacy
+`Review request: <reviewer>, head <full SHA>` request, require the single
+matching `Review: <reviewer>` label and apply the same independence checks.
 A legacy request for an existing claim may name that claimant regardless of
-routing labels. Keep existing eligible claims through the cutover. After
-cutover, send the unaddressed request above and use eligibility and claim
-ownership to route it. An unaddressed request on an unclaimed PR with conflicting
-legacy routing metadata needs clarification before any claim is made.
+routing labels. An unnamed request on an unclaimed PR with conflicting legacy
+routing metadata needs clarification before any claim is made.
+
+Reviewer wake-up triggers must accept unnamed requests without requiring a
+reviewer-specific label. Keep at least one eligible routine or manual reviewer
+available for each supported implementer. See #908 for the live cutover evidence.
 
 ### Review ownership and re-review
 
@@ -238,10 +239,13 @@ that the paragraph above otherwise requires. It gives no permission to deploy.
 1. Opens a PR from `staging` to `main`, or reuses the one already open. Never
    open a second one, and never use a branch other than `staging` as the
    source; `require-staging-source` fails anything else. Record the carried
-   feature PRs and their implementers. After each feature merge advances its
-   head, reconcile the promotion's authorship labels, recheck the claimant's
-   eligibility, and request review using
-   `Needs Review` and a comment with the new full head SHA.
+   feature PRs and their implementers. After each feature merge advances the
+   promotion head, refresh the carried list, verify the independent clearance
+   for the exact head of each newly carried feature PR, and request review of
+   the new promotion head using `Needs Review` and an unnamed request with the
+   full SHA. Carrying another feature does not change promotion authorship or
+   invalidate an eligible claim. If the promotion's own preparers change,
+   reconcile its authorship labels and recheck the claimant's eligibility.
 2. Subscribes to that PR's activity, so CI results and comments come back to
    the session instead of being polled for.
 3. Merges it with a merge commit (not squash or rebase, so `staging` and `main`

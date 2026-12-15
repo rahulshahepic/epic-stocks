@@ -157,7 +157,7 @@ export function TaxCard({ breakdown }: { breakdown: TaxBreakdown }) {
   const hasUnvested = breakdown.unvested_shares > 0
   const lots = breakdown.lots ?? []
   return (
-    <div className="rounded-lg border border-green-200 bg-green-50 p-4 text-xs dark:border-green-800 dark:bg-green-900/20">
+    <section aria-label="Estimated Tax Breakdown" className="rounded-lg border border-green-200 bg-green-50 p-4 text-xs dark:border-green-800 dark:bg-green-900/20">
       <h3 className="mb-3 text-sm font-semibold text-cs-text">Estimated Tax Breakdown</h3>
       {hasUnvested && (
         <div className="mb-3 rounded-md border border-yellow-300 bg-yellow-50 px-3 py-2 text-yellow-800 dark:border-yellow-700 dark:bg-yellow-900/20 dark:text-yellow-300">
@@ -194,15 +194,15 @@ export function TaxCard({ breakdown }: { breakdown: TaxBreakdown }) {
         {(hasLT || hasST) && <Row label="Cost basis" value={fmtUSD(breakdown.cost_basis)} />}
         {(hasLT || hasST) && <Row label="Net gain" value={fmtUSD(breakdown.net_gain)} bold />}
         {hasLT && (
-          <Row
-            label={` Long-term (${fmtNum(breakdown.lt_shares)} shares) × ${fmtPct(breakdown.lt_rate)}`}
-            value={fmtUSD(breakdown.lt_gain) + ' → ' + fmtUSD(breakdown.lt_tax)}
+          <VestedTaxRows
+            period="Long-term" shares={breakdown.lt_shares} gain={breakdown.lt_gain}
+            taxableGain={breakdown.taxable_lt_gain} rate={breakdown.lt_rate} tax={breakdown.lt_tax}
           />
         )}
         {hasST && (
-          <Row
-            label={` Short-term (${fmtNum(breakdown.st_shares)} shares) × ${fmtPct(breakdown.st_rate)}`}
-            value={fmtUSD(breakdown.st_gain) + ' → ' + fmtUSD(breakdown.st_tax)}
+          <VestedTaxRows
+            period="Short-term" shares={breakdown.st_shares} gain={breakdown.st_gain}
+            taxableGain={breakdown.taxable_st_gain} rate={breakdown.st_rate} tax={breakdown.st_tax}
           />
         )}
         {hasUnvested && (
@@ -215,7 +215,21 @@ export function TaxCard({ breakdown }: { breakdown: TaxBreakdown }) {
         <Row label="Estimated total tax" value={fmtUSD(breakdown.estimated_tax)} bold />
         <Row label="Net after tax" value={fmtUSD(breakdown.net_proceeds)} bold />
       </div>
-    </div>
+    </section>
+  )
+}
+
+function VestedTaxRows({ period, shares, gain, taxableGain, rate, tax }: {
+  period: string; shares: number; gain: number; taxableGain: number; rate: number; tax: number
+}) {
+  if (gain < 0) return <Row label={`${period} loss`} value={fmtUSD(gain)} />
+  const offset = taxableGain < gain
+  const label = offset ? `${period} gain after offset` : `${period} (${fmtNum(shares)} shares)`
+  return (
+    <>
+      {offset && <Row label={`${period} gain before offset`} value={fmtUSD(gain)} />}
+      <Row label={`${label} × ${fmtPct(rate)}`} value={`${fmtUSD(taxableGain)} → ${fmtUSD(tax)}`} />
+    </>
   )
 }
 
@@ -223,7 +237,7 @@ function Row({ label, value, bold }: { label: string; value: string; bold?: bool
   return (
     <div className={`flex justify-between gap-4 ${bold ? 'font-semibold text-cs-text' : 'text-cs-text-2'}`}>
       <span>{label}</span>
-      <span className="tabular-nums">{value}</span>
+      <span className="whitespace-nowrap tabular-nums">{value}</span>
     </div>
   )
 }

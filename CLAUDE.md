@@ -17,10 +17,10 @@ this instruction is the explicit request. Pushing commits without a PR leaves
 work nobody can see or review. When Claude wrote changes, record an
 `Implemented by: Claude` line and apply the matching GitHub label. Record the
 other implementers and apply their assistant labels before requesting review.
-Follow the request and transition rules in REVIEW_POLICY.md.
+Use the unnamed exact-head request in REVIEW_POLICY.md for each new batch.
 Leave the existing claimant’s labels and threads in place. On a promotion PR,
-record and label the assistants who prepared the promotion itself. List the
-carried feature PRs and their independent reviews separately.
+record everyone who prepared the promotion itself and label the assistants
+among them. List carried feature implementers and clearances separately.
 
 **Watch your own PR until it merges.** After posting the review request,
 subscribe to the feature PR's activity in the same turn — this instruction is

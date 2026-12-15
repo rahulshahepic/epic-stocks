@@ -15,14 +15,15 @@ approving or merging a pull request. It applies to all contributors and agents.
   from `staging`. Keep all required CI checks passing.
 - Record each implementer on an `Implemented by:` line and apply the matching
   assistant authorship labels. Verify the labels before adding `Needs Review`
-  and posting the exact-head request described in REVIEW_POLICY.md, following the
-  transition rules there. The existing eligible claimant owns re-review. The
+  and posting the unnamed exact-head request described in REVIEW_POLICY.md.
+  The existing eligible claimant owns re-review. The
   claim survives pushes and `Waiting for Changes`. A subsequent run of the same review
   routine can resume the claim. The claimant owns review threads and the
   `Under Review`, `Waiting for Changes`, and `Ready to merge` labels.
   A new reviewer needs a recorded release or Rahul-authorized handoff.
-  On a promotion PR, record and label the people or assistants who prepared
-  the promotion itself. List carried feature authors and reviews separately.
+  On a promotion PR, record everyone who prepared the promotion itself and
+  label the assistants among them. List carried feature implementers and
+  their independent clearances separately.
 - Stay with a PR you implemented until it merges. Watch it for review
   findings, CI and conflicts (Claude subscribes to its activity in the same
   turn as the request). Fix findings, reply on each thread, push and request

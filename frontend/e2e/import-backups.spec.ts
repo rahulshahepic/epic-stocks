@@ -71,9 +71,11 @@ test.describe('Import backups (browser)', () => {
     await navigateTo(page, 'Import')
     const backupRow = await twoImports(page)
 
-    // Published guide capture: the populated backups list, scrolled into
-    // view so the rows and their Restore controls are actually in frame.
-    await backupRow.scrollIntoViewIfNeeded()
+    // Published guide capture: the populated backups list with the row
+    // centred in the viewport — a top-aligned scroll leaves the row's
+    // Restore control under the sticky bottom navigation.
+    await backupRow.evaluate(el => el.scrollIntoView({ block: 'center' }))
+    await expect(backupRow.getByRole('button', { name: 'Restore' })).toBeVisible()
     await page.screenshot({ path: '../screenshots/import-backups-light-mobile.png' })
 
     // Open the confirmation: it names what will be replaced and what
@@ -180,7 +182,7 @@ test.describe('Import backups (browser)', () => {
     expect(okAxe.violations).toEqual([])
   })
 
-  test('a failed restore in dark mode passes axe on the failure state', async ({ page }, info) => {
+  test('a failed restore in dark mode passes axe on the failure state and retries to success', async ({ page }, info) => {
     await page.emulateMedia({ colorScheme: 'dark' })
     await loginAs(page, `backups-fail-dark-${Date.now()}@e2e.test`, 'Backup User')
     await navigateTo(page, 'Import')
@@ -197,6 +199,17 @@ test.describe('Import backups (browser)', () => {
     await expect.poll(() => page.evaluate(() =>
       document.activeElement?.textContent?.trim())).toBe('Restore')
     expect(await grantCount(page)).toBe(1)
+
+    // The dark failure retries through the same controls to the recovered
+    // result, which is captured as its own evidence state.
+    await page.unroute('**/api/import/backups/*/restore')
+    await backupRow.getByRole('button', { name: 'Restore' }).click()
+    await page.getByRole('button', { name: 'Confirm restore' }).click()
+    await expect(page.getByText(/Restored 12 grants/)).toBeVisible()
+    expect(await grantCount(page)).toBe(12)
+    const darkOkAxe = await new AxeBuilder({ page }).withTags(AXE_TAGS).analyze()
+    expect(darkOkAxe.violations).toEqual([])
+    await page.screenshot({ path: info.outputPath('import-restore-recovered-dark-mobile.png') })
   })
 
   test('a failed import retries through the browser and restores the workbook exactly once', async ({ page }, info) => {

@@ -345,7 +345,7 @@ export default function ImportExport() {
       <div className="flex flex-col rounded-lg border-2 border-cs-border bg-cs-surface p-4 ">
         <span className="text-sm font-semibold text-cs-text">Import from Excel</span>
         <span className="mt-1 text-xs text-cs-muted">
-          Upload a .xlsx file with Schedule, Loans, Prices, and/or Sales sheets. Only sheets present in your file will be processed — others are left unchanged.
+          Upload a .xlsx file with Schedule, Loans, Prices, and/or Sales sheets. Only sheets present in your file will be processed — others are left unchanged, except that a Loans sheet also replaces your loan payments, sales and interest checkpoints, which belong to the loans.
         </span>
 
 
@@ -469,8 +469,10 @@ export default function ImportExport() {
         <span className="text-sm font-semibold text-cs-text">Import backups</span>
         <p className="mt-1 text-xs text-cs-muted">
           Before an Excel import replaces your data, the app saves a backup of what was there.
-          The last 3 are kept. Restoring one replaces the data it holds; anything it does not
-          hold is left as it is. The confirmation lists exactly which is which before you decide.
+          The last 3 are kept. Restoring one puts back the groups it holds — a group it holds
+          empty comes back empty — and leaves the groups it does not hold as they are. A backup
+          holding Loans also restores the payments, sales and interest checkpoints that belong
+          to them. The confirmation lists exactly which is which before you decide.
         </p>
         {backupsError ? (
           <div className="mt-3">

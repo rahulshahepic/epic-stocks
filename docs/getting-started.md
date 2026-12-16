@@ -200,7 +200,7 @@ The import lists every change on one screen — grants and loans to add, figures
 
 Go to **Import/Export → Download Vesting.xlsx** to export all your grants, prices, loans, and sales at any time. The same file can be re-imported to restore or transfer your data.
 
-The **Import** page also keeps the last 3 backup snapshots from previous imports — you can restore any of them if an import goes wrong. They are listed under **Import backups** on the same page, each with the date it was saved and what it holds (a backup holds the sheets the import that made it replaced). **Restore** asks first: **Cancel** leaves your data exactly as it is, **Confirm restore** replaces your current data with the backup and reports what was restored. If a restore cannot be completed — for example a backup whose loans can no longer be verified — the page shows why and the backup stays listed so you can try again.
+The **Import** page also keeps the last 3 backup snapshots from previous imports — you can restore any of them if an import goes wrong. They are listed under **Import backups** on the same page, each with the date it was saved and what it holds (a backup holds the sheets the import that made it replaced). **Restore** asks first: **Cancel** leaves your data exactly as it is, **Confirm restore** replaces the groups the backup holds with what it holds (a group it holds empty comes back empty), leaves the groups it does not hold as they are, and reports what was restored. If a restore cannot be completed — for example a backup whose loans can no longer be verified — the page shows why and the backup stays listed so you can try again.
 
 ![Import backups on the Import page](../screenshots/import-backups-light-mobile.png)
 

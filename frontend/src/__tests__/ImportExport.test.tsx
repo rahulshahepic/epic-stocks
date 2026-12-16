@@ -348,6 +348,13 @@ describe('ImportExport import backups', () => {
     expect(screen.getByText('Loan payments: replaced with the 3 in this backup')).toBeInTheDocument()
     expect(screen.getByText(/Sales: not in this backup — your current sales stay/)).toBeInTheDocument()
     expect(screen.getByText(/restoring does not save a backup of what you have now/)).toBeInTheDocument()
+    // The standing captions around the confirmation tell the same story:
+    // the import card carries the Loans exception, and the backups intro
+    // states that an included-but-empty group comes back empty — neither
+    // promises that untouched sheets/groups are simply left unchanged in
+    // the cases the confirmation itself excepts.
+    expect(screen.getByText(/a Loans sheet also replaces your loan payments, sales and interest checkpoints/)).toBeInTheDocument()
+    expect(screen.getByText(/a group it holds\s+empty comes back empty/)).toBeInTheDocument()
   })
 
   it('the confirmation shows the legacy loans-only closure the API reports: loans replaced with the checkpoint warning, dependents cleared', async () => {

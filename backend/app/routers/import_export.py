@@ -710,6 +710,15 @@ def restore_import_backup(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    # Serialize restores for this account under the same User row lock the
+    # Excel import and the other grant-writing paths take: the
+    # delete-then-insert below is only coherent against one writer, and a
+    # restore racing an import (or a second restore) could otherwise
+    # interleave into a mixed state. Taken before the backup is read, so a
+    # queued restore acts on the row as the earlier writer left it. A
+    # no-op on SQLite.
+    db.query(User).filter(User.id == user.id).with_for_update().first()
+
     backup = db.query(ImportBackup).filter(
         ImportBackup.id == backup_id, ImportBackup.user_id == user.id
     ).first()

@@ -472,3 +472,96 @@ def test_price_commit_conflict_restores_flushed_placeholder_and_allows_retry(cli
     saved, = client.get("/api/prices").json()
     assert (saved["effective_date"], saved["price"], saved["is_estimate"]) == (target, 20, False)
     assert client.get(f"/api/prices/{saved['id']}").json() == saved
+
+
+def test_price_quota_allows_replacement_and_retry_after_delete(client, monkeypatch):
+    from scaffold.quota import ROW_QUOTAS
+
+    register_user(client)
+    monkeypatch.setitem(ROW_QUOTAS, "Price", 1)
+    url = "/api/prices"
+    estimate = {"effective_date": "2024-01-01", "price": 10, "is_estimate": True}
+    original = client.post(url, json=estimate)
+    assert original.status_code == 201
+    next_price = {"effective_date": "2025-01-01", "price": 30}
+    rejected = client.post(url, json=next_price)
+    assert rejected.status_code == 409
+    assert "Limit reached" in rejected.json()["detail"]
+    assert client.get(url).json() == [original.json()]
+
+    confirmed = client.post(url, json=dict(estimate, price=20, is_estimate=False))
+    assert confirmed.status_code == 201
+    row = confirmed.json()
+    assert row["price"] == 20 and row["is_estimate"] is False
+    assert client.get(url).json() == [row]
+    path = f"{url}/{row['id']}"
+    assert client.delete(path).status_code == 204
+    assert client.get(path).status_code == 404
+    assert client.delete(path).status_code == 404
+    assert client.get(url).json() == []
+    retry = client.post(url, json=next_price)
+    assert retry.status_code == 201
+    saved, = client.get(url).json()
+    assert saved == retry.json()
+    assert saved["price"] == 30 and saved["effective_date"] == "2025-01-01"
+
+
+def test_same_date_replacement_cannot_displace_another_accounts_estimate(client, make_client):
+    register_user(client)
+    url = "/api/prices"
+    estimate = {"effective_date": "2024-01-01", "price": 10, "is_estimate": True}
+    owner = client.post(url, json=estimate).json()
+    path = f"{url}/{owner['id']}"
+    with make_client("other@example.com") as other:
+        assert other.get(url).json() == []
+        assert other.get(path).status_code == 404
+        assert other.put(path, json={"version": owner["version"], "price": 15}).status_code == 404
+        assert other.delete(path).status_code == 404
+        assert other.post(url, json=estimate).status_code == 201
+        confirmed = other.post(url, json=dict(estimate, price=20, is_estimate=False))
+        assert confirmed.status_code == 201
+        assert other.get(url).json() == [confirmed.json()]
+        assert confirmed.json()["id"] != owner["id"]
+    assert client.get(path).json() == owner
+    assert client.get(url).json() == [owner]
+
+
+def test_reopening_confirmed_price_rearms_same_date_reminder_only_on_transition(client, db_session):
+    from datetime import datetime, timezone
+    from scaffold.models import Price, User
+    from scaffold.notifications import get_todays_events_for_user
+
+    register_user(client)
+    row = client.post("/api/prices", json={
+        "effective_date": "2020-01-01", "price": 10, "is_estimate": True,
+    }).json()
+    path = f"/api/prices/{row['id']}"
+    user = db_session.query(User).one()
+    with user_key(user):
+        db_session.query(Price).update({Price.announcement_notified_at: datetime.now(timezone.utc)})
+        db_session.commit()
+
+    def edit(**changes):
+        current = client.get(path).json()
+        response = client.put(path, json=dict(changes, version=current["version"]))
+        assert response.status_code == 200
+        return response.json()
+
+    assert edit(price=12)["is_estimate"] is True
+    with user_key(user):
+        assert get_todays_events_for_user(user, db_session, date(2020, 3, 5)) == []
+    confirmed = edit(announced_date="2020-03-03")
+    assert confirmed["is_estimate"] is False
+    invalid = client.put(path, json={"version": confirmed["version"], "is_estimate": True,
+                                     "announced_date": "2020-03-03"})
+    assert invalid.status_code == 422
+    assert client.get(path).json() == confirmed
+    with user_key(user):
+        assert db_session.query(Price).one().announcement_notified_at is not None
+    reopened = edit(is_estimate=True)
+    assert reopened["announced_date"] is None
+    assert reopened["expected_announcement_date"] == confirmed["expected_announcement_date"] == "2020-03-01"
+    with user_key(user):
+        event, = get_todays_events_for_user(user, db_session, date(2020, 3, 5))
+        assert event["event_type"] == "Share Price Update"
+        assert event["price_effective_date"] == "2020-01-01"

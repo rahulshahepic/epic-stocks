@@ -222,8 +222,16 @@ for (const theme of ['light', 'dark'] as const) {
         data: { jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} },
       })
       expect(tools.ok()).toBeTruthy()
-      const names = (await tools.json()).result.tools.map((tool: { name: string }) => tool.name)
-      expect(names).toEqual(expect.arrayContaining(['admin_deployment_status', 'admin_set_report_status', 'admin_private_report', 'admin_prepare_review_account', 'admin_pair_review_browser']))
+      const catalog = (await tools.json()).result.tools
+      const names = catalog.map((tool: { name: string }) => tool.name)
+      expect(names.length).toBeLessThanOrEqual(60)
+      expect(names).toEqual(expect.arrayContaining([
+        'admin_deployment_status', 'admin_triage', 'admin_private_report',
+        'admin_prepare_review_account', 'admin_pair_review_browser',
+      ]))
+      const triage = catalog.find((tool: { name: string }) => tool.name === 'admin_triage')
+      expect(triage.inputSchema.properties.operation.enum).toContain('set_report_status')
+      expect(names).not.toContain('admin_set_report_status')
       // The actual testing workflow needs neither a GitHub identity nor a
       // separate approval. Use a fresh native browser and a fictional fixture.
       const invoke = async (name: string, args: Record<string, unknown>) => {

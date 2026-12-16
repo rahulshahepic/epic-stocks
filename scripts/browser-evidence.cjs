@@ -21,7 +21,7 @@ const expected = {
   cards: [...both('mcp-apps-retirement'), 'mcp-apps-retirement-comparison-light-desktop',
     ...mobile('mcp-retirement-risk-details', 'settings')],
   staging: [...both('staging-seed', 'staging-connect-ai', 'mcp-public-setup'),
-    ...mobile('oauth-registration-recovery'), 'staging-workspace-reset-dark-mobile'],
+    ...mobile('oauth-registration-recovery', 'staging-review-pair'), 'staging-workspace-reset-dark-mobile'],
   reporting: [],
 }
 
@@ -36,7 +36,8 @@ function skipDestination(test) {
       return 'reporting'
     case 'staging-mcp.spec.ts':
       if (test.title.startsWith('staging fake account and MCP setup ') ||
-          test.title === 'mobile fictional workspace persists edits and confirms profile changes') {
+          test.title === 'mobile fictional workspace persists edits and confirms profile changes' ||
+          /^staging review browser pairing (light|dark)$/.test(test.title)) {
         return 'staging'
       }
   }

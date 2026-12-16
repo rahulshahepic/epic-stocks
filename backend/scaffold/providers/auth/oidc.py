@@ -181,15 +181,22 @@ class OIDCProvider:
             raise ValueError(f"JWT claims invalid: {exc}") from exc
 
         sub = token.claims.get(self.config.subject_claim)
-        if not sub:
-            raise ValueError(f"Missing {self.config.subject_claim!r} claim in token")
-        email = token.claims.get("email") or token.claims.get("preferred_username", "")
+        email = token.claims.get("email")
+        if not isinstance(sub, str) or not sub.strip():
+            raise ValueError("Invalid subject claim")
+        # email_verified applies only to email, never to preferred_username.
+        if not isinstance(email, str) or not email.strip() or email != email.strip():
+            raise ValueError("Invalid email claim")
+        for field_name in ("name", "picture"):
+            value = token.claims.get(field_name)
+            if value is not None and not isinstance(value, str):
+                raise ValueError("Invalid profile claim")
 
         return UserIdentity(
             provider_name=self.config.name,
             provider_sub=sub,
             email=email,
-            email_verified=bool(token.claims.get("email_verified", False)),
+            email_verified=token.claims.get("email_verified") is True,
             name=token.claims.get("name"),
             picture=token.claims.get("picture"),
         )

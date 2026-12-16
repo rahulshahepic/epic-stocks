@@ -125,7 +125,7 @@ for (const theme of ['light', 'dark'] as const) {
       if (size === 'mobile') await page.screenshot({ path: info.outputPath(`loan-payoff-recorded-${theme}.png`), fullPage: true })
       const future = await page.request.post('/api/loans', { data: {
         grant_year: 2023, grant_type: 'Purchase', loan_type: 'Purchase', loan_year: 2023,
-        amount: 2000, interest_rate: 0, due_date: '2040-12-31', disbursed_on: '2023-01-01',
+        amount: 2000, interest_rate: 0.02, due_date: '2040-12-31', disbursed_on: '2023-01-01',
       } })
       await expect(future).toBeOK()
       const futureId = (await future.json()).id
@@ -136,11 +136,26 @@ for (const theme of ['light', 'dark'] as const) {
       await calc.click()
       const early = page.getByRole('dialog', { name: 'Repay this loan early' })
       await expect(early.getByRole('button', { name: 'Confirm Payoff' })).toBeEnabled()
+      await page.keyboard.press('Escape')
+      await expect(calc).toBeFocused()
+      expect((await sales()).find(s => s.loan_id === futureId)).toEqual(planned)
+      await calc.click()
+      await page.route(`**/api/loans/${futureId}/execute-payoff*`, route =>
+        route.fulfill({ status: 503, json: { detail: 'Early repayment unavailable' } }), { times: 1 })
+      await early.getByRole('button', { name: 'Confirm Payoff' }).click()
+      await expect(early.getByRole('alert')).toContainText('Early repayment unavailable')
+      expect((await sales()).find(s => s.loan_id === futureId)).toEqual(planned)
       await early.getByRole('button', { name: 'Confirm Payoff' }).click()
       await expect(early).toBeHidden()
       const moved = (await sales()).find(s => s.loan_id === futureId)!
-      expect(moved).toMatchObject({ id: planned.id, shares: 100, price_per_share: 20, is_generated: true })
+      expect(moved).toMatchObject({ id: planned.id, price_per_share: 20, is_generated: true })
       expect(moved.date).not.toBe('2040-12-31')
+      expect(moved.shares).toBeGreaterThan(100)
+      const dashboard = await (await page.request.get(`/api/dashboard?as_of=${moved.date}`)).json()
+      expect(dashboard.accrued_unbooked_interest).toBe(0)
+      expect(dashboard.outstanding_loan_balance).toBe(0)
+      expect(dashboard.cash_received).toBeGreaterThanOrEqual(0)
+      expect(dashboard.cash_received).toBeLessThan(20) // only whole-share rounding remains
     })
   }
 }

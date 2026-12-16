@@ -974,16 +974,6 @@ def _get_dashboard_data(user: User, db: Session, as_of: date | None = None, *,
             position["valuation_price"] = price["price"]
         else:
             break
-    loan_amount_by_id = {ln.id: ln.amount for ln in loans_db}
-    # Cash received = all sale proceeds minus loan amounts covered by payoff sales
-    cash_received_gross = sum(
-        s.shares * s.price_per_share - (
-            max(0, loan_amount_by_id.get(s.loan_id, 0) - payments_by_loan.get(s.loan_id, 0))
-            if s.loan_id is not None else 0
-        )
-        for s in sales_db
-        if s.date <= cutoff
-    )
     sale_taxes = 0.0
 
     if not grants and not prices:
@@ -1020,6 +1010,15 @@ def _get_dashboard_data(user: User, db: Session, as_of: date | None = None, *,
     from app.loan_projection import outstanding_at_stop, reconciliation_status
     snapshot_projection = _project(grants, prices, loans_db, loan_payments_db, sales_db,
                                    proj_settings, tax_due, stop=cutoff, today=today)
+    settled_ids = {s.loan_id for s in sales_db if s.loan_id is not None and s.date <= cutoff}
+    payoff_by_loan = {
+        ln.id: max(0, ln.amount - payments_by_loan.get(ln.id, 0)) + snapshot_projection.extra_for(ln.id)
+        for ln in loans_db if ln.id in settled_ids
+    }
+    cash_received_gross = sum(
+        s.shares * s.price_per_share - payoff_by_loan.get(s.loan_id, 0)
+        for s in sales_db if s.date <= cutoff
+    )
     at_cutoff = outstanding_at_stop(snapshot_projection)
     # Interest accrued and capitalised but not yet on a statement — the same
     # projection the payoffs and the exit use, so the three cannot disagree.
@@ -1213,6 +1212,7 @@ def _get_dashboard_data(user: User, db: Session, as_of: date | None = None, *,
                                 holdings_timeline=holdings_timeline, holdings=holdings,
                                 live_loans=live_loans, loans=loans_db, payments=payments_by_loan,
                                 sales=sales_db, sale_results=results, projection=snapshot_projection,
+                                payoff_by_loan=payoff_by_loan,
                                 price_rows=inputs.prices)
     story_exit = (_preview_exit_data(user, None, cutoff.isoformat(), inputs=inputs)
                   if cutoff >= today and position['valuation_price'] is not None and grants else None)

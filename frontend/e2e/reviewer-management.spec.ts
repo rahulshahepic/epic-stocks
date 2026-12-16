@@ -22,7 +22,20 @@ for (const theme of ['light', 'dark'] as const) {
       await panel.getByRole('button', { name: 'Hide credential' }).click()
       await expect(panel.getByLabel('Password')).toHaveCount(0)
       const row = panel.getByRole('listitem').filter({ hasText: login })
+      // Rotation replaces the password and kills sessions, so it asks
+      // first: opening the prompt issues nothing, focus enters it, the
+      // prompt itself passes the axe gate, and cancelling writes nothing
+      // and returns focus to the invoking button.
       await row.getByRole('button', { name: 'Rotate / extend' }).click()
+      await expect(panel.getByRole('alert')).toContainText('Confirm rotate / extend of')
+      await expect(panel.getByRole('button', { name: 'Confirm rotate' })).toBeFocused()
+      expect((await new AxeBuilder({ page }).include('section:has(select[aria-label="Reviewer platform"])').withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()).violations).toEqual([])
+      await panel.getByRole('button', { name: 'Cancel' }).click()
+      await expect(panel.getByLabel('Password')).toHaveCount(0)
+      await expect(row.getByRole('button', { name: 'Rotate / extend' })).toBeFocused()
+      // Confirming rotates: a different one-time password is shown.
+      await row.getByRole('button', { name: 'Rotate / extend' }).click()
+      await panel.getByRole('button', { name: 'Confirm rotate' }).click()
       await expect(panel.getByLabel('Password')).toBeVisible()
       expect((await panel.getByLabel('Password').inputValue()) !== password).toBe(true)
       await panel.getByRole('button', { name: 'Hide credential' }).click()
@@ -57,3 +70,41 @@ for (const theme of ['light', 'dark'] as const) {
     }
   })
 }
+
+test('admin rotates an internal test user only after confirmation', async ({ page }) => {
+  await loginAs(page, 'admin@e2e.test', 'Fictional administrator')
+  await page.goto('/admin#ai-connections')
+  const panel = page.getByRole('heading', { name: 'Internal test users', exact: true }).locator('..')
+  await panel.getByLabel('Test user purpose label').fill(`Rotation check ${Date.now()}`)
+  await panel.getByRole('button', { name: 'Provision test user' }).click()
+  const passwordInput = panel.getByLabel('Password')
+  await expect(passwordInput).toBeVisible()
+  const first = await passwordInput.inputValue()
+  const login = (await panel.getByText(/^Login: /).textContent())!.replace(/^Login: /, '')
+  const read = async () => (await (await page.request.get('/api/admin/test-users')).json())
+    .find((row: { login: string }) => row.login === login)
+  try {
+    await panel.getByRole('button', { name: 'Hide credential' }).click()
+    const row = panel.getByRole('listitem').filter({ hasText: login })
+    // Ask-first: the prompt opens focused on Confirm, and cancelling
+    // issues nothing and returns focus to the row's button.
+    await row.getByRole('button', { name: 'Rotate / extend' }).click()
+    await expect(panel.getByRole('alert')).toContainText('Confirm rotate / extend of')
+    await expect(panel.getByRole('button', { name: 'Confirm rotate' })).toBeFocused()
+    await panel.getByRole('button', { name: 'Cancel' }).click()
+    await expect(panel.getByLabel('Password')).toHaveCount(0)
+    await expect(row.getByRole('button', { name: 'Rotate / extend' })).toBeFocused()
+    // Confirming rotates: a different one-time password is shown.
+    await row.getByRole('button', { name: 'Rotate / extend' }).click()
+    await panel.getByRole('button', { name: 'Confirm rotate' }).click()
+    await expect(passwordInput).toBeVisible()
+    expect((await passwordInput.inputValue()) !== first).toBe(true)
+    await panel.getByRole('button', { name: 'Hide credential' }).click()
+  } finally {
+    const remaining = await read()
+    if (remaining) {
+      const preview = await page.request.post(`/api/admin/test-users/${remaining.id}/manage`, { data: { action: 'delete' } })
+      if (preview.ok()) await page.request.post(`/api/admin/test-users/${remaining.id}/manage`, { data: { action: 'delete', confirm: (await preview.json()).confirm } })
+    }
+  }
+})

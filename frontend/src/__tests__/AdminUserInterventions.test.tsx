@@ -37,6 +37,10 @@ describe('UserDetailModal action failures', () => {
     const button = await screen.findByRole('button', { name: 're-enable' })
     await userEvent.click(button)
     await waitFor(() => expect(onError).toHaveBeenCalledWith('SMTP refused'))
+    // The error is announced INSIDE the dialog the operator is looking
+    // at, not only in the page header behind the modal overlay.
+    const dialog = screen.getByRole('dialog')
+    expect(within(dialog).getByRole('alert')).toHaveTextContent('SMTP refused')
     // The regression: the modal used to sit on "Processing…" with every
     // action disabled after a failure. The button must be usable again.
     expect(screen.getByRole('button', { name: 're-enable' })).not.toBeDisabled()

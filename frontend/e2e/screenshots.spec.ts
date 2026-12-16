@@ -1694,6 +1694,32 @@ test.describe('Directory reviewer screenshots', () => {
     await panel.screenshot({ path: `${OUT}/directory-reviewer-admin-light-mobile.png` })
   })
 
+  test('directory reviewer rotate confirmation - light - mobile', async ({ page }) => {
+    await authedPage(page, { width: 390, height: 844 }, 'light')
+    await page.goto('/admin#ai-connections')
+    const panel = page.getByRole('heading', { name: 'Directory reviewer accounts', exact: true }).locator('..')
+    await expect(panel).toBeVisible()
+    await panel.getByRole('button', { name: 'Provision reviewer' }).click()
+    await expect(panel.getByLabel('Password')).toBeVisible()
+    const login = (await panel.getByText(/^Login: /).textContent())!.replace(/^Login: /, '')
+    try {
+      await panel.getByRole('button', { name: 'Hide credential' }).click()
+      const row = panel.getByRole('listitem').filter({ hasText: login })
+      await row.getByRole('button', { name: 'Rotate / extend' }).click()
+      // The published state: rotation asks first, because it replaces the
+      // password and invalidates the account's sessions and connections.
+      await expect(panel.getByRole('alert')).toContainText('Confirm rotate / extend of')
+      await panel.screenshot({ path: `${OUT}/admin-reviewer-rotate-confirm-light-mobile.png` })
+    } finally {
+      const rows = await (await page.request.get(`${BASE}/api/admin/reviewers`)).json()
+      const mine = rows.find((r: { login: string }) => r.login === login)
+      if (mine) {
+        const preview = await page.request.post(`${BASE}/api/admin/reviewers/${mine.id}/manage`, { data: { action: 'delete' } })
+        if (preview.ok()) await page.request.post(`${BASE}/api/admin/reviewers/${mine.id}/manage`, { data: { action: 'delete', confirm: (await preview.json()).confirm } })
+      }
+    }
+  })
+
   test('directory reviewer fictional portfolio and loans', async ({ page }) => {
     await authedPage(page, DESKTOP, 'light')
     const created = await page.request.post(`${BASE}/api/admin/reviewers/access`, { data: { platform: 'openai', scenario: 'established', days: 30 } })

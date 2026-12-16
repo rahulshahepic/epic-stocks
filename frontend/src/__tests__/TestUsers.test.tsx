@@ -72,6 +72,40 @@ describe('Internal test users admin section', () => {
     expect(await screen.findByDisplayValue('one-time-secret-value')).toBeTruthy()
   })
 
+  it('a successful rotation whose list refresh fails keeps the secret, consumes the confirmation, and retries by loading', async () => {
+    let listBroken = false
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : (input as Request).url
+      const method = init?.method ?? 'GET'
+      calls.push({ url, method, body: typeof init?.body === 'string' ? init.body : undefined })
+      const json = (data: unknown) => new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      if (url.includes('/api/admin/test-users/access')) return json({ ...ROW, password: 'one-time-secret-value', notice: 'Copy now.' })
+      if (url.endsWith('/api/admin/test-users')) {
+        if (listBroken) return new Response(JSON.stringify({ detail: 'list unavailable' }), { status: 500 })
+        return json([ROW])
+      }
+      return json({})
+    })
+    render(<TestUsers />)
+    await userEvent.click(screen.getByRole('button', { name: 'Load test users' }))
+    await screen.findByText('test-abc123')
+    listBroken = true
+    await userEvent.click(screen.getByRole('button', { name: 'Rotate / extend' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Confirm rotate' }))
+    // The credential survives the failed read-back...
+    expect(await screen.findByDisplayValue('one-time-secret-value')).toBeTruthy()
+    // ...the confirmation is gone (a retry must not rotate a second time)...
+    expect(screen.queryByRole('button', { name: 'Confirm rotate' })).toBeNull()
+    // ...and the error says the password WAS issued and names the safe retry.
+    expect(await screen.findByRole('alert')).toHaveTextContent(/issued, but the list could not be reloaded/)
+    const accessCalls = () => calls.filter(c => c.url.includes('/api/admin/test-users/access'))
+    expect(accessCalls()).toHaveLength(1)
+    listBroken = false
+    await userEvent.click(screen.getByRole('button', { name: 'Load test users' }))
+    expect(await screen.findByText('test-abc123')).toBeTruthy()
+    expect(accessCalls()).toHaveLength(1)
+  })
+
   it('reset can be cancelled at the confirm step', async () => {
     render(<TestUsers />)
     await userEvent.click(screen.getByRole('button', { name: 'Load test users' }))

@@ -22,16 +22,23 @@ export function UserDetailModal({ user, onClose, onChanged, onNotify, onError }:
   const [detail, setDetail] = useState<UserDetail | null>(null)
   const [loading, setLoading] = useState(true)
   const [action, setAction] = useState('')
+  const [error, setError] = useState('')
+  // Failures surface inside the dialog itself (role=alert, announced in
+  // the modal's own scope, controls still usable for a retry); onError
+  // also fires so the page keeps its record after the dialog closes.
+  const fail = useCallback((message: string) => { setError(message); onError(message) }, [onError])
   const [confirmDelete, setConfirmDelete] = useState<number | null>(null)
   // UserDetail does not carry this flag, so it is seeded from the row and
   // kept in step here rather than by refetching the whole list.
   const [isContentAdmin, setIsContentAdmin] = useState(user.is_content_admin)
 
+  useEffect(() => { if (action) setError('') }, [action])
+
   const reload = useCallback(async () => {
     try {
       setDetail(await api.adminUserDetail(user.id))
     } catch {
-      onError('Failed to load user details')
+      fail('Failed to load user details')
     }
     // onError is a setState, stable for the life of the page
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -44,7 +51,7 @@ export function UserDetailModal({ user, onClose, onChanged, onNotify, onError }:
     setAction('')
     api.adminUserDetail(user.id)
       .then(d => { if (!cancelled) setDetail(d) })
-      .catch(() => { if (!cancelled) onError('Failed to load user details') })
+      .catch(() => { if (!cancelled) fail('Failed to load user details') })
       .finally(() => { if (!cancelled) setLoading(false) })
     return () => { cancelled = true }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -69,6 +76,10 @@ export function UserDetailModal({ user, onClose, onChanged, onNotify, onError }:
           </div>
           <button ref={closeButton} onClick={() => onClose()} aria-label="Close" className="text-cs-text-2 hover:text-cs-text-2 ">✕</button>
         </div>
+
+        {error && (
+          <p role="alert" className="mb-3 rounded-md bg-red-50 p-3 text-xs font-medium text-red-700 dark:bg-red-900/30 dark:text-red-300">{error}</p>
+        )}
 
         {loading && (
           <div className="flex items-center justify-center py-8">
@@ -103,7 +114,7 @@ export function UserDetailModal({ user, onClose, onChanged, onNotify, onError }:
                         await api.adminReenableEmail(detail.id)
                         await reload()
                       } catch (err) {
-                        onError(err instanceof Error ? err.message : 'Failed to re-enable email')
+                        fail(err instanceof Error ? err.message : 'Failed to re-enable email')
                       } finally {
                         setAction('')
                       }
@@ -124,7 +135,7 @@ export function UserDetailModal({ user, onClose, onChanged, onNotify, onError }:
                         await api.adminClearOptOutByEmail(detail.email)
                         await reload()
                       } catch (err) {
-                        onError(err instanceof Error ? err.message : 'Failed to clear the invitation opt-out')
+                        fail(err instanceof Error ? err.message : 'Failed to clear the invitation opt-out')
                       } finally {
                         setAction('')
                       }
@@ -197,7 +208,7 @@ export function UserDetailModal({ user, onClose, onChanged, onNotify, onError }:
                         await api.adminUnblockSending(detail.id)
                         await reload()
                       } catch (err) {
-                        onError(err instanceof Error ? err.message : 'Failed to unblock sending')
+                        fail(err instanceof Error ? err.message : 'Failed to unblock sending')
                       } finally {
                         setAction('')
                       }
@@ -217,7 +228,7 @@ export function UserDetailModal({ user, onClose, onChanged, onNotify, onError }:
                         await api.adminBlockSending(detail.id, reason)
                         await reload()
                       } catch (err) {
-                        onError(err instanceof Error ? err.message : 'Failed to block sending')
+                        fail(err instanceof Error ? err.message : 'Failed to block sending')
                       } finally {
                         setAction('')
                       }
@@ -241,7 +252,7 @@ export function UserDetailModal({ user, onClose, onChanged, onNotify, onError }:
                         await reload()
                         closeButton.current?.focus()
                       } catch (err) {
-                        onError(err instanceof Error ? err.message : 'Failed to reset invitations')
+                        fail(err instanceof Error ? err.message : 'Failed to reset invitations')
                       } finally {
                         setAction('')
                       }
@@ -263,7 +274,7 @@ export function UserDetailModal({ user, onClose, onChanged, onNotify, onError }:
                         await reload()
                         onChanged()
                       } catch (err) {
-                        onError(err instanceof Error ? err.message : 'Failed to toggle content admin')
+                        fail(err instanceof Error ? err.message : 'Failed to toggle content admin')
                       } finally {
                         setAction('')
                       }
@@ -288,7 +299,7 @@ export function UserDetailModal({ user, onClose, onChanged, onNotify, onError }:
                         setConfirmDelete(null)
                         onChanged()
                       } catch (err) {
-                        onError(err instanceof Error ? err.message : 'Failed to delete user')
+                        fail(err instanceof Error ? err.message : 'Failed to delete user')
                       }
                     }}
                     className={`rounded px-3 py-1.5 text-xs font-medium text-white ${

@@ -195,7 +195,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       viewerHiddenRoutes: new Set(['/import', '/wizard']),
       epicModeHiddenRoutes: new Set(['/import']),
       settingsSections: <AppSettingsSections />,
-      privacyLastUpdated: '2026-11-29',
+      privacyLastUpdated: '2026-12-15',
       privacyDataCollected: PrivacyDataCollected,
       privacyThirdParties: PrivacyThirdParties,
       notifyTemplates: NOTIFY_TEMPLATES,

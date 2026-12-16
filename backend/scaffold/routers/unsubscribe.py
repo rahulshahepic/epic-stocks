@@ -200,7 +200,7 @@ def _unsubscribe_invitations(email: str, db: Session):
     # Decline all pending invitations addressed to this email
     db.query(Invitation).filter(
         Invitation.invitee_email == email,
-        Invitation.status == "pending",
+        Invitation.status.in_(["pending", "requested"]),
     ).update({"status": "declined"})
     db.commit()
 

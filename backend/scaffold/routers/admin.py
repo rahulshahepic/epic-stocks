@@ -1690,14 +1690,14 @@ def unblock_sending(user_id: int, admin: User = Depends(get_admin_user), db: Ses
 
 @router.post("/users/{user_id}/reset-invitations", status_code=200)
 def reset_invitations(user_id: int, admin: User = Depends(get_admin_user), db: Session = Depends(get_db)):
-    """Revoke all pending/accepted invitations sent by this user and remove invitee access."""
+    """Revoke outgoing invitations and cancel incoming requests and access."""
     user = db.query(User).filter(User.id == user_id).first()
     if not user:
         raise HTTPException(404, "User not found")
 
     sent = db.query(Invitation).filter(
         Invitation.inviter_id == user_id,
-        Invitation.status.in_(["pending", "accepted"]),
+        Invitation.status.in_(["pending", "requested", "accepted"]),
     ).all()
     revoked = 0
     for inv in sent:
@@ -1707,7 +1707,7 @@ def reset_invitations(user_id: int, admin: User = Depends(get_admin_user), db: S
     # Also clean up any invitations where this user is the invitee
     received = db.query(Invitation).filter(
         Invitation.invitee_id == user_id,
-        Invitation.status == "accepted",
+        Invitation.status.in_(["requested", "accepted"]),
     ).all()
     access_removed = 0
     for inv in received:

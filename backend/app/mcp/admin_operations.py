@@ -412,3 +412,41 @@ class OperatorTestNotification(admin.TestNotifyRequest):
 _register("notify_user", "Send a test notification to one explicitly named user using their existing preferences.",
           _existing(admin.admin_test_notify), body=OperatorTestNotification, write=True, journal=True,
           idempotent=False, blocking_io=True)
+
+
+def _check_invitation_reset(_ctx, args):
+    """Exercise the real reset on fictional rows in a private, disposable database."""
+    from datetime import datetime, timedelta, timezone
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+    from scaffold.models import Invitation, User
+    from scaffold.synthetic_accounts import is_staging
+
+    _check_parameters(args, {}, ())
+    if not is_staging() or os.getenv("APP_ENV") != "staging":
+        raise ValueError("This check is only available on staging")
+    engine = create_engine("sqlite:///:memory:")
+    try:
+        User.__table__.create(engine)
+        Invitation.__table__.create(engine)
+        with Session(engine) as db:
+            for uid in (1, 2):
+                db.add(User(id=uid, email=f"fixture{uid}@example.invalid", google_id=str(uid), is_synthetic=True))
+                db.add(Invitation(inviter_id=uid, invitee_id=3 - uid, status="requested",
+                                  invitee_email="other@example.invalid", token=str(uid), short_code=str(uid),
+                                  expires_at=datetime.now(timezone.utc) + timedelta(days=1)))
+            db.commit()
+            counts = admin.reset_invitations(1, admin=db.get(User, 1), db=db)
+            remaining = db.query(Invitation).filter(Invitation.status != "revoked").count()
+            return {"environment": "staging", "api_build": os.getenv("COMMIT_SHA"),
+                    **counts, "remaining_requests": remaining}
+    finally:
+        engine.dispose()
+
+
+register(Tool(
+    name="admin_check_invitation_reset", title="Check invitation reset on staging",
+    description="Exercise incoming and outgoing sharing requests in a disposable in-memory database. No site account is changed.",
+    input_schema=object_schema({}), scope=ADMIN_OPERATE, handler=_check_invitation_reset,
+    read_only=True, staging_only=True,
+))

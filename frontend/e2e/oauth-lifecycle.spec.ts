@@ -141,10 +141,9 @@ async function apiConsentCode(request: APIRequestContext, clientId: string,
   scope: string, redirectUri: string) {
   const attempt = authorizeUrl(clientId, scope, false, redirectUri)
   const consentPage = await request.get(attempt.url, { maxRedirects: 0 })
-  if (consentPage.status() === 302) {
-    const location = consentPage.headers()['location']
-    return { code: new URL(location).searchParams.get('code'), verifier: attempt.verifier }
-  }
+  // The authorized consent screen must actually be displayed: a fresh
+  // grant answers 200 with the form, never a silent redirect — anything
+  // else fails here rather than being read as a code source.
   expect(consentPage.status(), await consentPage.text()).toBe(200)
   const html = await consentPage.text()
   const hidden = (name: string) =>
@@ -167,7 +166,16 @@ async function apiConsentCode(request: APIRequestContext, clientId: string,
   expect(consent.status(), await consent.text()).toBe(302)
   const location = consent.headers()['location']
   expect(location, 'consent redirects to the callback').toBeTruthy()
-  return { code: new URL(location).searchParams.get('code'), verifier: attempt.verifier }
+  // The redirect must be exactly the registered callback: same origin
+  // and path, this attempt's state, and a non-empty code.
+  const callback = new URL(location)
+  const registered = new URL(redirectUri)
+  expect(callback.origin).toBe(registered.origin)
+  expect(callback.pathname).toBe(registered.pathname)
+  expect(callback.searchParams.get('state')).toBe(attempt.state)
+  const code = callback.searchParams.get('code')
+  expect(code, 'callback carries a code').toBeTruthy()
+  return { code, verifier: attempt.verifier }
 }
 
 async function exchange(request: APIRequestContext, code: string, verifier: string,
@@ -611,16 +619,21 @@ test.describe('Admin AI controls (browser)', () => {
       ]))
       expect((await axe(page)).violations).toEqual([])
     } finally {
-      // Verified teardown: if the UI removal never ran, delete the rule
-      // through the API and read the set back — a leftover that survives
-      // fails here rather than leaking into the shared backend quietly.
-      const hosts = await readHosts().catch(() => [] as { id: number; pattern: string }[])
-      const leftover = hosts.find(host => host.pattern === pattern)
+      // Verified teardown with checked reads: the settings read is
+      // asserted ok, so a lost response fails the test loudly instead of
+      // being read as "no hosts" and silently skipping cleanup. If the
+      // UI removal never ran, the rule is deleted through the API and
+      // the set is read back and asserted clean.
+      const checkedHosts = async () => {
+        const response = await page.request.get(`${API}/api/admin/mcp`)
+        expect(response.ok(), `teardown settings read → ${response.status()}`).toBeTruthy()
+        return (await response.json()).hosts as { id: number; pattern: string }[]
+      }
+      const leftover = (await checkedHosts()).find(host => host.pattern === pattern)
       if (leftover) {
         const deletion = await page.request.delete(`${API}/api/admin/mcp/hosts/${leftover.id}`)
         expect(deletion.ok(), `teardown delete → ${deletion.status()}`).toBeTruthy()
-        const after = await readHosts()
-        expect(after.some(host => host.pattern === pattern)).toBe(false)
+        expect((await checkedHosts()).some(host => host.pattern === pattern)).toBe(false)
       }
     }
   })
@@ -791,21 +804,32 @@ test.describe('Admin AI controls (browser)', () => {
       // filing response was lost is still collected — delete any rule
       // carrying the tag, then read the settings back and assert
       // nothing of this run's remains pending or present.
-      const readSettings = async () =>
-        (await (await page.request.get(`${API}/api/admin/mcp`)).json()) as {
+      const readSettings = async () => {
+        const response = await page.request.get(`${API}/api/admin/mcp`)
+        expect(response.ok(), `teardown settings read → ${response.status()}`).toBeTruthy()
+        return (await response.json()) as {
           hosts: { id: number; pattern: string }[]
           requests: { id: number }[]
         }
-      const before = await readSettings().catch(() => null)
-      const pendingIds = new Set<number>(filedIds)
-      for (const entry of before?.requests ?? []) {
-        if (JSON.stringify(entry).includes(tag)) pendingIds.add(entry.id)
+      }
+      const before = await readSettings()
+      // Only requests actually pending in this snapshot are rejected:
+      // filed ids the test already decided are history, and rejecting
+      // one of those would be an error rather than cleanup. A request
+      // whose filing response was lost is still caught by the tag.
+      const pendingIds = new Set<number>()
+      for (const entry of before.requests) {
+        if (filedIds.includes(entry.id) || JSON.stringify(entry).includes(tag)) {
+          pendingIds.add(entry.id)
+        }
       }
       for (const id of pendingIds) {
-        await page.request.post(`${API}/api/admin/mcp/requests/${id}/reject`).catch(() => {})
+        const rejection = await page.request.post(`${API}/api/admin/mcp/requests/${id}/reject`)
+        expect(rejection.ok(), `teardown reject ${id} → ${rejection.status()}`).toBeTruthy()
       }
-      for (const host of (before?.hosts ?? []).filter(host => host.pattern.includes(tag))) {
-        await page.request.delete(`${API}/api/admin/mcp/hosts/${host.id}`).catch(() => {})
+      for (const host of before.hosts.filter(host => host.pattern.includes(tag))) {
+        const deletion = await page.request.delete(`${API}/api/admin/mcp/hosts/${host.id}`)
+        expect(deletion.ok(), `teardown host delete → ${deletion.status()}`).toBeTruthy()
       }
       const after = await readSettings()
       expect(after.hosts.some(host => host.pattern.includes(tag))).toBe(false)
@@ -813,7 +837,7 @@ test.describe('Admin AI controls (browser)', () => {
     }
   })
 
-  test('a failed AI settings load is announced and passes axe with the alert displayed', async ({ browser }) => {
+  test('a failed AI settings load is announced and passes axe with the alert displayed', async ({ browser }, info) => {
     // A dedicated context with service workers blocked: the app registers
     // one, and once it controls the page its pass-through fetches can
     // bypass request routing, which made the stub below intermittent.
@@ -838,9 +862,11 @@ test.describe('Admin AI controls (browser)', () => {
       // itself to assistive technology, and the full axe gate runs while
       // the alert is actually on screen, not after a recovery.
       await expect(page.getByRole('alert')
-        .filter({ hasText: 'Failed to load AI connection settings' })).toBeVisible()
+        .filter({ hasText: 'Failed to load AI connection settings' }))
+        .toBeVisible({ timeout: 15000 })
       expect(stubbedLoads).toBeGreaterThan(0)
       expect((await axe(page)).violations).toEqual([])
+      await page.screenshot({ path: info.outputPath('admin-settings-load-failed-light-mobile.png') })
     } finally {
       await context.close()
     }

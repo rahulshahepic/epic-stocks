@@ -78,6 +78,8 @@ class Payoff:
     real_interest: float = 0.0            # booked Interest rows repaid here
     prepaid_interest: float = 0.0         # accrued on a loan the user repaid early
 
+    settled_by_sale: bool = False
+
     @property
     def extra(self) -> float:
         """What a payoff owes beyond the real rows' own balances."""
@@ -438,15 +440,23 @@ def project(
                 capitalised = True
             y += 1
 
-    # Bucket by (group, date) for payoffs.
+    # A snapshot pulls every later maturity back to stop. Keep those balances
+    # separate from sales actually recorded that day, even within one grant.
+    paid_groups = {p.group for p in plist if stop and p.loan_type == "Purchase"
+                   and settled_on.get(p.loan_id) == stop and not p.superseded}
     buckets: dict[tuple, Payoff] = {}
     for p in plist:
         if p.superseded:
             continue
-        k = (p.group, p.end)
+        settled = bool(stop and p.end == stop and (
+            settled_on.get(p.loan_id) == stop or
+            (p.projected and p.group in paid_groups and (p.loan_type == "Interest" or p.due == stop))
+        ))
+        k = (p.group, p.end, settled)
         b = buckets.get(k)
         if b is None:
-            b = buckets[k] = Payoff(date=p.end, group=p.group, real_ids=[], anchor_id=None)
+            b = buckets[k] = Payoff(date=p.end, group=p.group, real_ids=[], anchor_id=None,
+                                    settled_by_sale=settled)
         if p.prepaid:
             # The payment that cleared it is taken to have covered its interest.
             b.prepaid_interest += paid_accrual.get(p.key, 0.0)
@@ -483,7 +493,7 @@ def outstanding_at_stop(proj: Projection) -> dict:
     """What an exit on `proj.stop` pays beyond the real loans' principal."""
     out = {"projected_principal": 0.0, "projected_interest": 0.0, "accrued": 0.0, "real_interest": 0.0}
     for p in proj.payoffs:
-        if proj.stop and p.date == proj.stop:
+        if proj.stop and p.date == proj.stop and not p.settled_by_sale:
             out["projected_principal"] += p.projected_principal
             out["projected_interest"] += p.projected_interest
             out["accrued"] += p.accrued

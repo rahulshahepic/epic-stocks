@@ -196,3 +196,99 @@ def test_treasury_coupon_and_capital_loss_model_through_mcp(client, monkeypatch,
     assert result["result"]["medianFinalM"] == pytest.approx(0.2776274215075151)
     assert result["result"]["pctFundingShortfall"] == pytest.approx(0.136)
     assert client.get("/api/retirement/params").json() == initial
+
+
+def test_retirement_uses_same_dated_prices_as_dashboard_and_events(client, db_session, monkeypatch, runtime):
+    from datetime import date, timedelta
+    from tests.test_mcp_tools import GRANT
+
+    register_user(client)
+    monkeypatch.setattr(sim, "RUNNER", runtime)
+    owner = db_session.query(User).first()
+    with user_key(owner):
+        owner.date_of_birth = date(1980, 1, 1)
+        db_session.commit()
+    assert client.post("/api/grants", json={**GRANT, "shares": 100_000}).is_success
+    today = date.today()
+    past = (today - timedelta(days=365)).isoformat()
+    current = (today - timedelta(days=90)).isoformat()
+    future = (today + timedelta(days=365)).isoformat()
+    rows = {}
+    for day, price, tentative in [(past, 10, False), (current, 12, True), (future, 15, True)]:
+        response = client.post("/api/prices", json={
+            "effective_date": day, "price": price, "is_estimate": tentative,
+        })
+        assert response.status_code == 201
+        rows[day] = response.json()
+
+    mcp = Mcp(client)
+    for confirmed in (False, True):
+        if confirmed:
+            row = rows[current]
+            assert client.put(f"/api/prices/{row['id']}", json={
+                "price": 13, "announced_date": today.isoformat(), "version": row["version"],
+            }).is_success
+        events = mcp.call("list_events", event_types=["Share Price"])["events"]
+        for day, price, tentative in [(past, 10, False), (today.isoformat(), 13 if confirmed else 12, not confirmed),
+                                      (future, 15, True)]:
+            effective = current if day == today.isoformat() else day
+            dash = client.get("/api/dashboard", params={"as_of": day}).json()
+            quote = client.get("/api/preview-exit", params={"date": day}).json()
+            assert dash["current_price"] == quote["share_price"] == price
+            assert dash["price_effective_date"] == quote["price_effective_date"] == effective
+            assert dash["price_is_estimate"] is quote["price_is_estimate"] is tentative
+            if day == past:
+                continue
+            event, = [e for e in events if e["date"] == effective]
+            assert event["share_price"] == price
+            assert event["valuation_is_projected"] is tentative
+            projection = mcp.call("run_retirement_simulation", overrides={
+                "retirementDate": day, "paths": 100, "seed": 51,
+            }, recalculate_exit=True)
+            assert {key: projection["exitProjection"][key] for key in quote} == quote
+            assert projection["assumptions"]["epicExit"] == quote["net_cash"] / 1_000_000
+
+
+def test_sale_corrections_flow_into_recalculated_retirement_once(client, db_session, monkeypatch, runtime):
+    from datetime import date
+    from tests.test_mcp_tools import GRANT
+
+    register_user(client)
+    monkeypatch.setattr(sim, "RUNNER", runtime)
+    owner = db_session.query(User).first()
+    with user_key(owner):
+        owner.date_of_birth = date(1980, 1, 1)
+        db_session.commit()
+    # Flat price at basis isolates the cash from the recorded sale and its actual tax.
+    assert client.post("/api/grants", json=dict(GRANT, shares=100_000, price=20)).is_success
+    assert client.post("/api/prices", json={"effective_date": "2020-01-01", "price": 20}).is_success
+    mcp = Mcp(client)
+    initial = client.get("/api/retirement/params").json()
+
+    def reconcile(sold, received, total):
+        dashboard = client.get("/api/dashboard?as_of=2025-06-01").json()
+        assert (dashboard["cash_received"], dashboard["net_equity"]) == (received, 2_000_000 - sold * 20)
+        events = [e for e in client.get("/api/events").json() if e["event_type"] == "Sale"]
+        assert [e["cum_shares"] for e in events] == ([100_000 - sold] if sold else [])
+        quote = client.get("/api/preview-exit?date=2032-01-01").json()
+        assert (quote["vested_shares"], quote["prior_sales_net"], quote["net_cash"]) == (
+            100_000 - sold, received, total)
+        result = mcp.call("run_retirement_simulation", overrides={
+            "retirementDate": "2032-01-01", "paths": 100, "seed": 51,
+        }, recalculate_exit=True)
+        assert result["exitProjection"]["prior_sales"] == quote["prior_sales"]
+        assert result["exitProjection"]["net_cash"] == total
+        assert result["assumptions"]["epicExit"] == total / 1_000_000
+        assert client.get("/api/retirement/params").json() == initial
+
+    sale = client.post("/api/sales", json={
+        "date": "2025-05-01", "shares": 100, "price_per_share": 25, "actual_tax_paid": 125,
+    }).json()
+    url = f"/api/sales/{sale['id']}"
+    reconcile(100, 2375, 2_000_375)
+    edit = {"version": sale["version"], "shares": 200, "actual_tax_paid": 0}
+    assert client.put(url, json=edit).is_success
+    assert client.put(url, json=dict(edit, shares=300)).status_code == 409
+    reconcile(200, 5000, 2_001_000)
+    assert client.delete(url).status_code == 204
+    reconcile(0, 0, 2_000_000)

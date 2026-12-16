@@ -315,6 +315,37 @@ def test_codes_expire_and_are_capped_per_request(session, db_session, inbox):
     assert "already sent" in call("admin_send_approval_code", {"request_id": request_id}, ok=False)
 
 
+def test_a_request_older_than_the_ttl_expires_and_cannot_be_decided(session, db_session, inbox):
+    """The 7-day REQUEST_TTL itself, distinct from the 15-minute approval
+    code TTL covered above: aging a pending request past it flips the
+    request to expired on the next read (housekeeping runs on read paths
+    and journals the expiry as a system action), and an expired request
+    can no longer be approved — the change it asked for never happens."""
+    client, call = session
+    _blocked(db_session)
+    request_id = call("admin_request_unblock_email", {"email": "spam@example.com"})["request"]["id"]
+    row = db_session.get(AdminActionRequest, request_id)
+    row.requested_at = datetime.now(timezone.utc) - timedelta(days=8)
+    db_session.commit()
+
+    page = client.get("/api/admin/mcp").json()
+    history = {entry["id"]: entry for entry in page["request_history"]}
+    assert history[request_id]["status"] == "expired"
+    db_session.expire_all()
+    row = db_session.get(AdminActionRequest, request_id)
+    assert row.status == "expired"
+    assert row.outcome == "Not decided within 7 days"
+
+    journal = (db_session.query(AdminActionJournal)
+               .filter(AdminActionJournal.action == "expire_request",
+                       AdminActionJournal.request_id == request_id).all())
+    assert len(journal) == 1 and journal[0].via == "system"
+
+    assert "already expired" in call(
+        "admin_approve_request", {"request_id": request_id, "code": inbox.code}, ok=False)
+    assert db_session.query(BlockedEmail).count() == 1
+
+
 def test_a_code_works_only_for_the_admin_it_was_sent_to(client, db_session, inbox):
     with patch.dict(os.environ, {"ADMIN_EMAIL": "admin@example.com;other@example.com"}):
         _, call = _admin_session(client, WRITE)

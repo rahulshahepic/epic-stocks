@@ -384,6 +384,7 @@ jobs:
             frontend/test-results/**/account-delete-retry-*.png
             frontend/test-results/**/content-rate-retry-*.png
             frontend/test-results/**/growth-retry-*.png
+            frontend/test-results/**/price-recovery-*.png
             frontend/test-results/**/admin-active-pauses-*.png
             frontend/test-results/**/admin-usage-*.png
             frontend/test-results/**/admin-blocked-sender-*.png

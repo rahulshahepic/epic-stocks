@@ -168,7 +168,7 @@ export default function Admin() {
     return (
       <div className="space-y-6">
         <h1 className="text-lg font-semibold text-cs-text">Site Admin</h1>
-        <p className="text-sm text-red-500">{error}</p>
+        <p role="alert" className="text-sm text-red-700 dark:text-red-300">{error}</p>
       </div>
     )
   }

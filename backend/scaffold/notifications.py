@@ -423,8 +423,11 @@ def send_daily_notifications(today: date | None = None, *, extra_events=None) ->
 
                 if viewer_id in email_user_ids:
                     from scaffold.email_sender import send_email, email_configured
-                    if email_configured():
-                        send_email(viewer.email, f"Epic Stocks: {owner_str} has events today", body)
+                    try:
+                        if email_configured():
+                            send_email(viewer.email, f"Epic Stocks: {owner_str} has events today", body)
+                    except Exception:
+                        logger.warning("Shared summary email delivery failed")
         except Exception:
             logger.exception("Error sending shared-data notifications")
 

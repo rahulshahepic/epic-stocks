@@ -141,3 +141,48 @@ def _assert_warning(caplog, result, failure):
         assert "ProviderUnavailable" in warning
     else:
         assert "rejected" in warning
+
+
+@pytest.mark.parametrize("existing", [False, True], ids=["new", "returning"])
+@pytest.mark.parametrize("override,status", [
+    ({"email_verified": "false"}, 403),
+    ({"email_verified": "true"}, 403),
+    ({"email_verified": 1}, 403),
+    ({"email_verified": False}, 403),
+    ({"email_verified": None}, 403),
+    ({"email": None, "preferred_username": "alias@example.test"}, 401),
+    ({"email": "   "}, 401),
+    ({"email": " test@example.com"}, 401),
+    ({"email": ["invalid"]}, 401),
+    ({"sub": 123}, 401),
+    ({"sub": " "}, 401),
+    ({"name": {}}, 401),
+    ({"picture": ["invalid"]}, 401),
+])
+def test_callback_rejects_invalid_identity_before_user_write(
+    client, db_session, provider, signer, existing, override, status,
+):
+    faults, _ = provider
+    if existing:
+        assert client.post("/api/auth/callback", json=CALLBACK).status_code == 200
+        client.cookies.clear()
+        original = db_session.query(User).one()
+        before = (original.id, original.email, original.name, original.last_login)
+    claims = dict(iss=ISSUER, aud="app", sub="fictional", exp=int(time.time()) + 300,
+                  email="changed@example.test", email_verified=True, name="Changed")
+    claims.update(override)
+    token = jwt.encode({"alg": "RS256", "kid": "current"}, claims, signer)
+    faults["/token"] = (200, {"id_token": token})
+    result = client.post("/api/auth/callback", json={**CALLBACK, "code": "invalid", "return_token": True})
+    assert result.status_code == status
+    assert not result.cookies and "access_token" not in result.json()
+    assert "changed@example.test" not in result.text
+    db_session.expire_all()
+    if existing:
+        user = db_session.query(User).one()
+        assert (user.id, user.email, user.name, user.last_login) == before
+    else:
+        assert db_session.query(User).count() == 0
+    retry = client.post("/api/auth/callback", json={**CALLBACK, "code": "retry"})
+    assert retry.json() == {"ok": True} and retry.cookies
+    assert db_session.query(User).one().email == "test@example.com"

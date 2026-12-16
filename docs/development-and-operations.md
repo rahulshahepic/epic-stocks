@@ -100,6 +100,8 @@ The backend creates `data/vesting.db` (SQLite) automatically on first run. The d
 
 ### OIDC Provider Configuration
 
+The ID token must contain a nonblank string subject, an `email` without surrounding whitespace and the JSON boolean `email_verified: true`. A username cannot substitute for a verified address. Providers that return verification as a string must map it to a boolean before sign-in. Optional `name` and `picture` claims must be strings or null.
+
 Set `OIDC_PROVIDERS` to a JSON array of provider objects:
 
 ```bash

@@ -7,10 +7,17 @@ import { fileURLToPath } from 'url'
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const FIXTURE = path.resolve(__dirname, '../../test_data/fixture.xlsx')
 const ONE_GRANT = path.resolve(__dirname, '../../test_data/one_grant.xlsx')
-const API = 'http://localhost:8000'
+// Same origin derivation as e2e/helpers.ts: CI serves the app and the API
+// from one origin (E2E_BASE_URL/E2E_API_URL on 127.0.0.1:8000); the local
+// harness splits them (Vite on 5173 proxying /api to the backend).
+const BASE = process.env.E2E_BASE_URL ?? 'http://localhost:5173'
+const API = process.env.E2E_API_URL ?? BASE
 
 async function grantCount(page: Page) {
-  const grants = await (await page.request.get(`${API}/api/grants`)).json()
+  const res = await page.request.get(`${API}/api/grants`)
+  expect(res.ok(), `GET /api/grants → ${res.status()}`).toBeTruthy()
+  const grants = await res.json()
+  expect(Array.isArray(grants), 'grants response is a list').toBeTruthy()
   return (grants as unknown[]).length
 }
 

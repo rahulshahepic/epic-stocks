@@ -9,8 +9,11 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const NOT_AN_EXPORT = path.resolve(__dirname, '../../test_data/not_an_export.xlsx')
 const EPIC_CSV = path.resolve(__dirname, '../../test_data/epic_share_summary.csv')
 const EPIC_PDF = path.resolve(__dirname, '../../test_data/epic_loan_statement.pdf')
-const API = 'http://localhost:8000'
-const BASE = 'http://localhost:5173'
+// Same origin derivation as e2e/helpers.ts: CI serves the app and the API
+// from one origin (E2E_BASE_URL/E2E_API_URL on 127.0.0.1:8000); the local
+// harness splits them (Vite on 5173 proxying /api to the backend).
+const BASE = process.env.E2E_BASE_URL ?? 'http://localhost:5173'
+const API = process.env.E2E_API_URL ?? BASE
 
 test.describe('Import diagnostics (browser)', () => {
   test('a workbook that is not an export is refused, and a real export is compared against the Epic files', async ({ page }) => {

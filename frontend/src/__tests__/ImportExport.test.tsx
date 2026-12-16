@@ -201,10 +201,14 @@ describe('ImportExport', () => {
     })
 
     await userEvent.click(screen.getByText('Export to Excel'))
+    // The retry must actually re-request the export; assert that first
+    // (it is the earliest signal), then the download hand-off.
+    await waitFor(() => {
+      expect(exportCalls).toBe(2)
+    })
     await waitFor(() => {
       expect(createObjectURL).toHaveBeenCalled()
-    })
-    expect(exportCalls).toBe(2)
+    }, { timeout: 3000 })
   })
 
   it('a failed import can be retried with the same file, without re-picking it', async () => {

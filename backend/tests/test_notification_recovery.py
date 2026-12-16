@@ -285,3 +285,101 @@ def test_pending_email_expires_on_next_day_and_respects_opt_out(client, db_sessi
     assert send.call_count == 4
     check_delivery(db_session, "second@example.com", True)
     assert db_session.get(SystemSettings, key) is None
+
+
+@pytest.mark.parametrize("provider", ["smtp", "resend"])
+@pytest.mark.parametrize("personal_retry", [False, True])
+def test_shared_transport_failure_isolated_per_viewer(
+    client, db_session, monkeypatch, provider, personal_retry,
+):
+    import json
+    import smtplib
+
+    from scaffold.models import Invitation, Sale
+
+    account(client, "owner@example.com")
+    owner = db_session.query(User).filter_by(email="owner@example.com").one()
+    with user_key(owner):
+        db_session.add(Sale(user_id=owner.id, date=NOW.date(), shares=1, price_per_share=100))
+        db_session.commit()
+
+    endpoints = {}
+    for name in ("gone", "busy", "ok", "muted"):
+        address = f"{name}@example.com"
+        register_user(client, address)
+        assert client.put("/api/notifications/email?enabled=true", json={}).is_success
+        key, auth = _real_subscriber_keys()
+        endpoints[name] = f"https://push.example.com/send/{name}"
+        assert client.post("/api/push/subscribe", json={
+            "endpoint": endpoints[name], "keys": {"p256dh": key, "auth": auth},
+        }).status_code == 201
+        viewer = db_session.query(User).filter_by(email=address).one()
+        db_session.add(Invitation(
+            inviter_id=owner.id, invitee_id=viewer.id, invitee_email=address,
+            status="accepted", notify_enabled=int(name != "muted"), token=f"token-{name}",
+            short_code=name, expires_at=NOW + timedelta(days=10),
+        ))
+        db_session.commit()
+
+    personal = []
+    shared = []
+    accepted = []
+
+    def attempt(address):
+        if address == "owner@example.com":
+            personal.append(address)
+            if personal_retry and len(personal) == 1:
+                raise TimeoutError
+        else:
+            shared.append(address)
+            # Fail the first viewer regardless of database iteration order.
+            if len(shared) == 1:
+                if provider == "smtp":
+                    raise smtplib.SMTPRecipientsRefused({address: (550, b"rejected")})
+                return 503
+            accepted.append(address)
+        return 200
+
+    monkeypatch.setenv("EMAIL_PROVIDER", provider)
+    if provider == "smtp":
+        monkeypatch.setenv("SMTP_HOST", "smtp.example.com")
+        monkeypatch.setenv("SMTP_FROM", "test@example.com")
+        smtp = MagicMock()
+        monkeypatch.setattr("smtplib.SMTP", smtp)
+        smtp.return_value.__enter__.return_value.sendmail.side_effect = (
+            lambda sender, recipients, message: attempt(recipients[0])
+        )
+    else:
+        monkeypatch.setenv("RESEND_API_KEY", "test")
+        monkeypatch.setenv("RESEND_FROM", "test@example.com")
+
+        def post(url, *, json, **kwargs):
+            return httpx.Response(attempt(json["to"][0]), request=httpx.Request("POST", url))
+
+        monkeypatch.setattr(httpx, "post", post)
+
+    monkeypatch.setattr(notifications, "VAPID_PRIVATE_KEY", _real_vapid_private_key())
+    statuses = {endpoints["gone"]: 410, endpoints["busy"]: 503, endpoints["ok"]: 201}
+    pending = "scheduled:notifications:pending"
+    with push_transport(lambda req, calls: (statuses[req.url], {}, b"")) as calls:
+        result = jobs.run_due(NOW)["notifications"]
+        assert result == ("failed" if personal_retry else "completed")
+        assert sorted(shared) == ["busy@example.com", "gone@example.com", "ok@example.com"]
+        assert accepted == shared[1:]
+        assert sorted(calls) == sorted(statuses)
+        check_delivery(db_session, "owner@example.com", not personal_retry)
+        if personal_retry:
+            assert json.loads(db_session.get(SystemSettings, pending).value) == {
+                "day": NOW.date().isoformat(), "accounts": {str(owner.id): ["email"]},
+            }
+            assert jobs.run_due(NOW + timedelta(minutes=15))["notifications"] == "completed"
+        assert jobs.run_due(NOW + timedelta(minutes=30))["notifications"] == "already_done_or_running"
+        assert len(personal) == 1 + int(personal_retry)
+        assert len(shared) == 3
+        assert sorted(calls) == sorted(statuses)
+
+    check_delivery(db_session, "owner@example.com", True)
+    assert db_session.get(SystemSettings, pending) is None
+    assert db_session.get(SystemSettings, DONE).value == NOW.date().isoformat()
+    assert {s.endpoint for s in db_session.query(PushSubscription)} == set(endpoints.values()) - {endpoints["gone"]}
+    assert all(u.last_notified_at is None for u in db_session.query(User).filter(User.id != owner.id))

@@ -425,6 +425,8 @@ test.describe('Admin AI controls (browser)', () => {
     expect(added).toMatchObject({ pattern, match_type: 'exact', enabled: true })
     const ruleId = added!.id
 
+   try {
+
     // The same rule again is refused with its own distinct error, and the
     // persisted set still holds exactly one copy.
     submitted = hostsPost()
@@ -439,25 +441,97 @@ test.describe('Admin AI controls (browser)', () => {
     // An unusable value is refused with a different error, awaited on its
     // own response so a stale alert cannot satisfy the assertion, and the
     // persisted set is unchanged.
-    const hostCountBefore = (await readHosts()).length
     submitted = hostsPost()
     await nameField.fill(label)
     await hostField.fill('not a usable rule!!')
     await page.getByRole('button', { name: 'Add', exact: true }).click()
     expect((await submitted).status()).toBe(422)
     await expect(page.getByRole('alert').filter({ hasText: 'A callback must be a full https:// address' })).toBeVisible()
+    // Scoped to this test's own writes: other suites share the backend, so
+    // a global host count would couple this assertion to their timing.
     const hostsAfterInvalid = await readHosts()
-    expect(hostsAfterInvalid).toHaveLength(hostCountBefore)
+    expect(hostsAfterInvalid.filter(host => host.pattern === pattern)).toHaveLength(1)
     expect(hostsAfterInvalid.some(host => host.pattern.includes('not a usable'))).toBe(false)
 
+    // A client covered by this rule: registered against the rule's own
+    // pattern, granted while the rule is enabled. The consent redirect
+    // targets a reserved .example host that can never resolve, and the
+    // code is read from the consent response's Location header rather
+    // than delivered anywhere — the browser's own attempt to follow the
+    // redirect goes nowhere, and the test navigates on explicitly.
+    const coveredRegistration = await page.request.post(`${API}/oauth/register`, {
+      data: { client_name: 'Covered Provider Assistant', redirect_uris: [pattern], token_endpoint_auth_method: 'none' },
+    })
+    expect(coveredRegistration.status(), await coveredRegistration.text()).toBe(201)
+    const coveredClientId = (await coveredRegistration.json()).client_id as string
+    const refreshWith = async (refreshToken: string) => page.request.post(`${API}/oauth/token`, {
+      form: { grant_type: 'refresh_token', refresh_token: refreshToken, client_id: coveredClientId },
+    })
+    const covered = authorizeUrl(coveredClientId, 'equity:read', false, pattern)
+    await page.goto(covered.url)
+    await expect(page.getByRole('button', { name: 'Connect', exact: true })).toBeVisible()
+    const consentPost = page.waitForResponse(response =>
+      response.url().endsWith('/oauth/authorize') && response.request().method() === 'POST')
+    await page.getByRole('button', { name: 'Connect', exact: true }).click({ noWaitAfter: true })
+    const consentResponse = await consentPost
+    expect(consentResponse.status()).toBe(302)
+    const callbackUrl = consentResponse.headers()['location']
+    expect(callbackUrl).toBeTruthy()
+    const coveredCode = new URL(callbackUrl).searchParams.get('code')
+    expect(coveredCode).toBeTruthy()
+    const coveredExchange = await page.request.post(`${API}/oauth/token`, { form: {
+      grant_type: 'authorization_code', code: coveredCode!, redirect_uri: pattern,
+      client_id: coveredClientId, code_verifier: covered.verifier,
+    } })
+    expect(coveredExchange.ok(), await coveredExchange.text()).toBeTruthy()
+    let coveredTokens = await coveredExchange.json()
+    expect(coveredTokens.refresh_token).toBeTruthy()
+    const refreshed = await refreshWith(coveredTokens.refresh_token)
+    expect(refreshed.ok(), await refreshed.text()).toBeTruthy()
+    coveredTokens = await refreshed.json()
+
+    // Back to the Admin page (the covered grant navigated away from it).
+    await page.goto(`${BASE}/admin#ai-connections`)
+    await expect(nameField).toBeVisible()
     const row = page.locator('li', { hasText: pattern })
     await row.getByRole('button', { name: 'Disable' }).click()
     await expect(row.getByRole('button', { name: 'Enable' })).toBeVisible()
     expect((await readHosts()).find(host => host.id === ruleId)?.enabled).toBe(false)
+
+    // With the provider switched off, the covered client is refused at
+    // authorize and at refresh — the switch is not registration-only.
+    const refused = authorizeUrl(coveredClientId, 'equity:read', false, pattern)
+    await page.goto(refused.url)
+    await expect(page.getByText('Connections from here are turned off')).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Connect', exact: true })).toHaveCount(0)
+    const deniedRefresh = await refreshWith(coveredTokens.refresh_token)
+    expect(deniedRefresh.ok()).toBeFalsy()
+    await page.goto(`${BASE}/admin#ai-connections`)
+
     await row.getByRole('button', { name: 'Enable' }).click()
     await expect(row.getByRole('button', { name: 'Disable' })).toBeVisible()
     // The re-enabled state is read back through the API before removal.
     expect((await readHosts()).find(host => host.id === ruleId)?.enabled).toBe(true)
+    // The denied refresh ended the old connection for good (that is what
+    // the provider switch means), so recovery is a fresh grant: admission
+    // is restored and the new code exchanges.
+    const readmitted = authorizeUrl(coveredClientId, 'equity:read', false, pattern)
+    await page.goto(readmitted.url)
+    await expect(page.getByRole('button', { name: 'Connect', exact: true })).toBeVisible()
+    const readmitPost = page.waitForResponse(response =>
+      response.url().endsWith('/oauth/authorize') && response.request().method() === 'POST')
+    await page.getByRole('button', { name: 'Connect', exact: true }).click({ noWaitAfter: true })
+    const readmitResponse = await readmitPost
+    expect(readmitResponse.status()).toBe(302)
+    const readmitCode = new URL(readmitResponse.headers()['location']).searchParams.get('code')
+    expect(readmitCode).toBeTruthy()
+    const readmitExchange = await page.request.post(`${API}/oauth/token`, { form: {
+      grant_type: 'authorization_code', code: readmitCode!, redirect_uri: pattern,
+      client_id: coveredClientId, code_verifier: readmitted.verifier,
+    } })
+    expect(readmitExchange.ok(), await readmitExchange.text()).toBeTruthy()
+    await page.goto(`${BASE}/admin#ai-connections`)
+    await expect(nameField).toBeVisible()
 
     // The journal holds the whole rule lifecycle for this rule.
     const journal = await adminJournal(page.request, 'add_redirect_rule')
@@ -478,6 +552,15 @@ test.describe('Admin AI controls (browser)', () => {
       expect.objectContaining({ target_id: ruleId, outcome: 'ok' }),
     ]))
     expect((await axe(page)).violations).toEqual([])
+   } finally {
+    // A failure anywhere above must not leak the rule into the shared
+    // backend: remove it through the API if the UI removal never ran.
+    const hosts = await readHosts().catch(() => [])
+    const leftover = hosts.find(host => host.pattern === pattern)
+    if (leftover) {
+      await page.request.delete(`${API}/api/admin/mcp/hosts/${leftover.id}`).catch(() => {})
+    }
+   }
   })
 
   test('Admin AI error states are accessible in dark mode on a desktop layout', async ({ page }) => {
@@ -513,13 +596,22 @@ test.describe('Admin AI controls (browser)', () => {
     await loginAs(page, uniqueEmail('oauth-admin-revoke'))
     const clientName = 'Admin Revoke Assistant'
     const clientId = await registerClient(page.request, clientName)
-    const grant = authorizeUrl(clientId, 'equity:read')
+    const grant = authorizeUrl(clientId, 'equity:read equity:write')
     await page.goto(grant.url)
     const code = (await submitConsent(page, 'Connect', grant.state)).get('code')!
     const exchanged = await exchange(page.request, code, grant.verifier, clientId)
     expect(exchanged.ok(), await exchanged.text()).toBeTruthy()
     const tokens = await exchanged.json()
     expect(await toolNames(page.request, tokens.access_token)).toContain('list_grants')
+    // Before the revocation, a real read and a real write both land.
+    const beforeRead = await callTool(page.request, tokens.access_token, 'get_investment_interest_method')
+    expect(beforeRead.body.error).toBeUndefined()
+    expect(beforeRead.body.result?.isError).not.toBeTruthy()
+    const currentMethod = JSON.parse(toolResultText(beforeRead)).method as string
+    const beforeWrite = await callTool(page.request, tokens.access_token,
+      'set_investment_interest_method', { method: currentMethod === 'accrual' ? 'cash' : 'accrual' })
+    expect(beforeWrite.body.error).toBeUndefined()
+    expect(beforeWrite.body.result?.isError).not.toBeTruthy()
     const connections = await (await page.request.get(`${API}/api/oauth/connections`)).json()
     expect(connections).toHaveLength(1)
     const grantId = connections[0].id as number
@@ -540,6 +632,13 @@ test.describe('Admin AI controls (browser)', () => {
 
     const afterRevoke = await mcp(page.request, tokens.access_token, 'tools/list')
     expect(afterRevoke.ok()).toBeFalsy()
+    // The denial is not just the catalog closing: actual read and write
+    // calls with the revoked token are refused too.
+    const deniedRead = await callTool(page.request, tokens.access_token, 'get_investment_interest_method')
+    expect(deniedRead.status === 401 || deniedRead.body.error || deniedRead.body.result?.isError).toBeTruthy()
+    const deniedWrite = await callTool(page.request, tokens.access_token,
+      'set_investment_interest_method', { method: currentMethod })
+    expect(deniedWrite.status === 401 || deniedWrite.body.error || deniedWrite.body.result?.isError).toBeTruthy()
     expect(await (await page.request.get(`${API}/api/oauth/connections`)).json()).toEqual([])
   })
 
@@ -560,13 +659,18 @@ test.describe('Admin AI controls (browser)', () => {
     const { access_token: adminToken } = await exchanged.json()
 
     const tag = randomUUID().slice(0, 8)
+    const filedIds: number[] = []
     const fileRequest = async (pattern: string) => {
       const filed = await callTool(page.request, adminToken, 'admin_request_redirect_rule',
         { label: `Approval ${tag}`, pattern }, true)
       expect(filed.body.error).toBeUndefined()
       expect(filed.body.result?.isError).not.toBeTruthy()
-      return JSON.parse(filed.body.result.content[0].text).request as { id: number }
+      const request = JSON.parse(filed.body.result.content[0].text).request as { id: number }
+      filedIds.push(request.id)
+      return request
     }
+
+   try {
 
     // Reject: nothing is added, and the decision is in the history and the
     // admin action journal.
@@ -619,5 +723,52 @@ test.describe('Admin AI controls (browser)', () => {
     const row = page.locator('li', { has: page.getByText(approvedPattern, { exact: true }) })
     await row.getByRole('button', { name: 'Remove' }).click()
     await expect(page.getByText(approvedPattern, { exact: true })).toHaveCount(0)
+   } finally {
+    // A failure mid-test must not leak this run's rules or leave its
+    // requests pending for the next suite: reject anything still pending
+    // (decided ones refuse harmlessly) and delete any rule carrying the
+    // run's tag.
+    for (const id of filedIds) {
+      await page.request.post(`${API}/api/admin/mcp/requests/${id}/reject`).catch(() => {})
+    }
+    const settings = await (await page.request.get(`${API}/api/admin/mcp`)).json().catch(() => null)
+    const hosts = (settings?.hosts ?? []) as { id: number; pattern: string }[]
+    for (const host of hosts.filter(host => host.pattern.includes(tag))) {
+      await page.request.delete(`${API}/api/admin/mcp/hosts/${host.id}`).catch(() => {})
+    }
+   }
+  })
+
+  test('a failed AI settings load is announced and passes axe with the alert displayed', async ({ browser }) => {
+    // A dedicated context with service workers blocked: the app registers
+    // one, and once it controls the page its pass-through fetches can
+    // bypass request routing, which made the stub below intermittent.
+    // With the worker blocked, the route deterministically intercepts.
+    const context = await browser.newContext({ serviceWorkers: 'block' })
+    const page = await context.newPage()
+    try {
+      await loginAs(page, ADMIN_EMAIL, 'Admin User')
+      let stubbedLoads = 0
+      await page.route('**/api/admin/mcp', route => {
+        if (route.request().method() === 'GET') {
+          stubbedLoads++
+          return route.fulfill({
+            status: 500, contentType: 'application/json',
+            body: JSON.stringify({ detail: 'settings unavailable (test)' }),
+          })
+        }
+        return route.continue()
+      })
+      await page.goto(`${BASE}/admin#ai-connections`)
+      // The page-level alert is a live region (role=alert): it announces
+      // itself to assistive technology, and the full axe gate runs while
+      // the alert is actually on screen, not after a recovery.
+      await expect(page.getByRole('alert')
+        .filter({ hasText: 'Failed to load AI connection settings' })).toBeVisible()
+      expect(stubbedLoads).toBeGreaterThan(0)
+      expect((await axe(page)).violations).toEqual([])
+    } finally {
+      await context.close()
+    }
   })
 })

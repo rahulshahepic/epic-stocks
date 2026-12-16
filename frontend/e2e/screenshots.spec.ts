@@ -6,6 +6,7 @@ const REVIEW_TEST_BACKEND = process.env.VITE_BACKEND_ORIGIN ?? 'http://localhost
 import { test, expect, type Page } from '@playwright/test'
 import * as path from 'path'
 import { createHash } from 'node:crypto'
+import { createServer, type Server } from 'node:http'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'url'
 import AxeBuilder from '@axe-core/playwright'
@@ -1098,31 +1099,47 @@ test.describe('Screenshots', () => {
 
   test('settings ai connections with an active connection - light - mobile', async ({ page }) => {
     await authedPage(page, MOBILE, 'light')
-    const redirect = 'https://chatgpt.com/connector_platform_oauth_redirect'
-    const verifier = 'b'.repeat(64)
-    const challenge = createHash('sha256').update(verifier).digest('base64url')
-    const registration = await page.request.post(`${REVIEW_TEST_BACKEND}/oauth/register`, {
-      data: { client_name: 'ChatGPT', redirect_uris: [redirect], token_endpoint_auth_method: 'none' },
+    // The consent flow runs end to end against a receiver on this machine:
+    // the authorization code is delivered to a loopback callback the test
+    // itself owns, never toward a real provider's redirect address. The
+    // connection is labelled ChatGPT because that is the registered
+    // client's name, which is all the Settings list shows.
+    const callbacks: URL[] = []
+    const receiver: Server = createServer((req, res) => {
+      callbacks.push(new URL(req.url ?? '/', 'http://127.0.0.1'))
+      res.writeHead(200, { 'Content-Type': 'text/html' })
+      res.end('Connection complete')
     })
-    expect(registration.ok()).toBeTruthy()
-    const { client_id } = await registration.json()
-    const query = new URLSearchParams({
-      response_type: 'code', client_id, redirect_uri: redirect,
-      code_challenge: challenge, code_challenge_method: 'S256', scope: 'equity:read comp:read',
-    })
-    await page.route(`${redirect}**`, route => route.fulfill({ contentType: 'text/html', body: 'Connection complete' }))
-    await page.goto(`${REVIEW_TEST_BACKEND}/oauth/authorize?${query}`)
-    const submitted = page.waitForResponse(response =>
-      response.url().endsWith('/oauth/authorize') && response.request().method() === 'POST')
-    await page.getByRole('button', { name: 'Connect', exact: true }).click({ noWaitAfter: true })
-    const authorized = await submitted
-    expect(authorized.status()).toBe(302)
-    const code = new URL(authorized.headers().location).searchParams.get('code')
-    expect(code).toBeTruthy()
-    const exchange = await page.request.post(`${REVIEW_TEST_BACKEND}/oauth/token`, { form: {
-      grant_type: 'authorization_code', code: code!, redirect_uri: redirect, client_id, code_verifier: verifier,
-    } })
-    expect(exchange.ok()).toBeTruthy()
+    await new Promise<void>(resolve => receiver.listen(0, '127.0.0.1', resolve))
+    const address = receiver.address()
+    if (!address || typeof address === 'string') throw new Error('receiver has no port')
+    const redirect = `http://127.0.0.1:${address.port}/oauth/callback`
+    try {
+      const verifier = 'b'.repeat(64)
+      const challenge = createHash('sha256').update(verifier).digest('base64url')
+      const registration = await page.request.post(`${REVIEW_TEST_BACKEND}/oauth/register`, {
+        data: { client_name: 'ChatGPT', redirect_uris: [redirect], token_endpoint_auth_method: 'none' },
+      })
+      expect(registration.ok()).toBeTruthy()
+      const { client_id } = await registration.json()
+      const query = new URLSearchParams({
+        response_type: 'code', client_id, redirect_uri: redirect, state: 'capture-state',
+        code_challenge: challenge, code_challenge_method: 'S256', scope: 'equity:read comp:read',
+      })
+      await page.goto(`${REVIEW_TEST_BACKEND}/oauth/authorize?${query}`)
+      await page.getByRole('button', { name: 'Connect', exact: true }).click()
+      await expect(page.getByText('Connection complete')).toBeVisible()
+      const callback = callbacks.find(url => url.searchParams.get('state') === 'capture-state')
+      expect(callback, 'the loopback receiver got the callback').toBeTruthy()
+      const code = callback!.searchParams.get('code')
+      expect(code).toBeTruthy()
+      const exchange = await page.request.post(`${REVIEW_TEST_BACKEND}/oauth/token`, { form: {
+        grant_type: 'authorization_code', code: code!, redirect_uri: redirect, client_id, code_verifier: verifier,
+      } })
+      expect(exchange.ok()).toBeTruthy()
+    } finally {
+      receiver.close()
+    }
     await page.goto('/')
     await navigateTo(page, 'Settings')
     await page.getByRole('link', { name: /^AI Connections/ }).click()

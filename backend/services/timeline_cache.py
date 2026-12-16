@@ -36,6 +36,12 @@ def get_stats() -> dict:
     }
 
 
+def _copy_events(events: list) -> list:
+    # source is the only mutable field inside a core event.
+    return [{**event, "source": event["source"].copy()} if "source" in event else event.copy()
+            for event in events]
+
+
 def get_timeline(user_id: int, grants: list, prices: list, loans: list, initial_price: float) -> list:
     global _hits_l1, _hits_l2, _misses
     from app import event_cache
@@ -46,14 +52,14 @@ def get_timeline(user_id: int, grants: list, prices: list, loans: list, initial_
     cached = _cache.get(user_id)
     if cached and cached[0] == key:
         _hits_l1 += 1
-        return [{**e} for e in cached[1]]
+        return _copy_events(cached[1])
 
     # L2: Redis (no-op when Redis is not configured)
     redis_result = event_cache.get(user_id, key)
     if redis_result is not None:
         _hits_l2 += 1
         _cache[user_id] = (key, redis_result)
-        return [{**e} for e in redis_result]
+        return _copy_events(redis_result)
 
     # Compute
     _misses += 1
@@ -61,4 +67,4 @@ def get_timeline(user_id: int, grants: list, prices: list, loans: list, initial_
     timeline = compute_timeline(events, initial_price)
     _cache[user_id] = (key, timeline)
     event_cache.put(user_id, key, timeline)
-    return [{**e} for e in timeline]
+    return _copy_events(timeline)

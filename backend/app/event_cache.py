@@ -4,9 +4,10 @@ Optional Redis L2 cache for computed timelines.
 When REDIS_URL is not set, all public functions are no-ops and the existing
 in-process timeline_cache remains the only cache layer.
 
-Redis key format: timeline:{user_id}:{data_hash}
+Redis key format: timeline:v2:{build}:{user_id}:{data_hash}
 where data_hash matches timeline_cache._hash() for the same input data.
 """
+import hashlib
 import json
 import logging
 import os
@@ -42,7 +43,14 @@ _CACHE_VERSION = os.getenv("VITE_COMMIT_SHA", "dev")
 
 
 def _key(user_id: int, data_hash: str) -> str:
-    return f"timeline:{_CACHE_VERSION}:{user_id}:{data_hash}"
+    return f"timeline:v2:{_CACHE_VERSION}:{user_id}:{data_hash}"
+
+
+def _checksum(key: str, payload: bytes) -> bytes:
+    # Detect corruption and wrong-key reads. This is not an authentication tag.
+    digest = hashlib.sha256(key.encode() + b"\n")
+    digest.update(payload)
+    return digest.hexdigest().encode()
 
 
 def get(user_id: int, data_hash: str) -> Optional[list]:
@@ -50,18 +58,23 @@ def get(user_id: int, data_hash: str) -> Optional[list]:
     if client is None:
         return None
     try:
-        raw = client.get(_key(user_id, data_hash))
+        key = _key(user_id, data_hash)
+        raw = client.get(key)
         if not raw:
             return None
-        timeline = json.loads(raw)
+        checksum, separator, payload = raw.partition(b"\n")
+        if not separator or checksum != _checksum(key, payload):
+            return None
+        timeline = json.loads(payload)
+        if not isinstance(timeline, list):
+            return None
         # Restore date strings to datetime objects (serialised as YYYY-MM-DD by put())
         for event in timeline:
+            if not isinstance(event, dict) or ("source" in event and not isinstance(event["source"], dict)):
+                return None
             d = event.get("date")
             if isinstance(d, str):
-                try:
-                    event["date"] = datetime.strptime(d, "%Y-%m-%d")
-                except ValueError:
-                    pass
+                event["date"] = datetime.strptime(d, "%Y-%m-%d")
         return timeline
     except Exception:
         logger.debug("Redis get failed for user %s", user_id, exc_info=True)
@@ -77,7 +90,9 @@ def put(user_id: int, data_hash: str, timeline: list) -> None:
             if isinstance(v, datetime):
                 return v.strftime("%Y-%m-%d")
             return str(v)
-        client.setex(_key(user_id, data_hash), _TTL, json.dumps(timeline, default=_json_default))
+        key = _key(user_id, data_hash)
+        payload = json.dumps(timeline, default=_json_default).encode()
+        client.setex(key, _TTL, _checksum(key, payload) + b"\n" + payload)
     except Exception:
         logger.debug("Redis put failed for user %s", user_id, exc_info=True)
 

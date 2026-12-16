@@ -252,35 +252,41 @@ def test_invitation_probe_is_staging_only_and_isolated(client, monkeypatch, db_s
 ])
 def test_consolidated_content_operations(client, db_session, noun, content_key, create, update):
     token, call = _admin_session(client, OPERATOR)
-    name = f"admin_manage_{noun}"
+    name = "admin_manage_content"
+    selector = f"manage_{noun}"
+
+    def manage(args, ok=True):
+        return call(name, {"operation": selector, "parameters": args}, ok=ok)
     tools = {t["name"]: t for t in _rpc(client, token["access_token"], "tools/list")["tools"]}
     assert name in tools
+    assert f"admin_{selector}" not in tools
+    assert selector in tools[name]["inputSchema"]["properties"]["operation"]["enum"]
     assert tools[name]["annotations"]["destructiveHint"]
     assert not tools[name]["annotations"]["idempotentHint"]
     aliases = {f"admin_{action}_{noun}" for action in ("create", "update", "delete")}
     assert not aliases & tools.keys()
     _, limited = _admin_session(client, WRITE)
-    assert "admin:operate" in limited(name, {"action": "create", "body": create}, ok=False)
+    assert "admin:operate" in limited(name, {"operation": selector, "parameters": {"action": "create", "body": create}}, ok=False)
     assert "admin:operate" in limited(f"admin_create_{noun}", {"body": create}, ok=False)
-    assert "action" in call(name, {"action": "invented"}, ok=False)
-    assert "body" in call(name, {"action": "create"}, ok=False)
-    assert "Unexpected argument" in call(name, {"action": "create", "id": 1, "body": create}, ok=False)
-    assert "Invalid values" in call(name, {"action": "create", "body": {}}, ok=False)
+    assert "action" in manage({"action": "invented"}, ok=False)
+    assert "body" in manage({"action": "create"}, ok=False)
+    assert "Unexpected argument" in manage({"action": "create", "id": 1, "body": create}, ok=False)
+    assert "Invalid values" in manage({"action": "create", "body": {}}, ok=False)
 
     def rows():
         result = call("admin_get_content")["result"]
         assert result == client.get("/api/content").json()
         return result[content_key]
 
-    row_id = call(name, {"action": "create", "body": create})["result"]["id"]
+    row_id = manage({"action": "create", "body": create})["result"]["id"]
     assert all(next(r for r in rows() if r["id"] == row_id)[k] == v
                for k, v in create.items())
-    assert "id" in call(name, {"action": "update", "body": update}, ok=False)
-    call(name, {"action": "update", "id": row_id, "body": update})
+    assert "id" in manage({"action": "update", "body": update}, ok=False)
+    manage({"action": "update", "id": row_id, "body": update})
     assert all(next(r for r in rows() if r["id"] == row_id)[k] == v
                for k, v in update.items())
-    assert "Unexpected argument" in call(name, {"action": "delete", "id": row_id, "body": {}}, ok=False)
-    call(name, {"action": "delete", "id": row_id})
+    assert "Unexpected argument" in manage({"action": "delete", "id": row_id, "body": {}}, ok=False)
+    manage({"action": "delete", "id": row_id})
     assert all(r["id"] != row_id for r in rows())
     # The old explicit-call names stay usable by hosts with cached schemas.
     old_id = call(f"admin_create_{noun}", {"body": create})["result"]["id"]
@@ -296,8 +302,10 @@ def test_consolidated_content_writes_respect_maintenance(client):
     _, call = _admin_session(client, OPERATOR)
     call("admin_set_maintenance", {"active": True})
     try:
-        assert "paused during maintenance" in call("admin_manage_loan_rate", {
-            "action": "create", "body": {"loan_kind": "interest", "year": 2047, "rate": 0.04},
+        assert "paused during maintenance" in call("admin_manage_content", {
+            "operation": "manage_loan_rate", "parameters": {
+                "action": "create", "body": {"loan_kind": "interest", "year": 2047, "rate": 0.04},
+            },
         }, ok=False)
     finally:
         call("admin_set_maintenance", {"active": False})

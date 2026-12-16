@@ -86,10 +86,10 @@ def test_generic_consent_and_shared_fixture(stage, db_session, admin_permissions
     first_client_tools = {t["name"] for t in _rpc(stage, first_client, "tools/list")["tools"]}
     second_client_tools = {t["name"] for t in _rpc(stage, second_client, "tools/list")["tools"]}
     if admin_permissions != "test-only":
-        assert review_tools | {"admin_deployment_status", "admin_set_report_status"} <= first_client_tools
+        assert review_tools | {"admin_deployment_status", "admin_triage"} <= first_client_tools
         assert ("admin_private_report" in first_client_tools) == (admin_permissions == "direct-sensitive")
         assert review_tools | {"admin_deployment_status"} <= second_client_tools
-        assert not {"admin_set_report_status", "admin_private_report"} & second_client_tools
+        assert not {"admin_triage", "admin_private_report"} & second_client_tools
         assert call(stage, first_client, "admin_deployment_status")["environment"] == "staging"
     else:
         assert first_client_tools == second_client_tools == review_tools
@@ -314,8 +314,6 @@ def test_full_staging_admin_catalog_has_discovery_headroom(stage):
     print(f"Full staging Admin MCP tool catalog: {len(names)} tools")
     # Keep headroom below clients that expose at most 128 tools.
     assert len(names) == len(tools)
-    assert len(names) <= 124
+    assert len(names) <= 60
     assert {"admin_prepare_review_account", "admin_pair_review_browser",
-            "admin_manage_grant_template", "admin_manage_bonus_variant",
-            "admin_manage_loan_rate", "admin_manage_loan_refinance",
-            "admin_deployment_status", "admin_set_report_status", "admin_private_report"} <= names
+            "admin_manage_content", "admin_deployment_status", "admin_triage", "admin_private_report"} <= names

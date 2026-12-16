@@ -57,6 +57,7 @@ class Tool:
     financial_output: bool = False
     additional_scopes: tuple[str, ...] = ()
     discoverable: bool = True  # Legacy names remain callable without consuming catalog slots.
+    operations: dict[str, "Tool"] | None = None  # Fixed, same-scope Admin group allowlist.
 
     def missing_scope(self, granted: list[str]) -> str | None:
         return next((scope for scope in (self.scope, *self.additional_scopes)

@@ -15,23 +15,17 @@ from tests.test_oauth_server import code_from, pkce_pair
 
 
 ADMIN_TOOLS = {
-    "admin_list_reviewers", "admin_list_test_users", "admin_product_usage", "admin_onboarding_funnel", "admin_email_sender", "admin_deployment_status", "admin_system_metrics", "admin_recent_errors", "admin_error_stack", "admin_host_diagnostics", "admin_scheduler_history", "admin_deploy_runs", "admin_edge_summary", "admin_ai_connections", "admin_ai_usage", "admin_user_reports", "admin_list_connections", "admin_audit_log", "admin_get_request"}
-ADMIN_WRITE_TOOLS = {
-    "admin_draft_email_announcement", "admin_request_email_announcement", "admin_test_email_announcement",
-    "admin_request_reviewer_access", "admin_reset_reviewer", "admin_revoke_reviewer", "admin_delete_reviewer",
-    "admin_request_test_user_access", "admin_reset_test_user", "admin_revoke_test_user", "admin_delete_test_user",
-    "admin_pause_onboarding", "admin_cleanup_onboarding", "admin_request_resume_onboarding",
-    "admin_resolve_errors", "admin_set_report_status", "admin_dismiss_refused_redirect",
-    "admin_prune_connector_tables", "admin_recompute_account", "admin_send_test_notification",
-    "admin_disable_redirect_rule", "admin_pause_ai_connections", "admin_revoke_connection",
-    "admin_revoke_account_connections", "admin_block_email", "admin_block_invite_sending",
-    "admin_start_maintenance", "admin_revoke_content_admin",
-    "admin_request_redirect_rule", "admin_request_enable_redirect_rule",
-    "admin_request_unblock_email", "admin_request_unblock_invite_sending",
-    "admin_request_end_maintenance", "admin_request_flexible_payoff", "admin_request_content_admin",
-    "admin_request_email_sender", "admin_send_approval_code", "admin_approve_request", "admin_reject_request", "admin_cancel_request",
+    "admin_email_sender", "admin_deployment_status", "admin_user_reports", "admin_audit_log", "admin_get_request",
+    "admin_read_infrastructure", "admin_read_errors", "admin_read_ai_connections", "admin_read_adoption",
+    "admin_read_email_announcements", "admin_list_fictional_accounts",
 }
-ADMIN_TOOLS.update({"admin_get_email_announcement", "admin_list_email_announcements"})
+ADMIN_WRITE_TOOLS = {
+    "admin_send_test_notification", "admin_start_maintenance", "admin_request_email_announcement", "admin_approve_request",
+    "admin_triage", "admin_connector_housekeeping", "admin_restrict_ai_connections", "admin_restrict_account_access",
+    "admin_request_redirect_change", "admin_request_account_access", "admin_request_site_change",
+    "admin_manage_pending_request", "admin_manage_onboarding", "admin_request_fictional_account",
+    "admin_restrict_fictional_account", "admin_prepare_email_announcement",
+}
 
 
 def test_admin_oauth_login_resumes_on_its_own_consent_page(client):
@@ -335,12 +329,12 @@ def test_admin_write_is_opt_in_and_listed_only_when_granted(client):
         assert tokens["scope"] == "admin:read admin:write"
         tools = {t["name"]: t for t in _rpc(client, tokens["access_token"], "tools/list")["tools"]}
         assert set(tools) == ADMIN_TOOLS | ADMIN_WRITE_TOOLS
-        assert tools["admin_pause_ai_connections"]["annotations"]["destructiveHint"] is True
-        assert tools["admin_set_report_status"]["annotations"]["readOnlyHint"] is False
-        for name in ("admin_pause_onboarding", "admin_cleanup_onboarding", "admin_request_resume_onboarding"):
+        assert tools["admin_restrict_ai_connections"]["annotations"]["destructiveHint"] is True
+        assert tools["admin_triage"]["annotations"]["readOnlyHint"] is False
+        for name in ("admin_manage_onboarding", "admin_request_site_change"):
             assert tools[name]["annotations"]["readOnlyHint"] is False
-        for name in ("admin_cleanup_onboarding", "admin_request_resume_onboarding",
-                     "admin_request_redirect_rule", "admin_send_approval_code", "admin_send_test_notification"):
+        for name in ("admin_manage_onboarding", "admin_request_site_change",
+                     "admin_request_redirect_change", "admin_manage_pending_request", "admin_send_test_notification"):
             assert tools[name]["annotations"]["destructiveHint"] is True
 
 

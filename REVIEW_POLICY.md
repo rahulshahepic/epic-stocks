@@ -163,10 +163,19 @@ the record is missing, stale, or implies completion with work outstanding.
 
 After each merge, the implementer updates the issue with the merged PR,
 destination branch, and relevant verification. Close the issue as completed
-when the final change lands on the branch the issue requires (normally
-`main`) and all acceptance criteria are verified. Record the verification
-and closing PR on the issue, and verify its GitHub state. If verification
-depends on a deployed environment, keep that item open until it passes.
+when its complete fix has merged into `staging` and every acceptance criterion
+is verified. If an acceptance criterion requires verification on a deployed
+environment, keep the issue open until that verification passes. Partial fixes
+never close an issue. Only an explicit issue-specific requirement for a later
+branch or environment changes this closure point. Record the verification and
+closing PR on the issue, and verify its GitHub state.
+
+Promotion to `main` and production deployment are separate release steps, not
+conditions for ordinary issue closure. Continue all required promotion work for
+closed issues, record promotion status on the issue and PR, and do not reopen a
+completed issue merely because promotion or production deployment is pending.
+All review, CI, deployed verification, promotion and Rahul-only production
+approval gates remain unchanged.
 
 ### Required coverage
 

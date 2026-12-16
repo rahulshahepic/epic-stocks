@@ -16,10 +16,10 @@ from scaffold.auth import TOKEN_TYPE_SESSION, get_admin_emails, sign_jwt
 from scaffold.models import InternalTestAccount, StagingReviewPair, User
 from scaffold.oauth import admin_actions
 from scaffold.oauth.models import OAuthGrant
-from scaffold.oauth.scopes import review_agent
+from scaffold.oauth.scopes import ADMIN_STAGING_TEST, has_scope
 from scaffold.oauth.settings import mcp_enabled
-from scaffold.synthetic_accounts import account_lock, is_staging
-from services import diagnostics, staging_review_claims
+from scaffold.synthetic_accounts import account_lock, staging_test_access_available
+from services import diagnostics
 
 PAIR_TTL = timedelta(minutes=5)
 SESSION_TTL = timedelta(hours=1)
@@ -33,17 +33,16 @@ def _now():
     return datetime.now(timezone.utc)
 
 
-def _live_grant(db, grant_id, expected_agent=None):
-    if not is_staging() or not mcp_enabled():
+def _live_grant(db, grant_id):
+    if not staging_test_access_available() or not mcp_enabled():
         raise ValueError("Staging review access is unavailable.")
     grant = db.get(OAuthGrant, grant_id, populate_existing=True)
-    agent = review_agent(grant.scope) if grant else None
     owner = db.get(User, grant.user_id, populate_existing=True) if grant else None
-    if (not agent or (expected_agent and agent != expected_agent) or not owner or owner.is_synthetic
+    if (not grant or not has_scope(grant.scope, ADMIN_STAGING_TEST) or not owner or owner.is_synthetic
             or owner.email.lower() not in get_admin_emails() or grant.session_version != owner.session_version
             or not grant.refresh_expires_at or test_users.aware(grant.refresh_expires_at) <= _now()):
-        raise ValueError("This named staging review grant is unauthorized, expired or revoked.")
-    return grant, owner, agent
+        raise ValueError("This staging test access grant is unauthorized, expired or revoked.")
+    return grant, owner
 
 
 def _actor(grant, owner, via="mcp"):
@@ -54,7 +53,7 @@ def _account(db, account_id):
     if type(account_id) is not int or account_id < 1:
         raise ValueError("A valid fictional review account ID is required.")
     row = db.get(InternalTestAccount, account_id, populate_existing=True)
-    if not row or not row.review_pr or not row.review_implementer:
+    if not row or not row.review_pr:
         raise ValueError("Not a staging PR review account.")
     user = db.get(User, row.user_id, populate_existing=True)
     if not test_users.active(db, user):
@@ -62,24 +61,31 @@ def _account(db, account_id):
     return row, user
 
 
+def validate_target(number, head):
+    if type(number) is not int or not 1 <= number <= 2_147_483_647:
+        raise ValueError("A valid PR number is required.")
+    if not isinstance(head, str) or not re.fullmatch(r"[0-9a-f]{40}", head):
+        raise ValueError("A full PR head SHA is required for test evidence.")
+
+
 def prepare(db, grant_id, number, head, scenario):
-    grant, owner, agent = _live_grant(db, grant_id)
-    staging_review_claims.verify(number, head, agent, reviewer=False)
+    grant, owner = _live_grant(db, grant_id)
+    validate_target(number, head)
     before = db.query(InternalTestAccount).filter_by(review_pr=number).first()
     if before:
         row, _ = _account(db, before.id)
-        if row.review_implementer != agent or row.scenario != scenario:
+        if row.scenario != scenario:
             raise ValueError("PR already has a different review fixture. Ask the operator to reset or remove it.")
         return _receipt(row, head)
     # Generate a verifier with the existing account implementation. Discard
     # the random password before provisioning: no password is ever delivered.
     digest = test_users.credentials()[1]
     def change():
-        _live_grant(db, grant_id, agent)
+        _live_grant(db, grant_id)
         data = test_users.grant_access(db, {"label": f"PR #{number} staging review",
             "scenario": scenario, "days": ACCOUNT_DAYS, "credential_hash": digest})
         row = db.get(InternalTestAccount, data["id"])
-        row.review_pr, row.review_implementer = number, agent
+        row.review_pr = number
         try:
             db.commit()
         except IntegrityError:
@@ -92,7 +98,7 @@ def prepare(db, grant_id, number, head, scenario):
 
 def _receipt(row, head):
     return {"id": row.id, "account_id": row.id, "pr": row.review_pr, "head": head, "scenario": row.scenario,
-            "implementer": row.review_implementer, "expires_at": test_users.aware(row.expires_at).isoformat(),
+            "expires_at": test_users.aware(row.expires_at).isoformat(),
             "environment": "staging", "api_build": diagnostics.identity()["api_build"], "browser_url": "https://staging.epic-stocks.com" + LOGIN_PATH}
 
 
@@ -117,23 +123,17 @@ def pair_id(secret):
     return test_users.verifier("staging-review-browser:" + secret)
 
 
-def authorize(db, grant_id, account_id, head, correlation, *, reviewer):
-    grant, owner, agent = _live_grant(db, grant_id)
+def authorize(db, grant_id, account_id, head, correlation):
+    grant, owner = _live_grant(db, grant_id)
     if not isinstance(correlation, str) or not re.fullmatch(r"[0-9a-f]{64}", correlation):
         raise ValueError("A valid browser pairing ID is required.")
-    if type(reviewer) is not bool:
-        raise ValueError("Select implementer or independent reviewer.")
     row, user = _account(db, account_id)
-    if not reviewer and row.review_implementer != agent:
-        raise ValueError("Only the preparing implementer may use an implementer pairing.")
-    if reviewer and row.review_implementer == agent:
-        raise ValueError("The preparing implementer cannot use an independent reviewer pairing.")
+    validate_target(row.review_pr, head)
     generation = row.generation
-    staging_review_claims.verify(row.review_pr, head, agent, reviewer=reviewer)
     # Bound the number of active requests; the anonymous browser endpoint
     # creates no DB rows. Only a separately authorized MCP grant can allocate.
     def change():
-        _live_grant(db, grant_id, agent)
+        _live_grant(db, grant_id)
         current, _ = _account(db, account_id)
         if current.generation != generation:
             raise ValueError("The fixture changed; start again.")
@@ -143,15 +143,15 @@ def authorize(db, grant_id, account_id, head, correlation, *, reviewer):
                 StagingReviewPair.expires_at > _now()).count() >= MAX_PENDING:
             raise ValueError("Too many pending browser pairings; wait for expiry.")
         db.add(StagingReviewPair(id=correlation, account_id=row.id, grant_id=grant.id,
-                                agent=agent, generation=row.generation, head=head, reviewer=reviewer,
+                                generation=row.generation, head=head,
                                 expires_at=_now() + PAIR_TTL))
         try:
             db.commit()
         except IntegrityError:
             db.rollback()
             raise ValueError("This pairing was already authorized or the grant was revoked.") from None
-        result = {"id": row.id, "account_id": row.id, "pr": row.review_pr, "head": head, "agent": agent,
-                  "reviewer": reviewer, "environment": "staging", "api_build": diagnostics.identity()["api_build"], "expires_in_seconds": int(PAIR_TTL.total_seconds()),
+        result = {"id": row.id, "account_id": row.id, "pr": row.review_pr, "head": head,
+                  "environment": "staging", "api_build": diagnostics.identity()["api_build"], "expires_in_seconds": int(PAIR_TTL.total_seconds()),
                   "next": "Use Continue in the same browser tab. No credential is returned."}
         return result, result
     with account_lock(db, user.id):
@@ -161,19 +161,18 @@ def authorize(db, grant_id, account_id, head, correlation, *, reviewer):
 def _pending(db, correlation):
     pair = db.get(StagingReviewPair, correlation, populate_existing=True)
     if not pair or pair.consumed_at or test_users.aware(pair.expires_at) <= _now():
-        raise ValueError("No active approval for this browser. Authorize the displayed ID or start a new pairing.")
-    grant, owner, agent = _live_grant(db, pair.grant_id, pair.agent)
+        raise ValueError("No active pairing for this browser. Pair the displayed ID or start a new pairing.")
+    grant, owner = _live_grant(db, pair.grant_id)
     row, user = _account(db, pair.account_id)
     if row.generation != pair.generation:
         raise ValueError("The review fixture changed; start a new pairing.")
-    return pair, grant, owner, agent, row, user
+    return pair, grant, owner, row, user
 
 
 def redeem(db, correlation):
-    pair, grant, owner, agent, row, user = _pending(db, correlation)
-    staging_review_claims.verify(row.review_pr, pair.head, agent, reviewer=pair.reviewer)
+    pair, grant, owner, row, user = _pending(db, correlation)
     def change():
-        current, _, _, _, _, current_user = _pending(db, correlation)
+        current, _, _, _, current_user = _pending(db, correlation)
         at = _now()
         until = min(at + SESSION_TTL, test_users.aware(row.expires_at), test_users.aware(grant.refresh_expires_at))
         # One update wins, even across workers. No cookie is minted until the
@@ -189,8 +188,7 @@ def redeem(db, correlation):
         token = sign_jwt({"sub": str(current_user.id), "sv": current_user.session_version,
                           "siat": int(at.timestamp()), "exp": int(until.timestamp()), "typ": TOKEN_TYPE_SESSION,
                           "review_pair": current.id})
-        return token, {"id": row.id, "pr": row.review_pr, "head": current.head, "agent": agent,
-                       "reviewer": current.reviewer, "environment": "staging"}
+        return token, {"id": row.id, "pr": row.review_pr, "head": current.head, "environment": "staging"}
     with account_lock(db, user.id):
         return admin_actions._run(db, _actor(grant, owner, "browser"), "staging_review_redeem", "test_user", row.id, None, change)
 
@@ -201,7 +199,7 @@ def check_session(db, user, correlation):
     pair = db.get(StagingReviewPair, correlation, populate_existing=True)
     if not pair or not pair.consumed_at or not pair.session_expires_at or test_users.aware(pair.session_expires_at) <= _now():
         raise ValueError("Review session expired or revoked.")
-    _live_grant(db, pair.grant_id, pair.agent)
+    _live_grant(db, pair.grant_id)
     row, bound = _account(db, pair.account_id)
     if user.id != bound.id or row.generation != pair.generation:
         raise ValueError("Review session expired or revoked.")

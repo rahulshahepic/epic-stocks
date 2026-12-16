@@ -29,7 +29,7 @@ function setup(t, phase) {
   return { reporter, capture, attempt, dir, log, seed }
 }
 
-for (const [phase, count] of Object.entries({ normal: 79, cards: 9, staging: 17, reporting: 0 })) {
+for (const [phase, count] of Object.entries({ normal: 79, cards: 9, staging: 21, reporting: 0 })) {
   test(phase + ' validates fresh outputs and retains sanitized retry history', t => {
     const { reporter, capture, attempt, log } = setup(t, phase)
     reporter.onBegin()
@@ -87,6 +87,8 @@ test('normal run maps required skips without uploading test titles', t => {
     ['staging-mcp.spec.ts', 'mobile fictional workspace persists edits and confirms profile changes'],
     ['staging-mcp.spec.ts', 'staging review browser pairing light'],
     ['staging-mcp.spec.ts', 'staging review browser pairing dark'],
+    ['staging-mcp.spec.ts', 'staging admin review consent light mobile'],
+    ['staging-mcp.spec.ts', 'staging admin review consent dark desktop'],
     ['reporting.spec.ts', 'private report'],
     ['submission-demo.spec.ts', 'capture fictional website walkthrough'],
   ]) {
@@ -95,7 +97,7 @@ test('normal run maps required skips without uploading test titles', t => {
   attempt('case.spec.ts', 'passed')
   assert.equal(reporter.onEnd(), undefined)
   assert.deepEqual(JSON.parse(log()).attempts.map(a => a.deferredTo),
-    ['cards', 'cards', undefined, 'staging', 'staging', 'staging', 'staging', 'reporting', undefined, undefined])
+    ['cards', 'cards', undefined, 'staging', 'staging', 'staging', 'staging', 'staging', 'staging', 'reporting', undefined, undefined])
   assert.doesNotMatch(log(), /private report/)
 })
 

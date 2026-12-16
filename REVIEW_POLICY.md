@@ -609,13 +609,16 @@ actors again. Do not infer privileges from an agent's name.
 
 ### Native staging browser handoff
 
-For browser review of a shared fictional fixture, use the separate named
-staging review MCP connections and the
+For browser testing of a shared fictional fixture, use staging admin MCP
+connections with explicit staging test account access (ordinary admin
+permissions are independently selected) and the
 [staging-only browser pairing workflow](docs/administration.md#independent-agent-browser-review-staging-only).
 The implementer prepares the PR's account and records its account ID,
 scenario, fixture edits, expected results, and actual API build in the PR.
-The claimant independently pairs their own signed-out browser with the
-same account and exact head. Never post or relay passwords, bearer tokens,
+The independent GitHub reviewer pairs their own signed-out browser with the
+same account and exact head. Staging test access does not require or confer
+a GitHub review claim or approval; the independent reviewer must still
+verify all GitHub review ownership and exact-head gates in this policy. Never post or relay passwords, bearer tokens,
 session cookies, or sign-in URLs. The public pairing ID is not a credential
 and is only useful to the separately authorized MCP connection.
 

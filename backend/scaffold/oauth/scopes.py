@@ -22,38 +22,30 @@ ADMIN_READ = "admin:read"
 ADMIN_WRITE = "admin:write"
 ADMIN_OPERATE = "admin:operate"
 ADMIN_REPORT_SENSITIVE = "admin:reports:sensitive"
-# Internal tool-scope sentinel; never grantable. The actual grant names an
-# assistant identity picked explicitly by the site administrator.
-ADMIN_REVIEW = "admin:review"
-REVIEW_SCOPES = {"admin:review:codex": "Codex", "admin:review:claude": "Claude",
-                 "admin:review:muse": "Muse"}
+ADMIN_STAGING_TEST = "admin:staging:test"
+# Legacy grants still belong to the admin resource, but no longer grant
+# fictional test access. Reconnect and explicitly select the new permission.
+LEGACY_REVIEW_SCOPES = ("admin:review", "admin:review:codex", "admin:review:claude", "admin:review:muse")
 
-# Grantable today.
 SUPPORTED_SCOPES: tuple[str, ...] = (EQUITY_READ, COMP_READ, COMP_WRITE, EQUITY_WRITE)
 BASE_ADMIN_SCOPES: tuple[str, ...] = (ADMIN_READ, ADMIN_WRITE, ADMIN_REPORT_SENSITIVE, ADMIN_OPERATE)
-ADMIN_SCOPES: tuple[str, ...] = (*BASE_ADMIN_SCOPES, ADMIN_REVIEW, *REVIEW_SCOPES)
+ADMIN_SCOPES: tuple[str, ...] = (*BASE_ADMIN_SCOPES, ADMIN_STAGING_TEST, *LEGACY_REVIEW_SCOPES)
 
 
 def admin_scopes():
-    from scaffold.synthetic_accounts import is_staging
-    return (*BASE_ADMIN_SCOPES, *REVIEW_SCOPES) if is_staging() else BASE_ADMIN_SCOPES
+    from scaffold.synthetic_accounts import staging_test_access_available
+    return (*BASE_ADMIN_SCOPES, ADMIN_STAGING_TEST) if staging_test_access_available() else BASE_ADMIN_SCOPES
 
-
-def review_agent(scopes):
-    parts = scopes.split() if isinstance(scopes, str) else list(scopes)
-    # Deliberately standalone: disconnecting one review connection must not
-    # disconnect ordinary admin access or give a review-only grant admin tools.
-    return REVIEW_SCOPES.get(parts[0]) if len(parts) == 1 else None
 # What an admin connection gets when it names nothing: diagnostics only.
 # Writing is a separate tick on the admin consent page.
 ADMIN_DEFAULT_SCOPES: tuple[str, ...] = (ADMIN_READ,)
 
 # Scopes that let a connector leave something behind. The consent screen must
 # stop calling the connection read-only once one is granted.
-WRITING_SCOPES: frozenset[str] = frozenset({COMP_WRITE, EQUITY_WRITE, ADMIN_WRITE, ADMIN_OPERATE, *REVIEW_SCOPES})
+WRITING_SCOPES: frozenset[str] = frozenset({COMP_WRITE, EQUITY_WRITE, ADMIN_WRITE, ADMIN_OPERATE, ADMIN_STAGING_TEST})
 
 # Of those, the ones that change stored data.
-IMMEDIATE_WRITE_SCOPES: frozenset[str] = frozenset({COMP_WRITE, EQUITY_WRITE, ADMIN_OPERATE, *REVIEW_SCOPES})
+IMMEDIATE_WRITE_SCOPES: frozenset[str] = frozenset({COMP_WRITE, EQUITY_WRITE, ADMIN_OPERATE, ADMIN_STAGING_TEST})
 
 # Named but not yet grantable. Kept visible so the shape of the eventual
 # consent screen is public, and so a client that requests one gets a clear
@@ -73,8 +65,7 @@ SCOPE_LABELS: dict[str, str] = {
                    "and managing backups and encryption. Includes the site settings permission. "
                    "Individual actions do not need an in-app approval.",
     ADMIN_REPORT_SENSITIVE: "Read support reports with separately consented identity, financial diagnostics and original documents",
-    **{scope: f"Staging PR browser review as {agent} — provision and sign in to fictional review accounts only"
-       for scope, agent in REVIEW_SCOPES.items()},
+    ADMIN_STAGING_TEST: "Staging test account access — prepare and sign in to fictional test accounts",
     ADMIN_WRITE: "Change site settings: triage reports, switch AI providers off, and file requests "
                  "to widen access that you approve in Admin",
 }

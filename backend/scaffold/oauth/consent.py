@@ -24,7 +24,7 @@ def _esc(value: str) -> str:
 
 
 STYLESHEET_PATH = "/oauth/consent.css?v=3"
-SCRIPT_PATH = "/oauth/consent.js?v=3"
+SCRIPT_PATH = "/oauth/consent.js?v=5"
 
 # The app's own tokens, so this does not look like a different product.
 STYLESHEET = """
@@ -125,17 +125,17 @@ def _page(title: str, body: str) -> str:
 
 
 # Permissions a person must tick themselves, even when the client asks for them.
-NEVER_PRESELECTED = frozenset({scope_defs.ADMIN_WRITE, scope_defs.ADMIN_REPORT_SENSITIVE, scope_defs.ADMIN_OPERATE, *scope_defs.REVIEW_SCOPES})
+NEVER_PRESELECTED = frozenset({scope_defs.ADMIN_WRITE, scope_defs.ADMIN_REPORT_SENSITIVE, scope_defs.ADMIN_OPERATE, scope_defs.ADMIN_STAGING_TEST})
 
 
 def render_consent(*, client_name: str, redirect_origin: str, account_email: str,
                    requested_scopes: list[str], request_token: str, csrf: str,
                    admin: bool = False, action: str = "/oauth/authorize",
                    app_name: str = "Epic Stocks") -> str:
-    groups = (("Diagnostics", scope_defs.admin_scopes()),) if admin else (
+    groups = [("Diagnostics", scope_defs.admin_scopes())] if admin else [
         ("Equity", (scope_defs.EQUITY_READ, scope_defs.EQUITY_WRITE)),
         ("Compensation", (scope_defs.COMP_READ, scope_defs.COMP_WRITE)),
-    )
+    ]
     sections = []
     for title, scopes in groups:
         choices = "".join(
@@ -203,10 +203,20 @@ if (form) {
     if ((selected.has('admin:write') || directAdmin || sensitiveReports) && !selected.has('admin:read')) {
       adminRead.setCustomValidity('To select additional diagnostic permissions, also select read access.');
     }
-    const review = choices.filter(input => input.checked && input.value.startsWith('admin:review:'));
-    if (review.length) {
-      if (selected.size !== 1) review[0].setCustomValidity('Select one named review permission alone.');
-      summary.textContent = 'This separate staging-only connection can provision and sign in to fictional PR review accounts as the named assistant. It cannot read or operate Site Admin. Disconnect this connection to revoke access.';
+    if (selected.has('admin:staging:test')) {
+      const permissions = [];
+      if (directAdmin) {
+        permissions.push('This connection can operate Site Admin and Content Admin directly, including deleting data and changing access, without a separate in-app approval.');
+      } else if (selected.has('admin:write')) {
+        permissions.push('This connection can change site settings when you ask: triage reports and switch AI providers off. Anything that lets more assistants connect waits for your approval in Admin.');
+      } else if (selected.has('admin:read')) {
+        permissions.push('This connection can read site diagnostics but cannot change site settings.');
+      }
+      if (sensitiveReports) {
+        permissions.push('It can retrieve consented financial details and original import documents. Reads are audited.');
+      }
+      permissions.push('Staging test access can prepare and sign in to fictional test accounts. It adds no ordinary admin permissions.');
+      summary.textContent = permissions.join(' ') + ' Disconnect in Settings to revoke this connection and any paired browser sessions.';
     } else if (directAdmin) {
       summary.textContent = 'This connection can operate Site Admin and Content Admin directly, ' +
         'including deleting data and changing access, without a separate in-app approval. ' +

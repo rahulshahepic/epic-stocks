@@ -136,7 +136,6 @@ class InternalTestAccount(Base):
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     review_pr: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    review_implementer: Mapped[str | None] = mapped_column(String(20), nullable=True)
     __table_args__ = (UniqueConstraint("review_pr", name="uq_internal_test_review_pr"),)
 
 
@@ -146,10 +145,8 @@ class StagingReviewPair(Base):
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     account_id: Mapped[int] = mapped_column(Integer, ForeignKey("internal_test_accounts.id", ondelete="CASCADE"), index=True)
     grant_id: Mapped[int] = mapped_column(Integer, ForeignKey("oauth_grants.id", ondelete="CASCADE"), index=True)
-    agent: Mapped[str] = mapped_column(String(20), nullable=False)
     generation: Mapped[str] = mapped_column(String(32), nullable=False)
     head: Mapped[str] = mapped_column(String(40), nullable=False)
-    reviewer: Mapped[bool] = mapped_column(Boolean, nullable=False)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
     consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     session_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

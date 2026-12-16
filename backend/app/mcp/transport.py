@@ -38,7 +38,7 @@ from .ui_tools import RESOURCE_URIS, resource_contents, resource_descriptor
 from .retirement_tools import RETIREMENT_COMPARE_RESOURCE_URI, RETIREMENT_RESOURCE_URIS
 from .retirement_ui import retirement_resource_contents, retirement_resource_descriptor
 from scaffold.synthetic_accounts import is_staging, requires_synthetic, tool_account
-from .tools import REGISTRY, ToolContext, as_result, visible_to
+from .tools import REGISTRY, ToolContext, as_result, available_in_environment, visible_to
 
 logger = logging.getLogger(__name__)
 
@@ -330,7 +330,7 @@ def _call_tool(params: dict, request_id: Any, ctx: ToolContext, *, admin: bool =
         return _error(request_id, INVALID_PARAMS, "A tool name is required")
 
     tool = REGISTRY.get(name)
-    if tool is None or (tool.scope in ADMIN_SCOPES) != admin or (tool.staging_only and not is_staging()):
+    if tool is None or (tool.scope in ADMIN_SCOPES) != admin or not available_in_environment(tool):
         return _error(request_id, INVALID_PARAMS, f"Unknown tool '{name}'")
 
     # Recorded before it runs, so a read cannot happen without a record of it.

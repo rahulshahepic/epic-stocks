@@ -174,14 +174,24 @@ describe('AiConnectionsSection', () => {
     expect(screen.getByText('can make changes')).toBeInTheDocument()
   })
 
-  it('names the scoped staging reviewer without presenting the grant as read-only', async () => {
+  it('shows generic staging test access as a write permission', async () => {
     vi.spyOn(api, 'getAiConnections').mockResolvedValue([{
       id: 1, client_name: 'Reviewer', created_at: null, last_used_at: null,
+      scopes: ['admin:staging:test'],
+    }])
+    render(<AiConnectionsSection />)
+    expect(await screen.findByText('Staging test account access — fictional accounts only')).toBeInTheDocument()
+    expect(screen.getByText('can make changes')).toBeInTheDocument()
+  })
+
+  it('advises reconnecting a legacy staging grant without presenting it as writable', async () => {
+    vi.spyOn(api, 'getAiConnections').mockResolvedValue([{
+      id: 1, client_name: 'Legacy test', created_at: null, last_used_at: null,
       scopes: ['admin:review:claude'],
     }])
     render(<AiConnectionsSection />)
-    expect(await screen.findByText('Claude — staging fictional PR review accounts only')).toBeInTheDocument()
-    expect(screen.getByText('can make changes')).toBeInTheDocument()
+    expect(await screen.findByText('Legacy staging test access — reconnect')).toBeInTheDocument()
+    expect(screen.queryByText('can make changes')).not.toBeInTheDocument()
   })
 
   it('does not mark a read-only connection', async () => {

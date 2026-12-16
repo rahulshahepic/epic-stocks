@@ -140,6 +140,10 @@ Then name the connector when you ask a question. Both assistants do better when 
 |------------------------|----------------------------|----|
 | ![AI Connections settings](../screenshots/settings-ai-connections-light-mobile.png) | ![ChatGPT walkthrough](../screenshots/connect-ai-chatgpt-dark-mobile.png) | ![Muse walkthrough](../screenshots/connect-ai-muse-light-mobile.png) |
 
+With a live connection, the same section lists the assistant, what it may read or change, and when it was last used:
+
+![AI Connections in Settings with an active connection](../screenshots/settings-ai-connections-active-light-mobile.png)
+
 The section is hidden entirely if an administrator has switched AI connections off — instructions for something that cannot work are worse than no instructions.
 
 ---

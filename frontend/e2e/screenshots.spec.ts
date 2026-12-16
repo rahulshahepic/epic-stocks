@@ -1096,6 +1096,45 @@ test.describe('Screenshots', () => {
     await shoot(page, 'settings-ai-connections-light-mobile')
   })
 
+  test('settings ai connections with an active connection - light - mobile', async ({ page }) => {
+    await authedPage(page, MOBILE, 'light')
+    const redirect = 'https://chatgpt.com/connector_platform_oauth_redirect'
+    const verifier = 'b'.repeat(64)
+    const challenge = createHash('sha256').update(verifier).digest('base64url')
+    const registration = await page.request.post(`${REVIEW_TEST_BACKEND}/oauth/register`, {
+      data: { client_name: 'ChatGPT', redirect_uris: [redirect], token_endpoint_auth_method: 'none' },
+    })
+    expect(registration.ok()).toBeTruthy()
+    const { client_id } = await registration.json()
+    const query = new URLSearchParams({
+      response_type: 'code', client_id, redirect_uri: redirect,
+      code_challenge: challenge, code_challenge_method: 'S256', scope: 'equity:read comp:read',
+    })
+    await page.route(`${redirect}**`, route => route.fulfill({ contentType: 'text/html', body: 'Connection complete' }))
+    await page.goto(`${REVIEW_TEST_BACKEND}/oauth/authorize?${query}`)
+    const submitted = page.waitForResponse(response =>
+      response.url().endsWith('/oauth/authorize') && response.request().method() === 'POST')
+    await page.getByRole('button', { name: 'Connect', exact: true }).click({ noWaitAfter: true })
+    const authorized = await submitted
+    expect(authorized.status()).toBe(302)
+    const code = new URL(authorized.headers().location).searchParams.get('code')
+    expect(code).toBeTruthy()
+    const exchange = await page.request.post(`${REVIEW_TEST_BACKEND}/oauth/token`, { form: {
+      grant_type: 'authorization_code', code: code!, redirect_uri: redirect, client_id, code_verifier: verifier,
+    } })
+    expect(exchange.ok()).toBeTruthy()
+    await page.goto('/')
+    await navigateTo(page, 'Settings')
+    await page.getByRole('link', { name: /^AI Connections/ }).click()
+    await page.waitForLoadState('networkidle')
+    await page.waitForTimeout(800)
+    const section = page.locator('#ai-connections')
+    await expect(section.getByText('ChatGPT').first()).toBeVisible()
+    await section.getByText('ChatGPT').first().scrollIntoViewIfNeeded()
+    await page.evaluate(() => window.scrollBy(0, -80))
+    await shoot(page, 'settings-ai-connections-active-light-mobile')
+  })
+
   for (const theme of ['light', 'dark'] as const) {
     for (const size of ['mobile', 'desktop'] as const) {
       test(`permission consent - ${theme} - ${size}`, async ({ page }) => {
@@ -1235,6 +1274,23 @@ test.describe('Screenshots', () => {
     await expect(page.getByText('https://assistant.example.com/oauth/callback')).toBeVisible()
     await expect(page.getByText(/Assistant.s note — unverified/)).toBeVisible()
     await shoot(page, 'admin-ai-requests-light-mobile')
+  })
+
+  test('admin AI request history after a decision - light - mobile', async ({ page }) => {
+    await authedPage(page, MOBILE, 'light')
+    await page.goto('/admin#ai-connections')
+    await page.waitForLoadState('networkidle')
+    const card = page.locator('[id^="admin-request-"]').filter({ hasText: 'https://assistant.example.com/oauth/callback' })
+    await expect(card).toHaveCount(1)
+    await card.getByRole('button', { name: /^Reject:/ }).click()
+    await expect(card).toHaveCount(0)
+    const history = page.locator('details').filter({ hasText: 'Recent request decisions' })
+    const summary = history.locator('summary')
+    await summary.scrollIntoViewIfNeeded()
+    await summary.click()
+    await expect(history).toContainText('rejected')
+    await page.evaluate(() => window.scrollBy(0, -72))
+    await shoot(page, 'admin-ai-request-history-light-mobile')
   })
 
   test('admin AI redirect rules - light - mobile', async ({ page }) => {

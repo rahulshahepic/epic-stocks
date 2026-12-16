@@ -108,3 +108,37 @@ def test_payoff_order_and_coverage(client, db_session, flexible, basis):
     assert saved["net_proceeds"] == 2000
     assert client.put(url, json={"actual_tax_paid": 501}).status_code == 422
     assert client.get(url + "/tax").json()["actual_tax_paid"] == 0
+
+
+def test_invalid_manual_lot_leaves_saved_allocation_available_for_retry(client):
+    seed(client)
+    lot = dict(vest_date="2019-01-01", grant_year=2018, grant_type="Purchase", basis_price=5, shares=100)
+    data = dict(SALE, lot_overrides=[lot])
+    sale = client.post("/api/sales", json=data).json()
+    url = f"/api/sales/{sale['id']}"
+    for invalid in ({"shares": 0}, {"basis_price": -1}, {"vest_date": "2019-02-30"}):
+        bad = dict(data, lot_overrides=[dict(lot, **invalid)])
+        for endpoint in ("/api/sales/estimate", "/api/sales"):
+            assert client.post(endpoint, json=bad).status_code == 422
+        assert client.put(url, json=dict(bad, version=sale["version"])).status_code == 422
+        assert client.get("/api/sales").json() == [sale]
+        assert client.get(url + "/tax").json()["cost_basis"] == 500
+    revised = dict(lot, grant_year=2020, vest_date="2021-01-01", basis_price=8)
+    assert client.put(url, json={"version": sale["version"], "lot_overrides": [revised]}).is_success
+    assert client.get(url + "/tax").json()["cost_basis"] == 800
+
+
+def test_insufficient_vested_lots_cap_allocation_and_tax_remainder_as_income(client):
+    seed(client)
+    params = {"sale_date": SALE["date"], "shares": 20_100}
+    allocation = client.get("/api/sales/tranche-allocation", params=params).json()
+    assert allocation["total_allocated"] == allocation["total_available"] == 20_000
+    assert sum(line["allocated_shares"] for line in allocation["lines"]) == 20_000
+    data = dict(SALE, shares=20_100)
+    preview = client.post("/api/sales/estimate", json=data).json()
+    assert client.get("/api/sales").json() == []
+    sale = client.post("/api/sales", json=data).json()
+    tax = client.get(f"/api/sales/{sale['id']}/tax").json()
+    assert (tax["unvested_shares"], tax["unvested_proceeds"], tax["unvested_tax"]) == (100, 2000, 893)
+    assert tax["cost_basis"] == 130_000
+    assert tax["net_proceeds"] == preview["net_proceeds"]

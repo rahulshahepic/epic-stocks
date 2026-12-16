@@ -8,11 +8,13 @@ import type { RotationEvent } from '../../../api.ts'
  * load that gates its "Loading…" screen — but every in-flight flag and the
  * rotation's own log live here.
  */
+const MAINTENANCE_ERROR = 'Failed to toggle maintenance mode'
+
 export function DangerZone({
   maintenanceActive, setMaintenanceActive,
   epicModeActive, setEpicModeActive,
   flexiblePayoffActive, setFlexiblePayoffActive,
-  onSnapshotChanged, onError,
+  onSnapshotChanged, onError, error,
 }: {
   maintenanceActive: boolean | null
   setMaintenanceActive: (v: boolean) => void
@@ -22,6 +24,9 @@ export function DangerZone({
   setFlexiblePayoffActive: (v: boolean) => void
   onSnapshotChanged: (exists: boolean) => void
   onError: (message: string) => void
+  /** The page's current error text, so a successful retry can clear
+   *  exactly the failure it reported — and never an unrelated one. */
+  error: string
 }) {
   const [maintenanceLoading, setMaintenanceLoading] = useState(false)
   const [maintenanceConfirm, setMaintenanceConfirm] = useState(false)
@@ -30,6 +35,15 @@ export function DangerZone({
   const confirmEnableRef = useRef<HTMLButtonElement>(null)
   const confirmSeenRef = useRef(false)
   const maintenanceWasLoadingRef = useRef(false)
+
+  // The page refreshes the authoritative state (category changes,
+  // rotation). If maintenance turns on while the confirmation is open,
+  // the prompt is obsolete: retire it, so the toggle returns as the
+  // enabled Disable action instead of staying disabled behind a
+  // prompt that is no longer rendered.
+  useEffect(() => {
+    if (maintenanceActive) setMaintenanceConfirm(false)
+  }, [maintenanceActive])
 
   // Enabling maintenance takes the whole site's financial data offline,
   // so it confirms first (disabling stays one click: it is the recovery
@@ -87,8 +101,12 @@ export function DangerZone({
       const res = await api.adminSetMaintenance(next)
       setMaintenanceConfirm(false)
       setMaintenanceActive(res.active)
+      // A successful attempt clears this attempt's failure from the
+      // page alert — but only that exact failure. If another section
+      // has since reported something else, it stays.
+      if (error === MAINTENANCE_ERROR) onError('')
     } catch {
-      onError('Failed to toggle maintenance mode')
+      onError(MAINTENANCE_ERROR)
     } finally {
       setMaintenanceLoading(false)
     }
@@ -133,11 +151,13 @@ export function DangerZone({
                   : 'Enable Maintenance'}
           </button>
         </div>
-        {maintenanceActive && (
-          <p role="status" className="mt-1.5 text-xs text-amber-700 dark:text-amber-300">
-            Site is currently in maintenance mode. Users see a 503 page.
-          </p>
-        )}
+        <p role="status" className={`mt-1.5 text-xs ${maintenanceActive ? 'text-amber-700 dark:text-amber-300' : 'text-cs-muted'}`}>
+          {maintenanceActive === null
+            ? 'Checking maintenance status…'
+            : maintenanceActive
+              ? 'Site is currently in maintenance mode. Users see a 503 page.'
+              : 'Maintenance mode is off. The site is serving normally.'}
+        </p>
         {maintenanceConfirm && !maintenanceActive && (
           <div role="alert" className="mt-3 rounded-md border border-cs-border p-3">
             <p className="text-xs text-cs-text">

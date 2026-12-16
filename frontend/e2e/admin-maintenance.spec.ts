@@ -148,6 +148,10 @@ for (const theme of ['light', 'dark'] as const) {
     const toggle = zone.getByRole('button', { name: 'Enable Maintenance' })
     try {
       expect(await grantsStatus()).toBe(200)
+      // One persistent live region reports the state in every phase;
+      // its content (not a newly inserted element) is what changes.
+      const status = zone.getByRole('status')
+      await expect(status).toHaveText('Maintenance mode is off. The site is serving normally.')
       // The populated idle zone is axe-clean before anything opens.
       await expectZoneAxeClean(page)
       // Opening the prompt changes nothing: the opener disables, focus
@@ -180,6 +184,7 @@ for (const theme of ['light', 'dark'] as const) {
       // financial route recovers.
       await zone.getByRole('button', { name: 'Disable Maintenance' }).click()
       await expect(zone.getByRole('button', { name: 'Enable Maintenance' })).toBeVisible()
+      await expect(status).toHaveText('Maintenance mode is off. The site is serving normally.')
       await expect.poll(grantsStatus, { timeout: 10_000 }).toBe(200)
     } finally {
       await ensureMaintenanceOff()
@@ -274,6 +279,9 @@ for (const theme of ['light', 'dark'] as const) {
         .analyze()
       expect(results.violations).toEqual([])
       await zone.screenshot({ path: info.outputPath(`admin-maintenance-failed-${theme}-mobile.png`) })
+      // The published failure view is the page, not the zone alone: the
+      // page-level alert is the thing the administrator actually reads.
+      await page.screenshot({ path: info.outputPath(`admin-maintenance-failed-page-${theme}-mobile.png`), fullPage: true })
       expect(await grantsStatus()).toBe(200)
       await page.unroute('**/api/admin/maintenance')
       await confirm.click()
@@ -281,6 +289,12 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(disable).toBeVisible()
       // The successful retry restores focus to the toggle.
       await expect(disable).toBeFocused()
+      // ...and it clears the failure it reported: no stale assertive
+      // alert may outlive the success it contradicts. The live status
+      // region reports the outcome instead.
+      await expect(pageError).toHaveCount(0)
+      await expect(zone.getByRole('status')).toHaveText('Site is currently in maintenance mode. Users see a 503 page.')
+      await page.screenshot({ path: info.outputPath(`admin-maintenance-recovered-page-${theme}-mobile.png`), fullPage: true })
       await expect.poll(grantsStatus, { timeout: 10_000 }).toBe(503)
     } finally {
       await cleanupAll([ensureMaintenanceOff, () => context.close()])
@@ -316,6 +330,56 @@ test('the maintenance confirmation on a desktop viewport', async ({ page }) => {
     await expect.poll(grantsStatus, { timeout: 10_000 }).toBe(200)
   } finally {
     await ensureMaintenanceOff()
+  }
+})
+
+test('a failed enable on desktop surfaces the error with the zone, and the retry clears it', async ({ browser }, info) => {
+  test.setTimeout(120_000)
+  // Service workers blocked so the failure stub cannot be bypassed.
+  const context = await browser.newContext({ serviceWorkers: 'block' })
+  const page = await context.newPage()
+  try {
+    // loginAs asserts the mobile nav, so sign in small, then widen.
+    const zone = await openDangerZone(page)
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await page.goto('/admin#maintenance')
+    await page.route('**/api/admin/maintenance', route => route.fulfill({
+      status: 500, contentType: 'application/json', body: '{"detail":"boom"}',
+    }))
+    await zone.getByRole('button', { name: 'Enable Maintenance' }).click()
+    const confirm = zone.getByRole('button', { name: 'Confirm enable' })
+    await confirm.click()
+    const pageError = page.getByRole('alert').filter({ hasText: 'Failed to toggle maintenance mode' })
+    await expect(pageError).toBeVisible()
+    await expect(zone.getByRole('alert')).toContainText('Enable maintenance mode?')
+    // The desktop header/layout differs from mobile: scan the zone and
+    // the visible page error together in this state too.
+    await pageError.evaluate(el => el.setAttribute('id', 'page-error-under-test'))
+    await page.evaluate(() => {
+      const heading = [...document.querySelectorAll('h3')]
+        .find(h => h.textContent?.includes('Danger Zone'))
+      heading?.closest('section')?.setAttribute('id', 'danger-zone-under-test')
+    })
+    const results = await new AxeBuilder({ page })
+      .include('#danger-zone-under-test')
+      .include('#page-error-under-test')
+      .withTags(AXE_TAGS)
+      .analyze()
+    expect(results.violations).toEqual([])
+    await page.screenshot({ path: info.outputPath('admin-maintenance-failed-page-desktop.png'), fullPage: true })
+    expect(await grantsStatus()).toBe(200)
+    await page.unroute('**/api/admin/maintenance')
+    await confirm.click()
+    await expect(zone.getByRole('button', { name: 'Disable Maintenance' })).toBeVisible()
+    await expect(pageError).toHaveCount(0)
+    await expect(zone.getByRole('status')).toHaveText('Site is currently in maintenance mode. Users see a 503 page.')
+    await page.screenshot({ path: info.outputPath('admin-maintenance-recovered-page-desktop.png'), fullPage: true })
+    await expect.poll(grantsStatus, { timeout: 10_000 }).toBe(503)
+    await zone.getByRole('button', { name: 'Disable Maintenance' }).click()
+    await expect(zone.getByRole('button', { name: 'Enable Maintenance' })).toBeVisible()
+    await expect.poll(grantsStatus, { timeout: 10_000 }).toBe(200)
+  } finally {
+    await cleanupAll([ensureMaintenanceOff, () => context.close()])
   }
 })
 

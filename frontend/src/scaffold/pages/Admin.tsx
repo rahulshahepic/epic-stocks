@@ -230,7 +230,7 @@ export default function Admin() {
             maintenanceActive={maintenanceActive} setMaintenanceActive={setMaintenanceActive}
             epicModeActive={epicModeActive} setEpicModeActive={setEpicModeActive}
             flexiblePayoffActive={flexiblePayoffActive} setFlexiblePayoffActive={setFlexiblePayoffActive}
-            onSnapshotChanged={setSnapshotExists} onError={setError}
+            onSnapshotChanged={setSnapshotExists} onError={setError} error={error}
           />
         </div>
       </SectionNavigation>

@@ -227,6 +227,8 @@ On a push to `staging` or `main`, or on a manual run, Deploy calls Test on the e
 
 Staging VPS jobs queue together. Duplicate jobs for one production commit queue together while different commits can await approval independently. The VPS lock and branch check still protect each checkout. After a successful branch deployment, a separate job creates and verifies a lightweight Git tag named `deployed/staging/<run-id>` or `deployed/production/<run-id>`. Only that job receives `contents: write`. See [rollback procedures](../OPERATIONS.md#rolling-back-after-a-failed-deploy) if tagging fails.
 
+**Timeline recovery.** Redis timeline keys use the `timeline:v2:` prefix. The stored checksum covers the build, account, input hash and serialized events. A mismatched or unreadable entry triggers recalculation from the account records. If Redis rejects the replacement, the current request can still use the result in memory. Older entries expire after 24 hours. The checksum detects accidental corruption and does not authenticate Redis. Keep Redis access restricted.
+
 **Cache warming.** GitHub scopes caches written during PR runs to the PR's own ref. `.github/workflows/warm-cache.yml` runs on pushes to `staging` and `main` and installs dependencies without running tests, so later PRs can restore a cache from their base branch. Keep its cache keys identical to the ones in `test.yml`.
 
 For the full ops guide — uptime monitoring, backup strategy, SSH hardening, and incident runbook — see **[OPERATIONS.md](../OPERATIONS.md)**.

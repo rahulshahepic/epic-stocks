@@ -4,13 +4,15 @@ import { api } from '../../../api.ts'
 import type { BlockedEmailEntry } from '../../../api.ts'
 
 /** Addresses no invitation may be sent to, and the form for adding one. */
-export function BlockedEmails({ blocked, onChanged, onError }: {
+export function BlockedEmails({ blocked, onChanged }: {
   blocked: BlockedEmailEntry[]
   onChanged: () => void
-  onError: (message: string) => void
 }) {
   const [blockEmail, setBlockEmail] = useState('')
   const [blockReason, setBlockReason] = useState('')
+  // Reported inside the section, next to the list it concerns — the
+  // page-level alert is far above this section on the page.
+  const [error, setError] = useState('')
 
   async function handleBlock(e: React.FormEvent) {
     e.preventDefault()
@@ -19,19 +21,20 @@ export function BlockedEmails({ blocked, onChanged, onError }: {
       await api.adminBlockEmail(blockEmail.trim(), blockReason.trim())
       setBlockEmail('')
       setBlockReason('')
+      setError('')
       onChanged()
     } catch {
-      onError('Failed to block email')
+      setError('Failed to block email')
     }
   }
 
   async function handleUnblock(id: number) {
     try {
       await api.adminUnblock(id)
-      onError('')
+      setError('')
       onChanged()
     } catch {
-      onError('Failed to unblock email')
+      setError('Failed to unblock email')
     }
   }
 
@@ -60,6 +63,10 @@ export function BlockedEmails({ blocked, onChanged, onError }: {
           </button>
         </div>
       </form>
+
+      {error && (
+        <p role="alert" className="mt-3 rounded-md bg-red-50 p-3 text-xs font-medium text-red-700 dark:bg-red-900/30 dark:text-red-300">{error}</p>
+      )}
 
       {blocked.length > 0 && (
         <div className="mt-3 space-y-1">

@@ -52,9 +52,24 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(panel.getByLabel('Password')).toBeVisible()
       expect(accessPosts).toBe(1)
       expect((await panel.getByLabel('Password').inputValue()) !== password).toBe(true)
-      await panel.getByRole('button', { name: 'Hide credential' }).click()
+      // The result state itself passes the axe gate (previous runs only
+      // scanned the prompt), focus is visibly restored to the row's
+      // button, and the issued-credential capture shows the status
+      // panel with the password masked — never its contents.
+      await expect(row.getByRole('button', { name: 'Rotate / extend' })).toBeFocused()
+      expect((await new AxeBuilder({ page }).include('section:has(select[aria-label="Reviewer platform"])').withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()).violations).toEqual([])
+      await panel.getByLabel('Password').evaluate(el => el.setAttribute('type', 'password'))
+      await panel.screenshot({ path: info.outputPath(`reviewer-rotate-result-${theme}-mobile.png`), style: '.sticky,[aria-label="Mobile navigation"]{visibility:hidden!important}' })
+      // The result controls are reachable and operable by keyboard:
+      // the credential panel sits before the list in tab order, so
+      // Shift+Tab back from the restored focus reaches Hide credential.
+      for (let i = 0; i < 20; i++) {
+        if (await panel.getByRole('button', { name: 'Hide credential' }).evaluate(el => el === document.activeElement)) break
+        await page.keyboard.press('Shift+Tab')
+      }
+      await expect(panel.getByRole('button', { name: 'Hide credential' })).toBeFocused()
+      await page.keyboard.press('Enter')
       await expect(panel.getByLabel('Password')).toHaveCount(0)
-      await panel.screenshot({ path: info.outputPath(`reviewer-rotate-result-${theme}-mobile.png`) })
       await row.getByRole('button', { name: 'reset', exact: true }).click()
       await panel.getByRole('button', { name: 'Cancel' }).click()
       expect(await read()).toEqual(expect.objectContaining({ status: 'active' }))
@@ -132,9 +147,20 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(passwordInput).toBeVisible()
       expect(accessPosts).toBe(1)
       expect((await passwordInput.inputValue()) !== first).toBe(true)
-      await panel.getByRole('button', { name: 'Hide credential' }).click()
+      // Result state: axe gate on the populated panel, focus restored
+      // to the row's button, masked-credential capture, and the Hide
+      // control reached and used by keyboard.
+      await expect(row.getByRole('button', { name: 'Rotate / extend' })).toBeFocused()
+      expect((await new AxeBuilder({ page }).include('section:has(input[aria-label="Test user purpose label"])').withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()).violations).toEqual([])
+      await passwordInput.evaluate(el => el.setAttribute('type', 'password'))
+      await panel.screenshot({ path: info.outputPath(`test-user-rotate-result-${theme}-mobile.png`), style: '.sticky,[aria-label="Mobile navigation"]{visibility:hidden!important}' })
+      for (let i = 0; i < 20; i++) {
+        if (await panel.getByRole('button', { name: 'Hide credential' }).evaluate(el => el === document.activeElement)) break
+        await page.keyboard.press('Shift+Tab')
+      }
+      await expect(panel.getByRole('button', { name: 'Hide credential' })).toBeFocused()
+      await page.keyboard.press('Enter')
       await expect(panel.getByLabel('Password')).toHaveCount(0)
-      await panel.screenshot({ path: info.outputPath(`test-user-rotate-result-${theme}-mobile.png`) })
     } finally {
       const remaining = await read()
       if (remaining) {

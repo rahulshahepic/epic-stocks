@@ -4,13 +4,16 @@ import { api } from '../../../api.ts'
 import type { EmailLookupResult } from '../../../api.ts'
 
 /** Trace one address: which account holds it, and what has been sent to it. */
-export function EmailLookup({ onChanged, onError }: {
+export function EmailLookup({ onChanged }: {
   onChanged: () => void
-  onError: (message: string) => void
 }) {
   const [emailLookup, setEmailLookup] = useState('')
   const [emailLookupResult, setEmailLookupResult] = useState<EmailLookupResult | null>(null)
   const [emailLookupLoading, setEmailLookupLoading] = useState(false)
+  // Failures are reported here, inside the section, next to the action
+  // that failed — the page-level alert sits far above this section and
+  // an administrator working down here would never see it move.
+  const [error, setError] = useState('')
 
   async function handleEmailLookup(e: React.FormEvent) {
     e.preventDefault()
@@ -20,11 +23,11 @@ export function EmailLookup({ onChanged, onError }: {
     // Every inline action re-runs this lookup as its read-back, so
     // clearing here is what makes a successful retry retire the failure
     // it superseded instead of leaving it next to the fresh result.
-    onError('')
+    setError('')
     try {
       setEmailLookupResult(await api.adminEmailLookup(emailLookup.trim()))
     } catch {
-      onError('Email lookup failed')
+      setError('Email lookup failed')
     } finally {
       setEmailLookupLoading(false)
     }
@@ -51,6 +54,10 @@ export function EmailLookup({ onChanged, onError }: {
         </button>
       </form>
 
+      {error && (
+        <p role="alert" className="mt-3 rounded-md bg-red-50 p-3 text-xs font-medium text-red-700 dark:bg-red-900/30 dark:text-red-300">{error}</p>
+      )}
+
       {emailLookupResult && (
         <div className="mt-3 rounded-md border border-cs-border p-3 text-xs ">
           <p className="font-medium text-cs-text">{emailLookupResult.email}</p>
@@ -74,7 +81,7 @@ export function EmailLookup({ onChanged, onError }: {
                     await api.adminClearOptOut(emailLookupResult.opt_out_id!)
                     handleEmailLookup({ preventDefault: () => {} } as React.FormEvent)
                   } catch (err) {
-                    onError(err instanceof Error ? err.message : 'Failed to clear the invitation opt-out')
+                    setError(err instanceof Error ? err.message : 'Failed to clear the invitation opt-out')
                   }
                 }}
                 className="ml-2 text-rose-600 dark:text-rose-300 hover:text-rose-800 dark:hover:text-rose-200 underline "
@@ -92,7 +99,7 @@ export function EmailLookup({ onChanged, onError }: {
                     handleEmailLookup({ preventDefault: () => {} } as React.FormEvent)
                     onChanged()
                   } catch (err) {
-                    onError(err instanceof Error ? err.message : 'Failed to unblock this email')
+                    setError(err instanceof Error ? err.message : 'Failed to unblock this email')
                   }
                 }}
                 className="ml-2 text-rose-600 dark:text-rose-300 hover:text-rose-800 dark:hover:text-rose-200 underline "
@@ -111,7 +118,7 @@ export function EmailLookup({ onChanged, onError }: {
                         await api.adminUnblockSending(emailLookupResult.user_id!)
                         handleEmailLookup({ preventDefault: () => {} } as React.FormEvent)
                       } catch (err) {
-                        onError(err instanceof Error ? err.message : 'Failed to unblock sending')
+                        setError(err instanceof Error ? err.message : 'Failed to unblock sending')
                       }
                     }}
                     className="ml-2 text-rose-600 dark:text-rose-300 hover:text-rose-800 dark:hover:text-rose-200 underline "
@@ -126,7 +133,7 @@ export function EmailLookup({ onChanged, onError }: {
                         await api.adminReenableEmail(emailLookupResult.user_id!)
                         handleEmailLookup({ preventDefault: () => {} } as React.FormEvent)
                       } catch (err) {
-                        onError(err instanceof Error ? err.message : 'Failed to re-enable email notifications')
+                        setError(err instanceof Error ? err.message : 'Failed to re-enable email notifications')
                       }
                     }}
                     className="mt-1 text-rose-600 dark:text-rose-300 hover:text-rose-800 dark:hover:text-rose-200 underline "

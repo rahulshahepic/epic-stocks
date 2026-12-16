@@ -126,56 +126,50 @@ const lookupResult: EmailLookupResult = {
 }
 
 async function runLookup() {
-  render(<EmailLookup onChanged={vi.fn()} onError={runLookup.onError} />)
+  render(<EmailLookup onChanged={vi.fn()} />)
   await userEvent.type(screen.getByPlaceholderText('Search by exact email...'), 'person@example.com')
   await userEvent.click(screen.getByRole('button', { name: 'Lookup' }))
   await screen.findByText('person@example.com')
 }
-runLookup.onError = vi.fn()
 
 describe('EmailLookup action failures', () => {
   it('a failed clear of the opt-out reports and the result stays for a retry', async () => {
-    runLookup.onError = vi.fn()
     vi.spyOn(api, 'adminEmailLookup').mockResolvedValue(lookupResult)
     vi.spyOn(api, 'adminClearOptOut').mockRejectedValue(new Error('Opt-out write failed'))
     await runLookup()
     const row = screen.getByText(/Invitation opt-out:/).closest('p')!
     await userEvent.click(within(row).getByRole('button', { name: 'clear' }))
-    await waitFor(() => expect(runLookup.onError).toHaveBeenCalledWith('Opt-out write failed'))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Opt-out write failed')
     expect(within(row).getByRole('button', { name: 'clear' })).toBeInTheDocument()
   })
 
   it('a failed unblock of a receiving block reports the error', async () => {
-    runLookup.onError = vi.fn()
     vi.spyOn(api, 'adminEmailLookup').mockResolvedValue(lookupResult)
     vi.spyOn(api, 'adminUnblock').mockRejectedValue(new Error('Block row missing'))
     await runLookup()
     const row = screen.getByText(/Blocked from receiving:/).closest('p')!
     await userEvent.click(within(row).getByRole('button', { name: 'unblock' }))
-    await waitFor(() => expect(runLookup.onError).toHaveBeenCalledWith('Block row missing'))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Block row missing')
   })
 
   it('a failed unblock-sending reports the error', async () => {
-    runLookup.onError = vi.fn()
     vi.spyOn(api, 'adminEmailLookup').mockResolvedValue(lookupResult)
     vi.spyOn(api, 'adminUnblockSending').mockRejectedValue(new Error('Sending block stuck'))
     await runLookup()
     const row = screen.getByText(/Sending blocked:/).closest('p')!
     await userEvent.click(within(row).getByRole('button', { name: 'unblock' }))
-    await waitFor(() => expect(runLookup.onError).toHaveBeenCalledWith('Sending block stuck'))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Sending block stuck')
   })
 
   it('a failed re-enable reports the error', async () => {
-    runLookup.onError = vi.fn()
     vi.spyOn(api, 'adminEmailLookup').mockResolvedValue(lookupResult)
     vi.spyOn(api, 'adminReenableEmail').mockRejectedValue(new Error('Preference write failed'))
     await runLookup()
     await userEvent.click(screen.getByRole('button', { name: 'Re-enable email notifications' }))
-    await waitFor(() => expect(runLookup.onError).toHaveBeenCalledWith('Preference write failed'))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Preference write failed')
   })
 
   it('a successful clear re-looks the address up and shows the new state', async () => {
-    runLookup.onError = vi.fn()
     const cleared = { ...lookupResult, invitation_opt_out: false, opt_out_id: null }
     const lookup = vi.spyOn(api, 'adminEmailLookup')
       .mockResolvedValueOnce(lookupResult)
@@ -192,7 +186,6 @@ describe('EmailLookup action failures', () => {
   })
 
   it('a failed unblock-sending retried to success clears the recorded failure', async () => {
-    runLookup.onError = vi.fn()
     const unblocked = { ...lookupResult, sending_blocked: false, sending_block_id: null }
     vi.spyOn(api, 'adminEmailLookup')
       .mockResolvedValueOnce(lookupResult)
@@ -203,13 +196,14 @@ describe('EmailLookup action failures', () => {
     await runLookup()
     const row = screen.getByText(/Sending blocked:/).closest('p')!
     await userEvent.click(within(row).getByRole('button', { name: 'unblock' }))
-    await waitFor(() => expect(runLookup.onError).toHaveBeenCalledWith('unblock unavailable'))
+    // The failure is announced inside the section, next to the action.
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('unblock unavailable'))
     await userEvent.click(within(screen.getByText(/Sending blocked:/).closest('p')!).getByRole('button', { name: 'unblock' }))
     await waitFor(() => {
       expect(screen.getByText(/Sending blocked:/).closest('p')).toHaveTextContent('No')
     })
-    const calls = runLookup.onError.mock.calls.map(([message]) => message)
-    expect(calls.lastIndexOf('')).toBeGreaterThan(calls.indexOf('unblock unavailable'))
+    // And the successful retry retires the local alert.
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 })
 
@@ -218,11 +212,10 @@ describe('BlockedEmails action failures', () => {
 
   it('a failed unblock reports the error and does not claim a change', async () => {
     const onChanged = vi.fn()
-    const onError = vi.fn()
     vi.spyOn(api, 'adminUnblock').mockRejectedValue(new Error('nope'))
-    render(<BlockedEmails blocked={[entry]} onChanged={onChanged} onError={onError} />)
+    render(<BlockedEmails blocked={[entry]} onChanged={onChanged} />)
     await userEvent.click(screen.getByRole('button', { name: 'Unblock' }))
-    await waitFor(() => expect(onError).toHaveBeenCalledWith('Failed to unblock email'))
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Failed to unblock email'))
     expect(onChanged).not.toHaveBeenCalled()
     expect(screen.getByText('x@example.com')).toBeInTheDocument()
   })
@@ -230,33 +223,30 @@ describe('BlockedEmails action failures', () => {
   it('a successful unblock reports the change', async () => {
     const onChanged = vi.fn()
     vi.spyOn(api, 'adminUnblock').mockResolvedValue(undefined)
-    render(<BlockedEmails blocked={[entry]} onChanged={onChanged} onError={vi.fn()} />)
+    render(<BlockedEmails blocked={[entry]} onChanged={onChanged} />)
     await userEvent.click(screen.getByRole('button', { name: 'Unblock' }))
     await waitFor(() => expect(onChanged).toHaveBeenCalled())
   })
 
   it('a failed unblock retried to success clears the recorded failure', async () => {
     const onChanged = vi.fn()
-    const onError = vi.fn()
     vi.spyOn(api, 'adminUnblock')
       .mockRejectedValueOnce(new Error('nope'))
       .mockResolvedValue(undefined)
-    render(<BlockedEmails blocked={[entry]} onChanged={onChanged} onError={onError} />)
+    render(<BlockedEmails blocked={[entry]} onChanged={onChanged} />)
     await userEvent.click(screen.getByRole('button', { name: 'Unblock' }))
-    await waitFor(() => expect(onError).toHaveBeenCalledWith('Failed to unblock email'))
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Failed to unblock email'))
     await userEvent.click(screen.getByRole('button', { name: 'Unblock' }))
     await waitFor(() => expect(onChanged).toHaveBeenCalled())
-    const calls = onError.mock.calls.map(([message]) => message)
-    expect(calls.lastIndexOf('')).toBeGreaterThan(calls.indexOf('Failed to unblock email'))
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
   it('a failed block reports the error and keeps the typed address', async () => {
-    const onError = vi.fn()
     vi.spyOn(api, 'adminBlockEmail').mockRejectedValue(new Error('nope'))
-    render(<BlockedEmails blocked={[]} onChanged={vi.fn()} onError={onError} />)
+    render(<BlockedEmails blocked={[]} onChanged={vi.fn()} />)
     await userEvent.type(screen.getByPlaceholderText('email@example.com'), 'y@example.com')
     await userEvent.click(screen.getByRole('button', { name: 'Block' }))
-    await waitFor(() => expect(onError).toHaveBeenCalledWith('Failed to block email'))
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Failed to block email'))
     expect(screen.getByPlaceholderText('email@example.com')).toHaveValue('y@example.com')
   })
 })

@@ -83,7 +83,10 @@ export function UserDetailModal({ user, onClose, onChanged, onNotify, onError }:
         </div>
 
         {error && (
-          <p role="alert" className="mb-3 rounded-md bg-red-50 p-3 text-xs font-medium text-red-700 dark:bg-red-900/30 dark:text-red-300">{error}</p>
+          // Sticky: the dialog scrolls, and a failure from an action deep
+          // in the content must stay visible instead of sitting at the
+          // scrolled-away top.
+          <p role="alert" className="sticky top-0 z-10 mb-3 rounded-md bg-red-50 p-3 text-xs font-medium text-red-700 dark:bg-red-900/30 dark:text-red-300">{error}</p>
         )}
 
         {loading && (

@@ -8,11 +8,10 @@ import { loginAs, navigateTo } from './helpers'
 
 const AXE_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']
 
-/** toBeVisible does not prove an alert is actually in the viewport (a
- * page-header alert can sit above the scrolled position): scroll it into
- * view and assert its box lands inside the viewport. */
+/** The alert must already be where the administrator is working: this
+ * measures the box as it lies, without scrolling to it first — moving
+ * the camera to the alert would hide exactly the failure being tested. */
 async function expectInViewport(page: Page, locator: Locator) {
-  await locator.scrollIntoViewIfNeeded()
   const box = await locator.boundingBox()
   const viewport = page.viewportSize()
   expect(box).not.toBeNull()
@@ -176,15 +175,19 @@ test.describe('Admin workflows', () => {
       expect((await new AxeBuilder({ page }).include('[role="dialog"]').withTags(AXE_TAGS).analyze()).violations).toEqual([])
       await dialog.screenshot({ path: info.outputPath(`admin-modal-unblock-failed-${theme}-mobile.png`) })
       await expect(page.getByRole('button', { name: 'Unblock Sending' })).toBeEnabled()
-      // The retry is driven by keyboard, and it lands.
+      // The retry is driven by keyboard, and it lands: the recovered
+      // capture is the dialog itself, before closing, showing the
+      // flipped state read back in place.
       await page.getByRole('button', { name: 'Unblock Sending' }).press('Enter')
       await expect(page.getByRole('button', { name: 'Block Sending' })).toBeVisible()
       await expect(page.getByText(/Sending invitations:/)).toContainText('Allowed')
+      await expect(dialog.getByRole('alert')).toHaveCount(0)
+      await dialog.screenshot({ path: info.outputPath(`admin-modal-unblock-recovered-${theme}-mobile.png`) })
       await page.getByRole('button', { name: 'Close' }).click()
       // Recovery is current: no stale failure stands in the page header
       // after the successful retry and close.
       await expect(page.getByRole('alert').filter({ hasText: 'unblock unavailable' })).toHaveCount(0)
-      await page.screenshot({ path: info.outputPath(`admin-modal-unblock-recovered-${theme}-mobile.png`) })
+      await page.screenshot({ path: info.outputPath(`admin-modal-unblock-closed-${theme}-mobile.png`) })
     })
   }
 
@@ -217,21 +220,25 @@ test.describe('Admin workflows', () => {
       await lookup(page, target)
       await expect(page.getByText(/Sending blocked:/)).toContainText('Yes')
       await page.getByRole('button', { name: 'unblock', exact: true }).click()
-      const alert = page.getByRole('alert').filter({ hasText: 'unblock unavailable' })
+      // The failure is announced inside the lookup section itself, next
+      // to the action — measured where it lies, with no scrolling to it.
+      const lookupSection = page.locator('section:has(input[placeholder="Search by exact email..."])')
+      const alert = lookupSection.getByRole('alert').filter({ hasText: 'unblock unavailable' })
       await expect(alert).toBeVisible()
       await expectInViewport(page, alert)
-      // Scoped to the changed section, the established pattern on this
-      // page: the full admin page carries pre-existing contrast debt in
-      // unrelated sections that this package does not change.
+      // The scoped axe scan covers the section including its alert: the
+      // alert IS the changed feedback for this path. (The full admin
+      // page still carries pre-existing contrast debt in unrelated
+      // sections that this package does not change.)
       expect((await new AxeBuilder({ page }).include('section:has(input[placeholder="Search by exact email..."])').withTags(AXE_TAGS).analyze()).violations).toEqual([])
-      await page.screenshot({ path: info.outputPath(`admin-lookup-unblock-failed-${theme}-mobile.png`) })
+      await lookupSection.screenshot({ path: info.outputPath(`admin-lookup-unblock-failed-${theme}-mobile.png`) })
       await expect(page.getByText(/Sending blocked:/)).toContainText('Yes')
       // Keyboard retry: the fresh read-back shows the unblock, and the
       // failure alert is gone — recovery feedback is current.
       await page.getByRole('button', { name: 'unblock', exact: true }).press('Enter')
       await expect(page.getByText(/Sending blocked:/)).toContainText('No')
-      await expect(page.getByRole('alert').filter({ hasText: 'unblock unavailable' })).toHaveCount(0)
-      await page.screenshot({ path: info.outputPath(`admin-lookup-unblock-recovered-${theme}-mobile.png`) })
+      await expect(lookupSection.getByRole('alert')).toHaveCount(0)
+      await lookupSection.screenshot({ path: info.outputPath(`admin-lookup-unblock-recovered-${theme}-mobile.png`) })
     })
   }
 
@@ -261,18 +268,68 @@ test.describe('Admin workflows', () => {
         return route.continue()
       })
       await entry.getByRole('button', { name: 'Unblock' }).click()
-      const alert = page.getByRole('alert').filter({ hasText: 'Failed to unblock email' })
+      // The failure is announced inside the blocked-emails section,
+      // next to the entry it concerns — no scrolling to find it.
+      const blockedSection = page.locator('section:has(input[placeholder="email@example.com"])')
+      const alert = blockedSection.getByRole('alert').filter({ hasText: 'Failed to unblock email' })
       await expect(alert).toBeVisible()
       await expectInViewport(page, alert)
       await expect(entry).toBeVisible()
+      // The scoped scan includes the section's own alert, the changed
+      // feedback for this path.
       expect((await new AxeBuilder({ page }).include('section:has(input[placeholder="email@example.com"])').withTags(AXE_TAGS).analyze()).violations).toEqual([])
-      await page.screenshot({ path: info.outputPath(`admin-blocked-unblock-failed-${theme}-mobile.png`) })
+      // The capture is the section itself: the entry, its reason and
+      // the failure are all in frame.
+      await blockedSection.screenshot({ path: info.outputPath(`admin-blocked-unblock-failed-${theme}-mobile.png`) })
       await entry.getByRole('button', { name: 'Unblock' }).press('Enter')
       await expect(entry).toHaveCount(0)
-      await expect(page.getByRole('alert').filter({ hasText: 'Failed to unblock email' })).toHaveCount(0)
-      await page.screenshot({ path: info.outputPath(`admin-blocked-unblock-recovered-${theme}-mobile.png`) })
+      await expect(blockedSection.getByRole('alert')).toHaveCount(0)
+      // And the recovered capture shows the same section with the
+      // entry gone.
+      await blockedSection.screenshot({ path: info.outputPath(`admin-blocked-unblock-recovered-${theme}-mobile.png`) })
     })
   }
+
+  test('a failed email lookup action shows its error and the retry lands — desktop', async ({ page }, info) => {
+    // The Users & Access category lays out as a sidebar + content grid
+    // at the md breakpoint; the failure feedback must work there too.
+    // (Log in at the mobile size first: the shared login helper asserts
+    // the mobile navigation, which the desktop layout replaces.)
+    const target = `admin-lkfail-desktop-${Date.now()}@e2e.test`
+    await createUser(target, 'Email Retry Desktop')
+    await loginAs(page, ADMIN_EMAIL, 'Admin User')
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await navigateTo(page, 'Site Admin')
+    await page.getByRole('link', { name: /^Users & Access/ }).click()
+    page.on('dialog', dialog => {
+      void dialog.accept(dialog.type() === 'prompt' ? 'E2E block reason' : undefined)
+    })
+    await openUserModal(page, target)
+    await page.getByRole('button', { name: 'Block Sending' }).click()
+    await expect(page.getByRole('button', { name: 'Unblock Sending' })).toBeVisible()
+    await page.getByRole('button', { name: 'Close' }).click()
+    let failuresLeft = 1
+    await page.route('**/api/admin/users/*/block-sending', route => {
+      if (route.request().method() === 'DELETE' && failuresLeft > 0) {
+        failuresLeft--
+        return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ detail: 'unblock unavailable (test)' }) })
+      }
+      return route.continue()
+    })
+    await lookup(page, target)
+    await expect(page.getByText(/Sending blocked:/)).toContainText('Yes')
+    await page.getByRole('button', { name: 'unblock', exact: true }).click()
+    const lookupSection = page.locator('section:has(input[placeholder="Search by exact email..."])')
+    const alert = lookupSection.getByRole('alert').filter({ hasText: 'unblock unavailable' })
+    await expect(alert).toBeVisible()
+    await expectInViewport(page, alert)
+    expect((await new AxeBuilder({ page }).include('section:has(input[placeholder="Search by exact email..."])').withTags(AXE_TAGS).analyze()).violations).toEqual([])
+    await lookupSection.screenshot({ path: info.outputPath('admin-lookup-unblock-failed-light-desktop.png') })
+    await page.getByRole('button', { name: 'unblock', exact: true }).press('Enter')
+    await expect(page.getByText(/Sending blocked:/)).toContainText('No')
+    await expect(lookupSection.getByRole('alert')).toHaveCount(0)
+    await lookupSection.screenshot({ path: info.outputPath('admin-lookup-unblock-recovered-light-desktop.png') })
+  })
 
   test('admin grants and revokes content admin, read back on reopen', async ({ page }) => {
     const target = `admin-content-${Date.now()}@e2e.test`

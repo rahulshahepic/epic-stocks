@@ -181,7 +181,7 @@ export default function Admin() {
         active={active}
         showBuildVersion
         headerContent={<>
-          {error && <p role="alert" className="text-xs text-red-500">{error}</p>}
+          {error && <p role="alert" className="text-xs text-red-700 dark:text-red-300">{error}</p>}
           {snapshotExists && <RotationBanner onRestored={() => { setSnapshotExists(false); setMaintenanceActive(false) }} />}
         </>}
       >
@@ -204,8 +204,8 @@ export default function Admin() {
         {active?.hash === '#users' && <>
           <UsersSection users={users} totalUsers={totalUsers} searchInput={searchInput}
             onSearchInput={setSearchInput} onOpenUser={openUserDetail} />
-          <EmailLookup onChanged={load} onError={setError} />
-          <BlockedEmails blocked={blocked} onChanged={load} onError={setError} />
+          <EmailLookup onChanged={load} />
+          <BlockedEmails blocked={blocked} onChanged={load} />
         </>}
 
         {active?.hash === '#email' && <EmailAnnouncements />}

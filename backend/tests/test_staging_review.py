@@ -85,14 +85,34 @@ def approve(stage, token, account, pairing, reviewer):
                 pairing_id=pairing, reviewer=reviewer)
 
 
-def test_separate_named_consent_and_shared_fixture(stage, db_session):
+@pytest.mark.parametrize("admin_permissions", ["review-only", "read-write", "direct-sensitive"])
+def test_separate_named_consent_and_shared_fixture(stage, db_session, admin_permissions):
     scopes = stage.get("/.well-known/oauth-protected-resource/admin-mcp").json()["scopes_supported"]
     assert "admin:review:codex" in scopes and "admin:review" not in scopes
-    codex = _connect_admin(stage, ["admin:review:codex"])["access_token"]
-    claude = _connect_admin(stage, ["admin:review:claude"])["access_token"]
+    codex_scopes = ["admin:review:codex"]
+    claude_scopes = ["admin:review:claude"]
+    if admin_permissions != "review-only":
+        codex_scopes += ["admin:read"]
+        codex_scopes += (["admin:write"] if admin_permissions == "read-write" else
+                         ["admin:operate", "admin:reports:sensitive"])
+        claude_scopes += ["admin:read"]
+    codex_grant = _connect_admin(stage, codex_scopes)
+    claude_grant = _connect_admin(stage, claude_scopes)
+    assert set(codex_grant["scope"].split()) == set(codex_scopes)
+    assert set(claude_grant["scope"].split()) == set(claude_scopes)
+    codex, claude = codex_grant["access_token"], claude_grant["access_token"]
     read = _connect_admin(stage)["access_token"]
-    assert {t["name"] for t in _rpc(stage, codex, "tools/list")["tools"]} == {
-        "admin_prepare_review_account", "admin_pair_review_browser"}
+    review_tools = {"admin_prepare_review_account", "admin_pair_review_browser"}
+    codex_tools = {t["name"] for t in _rpc(stage, codex, "tools/list")["tools"]}
+    claude_tools = {t["name"] for t in _rpc(stage, claude, "tools/list")["tools"]}
+    if admin_permissions != "review-only":
+        assert review_tools | {"admin_deployment_status", "admin_set_report_status"} <= codex_tools
+        assert ("admin_private_report" in codex_tools) == (admin_permissions == "direct-sensitive")
+        assert review_tools | {"admin_deployment_status"} <= claude_tools
+        assert not {"admin_set_report_status", "admin_private_report"} & claude_tools
+        assert call(stage, codex, "admin_deployment_status")["environment"] == "staging"
+    else:
+        assert codex_tools == claude_tools == review_tools
     assert all(t["name"] != "admin_prepare_review_account" for t in _rpc(stage, read, "tools/list")["tools"])
     assert call(stage, read, "admin_prepare_review_account", pr=PR, head=HEAD).get("isError")
     assert call(stage, claude, "admin_prepare_review_account", pr=PR, head=HEAD).get("isError")
@@ -121,7 +141,7 @@ def test_separate_named_consent_and_shared_fixture(stage, db_session):
         old_cookie = reviewer.cookies.get("session")
         assert reviewer.post("/api/auth/refresh").status_code == 200
         assert reviewer.cookies.get("session") == old_cookie
-        grant = db_session.query(OAuthGrant).filter_by(scope="admin:review:claude").one()
+        grant = db_session.query(OAuthGrant).filter(OAuthGrant.scope.contains("admin:review:claude")).one()
         db_session.delete(grant)
         db_session.commit()
         assert reviewer.get("/api/prices").status_code == 401
@@ -157,7 +177,7 @@ def test_wrong_browser_cross_origin_replay_and_expiry(stage, db_session):
 
 def test_production_and_stale_or_wrong_claim_refused(stage, db_session, monkeypatch):
     codex = _connect_admin(stage, ["admin:review:codex"])["access_token"]
-    claude = _connect_admin(stage, ["admin:review:claude"])["access_token"]
+    claude = _connect_admin(stage, ["admin:review:claude", "admin:read"])["access_token"]
     account = prepare(stage, codex)
     with TestClient(app, base_url=BASE) as browser:
         pair = browser_pair(browser)
@@ -171,6 +191,9 @@ def test_production_and_stale_or_wrong_claim_refused(stage, db_session, monkeypa
         assert browser.get(staging_review.LOGIN_PATH).status_code == 404
         assert finish(browser, pair).status_code == 404
         assert "admin:review:claude" not in stage.get("/.well-known/oauth-protected-resource/admin-mcp").json()["scopes_supported"]
+        names = {t["name"] for t in _rpc(stage, claude, "tools/list")["tools"]}
+        assert "admin_deployment_status" in names
+        assert not {"admin_prepare_review_account", "admin_pair_review_browser"} & names
 
 
 @pytest.mark.parametrize("discussion", [
@@ -229,8 +252,13 @@ def test_account_generation_change_invalidates_pending_and_session(stage, db_ses
         assert finish(b, second).status_code == 409
 
 
-@pytest.mark.parametrize("selection", [["admin:review:codex", "admin:read"], ["admin:review:codex", "admin:review:claude"]])
-def test_review_consent_is_explicit_and_standalone(stage, selection):
+@pytest.mark.parametrize("selection,error", [
+    (["admin:review:codex", "admin:review:claude"], "Select only one named staging review permission"),
+    (["admin:review:codex", "admin:write"], "also requires admin:read"),
+    (["admin:review:codex", "admin:operate"], "also requires admin:read"),
+    (["admin:review:codex", "admin:reports:sensitive"], "also requires admin:read"),
+])
+def test_review_consent_requires_single_identity_and_admin_dependencies(stage, selection, error):
     from tests.test_oauth_server import pkce_pair
     client = stage.post("/admin-oauth/register", json={
         "client_name": "Review test", "redirect_uris": ["https://chatgpt.com/connector_platform_oauth_redirect"],
@@ -252,4 +280,4 @@ def test_review_consent_is_explicit_and_standalone(stage, selection):
         "permission_selection": "1", "selected_scope": selection,
     }, follow_redirects=False)
     assert reply.status_code == 400
-    assert "Select only one named staging review permission" in reply.text
+    assert error in reply.text

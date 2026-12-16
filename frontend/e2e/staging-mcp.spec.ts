@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
 import type { Page } from '@playwright/test'
+import { createHash } from 'node:crypto'
 
 test.use({ hasTouch: true })
 
@@ -144,4 +145,95 @@ for (const theme of ['light', 'dark'] as const) {
     expect((await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()).violations).toEqual([])
     expect((await page.request.get('/api/me')).status()).toBe(401)
   })
+}
+
+for (const theme of ['light', 'dark'] as const) {
+  for (const device of ['mobile', 'desktop'] as const) {
+    test(`staging admin review consent ${theme} ${device}`, async ({ page }) => {
+      test.skip(!(await (await page.request.get('/api/config')).json()).staging_demo, 'Staging-only workflow')
+      await page.emulateMedia({ colorScheme: theme })
+      await page.setViewportSize(device === 'mobile' ? { width: 375, height: 812 } : { width: 1280, height: 900 })
+      const api = process.env.E2E_API_URL ?? process.env.VITE_BACKEND_ORIGIN ?? 'http://localhost:8000'
+      const redirect = 'https://chatgpt.com/connector_platform_oauth_redirect'
+      const verifier = 'v'.repeat(64)
+      const challenge = createHash('sha256').update(verifier).digest('base64url')
+      expect((await page.request.post(`${api}/api/auth/test-login`, {
+        data: { email: 'admin@e2e.test', name: 'Fictional administrator' },
+      })).ok()).toBeTruthy()
+      const registration = await page.request.post(`${api}/admin-oauth/register`, {
+        data: { client_name: 'ChatGPT staging review', redirect_uris: [redirect], token_endpoint_auth_method: 'none' },
+      })
+      expect(registration.ok()).toBeTruthy()
+      const { client_id } = await registration.json()
+      const query = new URLSearchParams({
+        response_type: 'code', client_id, redirect_uri: redirect,
+        code_challenge: challenge, code_challenge_method: 'S256',
+        scope: 'admin:read admin:operate admin:reports:sensitive admin:review:codex',
+      })
+      await page.goto(`${api}/admin-oauth/authorize?${query}`)
+      const identity = page.getByRole('group', { name: 'Optional staging PR review identity' })
+      await expect(identity).toContainText('This identifies the assistant, not you')
+      const read = page.getByRole('checkbox', { name: /Read site deployment status/ })
+      const operate = page.getByRole('checkbox', { name: /Operate Site Admin/ })
+      const sensitive = page.getByRole('checkbox', { name: /Read support reports with separately consented/ })
+      const codex = identity.getByRole('checkbox', { name: /as Codex/ })
+      const claude = identity.getByRole('checkbox', { name: /as Claude/ })
+      const muse = identity.getByRole('checkbox', { name: /as Muse/ })
+      const summary = page.getByRole('status')
+      await expect(read).toBeChecked()
+      for (const checkbox of [operate, sensitive, codex, claude, muse]) await expect(checkbox).not.toBeChecked()
+      const axe = () => new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
+      expect((await axe()).violations).toEqual([])
+      // Keyboard, visible focus, and explicit combined selection.
+      await codex.focus()
+      await expect(codex).toBeFocused()
+      await page.keyboard.press('Space')
+      await expect(codex).toBeChecked()
+      await page.keyboard.press('Tab')
+      await expect(claude).toBeFocused()
+      await expect(claude).toHaveCSS('outline-style', 'solid')
+      await page.keyboard.press('Space')
+      await expect.poll(() => codex.evaluate(input => (input as HTMLInputElement).validationMessage))
+        .toContain('at most one assistant identity')
+      expect((await axe()).violations).toEqual([])
+      await page.keyboard.press('Space')
+      await expect(claude).not.toBeChecked()
+      await expect.poll(() => codex.evaluate(input => (input as HTMLInputElement).validationMessage)).toBe('')
+      await operate.check()
+      await sensitive.check()
+      await expect(summary).toContainText('without a separate in-app approval')
+      await expect(summary).toContainText('consented financial details')
+      await expect(summary).toContainText('fictional review accounts')
+      await expect(summary).not.toContainText('read-only')
+      await read.uncheck()
+      await expect.poll(() => read.evaluate(input => (input as HTMLInputElement).validationMessage))
+        .toContain('also select read access')
+      await read.check()
+      expect((await axe()).violations).toEqual([])
+      expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)).toBe(false)
+      await capture(page, `../screenshots/staging-admin-review-consent-${theme}-${device}.png`)
+      // Exercise the normal OAuth form submission and token exchange. Redirect
+      // stays local to this test, and the code/token never enters screenshots.
+      await page.route(redirect + '**', route => route.fulfill({ body: 'Connected (test)' }))
+      const approved = page.waitForResponse(r => r.url().endsWith('/admin-oauth/authorize') && r.request().method() === 'POST')
+      await page.getByRole('button', { name: 'Connect', exact: true }).click()
+      const response = await approved
+      expect(response.status()).toBe(302)
+      const code = new URL(response.headers().location).searchParams.get('code')
+      expect(code).toBeTruthy()
+      const grant = await page.request.post(`${api}/admin-oauth/token`, {
+        form: { grant_type: 'authorization_code', code: code!, client_id, code_verifier: verifier },
+      })
+      expect(grant.ok()).toBeTruthy()
+      const data = await grant.json()
+      expect(data.scope.split(' ').sort()).toEqual(['admin:read', 'admin:operate', 'admin:reports:sensitive', 'admin:review:codex'].sort())
+      const tools = await page.request.post(`${api}/admin-mcp`, {
+        headers: { Authorization: `Bearer ${data.access_token}` },
+        data: { jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} },
+      })
+      expect(tools.ok()).toBeTruthy()
+      const names = (await tools.json()).result.tools.map((tool: { name: string }) => tool.name)
+      expect(names).toEqual(expect.arrayContaining(['admin_deployment_status', 'admin_set_report_status', 'admin_private_report', 'admin_prepare_review_account', 'admin_pair_review_browser']))
+    })
+  }
 }

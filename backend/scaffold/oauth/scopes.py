@@ -41,9 +41,12 @@ def admin_scopes():
 
 def review_agent(scopes):
     parts = scopes.split() if isinstance(scopes, str) else list(scopes)
-    # Deliberately standalone: disconnecting one review connection must not
-    # disconnect ordinary admin access or give a review-only grant admin tools.
-    return REVIEW_SCOPES.get(parts[0]) if len(parts) == 1 else None
+    # One explicit assistant identity may coexist with ordinary admin scopes.
+    # No identity is inferred from client metadata or ordinary permissions.
+    named = set(parts) & REVIEW_SCOPES.keys()
+    if len(named) != 1 or not set(parts) <= set(BASE_ADMIN_SCOPES) | REVIEW_SCOPES.keys():
+        return None
+    return REVIEW_SCOPES[next(iter(named))]
 # What an admin connection gets when it names nothing: diagnostics only.
 # Writing is a separate tick on the admin consent page.
 ADMIN_DEFAULT_SCOPES: tuple[str, ...] = (ADMIN_READ,)
@@ -73,7 +76,7 @@ SCOPE_LABELS: dict[str, str] = {
                    "and managing backups and encryption. Includes the site settings permission. "
                    "Individual actions do not need an in-app approval.",
     ADMIN_REPORT_SENSITIVE: "Read support reports with separately consented identity, financial diagnostics and original documents",
-    **{scope: f"Staging PR browser review as {agent} — provision and sign in to fictional review accounts only"
+    **{scope: f"Authorize this connection as {agent} for staging PR browser review"
        for scope, agent in REVIEW_SCOPES.items()},
     ADMIN_WRITE: "Change site settings: triage reports, switch AI providers off, and file requests "
                  "to widen access that you approve in Admin",

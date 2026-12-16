@@ -24,7 +24,7 @@ def _esc(value: str) -> str:
 
 
 STYLESHEET_PATH = "/oauth/consent.css?v=3"
-SCRIPT_PATH = "/oauth/consent.js?v=3"
+SCRIPT_PATH = "/oauth/consent.js?v=4"
 
 # The app's own tokens, so this does not look like a different product.
 STYLESHEET = """
@@ -132,10 +132,16 @@ def render_consent(*, client_name: str, redirect_origin: str, account_email: str
                    requested_scopes: list[str], request_token: str, csrf: str,
                    admin: bool = False, action: str = "/oauth/authorize",
                    app_name: str = "Epic Stocks") -> str:
-    groups = (("Diagnostics", scope_defs.admin_scopes()),) if admin else (
-        ("Equity", (scope_defs.EQUITY_READ, scope_defs.EQUITY_WRITE)),
-        ("Compensation", (scope_defs.COMP_READ, scope_defs.COMP_WRITE)),
-    )
+    if admin:
+        groups = [("Diagnostics", scope_defs.BASE_ADMIN_SCOPES)]
+        review_scopes = tuple(s for s in scope_defs.admin_scopes() if s in scope_defs.REVIEW_SCOPES)
+        if review_scopes:
+            groups.append(("Optional staging PR review identity", review_scopes))
+    else:
+        groups = [
+            ("Equity", (scope_defs.EQUITY_READ, scope_defs.EQUITY_WRITE)),
+            ("Compensation", (scope_defs.COMP_READ, scope_defs.COMP_WRITE)),
+        ]
     sections = []
     for title, scopes in groups:
         choices = "".join(
@@ -157,6 +163,10 @@ def render_consent(*, client_name: str, redirect_origin: str, account_email: str
             + ('<p class="help">Changing settings also requires read access. Anything that would let '
                'more assistants connect requires a request unless you separately grant direct operations access.</p>'
                if title == 'Diagnostics' else '')
+            + ('<p class="help">Choose at most one assistant, if this connection will prepare or pair '
+               'fictional PR review accounts. This identifies the assistant, not you. '
+               'You can also grant ordinary admin permissions above.</p>'
+               if title == 'Optional staging PR review identity' else '')
             + f'{choices}</fieldset>'
         )
     body = (
@@ -204,9 +214,23 @@ if (form) {
       adminRead.setCustomValidity('To select additional diagnostic permissions, also select read access.');
     }
     const review = choices.filter(input => input.checked && input.value.startsWith('admin:review:'));
-    if (review.length) {
-      if (selected.size !== 1) review[0].setCustomValidity('Select one named review permission alone.');
-      summary.textContent = 'This separate staging-only connection can provision and sign in to fictional PR review accounts as the named assistant. It cannot read or operate Site Admin. Disconnect this connection to revoke access.';
+    if (review.length > 1) {
+      review[0].setCustomValidity('Choose at most one assistant identity for this connection.');
+      summary.textContent = 'Choose at most one assistant identity for this connection.';
+    } else if (review.length) {
+      const permissions = [];
+      if (directAdmin) {
+        permissions.push('This connection can operate Site Admin and Content Admin directly, including deleting data and changing access, without a separate in-app approval.');
+      } else if (selected.has('admin:write')) {
+        permissions.push('This connection can change site settings when you ask: triage reports and switch AI providers off. Anything that lets more assistants connect waits for your approval in Admin.');
+      } else if (selected.has('admin:read')) {
+        permissions.push('This connection can read site diagnostics but cannot change site settings.');
+      }
+      if (sensitiveReports) {
+        permissions.push('It can retrieve consented financial details and original import documents. Reads are audited.');
+      }
+      permissions.push('Staging PR review access can provision and sign in to fictional review accounts as the selected assistant. It adds no ordinary admin permissions.');
+      summary.textContent = permissions.join(' ') + ' Disconnect in Settings to revoke this connection and any paired browser sessions.';
     } else if (directAdmin) {
       summary.textContent = 'This connection can operate Site Admin and Content Admin directly, ' +
         'including deleting data and changing access, without a separate in-app approval. ' +

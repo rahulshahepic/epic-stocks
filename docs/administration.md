@@ -356,12 +356,16 @@ Alembic migration. No new production environment variables.
 
 ### Independent agent browser review (staging only)
 
-Authorize a separate **named staging review** connection in the admin OAuth
-consent screen for each agent (Codex includes ChatGPT; Claude and Muse are
-separate). Select exactly one named review permission and no other admin
-permissions. These connections can only prepare and pair PR review accounts;
-they cannot read or operate Site Admin. Revoke a connection to immediately
-invalidate its paired sessions.
+On the staging admin OAuth consent screen, select an **optional staging PR
+review identity** only when the assistant will prepare or pair fictional PR
+review accounts. You are identifying the assistant's connection, not yourself.
+Choose at most one identity per connection: Codex includes ChatGPT; Claude and
+Muse are separate. Keep each assistant's grant separate, even when their other
+permissions are identical. A connection can also receive any of the ordinary
+admin permissions you explicitly select, subject to their usual dependencies.
+A review-only grant cannot read or operate Site Admin, and ordinary admin
+permissions do not imply a review identity. Revoke a connection to remove its
+permissions and immediately invalidate its paired sessions.
 
 1. The implementer opens a staging feature PR, identifies all implementers
    in its body and labels, and calls `admin_prepare_review_account` with its

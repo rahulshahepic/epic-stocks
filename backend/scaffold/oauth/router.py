@@ -485,7 +485,7 @@ def authorize_decide(request: Request, decision: str = Form(...),
         except scope_defs.ScopeError as exc:
             return _error_page("Invalid permissions", str(exc), 400)
         if any(s in scope_defs.REVIEW_SCOPES for s in scope.split()) and not scope_defs.review_agent(scope):
-            return _error_page("Invalid permissions", "Select only one named staging review permission, separately from all other permissions.", 400)
+            return _error_page("Invalid permissions", "Select only one named staging review permission.", 400)
     elif _admin(request):
         # Without an explicit selection (a consent form from before the
         # checkboxes), privileged permissions are never granted just because they were requested.

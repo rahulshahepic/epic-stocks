@@ -609,8 +609,9 @@ actors again. Do not infer privileges from an agent's name.
 
 ### Native staging browser handoff
 
-For browser review of a shared fictional fixture, use the separate named
-staging review MCP connections and the
+For browser review of a shared fictional fixture, use separate staging admin MCP
+connections with one explicitly authorized reviewer identity each (ordinary
+admin permissions may be separately consented to) and the
 [staging-only browser pairing workflow](docs/administration.md#independent-agent-browser-review-staging-only).
 The implementer prepares the PR's account and records its account ID,
 scenario, fixture edits, expected results, and actual API build in the PR.

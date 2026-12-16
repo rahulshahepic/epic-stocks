@@ -99,26 +99,24 @@ def update_price(price_id: int, body: PriceUpdate, user: User = Depends(get_curr
         state = price_values(body.model_dump(exclude_unset=True), price)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
+    if state["effective_date"] != price.effective_date:
+        existing = db.query(Price).filter(
+            Price.user_id == user.id,
+            Price.effective_date == state["effective_date"],
+        ).first()
+        if existing is not None:
+            if not existing.is_estimate or state["is_estimate"]:
+                raise HTTPException(status_code=409, detail="A price already exists for that date")
+            # Flush the deletion before dirtying the source. A combined flush
+            # issues UPDATE before DELETE and violates the unique date constraint.
+            db.delete(existing)
+            db.flush()
     if (state["expected_announcement_date"] != price.expected_announcement_date
             or (state["is_estimate"] and not price.is_estimate)):
         price.announcement_notified_at = None
-    updates = apply_update(price, body)
+    apply_update(price, body)
     for key, value in state.items():
         setattr(price, key, value)
-    if "effective_date" in updates:
-        is_est = price.is_estimate
-        existing = db.query(Price).filter(
-            Price.user_id == user.id,
-            Price.effective_date == price.effective_date,
-            Price.id != price.id,
-        ).first()
-        if existing is not None and existing.is_estimate and not is_est:
-            db.delete(existing)
-            db.flush()
-        elif existing is not None:
-            db.rollback()
-            raise HTTPException(status_code=409, detail="A price already exists for that date")
-        price.is_estimate = is_est
     try:
         db.commit()
     except IntegrityError:

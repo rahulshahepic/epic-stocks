@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api } from '../../../api.ts'
 import type { RotationEvent } from '../../../api.ts'
 
@@ -24,6 +24,41 @@ export function DangerZone({
   onError: (message: string) => void
 }) {
   const [maintenanceLoading, setMaintenanceLoading] = useState(false)
+  const [maintenanceConfirm, setMaintenanceConfirm] = useState(false)
+  const enableButtonRef = useRef<HTMLButtonElement>(null)
+  const confirmEnableRef = useRef<HTMLButtonElement>(null)
+  const confirmSeenRef = useRef(false)
+
+  // Enabling maintenance takes the whole site's financial data offline,
+  // so it confirms first (disabling stays one click: it is the recovery
+  // path). Focus enters the prompt on open and returns to the toggle
+  // when the prompt closes, once the toggle is enabled again.
+  useEffect(() => {
+    if (maintenanceConfirm) {
+      confirmSeenRef.current = true
+      confirmEnableRef.current?.focus()
+    } else if (confirmSeenRef.current && !maintenanceLoading) {
+      confirmSeenRef.current = false
+      enableButtonRef.current?.focus()
+    }
+  }, [maintenanceConfirm, maintenanceLoading])
+
+  async function toggleMaintenance() {
+    if (!maintenanceActive && !maintenanceConfirm) {
+      setMaintenanceConfirm(true)
+      return
+    }
+    setMaintenanceLoading(true)
+    try {
+      const res = await api.adminSetMaintenance(!maintenanceActive)
+      setMaintenanceConfirm(false)
+      setMaintenanceActive(res.active)
+    } catch {
+      onError('Failed to toggle maintenance mode')
+    } finally {
+      setMaintenanceLoading(false)
+    }
+  }
   const [epicModeLoading, setEpicModeLoading] = useState(false)
   const [flexiblePayoffLoading, setFlexiblePayoffLoading] = useState(false)
   const [rotationOpen, setRotationOpen] = useState(false)
@@ -46,18 +81,9 @@ export function DangerZone({
             </p>
           </div>
           <button
+            ref={enableButtonRef}
             disabled={maintenanceActive === null || maintenanceLoading}
-            onClick={async () => {
-              setMaintenanceLoading(true)
-              try {
-                const res = await api.adminSetMaintenance(!maintenanceActive)
-                setMaintenanceActive(res.active)
-              } catch {
-                onError('Failed to toggle maintenance mode')
-              } finally {
-                setMaintenanceLoading(false)
-              }
-            }}
+            onClick={() => void toggleMaintenance()}
             className={`ml-4 shrink-0 rounded-md px-3 py-1.5 text-xs font-semibold text-white transition-colors disabled:opacity-50 ${
               maintenanceActive
                 ? 'bg-green-700 hover:bg-green-800'
@@ -77,6 +103,23 @@ export function DangerZone({
           <p className="mt-1.5 text-xs text-amber-700 dark:text-amber-300">
             Site is currently in maintenance mode. Users see a 503 page.
           </p>
+        )}
+        {maintenanceConfirm && !maintenanceActive && (
+          <div role="alert" className="mt-3 rounded-md border border-cs-border p-3">
+            <p className="text-xs text-cs-text">
+              Enable maintenance mode? Financial data becomes unavailable for
+              everyone until you turn it off. Sign-in and admin stay accessible.
+            </p>
+            <button ref={confirmEnableRef} disabled={maintenanceLoading}
+              onClick={() => void toggleMaintenance()}
+              className="mt-2 min-h-11 px-3 text-xs font-semibold text-red-700 underline disabled:opacity-50 dark:text-red-300">
+              Confirm enable
+            </button>
+            <button disabled={maintenanceLoading} onClick={() => setMaintenanceConfirm(false)}
+              className="mt-2 min-h-11 px-3 text-xs underline disabled:opacity-50">
+              Cancel
+            </button>
+          </div>
         )}
       </div>
 

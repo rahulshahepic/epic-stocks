@@ -6,7 +6,7 @@ from app.sales_engine import build_fifo_lots
 
 def dashboard_details(payload, cutoff, *, grants=(), timeline=(), next_timeline=None, holdings_timeline=(),
                       holdings=(), live_loans=(), loans=(), payments=None, sales=(), sale_results=None,
-                      projection=None, price_rows=()):
+                      projection=None, price_rows=(), payoff_by_loan=None):
     payments, sale_results = payments or {}, sale_results or {}
     events = [e for e in timeline if to_date(e['date']) <= cutoff]
     following = next((e for e in (timeline if next_timeline is None else next_timeline)
@@ -74,7 +74,7 @@ def dashboard_details(payload, cutoff, *, grants=(), timeline=(), next_timeline=
         if sale.date > cutoff:
             continue
         loan = loan_by_id.get(sale.loan_id)
-        payoff = max(0, loan.amount - payments.get(loan.id, 0)) if loan else 0
+        payoff = (payoff_by_loan or {}).get(sale.loan_id, 0)
         proceeds = sale.shares * sale.price_per_share
         tax = effective_tax(sale_results.get(sale.id, {}))
         cash_sales.append(dict(id=sale.id, date=sale.date.isoformat(), shares=sale.shares,

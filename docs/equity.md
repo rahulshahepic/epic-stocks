@@ -143,6 +143,8 @@ Accrual is actual/365 from the loan's **Disbursed On** date (optional on the Loa
 
 A payoff whose due date has already passed is **not** settled automatically — Epic often extends these loans. The timeline marks it *past due*, the loan keeps accruing (an exit pays it with everything else), and recording its payoff on the Loans page is the explicit confirmation. The dialog asks when it was **paid on**, defaulting to the due date (Epic collects then unless the loan was extended, so a loan imported years after it was repaid needs only a click); a later date charges interest up to that day.
 
+A recorded payoff sale uses its proceeds to cover principal and projected charges. Only the amount left after repayment and tax counts as cash received. On the payment date, your dashboard removes the settled interest from outstanding debt.
+
 A dashboard or exit for a past date counts only what existed then: an Interest loan booked on a later statement, or a later refinance, does not change it. After a change to how payoff sales are sized, the nightly maintenance job re-sizes every account's app-owned future payoff sales once; sales you edited are left alone.
 
 #### Optional statement reconciliation

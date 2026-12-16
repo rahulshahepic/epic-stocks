@@ -217,12 +217,12 @@ export function TaxCard({ breakdown }: { breakdown: TaxBreakdown }) {
           />
         )}
         {breakdown.net_gain > 0 && breakdown.niit_assumption === 'maximum' && (
-          <p className="py-1 text-[11px] text-amber-800 dark:text-amber-300">
+          <p className="py-1 text-xs text-amber-800 dark:text-amber-300">
             Quick quote: NIIT assumes the entire net gain is taxable because filing status and pre-sale household MAGI were not provided.
           </p>
         )}
         {breakdown.niit_assumption === 'threshold' && breakdown.niit_threshold != null && (
-          <p className="py-1 text-[11px] text-cs-text-2">
+          <p className="py-1 text-xs text-cs-text-2">
             NIIT uses {fmtUSD(breakdown.niit_pre_sale_magi ?? 0)} pre-sale MAGI and the {fmtUSD(breakdown.niit_threshold)} filing-status threshold.
           </p>
         )}
@@ -819,7 +819,7 @@ export default function Sales() {
                 {actual != null && form.date <= today && <Row label="Actual tax paid" value={fmtUSD(actual)} />}
                 <Row label="Net cash" value={fmtUSD(estimate.net_proceeds)} bold />
                 {estimate.niit_assumption === 'maximum' && (
-                  <p className="pt-1 text-[11px] text-amber-800 dark:text-amber-300">
+                  <p className="pt-1 text-xs text-amber-800 dark:text-amber-300">
                     Quick NIIT quote assumes the entire net gain is taxable.
                   </p>
                 )}
@@ -880,9 +880,9 @@ export default function Sales() {
                 <MoneyField label="Other household income" value={otherIncome} onChange={setOtherIncome} />
                 <MoneyField label="Pretax deductions" value={pretaxDeductions} onChange={setPretaxDeductions} />
               </div>
-              <p className="text-[11px] text-cs-text-2">Include investment income and gains from earlier sales in this tax year.</p>
+              <p className="text-xs text-cs-text-2">Include investment income and gains from earlier sales in this tax year.</p>
               {hasSavedSalary && (
-                <p className="text-[11px] text-cs-text-2">Projected household MAGI before this sale: {fmtUSD(Math.max(0, componentMagi))}</p>
+                <p className="text-xs text-cs-text-2">Projected household MAGI before this sale: {fmtUSD(Math.max(0, componentMagi))}</p>
               )}
             </div>
           ) : (
@@ -892,19 +892,19 @@ export default function Sales() {
                 setDirectMagi(value)
               }} />
               {storedNiitSource === 'compensation' && (
-                <p className="text-[11px] text-cs-text-2">Saved from the Compensation Calculator; this edit keeps that recorded snapshot.</p>
+                <p className="text-xs text-cs-text-2">Saved from the Compensation Calculator; this edit keeps that recorded snapshot.</p>
               )}
             </div>
           )}
 
           {!niitInputsValid && <p role="alert" className="text-xs text-red-700 dark:text-red-300">Income adjustments must be zero or greater.</p>}
           {!niitReady && (
-            <p className="text-[11px] text-amber-800 dark:text-amber-300">
+            <p className="text-xs text-amber-800 dark:text-amber-300">
               Quick quote: until filing status and pre-sale household MAGI are available, NIIT assumes the entire net investment gain is taxable.
             </p>
           )}
           {niitReady && (
-            <p className="text-[11px] text-cs-text-2">
+            <p className="text-xs text-cs-text-2">
               The estimate applies the filing-status NIIT threshold to {fmtUSD(niitPreSaleMagi ?? 0)} before this sale, then adds this sale's net investment gain once.
             </p>
           )}

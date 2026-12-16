@@ -23,11 +23,84 @@ describe('directory reviewer management', () => {
     expect(await screen.findByText('fictional-reviewer', { exact: true })).toBeVisible()
     fireEvent.click(screen.getByRole('button', { name: 'Hide credential' }))
     expect(screen.queryByLabelText('Password')).not.toBeInTheDocument()
+    // Rotation replaces the password and kills existing sessions, so it
+    // asks first like reset/revoke/delete do: opening the prompt makes no
+    // access call, and cancelling makes none either.
+    const accessCalls = () => request.mock.calls.filter(([path]) => path.endsWith('/access'))
     fireEvent.click(screen.getByRole('button', { name: 'Rotate / extend' }))
+    expect(await screen.findByText(/Confirm rotate \/ extend of/)).toBeVisible()
+    expect(accessCalls()).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(accessCalls()).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Rotate / extend' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirm rotate' }))
     await waitFor(() => expect(screen.getByLabelText('Password')).toHaveValue('synthetic-only'))
     expect(payload(request.mock.calls.findLast(([path]) => path.endsWith('/access'))![1])).toEqual({
       platform: 'anthropic', scenario: 'early', days: 15, reviewer_id: 5,
     })
+  })
+
+  it('rotation restores focus to the row only after the read-back settles — held, then success and failure', async () => {
+    let holdList = false
+    let failList = false
+    let release: (() => void) | null = null
+    vi.spyOn(transport, 'apiFetchRaw').mockImplementation(async (path) => {
+      if (path.endsWith('/access')) return json({ login: row.login, password: 'synthetic-only' })
+      if (holdList) return new Promise<Response>(resolve => { release = () => resolve(failList ? json({ detail: 'list unavailable' }, 500) : json([row])) })
+      return json([row])
+    })
+    render(<Reviewers />)
+    fireEvent.click(screen.getByRole('button', { name: 'Load reviewers' }))
+    expect(await screen.findByText('fictional-reviewer', { exact: true })).toBeVisible()
+    const rotateButton = screen.getByRole('button', { name: 'Rotate / extend' })
+
+    holdList = true
+    fireEvent.click(rotateButton)
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirm rotate' }))
+    await waitFor(() => expect(release).not.toBeNull())
+    expect(rotateButton).toBeDisabled()
+    expect(rotateButton).not.toHaveFocus()
+    release!()
+    await waitFor(() => expect(rotateButton).toHaveFocus())
+    expect(rotateButton).toBeEnabled()
+
+    holdList = true
+    failList = true
+    release = null
+    fireEvent.click(rotateButton)
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirm rotate' }))
+    await waitFor(() => expect(release).not.toBeNull())
+    expect(rotateButton).not.toHaveFocus()
+    release!()
+    expect(await screen.findByRole('alert')).toHaveTextContent(/issued, but the list could not be reloaded/)
+    await waitFor(() => expect(rotateButton).toHaveFocus())
+  })
+
+  it('a successful rotation whose list refresh fails keeps the secret, consumes the confirmation, and retries by loading', async () => {
+    let listBroken = false
+    const request = vi.spyOn(transport, 'apiFetchRaw').mockImplementation(async (path) => {
+      if (path.endsWith('/access')) return json({ login: row.login, password: 'synthetic-only' })
+      if (listBroken) return json({ detail: 'list unavailable' }, 500)
+      return json([row])
+    })
+    render(<Reviewers />)
+    fireEvent.click(screen.getByRole('button', { name: 'Load reviewers' }))
+    expect(await screen.findByText('fictional-reviewer', { exact: true })).toBeVisible()
+    listBroken = true
+    fireEvent.click(screen.getByRole('button', { name: 'Rotate / extend' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirm rotate' }))
+    // The credential survives the failed read-back...
+    await waitFor(() => expect(screen.getByLabelText('Password')).toHaveValue('synthetic-only'))
+    // ...the confirmation is gone (a retry must not rotate a second time)...
+    expect(screen.queryByRole('button', { name: 'Confirm rotate' })).not.toBeInTheDocument()
+    // ...and the error says the password WAS issued and names the safe retry.
+    expect(await screen.findByRole('alert')).toHaveTextContent(/issued, but the list could not be reloaded/)
+    const accessCalls = () => request.mock.calls.filter(([path]) => path.endsWith('/access'))
+    expect(accessCalls()).toHaveLength(1)
+    listBroken = false
+    fireEvent.click(screen.getByRole('button', { name: 'Load reviewers' }))
+    expect(await screen.findByText('fictional-reviewer', { exact: true })).toBeVisible()
+    expect(accessCalls()).toHaveLength(1)
   })
 
   it.each(['reset', 'revoke', 'delete'])('requires a confirmed %s request, supports cancel and retries failed confirmation', async action => {

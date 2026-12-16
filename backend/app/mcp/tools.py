@@ -19,7 +19,7 @@ from starlette.requests import Request
 from scaffold.financial_notice import FINANCIAL_NOTICE
 from scaffold.oauth.resource import Connector
 from scaffold.auth import get_admin_emails
-from scaffold.oauth.scopes import ADMIN_OPERATE, ADMIN_REVIEW, ADMIN_SCOPES, ADMIN_WRITE, review_agent
+from scaffold.oauth.scopes import ADMIN_OPERATE, ADMIN_STAGING_TEST, ADMIN_SCOPES, ADMIN_WRITE
 
 
 @dataclass
@@ -87,9 +87,14 @@ def register(tool: Tool) -> Tool:
 
 
 def granted_tool_scope(needed: str | None, granted: list[str]) -> bool:
-    if needed == ADMIN_REVIEW:
-        return review_agent(granted) is not None
     return needed is None or needed in granted or (needed == ADMIN_WRITE and ADMIN_OPERATE in granted)
+
+
+def available_in_environment(tool: Tool) -> bool:
+    from scaffold.synthetic_accounts import is_staging, staging_test_access_available
+    if tool.scope == ADMIN_STAGING_TEST:
+        return staging_test_access_available()
+    return not tool.staging_only or is_staging()
 
 
 def visible_to(connector: Connector) -> list[Tool]:
@@ -99,11 +104,11 @@ def visible_to(connector: Connector) -> list[Tool]:
     model to promise the user something it cannot deliver.
     """
     admin = not connector.user.is_synthetic and connector.user.email.lower() in get_admin_emails()
-    from scaffold.synthetic_accounts import is_staging
     from scaffold.reviewers import identity as reviewer_identity
     return [t for t in REGISTRY.values()
             if t.missing_scope(connector.scopes) is None
-            and (not t.staging_only or (is_staging() and not reviewer_identity(connector.user)))
+            and available_in_environment(t)
+            and (not t.staging_only or not reviewer_identity(connector.user))
             and (t.scope not in ADMIN_SCOPES or admin)]
 
 

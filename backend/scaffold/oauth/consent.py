@@ -24,7 +24,7 @@ def _esc(value: str) -> str:
 
 
 STYLESHEET_PATH = "/oauth/consent.css?v=3"
-SCRIPT_PATH = "/oauth/consent.js?v=4"
+SCRIPT_PATH = "/oauth/consent.js?v=5"
 
 # The app's own tokens, so this does not look like a different product.
 STYLESHEET = """
@@ -125,23 +125,17 @@ def _page(title: str, body: str) -> str:
 
 
 # Permissions a person must tick themselves, even when the client asks for them.
-NEVER_PRESELECTED = frozenset({scope_defs.ADMIN_WRITE, scope_defs.ADMIN_REPORT_SENSITIVE, scope_defs.ADMIN_OPERATE, *scope_defs.REVIEW_SCOPES})
+NEVER_PRESELECTED = frozenset({scope_defs.ADMIN_WRITE, scope_defs.ADMIN_REPORT_SENSITIVE, scope_defs.ADMIN_OPERATE, scope_defs.ADMIN_STAGING_TEST})
 
 
 def render_consent(*, client_name: str, redirect_origin: str, account_email: str,
                    requested_scopes: list[str], request_token: str, csrf: str,
                    admin: bool = False, action: str = "/oauth/authorize",
                    app_name: str = "Epic Stocks") -> str:
-    if admin:
-        groups = [("Diagnostics", scope_defs.BASE_ADMIN_SCOPES)]
-        review_scopes = tuple(s for s in scope_defs.admin_scopes() if s in scope_defs.REVIEW_SCOPES)
-        if review_scopes:
-            groups.append(("Optional staging PR review identity", review_scopes))
-    else:
-        groups = [
-            ("Equity", (scope_defs.EQUITY_READ, scope_defs.EQUITY_WRITE)),
-            ("Compensation", (scope_defs.COMP_READ, scope_defs.COMP_WRITE)),
-        ]
+    groups = [("Diagnostics", scope_defs.admin_scopes())] if admin else [
+        ("Equity", (scope_defs.EQUITY_READ, scope_defs.EQUITY_WRITE)),
+        ("Compensation", (scope_defs.COMP_READ, scope_defs.COMP_WRITE)),
+    ]
     sections = []
     for title, scopes in groups:
         choices = "".join(
@@ -163,10 +157,6 @@ def render_consent(*, client_name: str, redirect_origin: str, account_email: str
             + ('<p class="help">Changing settings also requires read access. Anything that would let '
                'more assistants connect requires a request unless you separately grant direct operations access.</p>'
                if title == 'Diagnostics' else '')
-            + ('<p class="help">Choose at most one assistant, if this connection will prepare or pair '
-               'fictional PR review accounts. This identifies the assistant, not you. '
-               'You can also grant ordinary admin permissions above.</p>'
-               if title == 'Optional staging PR review identity' else '')
             + f'{choices}</fieldset>'
         )
     body = (
@@ -213,11 +203,7 @@ if (form) {
     if ((selected.has('admin:write') || directAdmin || sensitiveReports) && !selected.has('admin:read')) {
       adminRead.setCustomValidity('To select additional diagnostic permissions, also select read access.');
     }
-    const review = choices.filter(input => input.checked && input.value.startsWith('admin:review:'));
-    if (review.length > 1) {
-      review[0].setCustomValidity('Choose at most one assistant identity for this connection.');
-      summary.textContent = 'Choose at most one assistant identity for this connection.';
-    } else if (review.length) {
+    if (selected.has('admin:staging:test')) {
       const permissions = [];
       if (directAdmin) {
         permissions.push('This connection can operate Site Admin and Content Admin directly, including deleting data and changing access, without a separate in-app approval.');
@@ -229,7 +215,7 @@ if (form) {
       if (sensitiveReports) {
         permissions.push('It can retrieve consented financial details and original import documents. Reads are audited.');
       }
-      permissions.push('Staging PR review access can provision and sign in to fictional review accounts as the selected assistant. It adds no ordinary admin permissions.');
+      permissions.push('Staging test access can prepare and sign in to fictional test accounts. It adds no ordinary admin permissions.');
       summary.textContent = permissions.join(' ') + ' Disconnect in Settings to revoke this connection and any paired browser sessions.';
     } else if (directAdmin) {
       summary.textContent = 'This connection can operate Site Admin and Content Admin directly, ' +

@@ -130,7 +130,7 @@ for (const theme of ['light', 'dark'] as const) {
     await page.setViewportSize({ width: 375, height: 812 })
     const response = await page.goto('/staging-review-login')
     expect(response?.status()).toBe(200)
-    await expect(page.getByRole('heading', { name: 'Staging review browser' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Staging test browser' })).toBeVisible()
     await expect(page.locator('.review-pair-id')).toHaveText(/^[0-9a-f]{64}$/)
     expect((await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()).violations).toEqual([])
     expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)).toBe(false)
@@ -141,7 +141,7 @@ for (const theme of ['light', 'dark'] as const) {
     const next = page.getByRole('button', { name: 'Continue to fictional account' })
     await expect(next).toBeFocused()
     await page.keyboard.press('Enter')
-    await expect(page.getByRole('status')).toContainText('No active approval')
+    await expect(page.getByRole('status')).toContainText('No active pairing')
     expect((await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()).violations).toEqual([])
     expect((await page.request.get('/api/me')).status()).toBe(401)
   })
@@ -149,7 +149,7 @@ for (const theme of ['light', 'dark'] as const) {
 
 for (const theme of ['light', 'dark'] as const) {
   for (const device of ['mobile', 'desktop'] as const) {
-    test(`staging admin review consent ${theme} ${device}`, async ({ page }) => {
+    test(`staging admin review consent ${theme} ${device}`, async ({ page, browser }) => {
       test.skip(!(await (await page.request.get('/api/config')).json()).staging_demo, 'Staging-only workflow')
       await page.emulateMedia({ colorScheme: theme })
       await page.setViewportSize(device === 'mobile' ? { width: 375, height: 812 } : { width: 1280, height: 900 })
@@ -161,49 +161,39 @@ for (const theme of ['light', 'dark'] as const) {
         data: { email: 'admin@e2e.test', name: 'Fictional administrator' },
       })).ok()).toBeTruthy()
       const registration = await page.request.post(`${api}/admin-oauth/register`, {
-        data: { client_name: 'ChatGPT staging review', redirect_uris: [redirect], token_endpoint_auth_method: 'none' },
+        data: { client_name: 'Staging test connection', redirect_uris: [redirect], token_endpoint_auth_method: 'none' },
       })
       expect(registration.ok()).toBeTruthy()
       const { client_id } = await registration.json()
       const query = new URLSearchParams({
         response_type: 'code', client_id, redirect_uri: redirect,
         code_challenge: challenge, code_challenge_method: 'S256',
-        scope: 'admin:read admin:operate admin:reports:sensitive admin:review:codex',
+        scope: 'admin:read admin:operate admin:reports:sensitive admin:staging:test',
       })
       await page.goto(`${api}/admin-oauth/authorize?${query}`)
-      const identity = page.getByRole('group', { name: 'Optional staging PR review identity' })
-      await expect(identity).toContainText('This identifies the assistant, not you')
       const read = page.getByRole('checkbox', { name: /Read site deployment status/ })
       const operate = page.getByRole('checkbox', { name: /Operate Site Admin/ })
       const sensitive = page.getByRole('checkbox', { name: /Read support reports with separately consented/ })
-      const codex = identity.getByRole('checkbox', { name: /as Codex/ })
-      const claude = identity.getByRole('checkbox', { name: /as Claude/ })
-      const muse = identity.getByRole('checkbox', { name: /as Muse/ })
+      const testing = page.getByRole('checkbox', { name: /Staging test account access/ })
+      await expect(page.locator('input[value^="admin:review:"]')).toHaveCount(0)
       const summary = page.getByRole('status')
       await expect(read).toBeChecked()
-      for (const checkbox of [operate, sensitive, codex, claude, muse]) await expect(checkbox).not.toBeChecked()
+      for (const checkbox of [operate, sensitive, testing]) await expect(checkbox).not.toBeChecked()
       const axe = () => new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
       expect((await axe()).violations).toEqual([])
       // Keyboard, visible focus, and explicit combined selection.
-      await codex.focus()
-      await expect(codex).toBeFocused()
+      await testing.focus()
+      await expect(testing).toBeFocused()
       await page.keyboard.press('Space')
-      await expect(codex).toBeChecked()
-      await page.keyboard.press('Tab')
-      await expect(claude).toBeFocused()
-      await expect(claude).toHaveCSS('outline-style', 'solid')
-      await page.keyboard.press('Space')
-      await expect.poll(() => codex.evaluate(input => (input as HTMLInputElement).validationMessage))
-        .toContain('at most one assistant identity')
+      await expect(testing).toBeChecked()
+      await expect(testing).toHaveCSS('outline-style', 'solid')
+      await expect(summary).toContainText('fictional test accounts')
       expect((await axe()).violations).toEqual([])
-      await page.keyboard.press('Space')
-      await expect(claude).not.toBeChecked()
-      await expect.poll(() => codex.evaluate(input => (input as HTMLInputElement).validationMessage)).toBe('')
       await operate.check()
       await sensitive.check()
       await expect(summary).toContainText('without a separate in-app approval')
       await expect(summary).toContainText('consented financial details')
-      await expect(summary).toContainText('fictional review accounts')
+      await expect(summary).toContainText('fictional test accounts')
       await expect(summary).not.toContainText('read-only')
       await read.uncheck()
       await expect.poll(() => read.evaluate(input => (input as HTMLInputElement).validationMessage))
@@ -226,7 +216,7 @@ for (const theme of ['light', 'dark'] as const) {
       })
       expect(grant.ok()).toBeTruthy()
       const data = await grant.json()
-      expect(data.scope.split(' ').sort()).toEqual(['admin:read', 'admin:operate', 'admin:reports:sensitive', 'admin:review:codex'].sort())
+      expect(data.scope.split(' ').sort()).toEqual(['admin:read', 'admin:operate', 'admin:reports:sensitive', 'admin:staging:test'].sort())
       const tools = await page.request.post(`${api}/admin-mcp`, {
         headers: { Authorization: `Bearer ${data.access_token}` },
         data: { jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} },
@@ -234,6 +224,36 @@ for (const theme of ['light', 'dark'] as const) {
       expect(tools.ok()).toBeTruthy()
       const names = (await tools.json()).result.tools.map((tool: { name: string }) => tool.name)
       expect(names).toEqual(expect.arrayContaining(['admin_deployment_status', 'admin_set_report_status', 'admin_private_report', 'admin_prepare_review_account', 'admin_pair_review_browser']))
+      // The actual testing workflow needs neither a GitHub identity nor a
+      // separate approval. Use a fresh native browser and a fictional fixture.
+      const invoke = async (name: string, args: Record<string, unknown>) => {
+        const reply = await page.request.post(`${api}/admin-mcp`, {
+          headers: { Authorization: `Bearer ${data.access_token}` },
+          data: { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name, arguments: args } },
+        })
+        expect(reply.ok()).toBeTruthy()
+        const { result } = await reply.json()
+        expect(result.isError).not.toBeTruthy()
+        return JSON.parse(result.content[0].text)
+      }
+      const head = 'a'.repeat(40)
+      const fixture = await invoke('admin_prepare_review_account', { pr: 1006, head, scenario: 'established' })
+      expect(fixture.account_id).toBeGreaterThan(0)
+      const native = await browser.newContext({ baseURL: api, viewport: page.viewportSize()!, colorScheme: theme })
+      try {
+        const testPage = await native.newPage()
+        await testPage.goto('/staging-review-login')
+        const pairingId = await testPage.locator('.review-pair-id').textContent()
+        await invoke('admin_pair_review_browser', { account_id: fixture.account_id, head, pairing_id: pairingId! })
+        await testPage.getByRole('button', { name: 'Continue to fictional account' }).click()
+        await expect.poll(async () => (await testPage.request.get('/api/me')).status()).toBe(200)
+        const me = await (await testPage.request.get('/api/me')).json()
+        expect(me.test_user_account.id).toBe(fixture.account_id)
+        expect((await testPage.request.get('/api/admin/test-users')).status()).toBe(403)
+      } finally {
+        await native.close()
+      }
+
     })
   }
 }

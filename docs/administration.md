@@ -356,33 +356,32 @@ Alembic migration. No new production environment variables.
 
 ### Independent agent browser review (staging only)
 
-On the staging admin OAuth consent screen, select an **optional staging PR
-review identity** only when the assistant will prepare or pair fictional PR
-review accounts. You are identifying the assistant's connection, not yourself.
-Choose at most one identity per connection: Codex includes ChatGPT; Claude and
-Muse are separate. Keep each assistant's grant separate, even when their other
-permissions are identical. A connection can also receive any of the ordinary
-admin permissions you explicitly select, subject to their usual dependencies.
-A review-only grant cannot read or operate Site Admin, and ordinary admin
-permissions do not imply a review identity. Revoke a connection to remove its
-permissions and immediately invalidate its paired sessions.
+On the staging admin OAuth consent screen, select **Staging test account
+access** to prepare and sign in to fictional PR test accounts. This permission
+can be selected by itself or alongside ordinary admin permissions. Neither
+implies the other. There is no assistant identity or reviewer-role selection.
+Older named staging review grants no longer authorize test access: reconnect
+and select the new permission explicitly. Disconnect a connection to revoke
+its paired browser sessions.
 
 1. The implementer opens a staging feature PR, identifies all implementers
    in its body and labels, and calls `admin_prepare_review_account` with its
    number, exact head SHA and fictional scenario. This creates one shared
-   fictional internal account for the PR, expiring after seven days.
+   fictional internal account for the PR, expiring after seven days. Any
+   connection with test access can reuse that fixture.
 2. In a separate signed-out native browser, open
    [the staging pairing page](https://staging.epic-stocks.com/staging-review-login).
    Pass its public pairing ID, account ID and exact PR head to
-   `admin_pair_review_browser` with `reviewer: false`. Continue in that browser.
+   `admin_pair_review_browser`. Continue in that browser.
    The server gives the browser its own HttpOnly session, expiring within one
    hour. No password, sign-in link, or session cookie is returned to the AI.
 3. Record the account ID, scenario, fixture changes, expected result, tested
    build and screenshots in the PR. The independent reviewer claims the PR
    according to the review policy, opens their own browser pairing page, and
-   calls the same tool with `reviewer: true` using their separate named
-   connection. The staging service verifies the live claim, independent
-   authorship and exact head against GitHub before pairing and at redemption.
+   calls the same tool with their authorized testing connection. The PR number
+   and head are test-evidence identifiers, not authorization rules. Review
+   claims, independent authorship and exact-head approval remain enforced in
+   GitHub according to the review policy, not by staging sign-in.
 4. Pairings expire in five minutes and are single-use. Account reset,
    revocation, deletion and grant revocation invalidate sessions. Operators
    can manage expired or finished accounts using the existing internal

@@ -49,7 +49,8 @@ def _check_parameters(args, properties, required):
 
 
 def _register(name, description, action, *, properties=None, required=(), body=None,
-              write=False, journal=False, destructive=False, idempotent=True, blocking_io=False):
+              write=False, journal=False, destructive=False, idempotent=True, blocking_io=False,
+              discoverable=True):
     properties = dict(properties or {})
     definitions = {}
     if body:
@@ -91,11 +92,12 @@ def _register(name, description, action, *, properties=None, required=(), body=N
     schema = object_schema(properties, list(required))
     if definitions:
         schema["$defs"] = definitions
-    register(Tool(
+    return register(Tool(
         name=f"admin_{name}", title=name.replace("_", " ").capitalize(),
         description=f"{description} {_WRITE_NOTICE}" if write else description,
         input_schema=schema, scope=ADMIN_OPERATE, handler=handler,
         read_only=not write, destructive=destructive, idempotent=idempotent, blocking_io=blocking_io,
+        discoverable=discoverable,
     ))
 
 
@@ -115,6 +117,32 @@ def _content(operation, key=None):
     return handler
 
 
+def _register_content_management(noun, operations):
+    create, update = operations["create"], operations["update"]
+    properties = {
+        "action": {"type": "string", "enum": ["create", "update", "delete"]},
+        "id": {**_ID, "description": "Required for update/delete; omit for create. Read admin_get_content for IDs."},
+        "body": {"type": "object", "description": "Required for create/update; omit for delete.",
+                 "anyOf": [create.input_schema["properties"]["body"], update.input_schema["properties"]["body"]]},
+    }
+
+    def handler(ctx, args):
+        _check_parameters(args, properties, ("action",))
+        # Delegate to the existing action-specific validator, service, and
+        # journal; e.g. a delete cannot accept a body or a create accept an ID.
+        return operations[args["action"]].handler(ctx, {k: v for k, v in args.items() if k != "action"})
+
+    label = noun.replace("_", " ")
+    register(Tool(
+        name=f"admin_manage_{noun}", title=f"Manage global {label}",
+        description=f"Create, update or delete one global {label} in Content Admin. "
+                    f"Use action=create with body (all required create fields), action=update with id and body "
+                    f"(changed fields), or action=delete with id only. {_WRITE_NOTICE}",
+        input_schema=object_schema(properties, ["action"]), scope=ADMIN_OPERATE, handler=handler,
+        read_only=False, destructive=True, idempotent=False,
+    ))
+
+
 _register("get_content", "Read the global Content Admin grant, loan, and program tables.",
           lambda ctx: load_content(ctx.db))
 for noun, key, create, update, add_type, update_type, remove in (
@@ -128,14 +156,17 @@ for noun, key, create, update, add_type, update_type, remove in (
      schemas.LoanRefinanceCreate, schemas.LoanRefinanceUpdate, content.delete_loan_refinance),
 ):
     label = noun.replace("_", " ")
-    _register(f"create_{noun}", f"Add a global {label} in Content Admin.", _content(create),
-              body=add_type, write=True, journal=True, idempotent=False)
-    _register(f"update_{noun}", f"Update one global {label} by its id from admin_get_content.",
-              _content(update, key), properties={"id": _ID}, required=("id",), body=update_type,
-              write=True, journal=True, destructive=True)
-    _register(f"delete_{noun}", f"Delete one global {label} by its id from admin_get_content.",
-              _content(remove, key), properties={"id": _ID}, required=("id",),
-              write=True, journal=True, destructive=True)
+    operations = {
+        "create": _register(f"create_{noun}", f"Add a global {label} in Content Admin.", _content(create),
+                            body=add_type, write=True, journal=True, idempotent=False, discoverable=False),
+        "update": _register(f"update_{noun}", f"Update one global {label} by its id from admin_get_content.",
+                            _content(update, key), properties={"id": _ID}, required=("id",), body=update_type,
+                            write=True, journal=True, destructive=True, discoverable=False),
+        "delete": _register(f"delete_{noun}", f"Delete one global {label} by its id from admin_get_content.",
+                            _content(remove, key), properties={"id": _ID}, required=("id",),
+                            write=True, journal=True, destructive=True, discoverable=False),
+    }
+    _register_content_management(noun, operations)
 _register("update_grant_program_settings", "Update global grant program settings in Content Admin.",
           _content(content.update_grant_program_settings), body=schemas.GrantProgramSettingsUpdate,
           write=True, journal=True, destructive=True)

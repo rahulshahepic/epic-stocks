@@ -541,3 +541,93 @@ def test_onboarding_report_pause_cleanup_and_resume_require_approval(session, db
     assert not onboarding.paused(db_session)
     call('admin_cleanup_onboarding', {'confirm': True})
     assert call('admin_onboarding_funnel')['totals']['starts'] == 1
+
+
+@pytest.mark.parametrize("outage", ["FAILED", "RETRY"])
+def test_failed_resend_invalidates_previous_code_and_recovers(session, db_session, outage):
+    from scaffold.models import EmailPreference, PushSubscription
+    from scaffold.notifications import PushResult
+
+    _, call = session
+    admin = db_session.query(User).filter_by(email="admin@example.com").one()
+    pref = db_session.query(EmailPreference).filter_by(user_id=admin.id).first() or EmailPreference(user_id=admin.id)
+    pref.enabled = 1
+    db_session.add(pref)
+    for device in ("expired", "live"):
+        db_session.add(PushSubscription(user_id=admin.id, endpoint=f"https://push.example/{device}",
+                                        p256dh="k", auth="a"))
+    _blocked(db_session)
+    box = Inbox()
+    results = iter([PushResult.SENT, PushResult[outage], PushResult.SENT])
+
+    def push(sub, payload):
+        if sub.endpoint.endswith("/expired"):
+            return PushResult.GONE
+        box.messages.append(payload["body"])
+        return next(results)
+
+    codes = iter([81234567, 82345678, 83456789])
+    with patch("scaffold.notifications.send_push", side_effect=push), \
+         patch.object(admin_requests, "secrets", randbelow=lambda limit: next(codes)), \
+         patch("scaffold.email_sender.email_configured", return_value=True), \
+         patch("scaffold.email_sender.send_email", side_effect=[True, True, TimeoutError()]) as mail:
+        filed = call("admin_request_unblock_email", {"email": "spam@example.com"})
+        rid = filed["request"]["id"]
+        assert filed["approval_code"]["sent_to"] == ["push"]
+        original = box.code
+        lost = call("admin_send_approval_code", {"request_id": rid})
+        assert lost["approval_code"]["sent_to"] == []
+        assert lost["approval_code"]["notice_sent_to"] == ["email"]
+        assert db_session.get(AdminActionRequest, rid).approval_code_hash is None
+        for code in (original, box.code):
+            assert "No code is outstanding" in call(
+                "admin_approve_request", {"request_id": rid, "code": code}, ok=False)
+        assert db_session.query(BlockedEmail).count() == 1
+        assert db_session.query(PushSubscription).filter_by(user_id=admin.id).one().endpoint == "https://push.example/live"
+
+        recovered = call("admin_send_approval_code", {"request_id": rid})
+        assert recovered["approval_code"]["sent_to"] == ["push"]
+        assert recovered["approval_code"]["notice_sent_to"] == []
+        assert mail.call_count == 3
+        for message in box.messages:
+            digits = message.split("Code: ")[1].splitlines()[0].replace(" ", "")
+            assert digits not in str(mail.call_args_list).replace(" ", "")
+            assert digits not in json.dumps([filed, lost, recovered]).replace(" ", "")
+        args = {"request_id": rid, "code": box.code}
+        assert call("admin_approve_request", args)["request"]["status"] == "approved"
+        assert "already approved" in call("admin_approve_request", args, ok=False)
+    assert db_session.query(BlockedEmail).count() == 0
+    sends = db_session.query(AdminActionJournal).filter_by(request_id=rid, action="send_approval_code")
+    assert [entry.outcome for entry in sends.order_by(AdminActionJournal.id)] == ["ok", "failed", "ok"]
+
+
+def test_approval_storage_failure_rolls_back_and_requires_fresh_request(session, db_session, inbox):
+    _, call = session
+    _blocked(db_session)
+    payload = {"email": "spam@example.com"}
+    rid = call("admin_request_unblock_email", payload)["request"]["id"]
+    args = {"request_id": rid, "code": inbox.code}
+    apply = admin_requests._apply
+    flushed = []
+
+    def interrupt(db, action, values):
+        apply(db, action, values)
+        db.flush()
+        flushed.append(db.query(BlockedEmail).count())
+        raise RuntimeError("private-storage-detail")
+
+    with patch.object(admin_requests, "_apply", interrupt):
+        failed = call("admin_approve_request", args)
+    assert flushed == [0]
+    assert failed["request"]["status"] == "failed"
+    assert "private-storage-detail" not in json.dumps(failed)
+    assert db_session.query(BlockedEmail).one().email == payload["email"]
+    journal = db_session.query(AdminActionJournal).filter_by(request_id=rid, action="approve_unblock_email").one()
+    assert journal.outcome == "failed" and journal.detail == "The change could not be applied"
+    assert "already failed" in call("admin_approve_request", args, ok=False)
+    assert "already failed" in call("admin_send_approval_code", {"request_id": rid}, ok=False)
+    fresh = call("admin_request_unblock_email", payload)["request"]["id"]
+    assert fresh != rid
+    result = call("admin_approve_request", {"request_id": fresh, "code": inbox.code})
+    assert result["request"]["status"] == "approved"
+    assert db_session.query(BlockedEmail).count() == 0

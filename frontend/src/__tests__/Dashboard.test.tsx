@@ -684,6 +684,100 @@ describe('Dashboard — trial carryover recovery', () => {
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Retry saving my preview' })).toBeNull())
   })
 
+  it('shows no recovery for a preview bound to an unverifiable account', async () => {
+    mockEmptyAccount()
+    seedStash('unknown')
+    sessionStorage.setItem('trial_carryover_failed', '1')
+    renderDashboard()
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Retry saving my preview' })).toBeNull())
+    expect(screen.queryByRole('button', { name: 'Discard the preview' })).toBeNull()
+    expect(sessionStorage.getItem('trial_draft')).toBe(JSON.stringify(DRAFT))
+  })
+
+  it('a failed retry keeps the controls and the draft, with the error in the notice', async () => {
+    mockEmptyAccount()
+    // The apply endpoint fails: the retry must surface that, keep the
+    // recovery on screen and leave the stash for another attempt.
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : (input as Request).url
+      const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
+      if (url.includes('/api/me')) return json({ id: 7, email: 'owner@example.com', name: 'Owner', is_admin: false, is_content_admin: false })
+      if (url.includes('/api/epic-import/changes')) return json({ changes: [{ kind: 'grant', action: 'create', values: { year: 2022 } }], findings: [], blocked: false })
+      if (url.includes('/api/changes/preview')) return json({ applied: false, confirm: 'tok', changes: [], position_before: {}, position_after: {} })
+      if (url.includes('/api/changes/apply')) return json({ detail: 'apply unavailable (test)' }, 500)
+      if (url.includes('/api/dashboard')) return json(snapshotFor(''))
+      if (url.includes('/api/events')) return json([])
+      if (url.includes('/api/prices')) return json([])
+      if (url.includes('/api/loans')) return json([])
+      if (url.includes('/api/grants')) return json([])
+      if (url.includes('/api/sales')) return json([])
+      if (url.includes('/api/tax-settings')) return json(MOCK_TAX_SETTINGS)
+      if (url.includes('/api/tips')) return json([])
+      return new Response('Not found', { status: 404 })
+    })
+    seedStash('owner@example.com')
+    sessionStorage.setItem('trial_carryover_failed', '1')
+    renderDashboard()
+    await userEvent.click(await screen.findByRole('button', { name: 'Retry saving my preview' }))
+    expect(await screen.findByText(/That still didn’t save/)).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Retry saving my preview' })).toBeVisible()
+    expect(sessionStorage.getItem('trial_draft')).toBe(JSON.stringify(DRAFT))
+  })
+
+  it('retry reports an already-matched outcome instead of claiming a save, and focus lands on it', async () => {
+    // The draft's rows are already in the account (an earlier apply
+    // landed but its response was lost): the re-derived change list is
+    // empty, so the honest outcome is 'matched', not 'saved'.
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : (input as Request).url
+      const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 })
+      if (url.includes('/api/me')) return json({ id: 7, email: 'owner@example.com', name: 'Owner', is_admin: false, is_content_admin: false })
+      if (url.includes('/api/epic-import/changes')) return json({ changes: [], findings: [], blocked: false })
+      if (url.includes('/api/dashboard')) return json(snapshotFor(''))
+      if (url.includes('/api/events')) return json([])
+      if (url.includes('/api/prices')) return json([])
+      if (url.includes('/api/loans')) return json([])
+      if (url.includes('/api/grants')) return json([])
+      if (url.includes('/api/sales')) return json([])
+      if (url.includes('/api/tax-settings')) return json(MOCK_TAX_SETTINGS)
+      if (url.includes('/api/tips')) return json([])
+      return new Response('Not found', { status: 404 })
+    })
+    seedStash('owner@example.com')
+    sessionStorage.setItem('trial_carryover_failed', '1')
+    renderDashboard()
+    await userEvent.click(await screen.findByRole('button', { name: 'Retry saving my preview' }))
+    const status = await screen.findByText('Your preview already matches your saved records.')
+    expect(status).toHaveFocus()
+    expect(sessionStorage.getItem('trial_draft')).toBeNull()
+    expect(sessionStorage.getItem('trial_carryover_failed')).toBeNull()
+  })
+
+  it('retry reports a corrections-only outcome as review, not saved', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : (input as Request).url
+      const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 })
+      if (url.includes('/api/me')) return json({ id: 7, email: 'owner@example.com', name: 'Owner', is_admin: false, is_content_admin: false })
+      if (url.includes('/api/epic-import/changes')) return json({ changes: [{ kind: 'grant', action: 'update', values: { year: 2022 } }], findings: [], blocked: false })
+      if (url.includes('/api/dashboard')) return json(snapshotFor(''))
+      if (url.includes('/api/events')) return json([])
+      if (url.includes('/api/prices')) return json([])
+      if (url.includes('/api/loans')) return json([])
+      if (url.includes('/api/grants')) return json([])
+      if (url.includes('/api/sales')) return json([])
+      if (url.includes('/api/tax-settings')) return json(MOCK_TAX_SETTINGS)
+      if (url.includes('/api/tips')) return json([])
+      return new Response('Not found', { status: 404 })
+    })
+    seedStash('owner@example.com')
+    sessionStorage.setItem('trial_carryover_failed', '1')
+    renderDashboard()
+    await userEvent.click(await screen.findByRole('button', { name: 'Retry saving my preview' }))
+    const status = await screen.findByText(/corrections that were not saved automatically/)
+    expect(status).toBeVisible()
+    expect(screen.queryByText('Your import is saved.')).toBeNull()
+  })
+
   it('shows no recovery for a preview bound to another account', async () => {
     mockEmptyAccount()
     seedStash('someone-else@example.com')

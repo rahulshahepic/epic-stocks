@@ -196,7 +196,7 @@ The import lists every change on one screen — grants and loans to add, figures
 
 #### Saving your trial preview
 
-Trying the app with your own files needs no account: the preview is computed in your browser session and nothing is saved. When you choose **Save & sign up**, the preview waits on this device — in this tab, for up to 30 minutes — while you sign in, and signing in saves it to your account. Only records that are new are added; anything your account already has is left exactly as it is.
+Trying the app with your own files needs no account. Your files are sent to the server to compute the preview, and that analysis is transient: nothing is written to an account, and the server keeps nothing from it. The computed preview itself is held only on this device. When you choose **Save & sign up**, the preview waits on this device — in this tab, for up to 30 minutes — while you sign in, and signing in saves it to your account. Only records that are new are added; anything your account already has is left exactly as it is.
 
 ![Sign in while your preview waits](../screenshots/sign-in-preview-waiting-light-mobile.png)
 
@@ -204,7 +204,7 @@ If that automatic save fails — a dropped connection, a preview that needs revi
 
 ![Preview recovery on the dashboard](../screenshots/dashboard-preview-recovery-light-mobile.png)
 
-Your preview never leaves this device until you sign in and save it. Closing the tab, or letting 30 minutes pass, removes it; choose your files again to make a fresh one.
+The computed preview never leaves this device until you sign in and save it. Closing the tab, or letting 30 minutes pass, removes it — the account binding and failure record go with it; choose your files again to make a fresh one.
 
 ---
 

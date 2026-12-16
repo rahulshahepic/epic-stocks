@@ -187,6 +187,76 @@ test.describe('Signed-in trial carryover', () => {
     }
   })
 
+  test('an apply that lands but reports failure reconciles on retry, without duplicating', async ({ browser }, info) => {
+    // The ambiguous case: the server applies the changes, but the
+    // client is told the apply failed (the response is rewritten to a
+    // 500 after the real request completes). The draft is retained as
+    // failed; the explicit retry re-derives the change list against
+    // the account's real state, finds everything already present, and
+    // reports 'matched' instead of applying a second copy.
+    const context = await browser.newContext({ serviceWorkers: 'block' })
+    const page = await context.newPage()
+    const email = `carry-ambig-${info.retry}@e2e.test`
+    try {
+      await loginAs(page, email, 'Carry Ambig')
+      await page.route('**/api/changes/apply', async route => {
+        const real = await route.fetch()
+        await route.fulfill({ response: real, status: 500, body: '{"detail":"response lost (test)"}' })
+      })
+      await preview(page)
+      await page.getByRole('button', { name: 'Save & sign up' }).click()
+      await expect.poll(
+        () => page.evaluate(() => sessionStorage.getItem('trial_carryover_failed')),
+        { timeout: 20_000 },
+      ).toBe('1')
+      // The write DID land server-side, despite the reported failure.
+      expect(await grantCount(page)).toBe(8)
+      expect(await page.evaluate(() => sessionStorage.getItem('trial_draft'))).not.toBeNull()
+
+      await page.unroute('**/api/changes/apply')
+      await page.goto('/')
+      await page.getByRole('button', { name: 'Retry saving my preview' }).click()
+      await expect(page.getByText('Your preview already matches your saved records.')).toBeVisible({ timeout: 15_000 })
+      expect(await grantCount(page)).toBe(8)
+      expect(await page.evaluate(() => sessionStorage.getItem('trial_draft'))).toBeNull()
+    } finally {
+      await context.close()
+    }
+  })
+
+  test('a renewed session does not replay a failed save; the explicit retry still lands it', async ({ browser }, info) => {
+    const context = await browser.newContext({ serviceWorkers: 'block' })
+    const page = await context.newPage()
+    const email = `carry-noreplay-${info.retry}@e2e.test`
+    try {
+      await loginAs(page, email, 'Carry Noreplay')
+      await page.route('**/api/changes/apply', route => route.fulfill({
+        status: 500, contentType: 'application/json', body: '{"detail":"apply exploded"}',
+      }))
+      await preview(page)
+      await page.getByRole('button', { name: 'Save & sign up' }).click()
+      await expect.poll(
+        () => page.evaluate(() => sessionStorage.getItem('trial_carryover_failed')),
+        { timeout: 20_000 },
+      ).toBe('1')
+      await page.unroute('**/api/changes/apply')
+
+      // A fresh sign-in for the SAME account (new session, same tab
+      // storage) must not replay the failed draft behind the scenes:
+      // nothing is applied, and the recovery is still on offer.
+      await loginAs(page, email, 'Carry Noreplay')
+      await page.goto('/')
+      // Generous budget: on a cold dev server the dashboard chunk
+      // graph can take well over 15s to transform and load.
+      await expect(page.getByRole('button', { name: 'Retry saving my preview' })).toBeVisible({ timeout: 30_000 })
+      expect(await grantCount(page)).toBe(0)
+      await page.getByRole('button', { name: 'Retry saving my preview' }).click()
+      await expect.poll(() => grantCount(page)).toBe(8)
+    } finally {
+      await context.close()
+    }
+  })
+
   test('a preview bound to one account is not offered to another account on the same tab', async ({ page }) => {
     await loginAs(page, 'owner-a@e2e.test', 'Owner A')
     await page.evaluate(() => {
@@ -301,6 +371,84 @@ test.describe('Carryover accessibility', () => {
       }
     })
   }
+
+  test('the recovery retry failure and success states are axe-clean, with focus on the outcome', async ({ browser }, info) => {
+    const context = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 375, height: 812 } })
+    const page = await context.newPage()
+    try {
+      const email = `carry-a11y-retry-${info.retry}-${Date.now()}@e2e.test`
+      await loginAs(page, email, 'Carry A11y Retry')
+      // Build a REAL failed carryover: the /try save's apply is
+      // stubbed to fail, so the draft is retained, bound and stamped.
+      await page.route('**/api/changes/apply', route => route.fulfill({
+        status: 500, contentType: 'application/json', body: '{"detail":"apply exploded"}',
+      }))
+      await page.goto('/try')
+      await page.locator('#trial-csv').setInputFiles(CSV_PATH)
+      await page.locator('#trial-pdf').setInputFiles(PDF_PATH)
+      await page.getByRole('button', { name: 'See my numbers' }).click()
+      await expect(page.getByRole('button', { name: 'Save & sign up' })).toBeVisible({ timeout: 20_000 })
+      await page.getByRole('button', { name: 'Save & sign up' }).click()
+      await expect.poll(
+        () => page.evaluate(() => sessionStorage.getItem('trial_carryover_failed')),
+        { timeout: 20_000 },
+      ).toBe('1')
+      await page.goto('/')
+      const alert = page.getByRole('alert').filter({ has: page.getByRole('button', { name: 'Retry saving my preview' }) })
+      await expect(alert).toBeVisible({ timeout: 15_000 })
+      await alert.evaluate(el => el.setAttribute('id', 'carryover-recovery-under-test'))
+      // The retry itself fails (the stub is still on): the error joins
+      // the notice, the controls stay, and the failed state passes
+      // the axe gate.
+      await page.getByRole('button', { name: 'Retry saving my preview' }).click()
+      await expect(alert.getByText(/That still didn’t save/)).toBeVisible({ timeout: 15_000 })
+      await alert.evaluate(el => el.setAttribute('id', 'carryover-recovery-under-test'))
+      let results = await new AxeBuilder({ page }).include('#carryover-recovery-under-test').withTags(AXE_TAGS).analyze()
+      expect(results.violations).toEqual([])
+      await alert.screenshot({ path: info.outputPath('dashboard-recovery-retry-failed.png') })
+      // The retry lands: the outcome status replaces the controls and
+      // takes focus, and the success state passes the axe gate too.
+      await page.unroute('**/api/changes/apply')
+      await page.getByRole('button', { name: 'Retry saving my preview' }).click()
+      const status = page.getByRole('status').filter({ hasText: 'Your import is saved' })
+      await expect(status).toBeVisible({ timeout: 15_000 })
+      await expect(status).toBeFocused()
+      await status.evaluate(el => el.setAttribute('id', 'carryover-outcome-under-test'))
+      results = await new AxeBuilder({ page }).include('#carryover-outcome-under-test').withTags(AXE_TAGS).analyze()
+      expect(results.violations).toEqual([])
+      await status.screenshot({ path: info.outputPath('dashboard-recovery-retry-saved.png') })
+    } finally {
+      await context.close()
+    }
+  })
+
+  test('the dashboard recovery is axe-clean on desktop', async ({ browser }, info) => {
+    const context = await browser.newContext({ viewport: { width: 375, height: 812 } })
+    const page = await context.newPage()
+    try {
+      const email = `carry-a11y-desktop-${info.retry}@e2e.test`
+      // Log in at mobile size first (the shared helper asserts the
+      // mobile navigation), then widen: the desktop dashboard layout
+      // is what this state check is about.
+      await loginAs(page, email, 'Carry A11y Desktop')
+      await page.setViewportSize({ width: 1280, height: 800 })
+      await page.evaluate((bound) => {
+        sessionStorage.setItem('trial_draft', JSON.stringify({ grants: [{ year: 2022, type: 'Bonus', shares: 100 }], prices: [] }))
+        sessionStorage.setItem('trial_saved_at', String(Date.now()))
+        sessionStorage.setItem('trial_carryover_account', bound)
+        sessionStorage.setItem('trial_carryover_failed', '1')
+      }, email)
+      await page.goto('/')
+      const alert = page.getByRole('alert').filter({ has: page.getByRole('button', { name: 'Retry saving my preview' }) })
+      await expect(alert).toBeVisible({ timeout: 15_000 })
+      await alert.evaluate(el => el.setAttribute('id', 'carryover-recovery-desktop'))
+      const results = await new AxeBuilder({ page }).include('#carryover-recovery-desktop').withTags(AXE_TAGS).analyze()
+      expect(results.violations).toEqual([])
+      await alert.screenshot({ path: info.outputPath('dashboard-recovery-desktop.png') })
+    } finally {
+      await context.close()
+    }
+  })
 
   test('the sign-in waiting state is axe-clean on desktop', async ({ browser }, info) => {
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })

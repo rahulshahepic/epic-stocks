@@ -8,12 +8,10 @@
   "account-workflows.spec.ts": {
     "capture_kind": "feature spec capture; verify assertions separately",
     "pngs": [
-      "dashboard-preview-recovery-light-mobile.png",
       "invite-landing-dark-mobile.png",
       "invite-landing-decision-light-mobile.png",
       "invite-landing-request-light-mobile.png",
       "invite-landing-light-mobile.png",
-      "sign-in-preview-waiting-light-mobile.png",
       "system-wide-notice-unsubscribe-dark-mobile.png",
       "system-wide-notice-unsubscribe-light-mobile.png"
     ]
@@ -191,6 +189,7 @@
       "connect-ai-muse-light-mobile.png",
       "content-dark-mobile.png",
       "content-light-mobile.png",
+      "dashboard-preview-recovery-light-mobile.png",
       "dashboard-estimated-price-light-desktop.png",
       "dashboard-estimated-price-light-mobile.png",
       "dashboard-light-desktop.png",
@@ -262,6 +261,7 @@
       "settings-ai-connections-light-mobile.png",
       "settings-light-mobile.png",
       "settings-sharing-light-mobile.png",
+      "sign-in-preview-waiting-light-mobile.png",
       "system-wide-notices-light-mobile.png",
       "trial-metrics-light-mobile.png",
       "try-import-blocker-light-mobile.png",

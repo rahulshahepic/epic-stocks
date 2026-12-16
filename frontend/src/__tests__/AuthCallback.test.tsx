@@ -224,7 +224,7 @@ describe('AuthCallback', () => {
     await waitFor(() => expect(navigate).toHaveBeenCalledWith('/', { replace: true }))
   })
 
-  it('keeps the draft after a failed save so the next sign-in retries and lands it', async () => {
+  it('keeps the draft after a failed save, and a later sign-in does NOT replay it', async () => {
     vi.spyOn(api, 'exchangeCode').mockResolvedValue({ ok: true })
     const draftChanges = vi.spyOn(api, 'draftChanges')
       .mockRejectedValueOnce(new Error('save failed'))
@@ -236,23 +236,70 @@ describe('AuthCallback', () => {
 
     const first = renderCallback()
     await waitFor(() => expect(navigate).toHaveBeenCalledWith('/', { replace: true }))
-    // The only copy of the visitor's work survives the failed save.
+    // The only copy of the visitor's work survives the failed save,
+    // stamped failed so nothing replays it automatically.
     expect(await platform.storage.get('trial_draft')).toBe(JSON.stringify(draft))
     expect(await platform.storage.get('trial_carryover_result')).toBe('failed')
+    expect(await platform.storage.get('trial_carryover_failed')).toBe('1')
     first.unmount()
     navigate.mockClear()
 
-    // A later sign-in picks the same draft up; the addition-only save
-    // lands it exactly once and only then is the stash cleared.
+    // A later sign-in — even by the same account — leaves the failed
+    // draft exactly where it was: no draft/apply calls at all. It
+    // waits for the owner's explicit dashboard retry, so rows the
+    // owner deliberately deleted or edited in between are never
+    // recreated behind their back.
     draftChanges.mockResolvedValue({ changes: [ADD_GRANT], findings: [], blocked: false })
     vi.spyOn(api, 'previewChanges').mockResolvedValue({ ...RESULT, applied: false, confirm: 'tok' })
     const apply = vi.spyOn(api, 'applyChanges').mockResolvedValue(RESULT)
     await seedPendingLogin('st-1')
     renderCallback()
     await waitFor(() => expect(navigate).toHaveBeenCalledWith('/', { replace: true }))
-    expect(apply).toHaveBeenCalledTimes(1)
-    expect(await platform.storage.get('trial_draft')).toBeNull()
-    expect(await platform.storage.get('trial_carryover_result')).toBe('saved')
+    expect(draftChanges).toHaveBeenCalledTimes(1)
+    expect(apply).not.toHaveBeenCalled()
+    expect(await platform.storage.get('trial_draft')).toBe(JSON.stringify(draft))
+    expect(await platform.storage.get('trial_carryover_result')).toBe('failed')
+  })
+
+  it('never applies an owner-bound draft when the identity lookup fails', async () => {
+    // Regression (independent review): the identity fetch failing must
+    // fail closed. A draft bound to owner@example.com is not evidence
+    // that the person who just signed in IS the owner.
+    vi.spyOn(api, 'exchangeCode').mockResolvedValue({ ok: true })
+    vi.spyOn(api, 'getMe').mockRejectedValue(new Error('identity unavailable'))
+    const draftChanges = vi.spyOn(api, 'draftChanges')
+      .mockResolvedValue({ changes: [ADD_GRANT], findings: [], blocked: false })
+    vi.spyOn(api, 'previewChanges').mockResolvedValue({ ...RESULT, applied: false, confirm: 'tok' })
+    const apply = vi.spyOn(api, 'applyChanges').mockResolvedValue(RESULT)
+    setCallbackUrl('?code=abc123&state=st-1')
+    await seedPendingLogin('st-1')
+    const draft = { grants: [{ year: 2022, type: 'Bonus', shares: 100 }], prices: [] }
+    await platform.storage.set('trial_draft', JSON.stringify(draft))
+    await platform.storage.set('trial_saved_at', String(Date.now()))
+    await platform.storage.set('trial_carryover_account', 'owner@example.com')
+
+    renderCallback()
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/', { replace: true }))
+    expect(draftChanges).not.toHaveBeenCalled()
+    expect(apply).not.toHaveBeenCalled()
+    expect(await platform.storage.get('trial_draft')).toBe(JSON.stringify(draft))
+    expect(await platform.storage.get('trial_carryover_account')).toBe('owner@example.com')
+    expect(await platform.storage.get('trial_carryover_result')).toBeNull()
+  })
+
+  it('expiry clears the account binding and failure stamp with the draft', async () => {
+    vi.spyOn(api, 'exchangeCode').mockResolvedValue({ ok: true })
+    setCallbackUrl('?code=abc123&state=st-1')
+    await seedPendingLogin('st-1')
+    await platform.storage.set('trial_draft', JSON.stringify({ grants: [] }))
+    await platform.storage.set('trial_saved_at', String(Date.now() - 31 * 60000))
+    await platform.storage.set('trial_carryover_account', 'owner@example.com')
+    await platform.storage.set('trial_carryover_failed', '1')
+    renderCallback()
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/', { replace: true }))
+    expect(await platform.storage.get('trial_carryover_result')).toBe('expired')
+    expect(await platform.storage.get('trial_carryover_account')).toBeNull()
+    expect(await platform.storage.get('trial_carryover_failed')).toBeNull()
   })
 
   it('binds a failed carryover to the account that attempted it', async () => {
@@ -268,6 +315,7 @@ describe('AuthCallback', () => {
     renderCallback()
     await waitFor(() => expect(navigate).toHaveBeenCalledWith('/', { replace: true }))
     expect(await platform.storage.get('trial_carryover_account')).toBe('owner@example.com')
+    expect(await platform.storage.get('trial_carryover_failed')).toBe('1')
     expect(await platform.storage.get('trial_draft')).toBe(JSON.stringify(draft))
     expect(await platform.storage.get('trial_carryover_result')).toBe('failed')
   })
@@ -293,12 +341,15 @@ describe('AuthCallback', () => {
     expect(await platform.storage.get('trial_carryover_result')).toBeNull()
   })
 
-  it('retries a carryover bound to this account and clears the binding', async () => {
+  it('does not silently replay a failed carryover bound to this account', async () => {
+    // The draft is bound to this account AND stamped failed: the
+    // callback must not apply it, however available the endpoints are.
+    // Only the owner's explicit dashboard retry may run it.
     vi.spyOn(api, 'exchangeCode').mockResolvedValue({ ok: true })
     vi.spyOn(api, 'getMe').mockResolvedValue({ id: 7, email: 'owner@example.com', name: 'Owner', is_admin: false, is_content_admin: false })
     const ADD = { kind: 'grant' as const, action: 'create' as const, values: { year: 2022 } }
     const RES = { applied: true, changes: [], position_before: {}, position_after: {} }
-    vi.spyOn(api, 'draftChanges').mockResolvedValue({ changes: [ADD], findings: [], blocked: false })
+    const draftChanges = vi.spyOn(api, 'draftChanges').mockResolvedValue({ changes: [ADD], findings: [], blocked: false })
     vi.spyOn(api, 'previewChanges').mockResolvedValue({ ...RES, applied: false, confirm: 'tok' })
     const apply = vi.spyOn(api, 'applyChanges').mockResolvedValue(RES)
     setCallbackUrl('?code=abc123&state=st-1')
@@ -307,13 +358,15 @@ describe('AuthCallback', () => {
     await platform.storage.set('trial_draft', JSON.stringify(draft))
     await platform.storage.set('trial_saved_at', String(Date.now()))
     await platform.storage.set('trial_carryover_account', 'owner@example.com')
+    await platform.storage.set('trial_carryover_failed', '1')
 
     renderCallback()
     await waitFor(() => expect(navigate).toHaveBeenCalledWith('/', { replace: true }))
-    expect(apply).toHaveBeenCalledTimes(1)
-    expect(await platform.storage.get('trial_draft')).toBeNull()
-    expect(await platform.storage.get('trial_carryover_account')).toBeNull()
-    expect(await platform.storage.get('trial_carryover_result')).toBe('saved')
+    expect(draftChanges).not.toHaveBeenCalled()
+    expect(apply).not.toHaveBeenCalled()
+    expect(await platform.storage.get('trial_draft')).toBe(JSON.stringify(draft))
+    expect(await platform.storage.get('trial_carryover_account')).toBe('owner@example.com')
+    expect(await platform.storage.get('trial_carryover_result')).toBe('failed')
   })
 
   it('records a corrupt stash as failed instead of losing it silently', async () => {

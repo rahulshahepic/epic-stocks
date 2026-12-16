@@ -109,9 +109,14 @@ test('a session revoked elsewhere lands on a stable sign-in with the destination
     expect(cookies.find(c => c.name === 'auth_hint')).toBeUndefined()
     expect(cookies.find(c => c.name === 'session')).toBeUndefined()
 
-    // A renewed sign-in returns to the kept destination.
-    await loginAs(pageA, 'revoked@e2e.test', 'Revoked User')
-    await pageA.goto('/planning')
+    // A renewed sign-in returns to the kept destination: once a fresh
+    // session exists, the sign-in page itself sends the browser to
+    // the destination its URL kept — this test never navigates to
+    // /planning directly. (The session is established through the
+    // harness test-login door; a full OIDC click-through needs a
+    // controlled provider and is tracked separately on #955.)
+    await pageA.request.post(`${API_BASE}/api/auth/test-login`, { data: { email: 'revoked@e2e.test', name: 'Revoked User' } })
+    await pageA.reload()
     await expect(pageA).toHaveURL(/\/planning$/)
     await expect(pageA.getByRole('button', { name: 'Sign out of your account' })).toBeVisible({ timeout: 15_000 })
   } finally {

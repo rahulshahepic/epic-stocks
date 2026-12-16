@@ -8,7 +8,7 @@ import { api } from '../../api.ts'
 import { clearPendingLogin, completeLogin, readPendingLogin } from '../oidc.ts'
 import { takeNext } from '../postLogin.ts'
 import { platform } from '../../platform/index.ts'
-import { markCarryoverPending, pendingCarryoverAccount, saveTrialDraft, takeStashedTrialPayload } from '../../app/trialImport.ts'
+import { bindCarryoverAccount, carryoverGate, markCarryoverFailed, saveTrialDraft, takeStashedTrialPayload } from '../../app/trialImport.ts'
 
 export default function AuthCallback() {
   const navigate = useNavigate()
@@ -94,24 +94,33 @@ export default function AuthCallback() {
         await platform.storage.remove('trial_carryover_failed')
       }
       if (trialDraft) {
-        // The stash is applied automatically only for the account it
-        // already failed for, or when it has never failed. A failed
-        // preview is bound to its account: a different account signing
-        // in on this tab must not inherit it silently.
+        // The carryover gate decides whether this sign-in may apply the
+        // stash at all. A stash bound to another account is never
+        // applied here, and neither is one whose owner cannot be
+        // established: an identity lookup failure fails closed and
+        // leaves the stash untouched for its owner. A stash that
+        // already failed once is not replayed either — it waits for
+        // its owner's explicit dashboard retry.
         let accountEmail: string | null = null
-        try { accountEmail = (await api.getMe()).email } catch { /* binding unknown */ }
-        const pendingAccount = await pendingCarryoverAccount()
-        const boundElsewhere = !!pendingAccount && !!accountEmail && pendingAccount !== accountEmail
-        if (!boundElsewhere) {
+        try { accountEmail = (await api.getMe()).email } catch { /* identity unestablished */ }
+        const gate = await carryoverGate(accountEmail)
+        if (gate === 'apply') {
+          // Bind the attempt to this account before any write, so an
+          // ambiguous result is always attributable to its owner.
+          if (accountEmail) await bindCarryoverAccount(accountEmail)
           try {
             await saveTrialDraft(trialDraft)
           } catch {
             publicUsage('preview_save_failed')
             void measurementEvent('carryover_failed')
-            await markCarryoverPending(accountEmail ?? 'unknown')
+            await markCarryoverFailed()
             await platform.storage.set('trial_carryover_result', 'failed')
           }
+        } else if (gate === 'wait') {
+          await platform.storage.set('trial_carryover_result', 'failed')
         }
+        // 'blocked': the stash and its binding stay exactly as they
+        // are, and nothing is recorded against this account.
       }
 
       // Something sent this user to sign in mid-flow — the OAuth consent

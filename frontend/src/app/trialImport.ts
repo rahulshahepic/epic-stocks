@@ -90,19 +90,55 @@ export async function discardTrialPreview(): Promise<void> {
 }
 
 const PENDING_ACCOUNT_KEY = 'trial_carryover_account'
+const FAILED_KEY = 'trial_carryover_failed'
 
 /**
- * The account a failed carryover belongs to. Once a save has failed for
- * an account, the stash is never applied automatically for a different
- * one: its owner can retry or discard it explicitly from their
- * dashboard, and signing out discards it.
+ * The account a carryover attempt is bound to. A signed-in save binds
+ * the attempt to the account BEFORE any write, using an identity the
+ * client actually established: if the account cannot be established,
+ * the save is not attempted at all. A bound stash is only ever offered
+ * to, or applied for, that same account.
  */
 export async function pendingCarryoverAccount(): Promise<string | null> {
   return platform.storage.get(PENDING_ACCOUNT_KEY)
 }
 
-export async function markCarryoverPending(account: string): Promise<void> {
+export async function bindCarryoverAccount(account: string): Promise<void> {
   await platform.storage.set(PENDING_ACCOUNT_KEY, account)
+}
+
+/** Whether a save of the current stash has already failed once. A
+ * failed stash is never replayed automatically — not even for the
+ * account it belongs to: its owner retries or discards it explicitly
+ * from the dashboard. */
+export async function carryoverHasFailed(): Promise<boolean> {
+  return !!(await platform.storage.get(FAILED_KEY))
+}
+
+export async function markCarryoverFailed(): Promise<void> {
+  await platform.storage.set(FAILED_KEY, '1')
+}
+
+/**
+ * The gate every entry point (sign-in callback, /try, dashboard) must
+ * pass before reading, offering or applying a stashed draft:
+ * - 'apply': a fresh stash with no conflicting binding and no earlier
+ *   failure may be saved now.
+ * - 'wait': the stash already failed once; it stays put until its
+ *   owner explicitly retries or discards it.
+ * - 'blocked': the stash is bound to an account, and either a
+ *   different account is signed in or the current account could not be
+ *   established. A transient identity failure is not evidence of
+ *   identity, so this fails closed and leaves the stash untouched.
+ */
+export async function carryoverGate(accountEmail: string | null): Promise<'apply' | 'wait' | 'blocked'> {
+  const pending = await pendingCarryoverAccount()
+  const failed = await carryoverHasFailed()
+  if (pending) {
+    if (!accountEmail || pending !== accountEmail) return 'blocked'
+    return failed ? 'wait' : 'apply'
+  }
+  return failed ? 'wait' : 'apply'
 }
 
 /** Stashed before redirecting to sign-in so signup can save it without a re-upload. */
@@ -112,14 +148,23 @@ export async function stashTrialPayload(draft: Record<string, unknown>): Promise
   if (await platform.storage.get(STORAGE_KEY) !== raw) throw new Error('Could not keep your preview on this device. Sign in first, then import your files from your account.')
   await platform.storage.set('trial_saved_at', String(Date.now()))
   await platform.storage.remove('trial_preview_expired')
+  // A fresh stash supersedes whatever came before it: any binding or
+  // failure stamp left by an earlier draft must not attach to this one.
+  await platform.storage.remove(PENDING_ACCOUNT_KEY)
+  await platform.storage.remove(FAILED_KEY)
+  await platform.storage.remove('trial_carryover_result')
 }
 
 export async function hasTrialPayload(): Promise<boolean> {
   const stamp = await platform.storage.get('trial_saved_at')
   if (stamp && (!Number.isFinite(Number(stamp)) || Date.now() - Number(stamp) > 30 * 60 * 1000)) {
+    // Expiry clears the whole carryover state — payload, binding and
+    // failure stamp — so nothing stale attaches to a later draft.
     await platform.storage.remove(STORAGE_KEY)
     await platform.storage.remove('trial_preview')
     await platform.storage.remove('trial_saved_at')
+    await platform.storage.remove(PENDING_ACCOUNT_KEY)
+    await platform.storage.remove(FAILED_KEY)
     await platform.storage.set('trial_preview_expired', '1')
     return false
   }
@@ -129,9 +174,11 @@ export async function hasTrialPayload(): Promise<boolean> {
 /**
  * Read the stashed draft WITHOUT discarding it. The stash is the only
  * copy of the visitor's trial work, so it is cleared by saveTrialDraft
- * only after the save succeeds; a failed save leaves it in place for the
- * next sign-in to retry (the save is addition-only, so a retry cannot
- * duplicate rows). A stash that no longer parses can never be saved:
+ * only after the save succeeds; a failed save leaves it in place,
+ * bound and failure-stamped, for its owner's explicit dashboard retry
+ * (the save is addition-only and re-derives what is new, so a retry
+ * reconciles instead of duplicating rows). A stash that no longer
+ * parses can never be saved:
  * discard it and leave a marker so the callback records the failure
  * instead of losing the work silently.
  */
@@ -148,8 +195,13 @@ export async function takeStashedTrialPayload(): Promise<Record<string, unknown>
   }
 }
 
-/** Signup and an already signed-in preview follow the same addition-only save. */
-export async function saveTrialDraft(draft: Record<string, unknown>): Promise<void> {
+export type TrialSaveOutcome = 'saved' | 'partial' | 'review' | 'matched'
+
+/** Signup and an already signed-in preview follow the same addition-only
+ * save. Resolves with the real outcome — new records saved, a mix saved
+ * ('partial'), corrections only ('review'), or everything already
+ * present ('matched') — so callers report what actually happened. */
+export async function saveTrialDraft(draft: Record<string, unknown>): Promise<TrialSaveOutcome> {
   await claimMeasurement()
   const { changes, blocked } = await api.draftChanges(draft)
   if (blocked) throw new Error('Your preview needs review. Import the files again to resolve the findings.')
@@ -161,9 +213,11 @@ export async function saveTrialDraft(draft: Record<string, unknown>): Promise<vo
     await api.applyChanges(additions, preview.confirm, token, productMeasurementAllowed())
     pingConverted()
   }
-  const outcome = additions.length ? (changes.some(c => c.action !== 'create') ? 'partial' : 'saved') : changes.length ? 'review' : 'matched'
+  const outcome: TrialSaveOutcome = additions.length ? (changes.some(c => c.action !== 'create') ? 'partial' : 'saved') : changes.length ? 'review' : 'matched'
   await platform.storage.remove(PENDING_ACCOUNT_KEY)
+  await platform.storage.remove(FAILED_KEY)
   await platform.storage.set('trial_carryover_result', outcome)
   await platform.storage.remove('trial_preview')
   await platform.storage.remove(STORAGE_KEY)
+  return outcome
 }

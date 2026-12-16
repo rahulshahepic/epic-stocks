@@ -111,6 +111,91 @@ async function upload(withStatement = true) {
   await userEvent.click(screen.getByRole('button', { name: 'See my numbers' }))
 }
 
+describe('Try — restored preview ownership', () => {
+  beforeEach(() => { sessionStorage.clear() })
+  afterEach(() => { sessionStorage.clear(); document.cookie = 'auth_hint=; Max-Age=0; path=/' })
+
+  function seedRestored(account?: string) {
+    sessionStorage.setItem('trial_draft', JSON.stringify(CLEAN.draft))
+    sessionStorage.setItem('trial_saved_at', String(Date.now()))
+    sessionStorage.setItem('trial_preview', JSON.stringify(CLEAN))
+    if (account) sessionStorage.setItem('trial_carryover_account', account)
+  }
+
+  function mockIdentity(email: string | null) {
+    const calls: string[] = []
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : (input as Request).url
+      calls.push(url)
+      if (url.includes('/api/config')) return new Response(JSON.stringify({}), { status: 200 })
+      if (url.includes('/api/me')) {
+        return email
+          ? new Response(JSON.stringify({ id: 7, email, name: 'Owner', is_admin: false, is_content_admin: false }), { status: 200 })
+          : new Response(JSON.stringify({ detail: 'identity unavailable' }), { status: 500 })
+      }
+      if (url.includes('/api/onboarding/')) return new Response(JSON.stringify({ token: null }), { status: 200 })
+      if (url.includes('/api/product-usage/')) return new Response(null, { status: 204 })
+      if (url.includes('/api/epic-import/changes')) return new Response(JSON.stringify({ changes: [{ kind: 'grant', action: 'create', values: { year: 2020 } }], findings: [], blocked: false }), { status: 200 })
+      if (url.includes('/api/changes/preview')) return new Response(JSON.stringify({ applied: false, confirm: 'tok', changes: [], position_before: {}, position_after: {} }), { status: 200 })
+      if (url.includes('/api/changes/apply')) return new Response(JSON.stringify({ applied: true, changes: [], position_before: {}, position_after: {} }), { status: 200 })
+      return new Response('Not found', { status: 404 })
+    })
+    return calls
+  }
+
+  it('does not restore a preview bound to a different account', async () => {
+    seedRestored('owner@example.com')
+    mockIdentity('someone-else@example.com')
+    renderTry()
+    // The upload stage settles with no sign of the owner's preview.
+    expect(await screen.findByRole('button', { name: 'See my numbers' })).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Save & sign up' })).toBeNull()
+    expect(sessionStorage.getItem('trial_draft')).toBe(JSON.stringify(CLEAN.draft))
+  })
+
+  it('does not restore a bound preview when identity cannot be established', async () => {
+    seedRestored('owner@example.com')
+    mockIdentity(null)
+    renderTry()
+    expect(await screen.findByRole('button', { name: 'See my numbers' })).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Save & sign up' })).toBeNull()
+  })
+
+  it('restores a preview bound to the signed-in account itself', async () => {
+    seedRestored('owner@example.com')
+    mockIdentity('owner@example.com')
+    renderTry()
+    expect(await screen.findByRole('button', { name: 'Save & sign up' })).toBeVisible()
+  })
+
+  it('a signed-in save binds the attempt to the verified account before writing', async () => {
+    seedRestored()
+    const calls = mockIdentity('owner@example.com')
+    document.cookie = 'auth_hint=1; path=/'
+    renderTry()
+    await userEvent.click(await screen.findByRole('button', { name: 'Save & sign up' }))
+    await waitFor(() => expect(sessionStorage.getItem('trial_draft')).toBeNull())
+    const meAt = calls.findIndex(u => u.includes('/api/me'))
+    const applyAt = calls.findIndex(u => u.includes('/api/changes/apply'))
+    expect(meAt).toBeGreaterThanOrEqual(0)
+    expect(applyAt).toBeGreaterThan(meAt)
+  })
+
+  it('a signed-in save is not attempted at all when identity cannot be verified', async () => {
+    seedRestored()
+    const calls = mockIdentity(null)
+    document.cookie = 'auth_hint=1; path=/'
+    renderTry()
+    await userEvent.click(await screen.findByRole('button', { name: 'Save & sign up' }))
+    expect(await screen.findByText(/could not verify your account/i)).toBeVisible()
+    expect(calls.some(u => u.includes('/api/epic-import/changes'))).toBe(false)
+    expect(calls.some(u => u.includes('/api/changes/apply'))).toBe(false)
+    // The preview is still on screen and still on this device.
+    expect(screen.getByRole('button', { name: 'Save & sign up' })).toBeVisible()
+    expect(sessionStorage.getItem('trial_draft')).toBe(JSON.stringify(CLEAN.draft))
+  })
+})
+
 describe('Try — upload stage', () => {
   beforeEach(() => { sessionStorage.clear() })
   afterEach(() => { vi.restoreAllMocks() })

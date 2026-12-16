@@ -1,4 +1,8 @@
 """Tests for the email invitation / sharing feature."""
+import io
+
+import openpyxl
+
 from tests.conftest import register_user
 
 
@@ -686,3 +690,30 @@ def test_verified_existing_session_after_refresh(client, make_client):
         resp = guest.post("/api/sharing/accept", json={"code": inv["short_code"]})
         assert resp.json()["status"] == "accepted"
         assert guest.get("/api/sharing/received").json()[0]["id"] == inv["id"]
+
+
+def test_shared_export_follows_approval_and_revocation(client, make_client):
+    """An approved viewer can download the owner's export; the same URL is
+    404 before approval and again after the owner revokes the share."""
+    register_user(client, "alice@test.com")
+    _seed_data(client)
+    inv = _invite(client, "bob@test.com").json()
+    view = f"/api/sharing/view/{inv['id']}"
+    with make_client("other@test.com", "Other") as guest:
+        _request_access(guest, inv, "other@test.com")
+        sent = client.get("/api/sharing/sent").json()[0]
+        approval = {k: sent[k] for k in ("invitee_id", "invitee_account_email")}
+        assert guest.get(f"{view}/export/excel").status_code == 404
+
+        assert client.post(f"/api/sharing/invite/{inv['id']}/approve",
+                           json=approval).json()["status"] == "accepted"
+        resp = guest.get(f"{view}/export/excel")
+        assert resp.status_code == 200
+        assert "spreadsheetml" in resp.headers["content-type"]
+        wb = openpyxl.load_workbook(io.BytesIO(resp.content))
+        # The owner's seeded grant (1,000 shares) is in the downloaded file.
+        assert wb["Schedule"].cell(2, 3).value == 1000
+        wb.close()
+
+        client.delete(f"/api/sharing/invite/{inv['id']}")
+        assert guest.get(f"{view}/export/excel").status_code == 404

@@ -22,16 +22,28 @@ export function UserDetailModal({ user, onClose, onChanged, onNotify, onError }:
   const [detail, setDetail] = useState<UserDetail | null>(null)
   const [loading, setLoading] = useState(true)
   const [action, setAction] = useState('')
+  const [error, setError] = useState('')
+  // Failures surface inside the dialog itself (role=alert, announced in
+  // the modal's own scope, controls still usable for a retry); onError
+  // also fires so the page keeps its record after the dialog closes.
+  const fail = useCallback((message: string) => { setError(message); onError(message) }, [onError])
   const [confirmDelete, setConfirmDelete] = useState<number | null>(null)
   // UserDetail does not carry this flag, so it is seeded from the row and
   // kept in step here rather than by refetching the whole list.
   const [isContentAdmin, setIsContentAdmin] = useState(user.is_content_admin)
 
+  // A new action supersedes the last failure everywhere it was shown:
+  // the in-dialog alert clears, and so does the page header's copy, so a
+  // successful retry never leaves a stale failure standing behind it.
+  useEffect(() => { if (action) { setError(''); onError('') } }, [action, onError])
+
   const reload = useCallback(async () => {
     try {
       setDetail(await api.adminUserDetail(user.id))
+      setError('')
+      onError('')
     } catch {
-      onError('Failed to load user details')
+      fail('Failed to load user details')
     }
     // onError is a setState, stable for the life of the page
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -44,7 +56,7 @@ export function UserDetailModal({ user, onClose, onChanged, onNotify, onError }:
     setAction('')
     api.adminUserDetail(user.id)
       .then(d => { if (!cancelled) setDetail(d) })
-      .catch(() => { if (!cancelled) onError('Failed to load user details') })
+      .catch(() => { if (!cancelled) fail('Failed to load user details') })
       .finally(() => { if (!cancelled) setLoading(false) })
     return () => { cancelled = true }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -69,6 +81,13 @@ export function UserDetailModal({ user, onClose, onChanged, onNotify, onError }:
           </div>
           <button ref={closeButton} onClick={() => onClose()} aria-label="Close" className="text-cs-text-2 hover:text-cs-text-2 ">✕</button>
         </div>
+
+        {error && (
+          // Sticky: the dialog scrolls, and a failure from an action deep
+          // in the content must stay visible instead of sitting at the
+          // scrolled-away top.
+          <p role="alert" className="sticky top-0 z-10 mb-3 rounded-md bg-red-50 p-3 text-xs font-medium text-red-700 dark:bg-red-950 dark:text-red-300">{error}</p>
+        )}
 
         {loading && (
           <div className="flex items-center justify-center py-8">
@@ -99,9 +118,14 @@ export function UserDetailModal({ user, onClose, onChanged, onNotify, onError }:
                   <button
                     onClick={async () => {
                       setAction('reenable-email')
-                      await api.adminReenableEmail(detail.id)
-                      await reload()
-                      setAction('')
+                      try {
+                        await api.adminReenableEmail(detail.id)
+                        await reload()
+                      } catch (err) {
+                        fail(err instanceof Error ? err.message : 'Failed to re-enable email')
+                      } finally {
+                        setAction('')
+                      }
                     }}
                     disabled={!!action}
                     className="ml-2 text-cs-brand hover:text-cs-brand-hover underline "
@@ -115,9 +139,14 @@ export function UserDetailModal({ user, onClose, onChanged, onNotify, onError }:
                   <button
                     onClick={async () => {
                       setAction('clear-optout')
-                      await api.adminClearOptOutByEmail(detail.email)
-                      await reload()
-                      setAction('')
+                      try {
+                        await api.adminClearOptOutByEmail(detail.email)
+                        await reload()
+                      } catch (err) {
+                        fail(err instanceof Error ? err.message : 'Failed to clear the invitation opt-out')
+                      } finally {
+                        setAction('')
+                      }
                     }}
                     disabled={!!action}
                     className="ml-2 text-cs-brand hover:text-cs-brand-hover underline "
@@ -183,9 +212,14 @@ export function UserDetailModal({ user, onClose, onChanged, onNotify, onError }:
                   <button
                     onClick={async () => {
                       setAction('unblock-sending')
-                      await api.adminUnblockSending(detail.id)
-                      await reload()
-                      setAction('')
+                      try {
+                        await api.adminUnblockSending(detail.id)
+                        await reload()
+                      } catch (err) {
+                        fail(err instanceof Error ? err.message : 'Failed to unblock sending')
+                      } finally {
+                        setAction('')
+                      }
                     }}
                     disabled={!!action}
                     className="rounded px-3 py-1.5 text-xs font-medium text-white bg-green-700 hover:bg-green-800 disabled:opacity-50"
@@ -198,9 +232,14 @@ export function UserDetailModal({ user, onClose, onChanged, onNotify, onError }:
                       const reason = prompt('Reason for blocking (optional):')
                       if (reason === null) return
                       setAction('block-sending')
-                      await api.adminBlockSending(detail.id, reason)
-                      await reload()
-                      setAction('')
+                      try {
+                        await api.adminBlockSending(detail.id, reason)
+                        await reload()
+                      } catch (err) {
+                        fail(err instanceof Error ? err.message : 'Failed to block sending')
+                      } finally {
+                        setAction('')
+                      }
                     }}
                     disabled={!!action}
                     className="rounded px-3 py-1.5 text-xs font-medium text-white bg-amber-700 hover:bg-amber-800 disabled:opacity-50"
@@ -221,7 +260,7 @@ export function UserDetailModal({ user, onClose, onChanged, onNotify, onError }:
                         await reload()
                         closeButton.current?.focus()
                       } catch (err) {
-                        onError(err instanceof Error ? err.message : 'Failed to reset invitations')
+                        fail(err instanceof Error ? err.message : 'Failed to reset invitations')
                       } finally {
                         setAction('')
                       }
@@ -243,7 +282,7 @@ export function UserDetailModal({ user, onClose, onChanged, onNotify, onError }:
                         await reload()
                         onChanged()
                       } catch (err) {
-                        onError(err instanceof Error ? err.message : 'Failed to toggle content admin')
+                        fail(err instanceof Error ? err.message : 'Failed to toggle content admin')
                       } finally {
                         setAction('')
                       }
@@ -268,7 +307,7 @@ export function UserDetailModal({ user, onClose, onChanged, onNotify, onError }:
                         setConfirmDelete(null)
                         onChanged()
                       } catch (err) {
-                        onError(err instanceof Error ? err.message : 'Failed to delete user')
+                        fail(err instanceof Error ? err.message : 'Failed to delete user')
                       }
                     }}
                     className={`rounded px-3 py-1.5 text-xs font-medium text-white ${

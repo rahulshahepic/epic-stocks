@@ -64,7 +64,13 @@ Failed report updates, deletions and error-log clears show an error without remo
 
 ![Recovering from a fictional report and error-log request failure](../screenshots/admin-report-retry-light.png)
 
+![An expanded error log entry with its traceback](../screenshots/admin-error-log-expanded-light-mobile.png)
+
 - **Build version** — a 7-character commit SHA at the bottom of the Admin page confirms exactly which build is running
+
+![System Health, deployment and database state on a phone](../screenshots/admin-health-light-mobile.png)
+
+That capture shows a fresh environment before the scheduler has reported in: the deployment build is still unknown, no job check-ins have arrived, metrics are collecting their first samples and the edge is unconfigured. On a running environment the same panel shows the deployed build, recent job check-ins, metric sparklines and per-table row counts.
 
 > Admins **cannot** see any user's financial data (share counts, prices, loan amounts, computed events). Only aggregate counts and account metadata are exposed.
 
@@ -223,7 +229,11 @@ Read tools to go with them: `admin_list_connections` (live connections with id, 
 
 Requests land in **Admin → AI Connections → Requests from AI assistants**, each showing what it proposes (for a redirect rule, the exact name, match type and address), what approving it lets happen, and the assistant's reason in a box marked **unverified**; **Approve** carries the change out (re-running the admin page's validation) and records who decided, **Reject** discards it. Approving, in the browser or with a code, runs the change and the request's decision in one transaction, after claiming the request atomically, so two admins clicking at once apply it once and a failure part-way leaves no rule behind (the request is marked failed). Every pending request is always listed, separately from the last 20 decisions. Filing takes a database lock across the duplicate check, the cap check and the insert, so concurrent filings cannot exceed the cap, and the approval page lists every pending request without a limit. At most 20 can wait at once, a pending request expires after 7 days, and the last 100 decided ones are kept (`admin_action_requests`, no user id).
 
+The browser disposition is the whole lifecycle, not just the listing: **Reject** leaves the proposed change unmade — no redirect rule appears — and the request moves to Recent request decisions as `rejected`; **Approve** carries the change out, the new rule appears under Providers, and the decision is recorded as `approved`. Both outcomes, and the rule itself, read back through `GET /api/admin/mcp`, so what the page shows is what the server holds.
+
 ![Requests from AI assistants awaiting approval](../screenshots/admin-ai-requests-light-mobile.png)
+
+![Recent request decisions after a rejection](../screenshots/admin-ai-request-history-light-mobile.png)
 
 **Verify invitation resets on staging.** With `admin:operate`, call `admin_check_invitation_reset` with no arguments. The tool creates two fictional accounts with outstanding requests in both directions, runs the reset against an isolated in-memory database, then discards it. Check that `api_build` matches the deployed commit, `revoked_sent` and `access_removed` both equal 1, and `remaining_requests` equals 0. The tool accepts no account identifiers and cannot access site invitations. Production does not expose it. Avoid `admin_reset_invitations` for this check because that operation changes a site account immediately.
 
@@ -255,7 +265,7 @@ This allowlist is a security control, not a convenience. Dynamic client registra
 
 Switching a provider's rules off blocks new authorizations immediately and ends existing connections at their next token refresh, within the hour — not whenever their refresh token would have expired. Removing them does the same permanently. Authorize and refresh check that some enabled rule still covers the client's redirect **host**, not its full URI, so connections registered before the rules were tightened keep working; the exact match applies to new registrations.
 
-When adding a rule, a pasted URL is an **exact** callback and a bare hostname is a **host** rule unless you pick a match type.
+When adding a rule, a pasted URL is an **exact** callback and a bare hostname is a **host** rule unless you pick a match type. Adding a rule that already exists, or a value that cannot be a rule, is refused with a visible error on the page and nothing is stored; disabling, re-enabling and removing a rule take effect immediately and read back in the list.
 
 ![Admin redirect rules and refused addresses](../screenshots/admin-ai-redirects-light-mobile.png)
 
@@ -349,7 +359,12 @@ pays a loan or moves money.
 Admins can provision independent fictional OpenAI and Anthropic review accounts
 in **Admin → Directory reviewer accounts**, with established, early-career,
 exit-planning or empty datasets. Generated passwords are shown once; save them
-privately. Rotation/extension invalidates sessions and AI connections. Resets,
+privately. Rotation/extension invalidates sessions and AI connections, so it
+asks for confirmation first, in both the reviewer list and the internal test
+user list: opening the prompt changes nothing, cancelling changes nothing, and
+confirming issues the new password once. If the list cannot be reloaded after
+a rotation, the new password stays on screen and the error says so; reload the
+list instead of rotating again. Resets,
 revocation and deletion require confirmation. The admin MCP exposes the same
 management; widening access follows the existing human approval queue.
 [Architecture and secure operating instructions](DIRECTORY_REVIEWERS.md).
@@ -368,6 +383,7 @@ Vite's proxy target; use port 8100 where port 8000 is reserved. Optional
 
 ![Fictional reviewer sign-in](../screenshots/directory-reviewer-login-light-mobile.png)
 ![Reviewer administration](../screenshots/directory-reviewer-admin-light-mobile.png)
+![The rotation confirmation for a fictional reviewer account](../screenshots/admin-reviewer-rotate-confirm-light-mobile.png)
 
 [Confirm fictional reviewer reset (light)](../screenshots/reviewer-reset-confirm-light-mobile.png) · [Dark mode](../screenshots/reviewer-reset-confirm-dark-mobile.png)
 

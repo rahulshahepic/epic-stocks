@@ -336,3 +336,82 @@ def test_bad_price_dates_do_not_replace_account_or_create_backup(client):
     assert {p["effective_date"] for p in client.get(paths[1]).json()} == {
         "2024-02-29", "2025-01-01", "2026-01-01"}
     assert len(client.get(paths[2]).json()) == 1
+
+
+def test_export_contents_and_formulas(client):
+    """The exported workbook carries the actual values on every sheet, and
+    the Events sheet keeps live formulas that reference the source sheets —
+    not row counts alone."""
+    register_user(client)
+    with open(FIXTURE, "rb") as f:
+        client.post(
+            "/api/import/excel",
+            files={"file": ("fixture.xlsx", f, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+        )
+    resp = client.get("/api/export/excel")
+    assert resp.status_code == 200
+
+    wb = openpyxl.load_workbook(io.BytesIO(resp.content))
+    assert wb.sheetnames == [
+        "Schedule", "Loans", "InterestCheckpoints", "Vesting",
+        "LoanPayments", "Sales", "Prices", "Events",
+    ]
+
+    sched = wb["Schedule"]
+    assert sched.cell(2, 1).value == 2019
+    assert sched.cell(2, 2).value == "Purchase"
+    assert sched.cell(2, 3).value == 30000
+    assert sched.cell(2, 4).value == 1.5
+    assert sched.cell(2, 6).value == 6
+
+    loans = wb["Loans"]
+    by_number = {loans.cell(r, 1).value: r for r in range(2, loans.max_row + 1)}
+    first_loan = by_number["001001"]
+    assert loans.cell(first_loan, 6).value == 45000
+    assert loans.cell(first_loan, 7).value == 0.0095
+
+    prices = wb["Prices"]
+    assert prices.cell(2, 2).value == 1.5
+    assert prices.cell(3, 2).value == 1.85
+
+    # One Vesting row per vesting date: far more rows than the 12 grants.
+    assert wb["Vesting"].max_row > 13
+
+    formulas = [
+        c.value for row in wb["Events"].iter_rows() for c in row
+        if isinstance(c.value, str) and c.value.startswith("=")
+    ]
+    assert any("Schedule!" in f for f in formulas)
+    assert any("Prices!" in f for f in formulas)
+    wb.close()
+
+
+def test_export_escapes_formula_leading_user_text(client):
+    """A sale note starting with '=' is exported as text, never as a live
+    formula a spreadsheet app would evaluate."""
+    register_user(client)
+    client.post("/api/grants", json={
+        "year": 2020, "type": "Purchase", "shares": 10000, "price": 1.0,
+        "vest_start": "2021-03-01", "periods": 5,
+        "exercise_date": "2020-12-31", "dp_shares": 0,
+    })
+    client.post("/api/prices", json={"effective_date": "2020-12-31", "price": 1.0})
+    client.post("/api/prices", json={"effective_date": "2023-01-01", "price": 2.0})
+    r = client.post("/api/sales", json={
+        "date": "2023-06-01", "shares": 100, "price_per_share": 2.0,
+        "notes": "=SUM(1,2)",
+    })
+    assert r.status_code in (200, 201)
+
+    resp = client.get("/api/export/excel")
+    assert resp.status_code == 200
+    wb = openpyxl.load_workbook(io.BytesIO(resp.content))
+    sales = wb["Sales"]
+    matches = [
+        sales.cell(r, 4) for r in range(2, sales.max_row + 1)
+        if sales.cell(r, 4).value and "SUM" in str(sales.cell(r, 4).value)
+    ]
+    assert len(matches) == 1
+    assert matches[0].data_type == "s"
+    assert matches[0].value == "'=SUM(1,2)"
+    wb.close()

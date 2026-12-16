@@ -64,6 +64,12 @@
       "first-use-trial-light-mobile.png"
     ]
   },
+  "import-backups.spec.ts": {
+    "capture_kind": "feature spec capture; verify assertions separately",
+    "pngs": [
+      "import-backups-light-mobile.png"
+    ]
+  },
   "import-followthrough.spec.ts": {
     "capture_kind": "feature spec capture; verify assertions separately",
     "pngs": [

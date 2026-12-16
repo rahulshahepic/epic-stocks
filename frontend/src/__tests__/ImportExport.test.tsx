@@ -79,9 +79,18 @@ describe('ImportExport', () => {
   })
 
   it('shows error message on import failure', async () => {
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
-      new Response(JSON.stringify({ detail: 'Bad file format' }), { status: 400 })
-    )
+    // Only the import itself fails; the page's other calls (backups list,
+    // config) succeed, so the one error on screen is the import's.
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input)
+      if (url.includes('/api/import/excel')) {
+        return new Response(JSON.stringify({ detail: 'Bad file format' }), { status: 400 })
+      }
+      if (url.includes('/api/import/backups')) {
+        return new Response(JSON.stringify([]), { status: 200 })
+      }
+      return new Response(JSON.stringify({}), { status: 200 })
+    })
     renderPage()
     const input = getExcelUploadInput()
     const file = new File(['test'], 'Vesting.xlsx', { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
@@ -167,6 +176,188 @@ describe('ImportExport', () => {
 
     await waitFor(() => {
       expect(screen.getByText('Export failed (500)')).toBeInTheDocument()
+    })
+  })
+
+  it('export failure can be retried and then succeeds', async () => {
+    let exportCalls = 0
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input)
+      if (url.includes('/api/export/excel')) {
+        exportCalls++
+        if (exportCalls === 1) return new Response('boom', { status: 500 })
+        return new Response(new Blob(['xlsx-data']), { status: 200 })
+      }
+      return new Response(JSON.stringify({}), { status: 200 })
+    })
+    const createObjectURL = vi.fn(() => 'blob:test')
+    globalThis.URL.createObjectURL = createObjectURL
+    globalThis.URL.revokeObjectURL = vi.fn()
+
+    renderPage()
+    await userEvent.click(screen.getByText('Export to Excel'))
+    await waitFor(() => {
+      expect(screen.getByText('Export failed (500)')).toBeInTheDocument()
+    })
+
+    await userEvent.click(screen.getByText('Export to Excel'))
+    await waitFor(() => {
+      expect(createObjectURL).toHaveBeenCalled()
+    })
+    expect(exportCalls).toBe(2)
+  })
+
+  it('a failed import can be retried with the same file, without re-picking it', async () => {
+    const postedFiles: string[] = []
+    let importCalls = 0
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input)
+      if (url.includes('/api/import/backups')) {
+        return new Response(JSON.stringify([]), { status: 200 })
+      }
+      if (url.includes('/api/import/excel')) {
+        importCalls++
+        const file = (init?.body as FormData).get('file') as File
+        postedFiles.push(file.name)
+        if (importCalls === 1) {
+          return new Response(JSON.stringify({ detail: 'Bad price dates' }), { status: 400 })
+        }
+        return new Response(JSON.stringify({
+          grants: 12, loans: 21, prices: 8, payoff_sales: 0,
+          sheets_imported: ['Schedule', 'Loans', 'Prices'],
+        }), { status: 201 })
+      }
+      return new Response(JSON.stringify({}), { status: 200 })
+    })
+
+    renderPage()
+    const input = getExcelUploadInput()
+    const file = new File(['test'], 'Vesting.xlsx', { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
+    await userEvent.upload(input, file)
+    await userEvent.click(screen.getByText('Import'))
+
+    await waitFor(() => {
+      expect(screen.getByText('Bad price dates')).toBeInTheDocument()
+    })
+    await userEvent.click(screen.getByRole('button', { name: 'Retry import' }))
+
+    await waitFor(() => {
+      expect(screen.getByText(/Imported Schedule, Loans, Prices: 12 grants, 21 loans, 8 prices/)).toBeInTheDocument()
+    })
+    expect(postedFiles).toEqual(['Vesting.xlsx', 'Vesting.xlsx'])
+  })
+})
+
+const BACKUP = {
+  id: 7, created_at: '2026-12-01T10:00:00', grant_count: 12, price_count: 8,
+  loan_count: 21, loan_payment_count: 3, sale_count: 2,
+}
+
+function mockBackupsFetch(onRestore?: () => Response) {
+  return vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    const url = String(input)
+    if (url.includes('/restore')) {
+      return onRestore ? onRestore()
+        : new Response(JSON.stringify({
+          restored_grants: 12, restored_prices: 8, restored_loans: 21,
+          restored_loan_payments: 3, restored_sales: 2,
+        }), { status: 200 })
+    }
+    if (url.includes('/api/import/backups')) {
+      return new Response(JSON.stringify([BACKUP]), { status: 200 })
+    }
+    void init
+    return new Response(JSON.stringify({}), { status: 200 })
+  })
+}
+
+describe('ImportExport import backups', () => {
+  it('lists the backups an import saved, with their contents', async () => {
+    mockBackupsFetch()
+    renderPage()
+    await waitFor(() => {
+      expect(screen.getByText('12 grants · 8 prices · 21 loans · 2 sales')).toBeInTheDocument()
+    })
+    expect(screen.getByText(new Date(BACKUP.created_at).toLocaleString())).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Restore' })).toBeInTheDocument()
+  })
+
+  it('restore asks first: cancel changes nothing, confirm restores and reads back', async () => {
+    let restoreCalls = 0
+    mockBackupsFetch(() => {
+      restoreCalls++
+      return new Response(JSON.stringify({
+        restored_grants: 12, restored_prices: 8, restored_loans: 21,
+        restored_loan_payments: 3, restored_sales: 2,
+      }), { status: 200 })
+    })
+    renderPage()
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Restore' })).toBeInTheDocument()
+    })
+
+    await userEvent.click(screen.getByRole('button', { name: 'Restore' }))
+    expect(screen.getByText('Replace your current data with this backup?')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(restoreCalls).toBe(0)
+    expect(screen.queryByText('Replace your current data with this backup?')).not.toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Restore' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Confirm restore' }))
+    await waitFor(() => {
+      expect(screen.getByText(/Restored 12 grants, 8 prices, 21 loans, 2 sales/)).toBeInTheDocument()
+    })
+    expect(restoreCalls).toBe(1)
+  })
+
+  it('a failed restore shows the error and the backup can be tried again', async () => {
+    mockBackupsFetch(() => new Response(
+      JSON.stringify({ detail: 'The original unnumbered loan cannot be verified.' }),
+      { status: 422 }))
+    renderPage()
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Restore' })).toBeInTheDocument()
+    })
+    await userEvent.click(screen.getByRole('button', { name: 'Restore' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Confirm restore' }))
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent('The original unnumbered loan cannot be verified.')
+    })
+    expect(screen.getByRole('button', { name: 'Restore' })).toBeInTheDocument()
+  })
+
+  it('a backups load failure offers a retry that then succeeds', async () => {
+    let backupCalls = 0
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input)
+      if (url.includes('/api/import/backups')) {
+        backupCalls++
+        if (backupCalls === 1) return new Response('boom', { status: 500 })
+        return new Response(JSON.stringify([BACKUP]), { status: 200 })
+      }
+      return new Response(JSON.stringify({}), { status: 200 })
+    })
+    renderPage()
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent(/Could not load your backups/)
+    })
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    await waitFor(() => {
+      expect(screen.getByText('12 grants · 8 prices · 21 loans · 2 sales')).toBeInTheDocument()
+    })
+  })
+
+  it('says plainly when there are no backups yet', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input)
+      if (url.includes('/api/import/backups')) {
+        return new Response(JSON.stringify([]), { status: 200 })
+      }
+      return new Response(JSON.stringify({}), { status: 200 })
+    })
+    renderPage()
+    await waitFor(() => {
+      expect(screen.getByText(/No backups yet/)).toBeInTheDocument()
     })
   })
 })

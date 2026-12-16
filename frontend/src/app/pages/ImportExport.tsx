@@ -1,6 +1,6 @@
 import { DateInput } from '../../scaffold/components/ui/DateInput.tsx'
 import { ReportableError } from '../../scaffold/components/ReportProblem.tsx'
-import { useState, useRef } from 'react'
+import { useEffect, useState, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import EpicFileImport from '../components/EpicFileImport.tsx'
 import ChatImportIntro from '../components/ChatImportIntro.tsx'
@@ -62,6 +62,24 @@ interface ImportResult {
   sheets_imported: string[]
 }
 
+interface ImportBackup {
+  id: number
+  created_at: string
+  grant_count: number
+  price_count: number
+  loan_count: number
+  loan_payment_count: number
+  sale_count: number
+}
+
+interface RestoreResult {
+  restored_grants: number
+  restored_prices: number
+  restored_loans: number
+  restored_loan_payments: number
+  restored_sales: number
+}
+
 export default function ImportExport() {
   const navigate = useNavigate()
   const config = useConfig()
@@ -74,6 +92,42 @@ export default function ImportExport() {
   const [showGuide, setShowGuide] = useState(false)
   const [exportAsOf, setExportAsOf] = useState('')
   const fileRef = useRef<HTMLInputElement>(null)
+  const [backups, setBackups] = useState<ImportBackup[] | null>(null)
+  const [backupsError, setBackupsError] = useState('')
+  const [confirmingBackup, setConfirmingBackup] = useState<number | null>(null)
+  const [restoring, setRestoring] = useState(false)
+  const [restoreError, setRestoreError] = useState('')
+  const [restoreResult, setRestoreResult] = useState<RestoreResult | null>(null)
+
+  async function loadBackups() {
+    try {
+      const data = await apiFetch<ImportBackup[]>('/api/import/backups', undefined, 'Could not load your backups')
+      setBackups(Array.isArray(data) ? data : [])
+      setBackupsError('')
+    } catch (e: unknown) {
+      setBackupsError(e instanceof Error ? e.message : 'Could not load your backups')
+    }
+  }
+
+  useEffect(() => { void loadBackups() }, [])
+
+  async function restoreBackup(id: number) {
+    setRestoring(true)
+    setRestoreError('')
+    setRestoreResult(null)
+    try {
+      const data = await apiFetch<RestoreResult>(
+        `/api/import/backups/${id}/restore`, { method: 'POST' }, 'Restore failed')
+      setRestoreResult(data)
+      setConfirmingBackup(null)
+      void loadBackups()
+    } catch (e: unknown) {
+      setRestoreError(e instanceof Error ? e.message : 'Restore failed')
+      setConfirmingBackup(null)
+    } finally {
+      setRestoring(false)
+    }
+  }
 
   function handleFileSelect(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0]
@@ -91,29 +145,35 @@ export default function ImportExport() {
     if (fileRef.current) fileRef.current.value = ''
   }
 
-  async function confirmImport() {
-    if (!selectedFile) return
-    setFailedImport(null)
+  async function runImport(file: File, genPayoffSales: boolean) {
     setStatus('uploading')
     setError('')
     try {
       const form = new FormData()
-      form.append('file', selectedFile)
+      form.append('file', file)
       const data = await apiFetch<ImportResult>(
-        `/api/import/excel?generate_payoff_sales=${generatePayoffSales}`,
+        `/api/import/excel?generate_payoff_sales=${genPayoffSales}`,
         { method: 'POST', body: form },
         'Import failed',
       )
       setResult(data)
       setStatus('success')
+      setFailedImport(null)
+      void loadBackups()
     } catch (e: unknown) {
-      setFailedImport({ file: selectedFile, generatePayoffSales })
+      setFailedImport({ file, generatePayoffSales: genPayoffSales })
       setError(e instanceof Error ? e.message : 'Import failed')
       setStatus('error')
     } finally {
       setSelectedFile(null)
       if (fileRef.current) fileRef.current.value = ''
     }
+  }
+
+  async function confirmImport() {
+    if (!selectedFile) return
+    setFailedImport(null)
+    await runImport(selectedFile, generatePayoffSales)
   }
 
   async function handleExport() {
@@ -252,6 +312,14 @@ export default function ImportExport() {
             <ReportableError message={error} source={failedImport ? 'import' : 'manual'} documents={[failedImport?.file]}
               workflow={failedImport ? `Import workbook; plan loan repayment sales: ${failedImport.generatePayoffSales}` : undefined}
               className="whitespace-pre-wrap text-xs text-red-600 dark:text-red-400" />
+            {failedImport && (
+              <button
+                onClick={() => void runImport(failedImport.file, failedImport.generatePayoffSales)}
+                className="mt-2 rounded-md bg-red-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-red-700"
+              >
+                Retry import
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -284,6 +352,85 @@ export default function ImportExport() {
             after that day.
           </span>
         </label>
+      </div>
+
+      {/* Import backups */}
+      <div className="rounded-lg border-2 border-cs-border bg-cs-surface p-4">
+        <span className="text-sm font-semibold text-cs-text">Import backups</span>
+        <p className="mt-1 text-xs text-cs-muted">
+          Before an Excel import replaces your data, the app saves a backup of what was there.
+          The last 3 are kept. Restoring one replaces your current data with the backup.
+        </p>
+        {backupsError ? (
+          <div className="mt-3">
+            <p role="alert" className="text-xs text-red-700 dark:text-red-300">{backupsError}</p>
+            <button
+              onClick={() => void loadBackups()}
+              className="mt-2 rounded-md bg-cs-raised px-3 py-1.5 text-xs font-medium text-cs-text-2 hover:bg-stone-200 dark:hover:bg-stone-700"
+            >
+              Try again
+            </button>
+          </div>
+        ) : backups === null ? (
+          <p className="mt-3 text-xs text-cs-muted">Loading backups...</p>
+        ) : backups.length === 0 ? (
+          <p className="mt-3 text-xs text-cs-muted">
+            No backups yet — one is saved automatically the first time an import replaces your data.
+          </p>
+        ) : (
+          <ul className="mt-3 space-y-2">
+            {backups.map(b => (
+              <li key={b.id} className="rounded-md border border-cs-border p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-medium text-cs-text">{new Date(b.created_at).toLocaleString()}</p>
+                    <p className="text-xs text-cs-muted">
+                      {b.grant_count} grants · {b.price_count} prices · {b.loan_count} loans · {b.sale_count} sales
+                    </p>
+                  </div>
+                  {confirmingBackup !== b.id && (
+                    <button
+                      onClick={() => { setConfirmingBackup(b.id); setRestoreError(''); setRestoreResult(null) }}
+                      className="rounded-md bg-cs-raised px-3 py-1.5 text-xs font-medium text-cs-text-2 hover:bg-stone-200 dark:hover:bg-stone-700"
+                    >
+                      Restore
+                    </button>
+                  )}
+                </div>
+                {confirmingBackup === b.id && (
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                    <span className="text-xs font-medium text-amber-800 dark:text-amber-300">
+                      Replace your current data with this backup?
+                    </span>
+                    <button
+                      onClick={() => void restoreBackup(b.id)}
+                      disabled={restoring}
+                      className="rounded-md bg-red-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-red-700 disabled:opacity-50"
+                    >
+                      {restoring ? 'Restoring...' : 'Confirm restore'}
+                    </button>
+                    <button
+                      onClick={() => setConfirmingBackup(null)}
+                      disabled={restoring}
+                      className="rounded-md bg-gray-200 px-3 py-1.5 text-xs font-medium text-cs-text-2 hover:bg-gray-300 disabled:opacity-50"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+        {restoreError && (
+          <p role="alert" className="mt-3 text-xs font-medium text-red-700 dark:text-red-300">{restoreError}</p>
+        )}
+        {restoreResult && (
+          <p className="mt-3 rounded-md bg-green-50 p-3 text-xs font-medium text-green-800 dark:bg-green-900/30 dark:text-green-300">
+            Restored {restoreResult.restored_grants} grants, {restoreResult.restored_prices} prices, {restoreResult.restored_loans} loans
+            {restoreResult.restored_sales > 0 && `, ${restoreResult.restored_sales} sales`}.
+          </p>
+        )}
       </div>
 
       {/* Templates & Reference */}

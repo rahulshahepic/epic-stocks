@@ -644,6 +644,31 @@ def _save_import_backup(user_id: int, has_schedule: bool, has_prices: bool, has_
         db.delete(old)
 
 
+BACKUP_GROUPS = ("grants", "prices", "loans", "loan_payments", "sales")
+
+
+def _effective_included(data: dict) -> dict:
+    """The groups a restore of this backup will replace. Schema-2 backups
+    record the map at save time; older rows predate it, so inclusion is
+    inferred from what they hold — the same rule restore itself applies,
+    so the list never promises a different restore than the one that runs.
+
+    The map describes restore's real dependency closure: replacing the
+    loans rebuilds the loan graph, which deletes every current loan
+    payment, sale and interest checkpoint whether or not the backup
+    holds any, so a loans backup always includes those two groups (the
+    writer's stored map already has this shape). Without the closure a
+    legacy loans-only backup would promise that payments and sales
+    survive a restore that actually clears them."""
+    stored = data.get("included") or {}
+    included = {key: bool(stored.get(key, bool(data.get(key)))) if "included" in data
+                else bool(data.get(key)) for key in BACKUP_GROUPS}
+    if included["loans"]:
+        included["loan_payments"] = True
+        included["sales"] = True
+    return included
+
+
 class BackupOut(BaseModel):
     id: int
     created_at: str
@@ -652,6 +677,7 @@ class BackupOut(BaseModel):
     loan_count: int
     loan_payment_count: int = 0
     sale_count: int = 0
+    included: dict = {}
 
 
 @router.get("/import/backups", response_model=list[BackupOut])
@@ -673,6 +699,7 @@ def list_import_backups(user: User = Depends(get_current_user), db: Session = De
             loan_count=len(data.get("loans", [])),
             loan_payment_count=len(data.get("loan_payments", [])),
             sale_count=len(data.get("sales", [])),
+            included=_effective_included(data),
         ))
     return result
 
@@ -683,6 +710,15 @@ def restore_import_backup(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    # Serialize restores for this account under the same User row lock the
+    # Excel import and the other grant-writing paths take: the
+    # delete-then-insert below is only coherent against one writer, and a
+    # restore racing an import (or a second restore) could otherwise
+    # interleave into a mixed state. Taken before the backup is read, so a
+    # queued restore acts on the row as the earlier writer left it. A
+    # no-op on SQLite.
+    db.query(User).filter(User.id == user.id).with_for_update().first()
+
     backup = db.query(ImportBackup).filter(
         ImportBackup.id == backup_id, ImportBackup.user_id == user.id
     ).first()
@@ -701,8 +737,7 @@ def restore_import_backup(
             detail="Backup contains invalid positive dp_shares; values must be zero or negative",
         )
 
-    included = data.get("included", {key: bool(data.get(key)) for key in
-        ("grants", "prices", "loans", "loan_payments", "sales")})
+    included = _effective_included(data)
     if included.get("loans") or included.get("sales"):
         db.query(Sale).filter(Sale.user_id == user.id).delete()
     if included.get("loans") or included.get("loan_payments"):
@@ -716,14 +751,22 @@ def restore_import_backup(
     if included.get("prices"):
         db.query(Price).filter(Price.user_id == user.id).delete()
 
-    for g in grants:
-        _add_grant(user.id, g, g.get("vesting") or [], db)
-    for p in prices:
-        db.add(Price(user_id=user.id, price=p["price"], **price_values(p),
-                     announcement_notified_at=datetime.fromisoformat(p["announcement_notified_at"]) if p.get("announcement_notified_at") else None))
+    # The included map governs inserts as well as deletes: a group the
+    # backup does not include is left exactly as it is, even if a hand-made
+    # or corrupted row carries payload rows for it. Backups the app writes
+    # never pair rows with an excluded group, so this changes nothing for
+    # them; it keeps the map the single source of truth for what a restore
+    # will do, which is what the backups list reports.
+    if included.get("grants"):
+        for g in grants:
+            _add_grant(user.id, g, g.get("vesting") or [], db)
+    if included.get("prices"):
+        for p in prices:
+            db.add(Price(user_id=user.id, price=p["price"], **price_values(p),
+                         announcement_notified_at=datetime.fromisoformat(p["announcement_notified_at"]) if p.get("announcement_notified_at") else None))
 
     inserted_loans: list[tuple[dict, Loan]] = []
-    for ln in loans:
+    for ln in loans if included.get("loans") else []:
         loan_obj = Loan(
             user_id=user.id, grant_year=ln["grant_year"], grant_type=ln["grant_type"],
             loan_type=ln["loan_type"], loan_year=ln["loan_year"],
@@ -788,17 +831,18 @@ def restore_import_backup(
         if target is not None and target != loan_obj.id:
             loan_obj.refinances_loan_id = target
 
-    from app.loan_state import validate_refinance_graph
-    validate_refinance_graph(current_loans)
-    db.flush()
+    if included.get("loans"):
+        from app.loan_state import validate_refinance_graph
+        validate_refinance_graph(current_loans)
+        db.flush()
 
-    for lp in loan_payments:
+    for lp in loan_payments if included.get("loan_payments") else []:
         db.add(LoanPayment(
             user_id=user.id, loan_id=restored_loan(lp, required=True),
             date=_to_date(lp["date"]), amount=lp["amount"], notes=lp.get("notes") or "",
         ))
 
-    for s in sales:
+    for s in sales if included.get("sales") else []:
         lid = restored_loan(s, required=False)
         db.add(Sale(
             user_id=user.id, date=_to_date(s["date"]),
@@ -810,11 +854,11 @@ def restore_import_backup(
     db.commit()
     event_cache.schedule_recompute(user.id)
     return {
-        "restored_grants": len(grants),
-        "restored_prices": len(prices),
-        "restored_loans": len(loans),
-        "restored_loan_payments": len(loan_payments),
-        "restored_sales": len(sales),
+        "restored_grants": len(grants) if included.get("grants") else 0,
+        "restored_prices": len(prices) if included.get("prices") else 0,
+        "restored_loans": len(loans) if included.get("loans") else 0,
+        "restored_loan_payments": len(loan_payments) if included.get("loan_payments") else 0,
+        "restored_sales": len(sales) if included.get("sales") else 0,
     }
 
 

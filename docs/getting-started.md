@@ -200,7 +200,7 @@ The import lists every change on one screen — grants and loans to add, figures
 
 Go to **Import/Export → Download Vesting.xlsx** to export all your grants, prices, loans, and sales at any time. The same file can be re-imported to restore or transfer your data.
 
-The **Import** page also keeps the last 3 backup snapshots from previous imports — you can restore any of them if an import goes wrong. They are listed under **Import backups** on the same page, each with the date it was saved and what it holds (a backup holds the sheets the import that made it replaced). **Restore** asks first: **Cancel** leaves your data exactly as it is, **Confirm restore** replaces the groups the backup holds with what it holds (a group it holds empty comes back empty), leaves the groups it does not hold as they are, and reports what was restored. If a restore cannot be completed — for example a backup whose loans can no longer be verified — the page shows why and the backup stays listed so you can try again.
+The **Import** page also keeps the last 3 backup snapshots from previous imports — you can restore any of them if an import goes wrong. They are listed under **Import backups** on the same page, each with the date it was saved and what it holds (a backup holds the sheets the import that made it replaced). **Restore** asks first: **Cancel** leaves your data exactly as it is, **Confirm restore** replaces the groups the backup holds with what it holds (a group it holds empty comes back empty), leaves the groups it does not hold as they are, and reports what was restored. One exception follows the loans: a backup that holds Loans also restores the loan payments, sales and interest checkpoints that belong to them — your current payments, sales and checkpoints are replaced and cleared even when the backup holds none of those records, which is exactly what an older Loans-only backup does. If a restore cannot be completed — for example a backup whose loans can no longer be verified — the page shows why and the backup stays listed so you can try again.
 
 ![Import backups on the Import page](../screenshots/import-backups-light-mobile.png)
 
@@ -210,7 +210,7 @@ The confirmation lists every group in the backup before you decide: what will be
 
 ![The restored result, announced on the page](../screenshots/import-backups-restored-light-mobile.png)
 
-If an Excel import itself fails — one bad price date is enough — the page keeps the file you picked and offers **Retry import**, so fixing the problem never means finding and re-picking the file. The same applies to a failed export: the **Export to Excel** button simply runs it again.
+If an Excel import itself fails, the page keeps the file you picked and offers **Retry import**. Retry is for a transient failure — the same file, run again once the problem behind it (a busy moment, a dropped connection) has passed. If the file itself is at fault — one bad price date is enough — fix the workbook and pick the corrected file instead; retrying the unchanged file will fail the same way. The same applies to a failed export: the **Export to Excel** button simply runs it again.
 
 ### Reporting a Problem
 

@@ -100,6 +100,8 @@ The backend creates `data/vesting.db` (SQLite) automatically on first run. The d
 
 ### OIDC Provider Configuration
 
+The ID token must contain a nonblank string subject, an `email` without surrounding whitespace and the JSON boolean `email_verified: true`. A username cannot substitute for a verified address. Providers that return verification as a string must map it to a boolean before sign-in. Optional `name` and `picture` claims must be strings or null.
+
 Set `OIDC_PROVIDERS` to a JSON array of provider objects:
 
 ```bash
@@ -225,6 +227,8 @@ On a push to `staging` or `main`, or on a manual run, Deploy calls Test on the e
 
 Staging VPS jobs queue together. Duplicate jobs for one production commit queue together while different commits can await approval independently. The VPS lock and branch check still protect each checkout. After a successful branch deployment, a separate job creates and verifies a lightweight Git tag named `deployed/staging/<run-id>` or `deployed/production/<run-id>`. Only that job receives `contents: write`. See [rollback procedures](../OPERATIONS.md#rolling-back-after-a-failed-deploy) if tagging fails.
 
+**Timeline recovery.** Redis timeline keys use the `timeline:v2:` prefix. The stored checksum covers the build, account, input hash and serialized events. A mismatched or unreadable entry triggers recalculation from the account records. If Redis rejects the replacement, the current request can still use the result in memory. Older entries expire after 24 hours. The checksum detects accidental corruption and does not authenticate Redis. Keep Redis access restricted.
+
 **Cache warming.** GitHub scopes caches written during PR runs to the PR's own ref. `.github/workflows/warm-cache.yml` runs on pushes to `staging` and `main` and installs dependencies without running tests, so later PRs can restore a cache from their base branch. Keep its cache keys identical to the ones in `test.yml`.
 
 For the full ops guide — uptime monitoring, backup strategy, SSH hardening, and incident runbook — see **[OPERATIONS.md](../OPERATIONS.md)**.
@@ -304,6 +308,12 @@ The normal run skips the staging-only workspace cases and encrypted reporting
 until those dedicated runs. The screenshot catalog is opt-in except for the
 selected card and settings tests. The submission recording is a separate
 opt-in task. Other skips fail CI, as does any skip in a dedicated run.
+
+Run the normal suite first. Its attempt log records the destination phase
+for each required skip. Each dedicated run reads that log for the same
+GitHub SHA and checks that the final attempt for every deferred Playwright
+test ID passed. An empty mapping fails the run. When changing the card
+selection, keep the workflow's grep and the reporter's filter in sync.
 
 When adding a required capture, update [the reporter](../scripts/browser-evidence.cjs),
 its [tests](../scripts/browser-evidence.test.cjs) and the matching upload paths in

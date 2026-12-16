@@ -42,7 +42,7 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(breakdown.getByText('Short-term loss').locator('..')).toHaveText(/-\$300\.00/)
       await expect(breakdown.getByText('Long-term gain after offset × 25.36%').locator('..'))
         .toHaveText(/\$100\.00 → \$25\.36/)
-      await expect(breakdown.getByText('NIIT (3.8%) on $100.00').locator('..'))
+      await expect(breakdown.getByText('NIIT (3.80%) on $100.00').locator('..'))
         .toHaveText(/\$3\.80/)
 
       const audit = await new AxeBuilder({ page })

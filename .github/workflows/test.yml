@@ -346,6 +346,7 @@ jobs:
             frontend/test-results/**/sale-sizing-*.png
             frontend/test-results/**/sale-target-*.png
             frontend/test-results/**/sale-outcome-*.png
+            frontend/test-results/**/sale-niit-*.png
             frontend/test-results/**/reviewer-reset-confirm-*.png
           if-no-files-found: error
           retention-days: 14

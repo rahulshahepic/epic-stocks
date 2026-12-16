@@ -11,6 +11,7 @@ picks correctly from a list.
 """
 from bisect import bisect_right
 from datetime import date
+import math
 
 from scaffold.models import Grant, Loan, Price, Sale
 from scaffold.oauth.scopes import COMP_READ, EQUITY_READ
@@ -477,6 +478,24 @@ def _estimate_sale(ctx: ToolContext, args: dict):
         raise ValueError("'shares' must be greater than zero")
 
     sale_date = _opt_date(args, "sale_date")
+    niit_filing_status = args.get("niit_filing_status") or None
+    allowed_statuses = {
+        "single", "married_filing_jointly", "married_filing_separately",
+        "head_of_household", "qualifying_surviving_spouse",
+    }
+    if niit_filing_status is not None and (
+        not isinstance(niit_filing_status, str) or niit_filing_status not in allowed_statuses
+    ):
+        raise ValueError(
+            "'niit_filing_status' must be single, married_filing_jointly, "
+            "married_filing_separately, head_of_household, or "
+            "qualifying_surviving_spouse"
+        )
+    niit_pre_sale_magi = _opt_float(args, "niit_pre_sale_magi")
+    if niit_pre_sale_magi is not None and (
+        not math.isfinite(niit_pre_sale_magi) or not 0 <= niit_pre_sale_magi <= 100_000_000
+    ):
+        raise ValueError("'niit_pre_sale_magi' must be between zero and 100,000,000")
     loan_id = _opt_int(args, "loan_id")
     if loan_id is not None and not ctx.db.query(Loan).filter(
         Loan.id == loan_id, Loan.user_id == owner.id,
@@ -490,6 +509,8 @@ def _estimate_sale(ctx: ToolContext, args: dict):
         loan_id=loan_id,
         grant_year=None,
         grant_type=None,
+        niit_filing_status=niit_filing_status,
+        niit_pre_sale_magi=niit_pre_sale_magi,
         user=owner,
         db=ctx.db,
     )
@@ -518,6 +539,21 @@ register(Tool(
         },
         "sale_date": {"type": "string", "description": "Date of the sale (YYYY-MM-DD). Defaults to today."},
         "loan_id": {"type": "integer", "description": "Check whether the proceeds would clear this loan."},
+        "niit_filing_status": {
+            "type": "string",
+            "enum": [
+                "single", "married_filing_jointly", "married_filing_separately",
+                "head_of_household", "qualifying_surviving_spouse",
+            ],
+            "description": "Tax filing status used for the federal NIIT threshold.",
+        },
+        "niit_pre_sale_magi": {
+            "type": "number",
+            "description": (
+                "Estimated household modified adjusted gross income before this sale. "
+                "The sale's net gain is added exactly once. Omit for a conservative maximum-NIIT quote."
+            ),
+        },
         "account": ACCOUNT_PROPERTY,
     }, required=["price_per_share"]),
     scope=EQUITY_READ,

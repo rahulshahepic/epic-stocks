@@ -189,6 +189,23 @@ Two ways to size a sale:
 
 [Share-count estimate at the long-term holding boundary (light)](../screenshots/sale-sizing-light-mobile.png) · [Dark mode](../screenshots/sale-sizing-dark-mobile.png)
 
+#### NIIT and household income
+
+The sale form starts with the selected year's saved salary and cash bonuses from
+the **Compensation Calculator**. Choose a federal filing status, then add spouse
+income, other household income and pretax deductions, or enter projected
+household MAGI before the sale directly. The estimate adds the proposed sale's
+net investment gain once and applies the filing-status NIIT threshold to the
+lesser of that gain and the amount above the threshold.
+
+If filing status or pre-sale MAGI is unavailable, the form labels the result a
+**Quick quote** and conservatively assumes the entire net gain is exposed to
+NIIT. Realized short- and long-term losses are netted first. The tax breakdown
+shows capital-gains tax and NIIT separately, including the income and threshold
+used for a threshold-based estimate.
+
+[NIIT household assumptions (light)](../screenshots/sale-niit-light-mobile.png) · [Dark mode](../screenshots/sale-niit-dark-mobile.png)
+
 #### Lot Selection Methods
 
 When you sell, the app needs to know which lots are consumed first. This matters because lots held longer may qualify for the lower long-term capital gains rate.

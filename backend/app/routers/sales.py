@@ -8,7 +8,10 @@ from database import get_db
 from scaffold.models import (
     DEFAULT_LT_HOLDING_DAYS, DEFAULT_SALE_LOT_ORDER, User, Grant, Loan, Price, Sale, TaxSettings, GrantProgramSettings,
 )
-from schemas import SaleOrder, SalePreview, SaleCreate, SaleUpdate, SaleOut, TaxSettingsRead, TaxSettingsUpdate, TaxBreakdown
+from schemas import (
+    MAX_SHARES, NiitFilingStatus, SaleOrder, SalePreview, SaleCreate, SaleUpdate, SaleOut,
+    TaxSettingsRead, TaxSettingsUpdate, TaxBreakdown,
+)
 from scaffold.auth import get_current_user
 from scaffold.quota import check_row_quota
 from app.sales_engine import compute_sale_tax, build_fifo_lots, compute_grossup_shares, is_long_term_holding
@@ -124,6 +127,9 @@ def _sale_specs_for_user(user: User, db: Session):
             "state_lt_cg_rate": s.state_lt_cg_rate if s.state_lt_cg_rate is not None else ts.state_lt_cg_rate,
             "state_st_cg_rate": s.state_st_cg_rate if s.state_st_cg_rate is not None else ts.state_st_cg_rate,
             "lt_holding_days": s.lt_holding_days if s.lt_holding_days is not None else ts.lt_holding_days,
+            "niit_filing_status": s.niit_filing_status,
+            "niit_pre_sale_magi": s.niit_pre_sale_magi,
+            "niit_income_source": s.niit_income_source,
         },
     } for s in sales_db]
     return specs, loan_grant_by_id, ts, flexible_enabled
@@ -244,6 +250,11 @@ def _validate_payoff_coverage(
             "state_st_cg_rate", "lt_holding_days",
         )
     }
+    rates.update({
+        "niit_filing_status": sale_values.get("niit_filing_status"),
+        "niit_pre_sale_magi": sale_values.get("niit_pre_sale_magi"),
+        "niit_income_source": sale_values.get("niit_income_source"),
+    })
     candidate_id = -1
     specs.append({
         "id": candidate_id,
@@ -338,6 +349,7 @@ def update_sale(sale_id: int, body: SaleUpdate, user: User = Depends(get_current
                 "federal_income_rate", "federal_lt_cg_rate",
                 "federal_st_cg_rate", "niit_rate", "state_income_rate",
                 "state_lt_cg_rate", "state_st_cg_rate", "lt_holding_days",
+                "niit_filing_status", "niit_pre_sale_magi", "niit_income_source",
             )
         }
         values.update(body.model_dump(exclude_unset=True))
@@ -500,6 +512,10 @@ def estimate_sale(
     loan_id: int | None = Query(default=None),
     grant_year: int | None = Query(default=None),
     grant_type: str | None = Query(default=None),
+    niit_filing_status: NiitFilingStatus | None = Query(default=None),
+    niit_pre_sale_magi: float | None = Query(
+        default=None, ge=0, le=100_000_000, allow_inf_nan=False,
+    ),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -533,7 +549,13 @@ def estimate_sale(
     timeline = sale_aware_timeline(user, db, as_of)
 
     return estimate_sale_from_timeline(
-        timeline, as_of, {**ts, "lot_selection_method": method},
+        timeline, as_of, {
+            **ts,
+            "lot_selection_method": method,
+            "niit_filing_status": niit_filing_status,
+            "niit_pre_sale_magi": niit_pre_sale_magi,
+            "niit_income_source": "direct" if niit_pre_sale_magi is not None else None,
+        },
         price_per_share=price_per_share, shares=shares, target_net_cash=target_net_cash,
         loan_balance=loan_balance, has_loan=bool(loan_id), grant_year=gy, grant_type=gt,
     )
@@ -561,6 +583,11 @@ def preview_sale(body: SalePreview, user: User = Depends(get_current_user), db: 
     )
     rates = {key: getattr(body, key) if getattr(body, key) is not None else getattr(settings, key)
              for key in WI_DEFAULTS if key.endswith("_rate") or key == "lt_holding_days"}
+    rates.update({
+        "niit_filing_status": body.niit_filing_status,
+        "niit_pre_sale_magi": body.niit_pre_sale_magi,
+        "niit_income_source": body.niit_income_source,
+    })
     timeline = sale_aware_timeline(user, db, body.date, body.exclude_sale_id)
     manual = None
     if body.lot_overrides:
@@ -582,27 +609,42 @@ def estimate_sale_from_timeline(timeline, as_of, ts, *, price_per_share, shares=
                            grant_year=grant_year, grant_type=grant_type, lt_holding_days=lt_days)
     if as_of > date.today():
         actual = None
+    def quote(candidate_shares: int):
+        sale_dict = {"date": as_of, "shares": candidate_shares, "price_per_share": price_per_share}
+        tax_result = compute_sale_tax(timeline, sale_dict, ts, lot_order=lot_order,
+                                      grant_year=grant_year, grant_type=grant_type, prebuilt_lots=lots)
+        gross_proceeds = round(candidate_shares * price_per_share, 2)
+        estimated_tax = round(tax_result.get("estimated_tax", 0.0), 2)
+        net_proceeds = round(gross_proceeds - (estimated_tax if actual is None else actual), 2)
+        return gross_proceeds, estimated_tax, net_proceeds, tax_result
+
     if shares is not None:
         shares_needed = shares
     elif actual is not None:
         shares_needed = math.ceil((target_net_cash + actual) / price_per_share)
     else:
-        shares_needed = compute_grossup_shares(
+        # The lot walk is a conservative upper bound.  Binary-search the exact
+        # rounded tax result so an offsetting loss or an unused NIIT threshold
+        # cannot make the target-cash planner sell unnecessary shares.
+        low = max(0, math.ceil((target_net_cash or 0.0) / price_per_share))
+        if low > MAX_SHARES:
+            raise HTTPException(422, "Target net cash requires more than 10,000,000 shares")
+        high = min(MAX_SHARES, max(low, compute_grossup_shares(
             lots, target_net_cash or 0.0, price_per_share, as_of, ts, tax_unvested=True,
-        )
-    # Like the loan payoff path, verify the sizing against the actual rounded
-    # tax calculation. Explicit share-count estimates always price that count.
-    target = target_net_cash if shares is None else None
-    for attempt in range(20):
-        sale_dict = {"date": as_of, "shares": shares_needed, "price_per_share": price_per_share}
-        tax_result = compute_sale_tax(timeline, sale_dict, ts, lot_order=lot_order,
-                                      grant_year=grant_year, grant_type=grant_type, prebuilt_lots=lots)
-        gross_proceeds = round(shares_needed * price_per_share, 2)
-        estimated_tax = round(tax_result.get("estimated_tax", 0.0), 2)
-        net_proceeds = round(gross_proceeds - (estimated_tax if actual is None else actual), 2)
-        if not target or net_proceeds >= target or price_per_share <= 0 or attempt == 19:
-            break
-        shares_needed += max(1, math.ceil((target - net_proceeds) / price_per_share))
+        )))
+        while quote(high)[2] < (target_net_cash or 0.0):
+            if high >= MAX_SHARES:
+                raise HTTPException(422, "Target net cash cannot be reached with these tax assumptions")
+            high = min(MAX_SHARES, max(high + 1, high * 2))
+        while low < high:
+            mid = (low + high) // 2
+            if quote(mid)[2] >= (target_net_cash or 0.0):
+                high = mid
+            else:
+                low = mid + 1
+        shares_needed = low
+
+    gross_proceeds, estimated_tax, net_proceeds, tax_result = quote(shares_needed)
 
     return {
         "shares_needed": shares_needed,
@@ -611,6 +653,12 @@ def estimate_sale_from_timeline(timeline, as_of, ts, *, price_per_share, shares=
         "net_proceeds": net_proceeds,
         "covers_loan": net_proceeds >= loan_balance if loan_balance > 0 else None,
         "loan_balance": loan_balance if has_loan else None,
+        "niit_taxable_gain": tax_result["niit_taxable_gain"],
+        "niit_tax": tax_result["niit_tax"],
+        "niit_threshold": tax_result["niit_threshold"],
+        "niit_pre_sale_magi": tax_result["niit_pre_sale_magi"],
+        "niit_filing_status": tax_result["niit_filing_status"],
+        "niit_assumption": tax_result["niit_assumption"],
     }
 
 

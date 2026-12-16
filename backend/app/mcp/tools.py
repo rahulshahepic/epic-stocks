@@ -56,6 +56,8 @@ class Tool:
     staging_only: bool = False
     financial_output: bool = False
     additional_scopes: tuple[str, ...] = ()
+    discoverable: bool = True  # Legacy names remain callable without consuming catalog slots.
+    operations: dict[str, "Tool"] | None = None  # Fixed, same-scope Admin group allowlist.
 
     def missing_scope(self, granted: list[str]) -> str | None:
         return next((scope for scope in (self.scope, *self.additional_scopes)
@@ -106,7 +108,7 @@ def visible_to(connector: Connector) -> list[Tool]:
     admin = not connector.user.is_synthetic and connector.user.email.lower() in get_admin_emails()
     from scaffold.reviewers import identity as reviewer_identity
     return [t for t in REGISTRY.values()
-            if t.missing_scope(connector.scopes) is None
+            if t.discoverable and t.missing_scope(connector.scopes) is None
             and available_in_environment(t)
             and (not t.staging_only or not reviewer_identity(connector.user))
             and (t.scope not in ADMIN_SCOPES or admin)]

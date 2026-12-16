@@ -86,10 +86,10 @@ def test_generic_consent_and_shared_fixture(stage, db_session, admin_permissions
     first_client_tools = {t["name"] for t in _rpc(stage, first_client, "tools/list")["tools"]}
     second_client_tools = {t["name"] for t in _rpc(stage, second_client, "tools/list")["tools"]}
     if admin_permissions != "test-only":
-        assert review_tools | {"admin_deployment_status", "admin_set_report_status"} <= first_client_tools
+        assert review_tools | {"admin_deployment_status", "admin_triage"} <= first_client_tools
         assert ("admin_private_report" in first_client_tools) == (admin_permissions == "direct-sensitive")
         assert review_tools | {"admin_deployment_status"} <= second_client_tools
-        assert not {"admin_set_report_status", "admin_private_report"} & second_client_tools
+        assert not {"admin_triage", "admin_private_report"} & second_client_tools
         assert call(stage, first_client, "admin_deployment_status")["environment"] == "staging"
     else:
         assert first_client_tools == second_client_tools == review_tools
@@ -304,3 +304,16 @@ def test_local_ci_browser_can_pair_only_pr_fixture(stage, db_session, monkeypatc
         assert pair_browser(stage, token, account, pair)["account_id"] == account
         assert finish(browser, pair, "http://127.0.0.1:8000").status_code == 303
         assert browser.get("/api/me").json()["test_user_account"]["id"] == account
+
+
+def test_full_staging_admin_catalog_has_discovery_headroom(stage):
+    token = _connect_admin(stage, [TEST_SCOPE, "admin:read", "admin:write",
+                                   "admin:operate", "admin:reports:sensitive"])["access_token"]
+    tools = _rpc(stage, token, "tools/list")["tools"]
+    names = {tool["name"] for tool in tools}
+    print(f"Full staging Admin MCP tool catalog: {len(names)} tools")
+    # Keep headroom below clients that expose at most 128 tools.
+    assert len(names) == len(tools)
+    assert len(names) <= 60
+    assert {"admin_prepare_review_account", "admin_pair_review_browser",
+            "admin_manage_content", "admin_deployment_status", "admin_triage", "admin_private_report"} <= names

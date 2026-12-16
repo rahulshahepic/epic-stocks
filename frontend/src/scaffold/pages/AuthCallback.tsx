@@ -1,3 +1,4 @@
+import InvitationRequest, { type PendingInvitation } from '../components/InvitationRequest.tsx'
 import { publicUsage } from '../../app/productUsage.ts'
 import { measurementEvent } from '../onboarding.ts'
 import { useEffect, useRef, useState } from 'react'
@@ -13,6 +14,7 @@ export default function AuthCallback() {
   const navigate = useNavigate()
   const { openReport } = useReportProblem()
   const [exchangeError, setExchangeError] = useState<string | null>(null)
+  const [request, setRequest] = useState<{ invitation: PendingInvitation; finish: () => void } | null>(null)
   // The authorization code is single-use. Reading the stored PKCE material is
   // async, so without this guard StrictMode's double-invoked effect can get two
   // exchanges in flight before either clears the material, and the second fails.
@@ -59,14 +61,17 @@ export default function AuthCallback() {
       // Check if there's a pending invitation to accept
       const inviteToken = await platform.storage.get('invite_token')
       const inviteCode = await platform.storage.get('invite_code')
+      let invitation: PendingInvitation | undefined
       if (inviteToken || inviteCode) {
         await platform.storage.remove('invite_token')
         await platform.storage.remove('invite_code')
         try {
-          await api.acceptInvite({
+          const input = {
             token: inviteToken ?? undefined,
             code: inviteCode ?? undefined,
-          })
+          }
+          const result = await api.acceptInvite(input)
+          if (result.status === 'confirmation_required' || result.status === 'requested') invitation = { input, result }
         } catch {
           // Acceptance failed (expired, already used, etc.) — continue to home
         }
@@ -95,15 +100,19 @@ export default function AuthCallback() {
       // screen, today. Return them to it rather than to the dashboard. It is a
       // server-rendered route, so this is a navigation, not a router push.
       const next = await takeNext()
-      if (next) {
-        if (['/connect-ai', '/import', '/retirement', '/comp-calculator'].includes(next)) navigate(next, { replace: true })
-        else window.location.assign(next)
-        return
+      function finish() {
+        if (next && !['/connect-ai', '/import', '/retirement', '/comp-calculator'].includes(next)) {
+          window.location.assign(next)
+        } else {
+          navigate(next || '/', { replace: true })
+        }
       }
-
-      navigate('/', { replace: true })
+      if (invitation) setRequest({ invitation, finish })
+      else finish()
     })()
   }, [navigate, code, state, urlError])
+
+  if (request) return <InvitationRequest invitation={request.invitation} onExit={request.finish} />
 
   if (error) {
     return (

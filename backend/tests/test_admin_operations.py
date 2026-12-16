@@ -148,7 +148,7 @@ def test_operator_tools_reject_unrecognized_arguments(client):
 
     _, call = _admin_session(client, OPERATOR)
     for tool in REGISTRY.values():
-        if tool.scope == ADMIN_OPERATE:
+        if tool.scope == ADMIN_OPERATE and not tool.staging_only:  # Staging probe tested with its own deployment settings.
             assert "Unexpected argument" in call(tool.name, {"unknown": True}, ok=False)
 
 
@@ -190,3 +190,47 @@ def test_operator_rotation_failure_then_retry(client, db_session):
     assert result["completed"] and result["steps"][-1] == "done"
     rows = db_session.query(AdminActionJournal).filter_by(action="rotate_key").order_by(AdminActionJournal.id)
     assert [row.outcome for row in rows] == ["failed", "ok"]
+
+
+def test_operator_reset_revokes_requested_invitation(client, make_client):
+    _, call = _admin_session(client, OPERATOR)
+    with make_client("owner@example.com") as owner, make_client("guest@example.com") as guest:
+        user_id = owner.get("/api/me").json()["id"]
+        inv = owner.post("/api/sharing/invite", json={"email": "recipient@example.com"}).json()
+        req = {"code": inv["short_code"], "request_access": True, "invitee_account_email": "guest@example.com"}
+        assert guest.post("/api/sharing/accept", json=req).json()["status"] == "requested"
+        result = call("admin_reset_invitations", {"user_id": user_id})
+        assert result["result"] == {"revoked_sent": 1, "access_removed": 0}
+        assert owner.get("/api/sharing/sent").json()[0]["status"] == "revoked"
+        assert guest.get("/api/me").json()["shared_accounts"] == []
+
+
+def test_invitation_probe_is_staging_only_and_isolated(client, monkeypatch, db_session):
+    import json
+    from scaffold.models import Invitation, User
+    from tests.test_mcp_admin import _connect_admin
+
+    register_user(client, "admin@example.com")
+    monkeypatch.setenv("DOMAIN", "staging.epic-stocks.com")
+    monkeypatch.setenv("APP_ENV", "production")
+    token = _connect_admin(client, OPERATOR)["access_token"]
+    name = "admin_check_invitation_reset"
+
+    def listed():
+        return name in {t["name"] for t in _rpc(client, token, "tools/list")["tools"]}
+
+    def call(args, access_token=token):
+        return _rpc(client, access_token, "tools/call", {"name": name, "arguments": args})["content"][0]["text"]
+
+    assert not listed()
+    monkeypatch.setenv("APP_ENV", "staging")
+    monkeypatch.setenv("COMMIT_SHA", "fixture-build")
+    assert listed()
+    assert "Unexpected argument" in call({"user_id": 1})
+    before = db_session.query(User).count()
+    for _ in range(2):
+        assert json.loads(call({})) == {"environment": "staging", "api_build": "fixture-build",
+                                        "revoked_sent": 1, "access_removed": 1, "remaining_requests": 0}
+    assert db_session.query(User).count() == before
+    assert db_session.query(Invitation).count() == 0
+    assert "admin:operate" in call({}, _connect_admin(client, WRITE)["access_token"])

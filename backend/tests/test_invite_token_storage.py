@@ -1,13 +1,5 @@
 """Invitation secrets must not be readable from the database.
 
-An invitation token is a bearer credential for someone's financial data, and
-acceptance deliberately does not require the accepting account's email to match
-the invited one — the invitation email says so in as many words, because people
-sign in with whatever account they have. That makes the stored token the whole
-of the security boundary, and it used to sit in `invitations` as plaintext:
-anyone who could read the table (a dump, a backup, a replica) could redeem every
-pending invitation from any account they controlled.
-
 The token is now stored as an HMAC verifier. The short code is too, plus a
 sealed copy, because the sent-invitations list shows the inviter their code.
 """
@@ -103,6 +95,7 @@ def test_the_emailed_token_is_accepted(client, make_client, sent_invites):
         resp = bob.post("/api/sharing/accept", json={"token": raw_token})
 
     assert resp.status_code == 200, resp.text
+    assert resp.json()["status"] == "accepted"
 
 
 def test_invite_info_resolves_the_emailed_token(client, sent_invites):
@@ -214,3 +207,30 @@ def test_the_sent_list_survives_an_unreadable_code(client, db_session, sent_invi
 
     assert resp.status_code == 200
     assert resp.json()[0]["short_code"] is None
+
+
+def test_emailed_token_requires_approval_for_other_account(client, make_client, sent_invites, db_session):
+    from datetime import datetime, timedelta, timezone
+    from scaffold.models import Invitation, User
+
+    register_user(client, "owner@test.com")
+    inv = _invite(client).json()
+    path = f"/api/sharing/invite/{inv['id']}/approve"
+    with make_client("other@test.com") as guest:
+        token = sent_invites[0]["token"]
+        preview = guest.post("/api/sharing/accept", json={"token": token})
+        assert preview.json()["status"] == "confirmation_required"
+        sent = client.get("/api/sharing/sent").json()[0]
+        assert sent["status"] == "pending" and sent["invitee_account_email"] is None
+        req = {"token": token, "request_access": True, "invitee_account_email": "other@test.com"}
+        assert guest.post("/api/sharing/accept", json=req).json()["status"] == "requested"
+        account_id = guest.get("/api/me").json()["id"]
+        approval = {"invitee_account_email": "other@test.com", "invitee_id": account_id}
+        db_session.get(User, account_id).email = "changed@test.com"
+        db_session.commit()
+        assert client.post(path, json=approval).status_code == 409
+        db_session.get(User, account_id).email = "other@test.com"
+        db_session.get(Invitation, inv["id"]).expires_at = datetime.now(timezone.utc) - timedelta(hours=1)
+        db_session.commit()
+        assert client.post(path, json=approval).status_code == 410
+        assert guest.get("/api/me").json()["shared_accounts"] == []

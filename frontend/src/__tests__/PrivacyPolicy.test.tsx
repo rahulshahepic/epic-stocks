@@ -43,3 +43,9 @@ describe('Privacy policy', () => {
     expect(screen.getByText(/read, computed from, and discarded/i)).toBeInTheDocument()
   })
 })
+
+it('explains when a sharing request needs approval', () => {
+  renderPolicy()
+  expect(screen.getByText(/A verified email matching the invitation gives immediate access/))
+    .toHaveTextContent(/only view your data after you approve that account/)
+})

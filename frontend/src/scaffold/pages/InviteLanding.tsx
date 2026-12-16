@@ -1,3 +1,4 @@
+import InvitationRequest, { type PendingInvitation } from '../components/InvitationRequest.tsx'
 import { useEffect, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { ReportProblemLink } from '../components/ReportProblem.tsx'
@@ -16,6 +17,7 @@ export default function InviteLanding() {
   const [searchParams] = useSearchParams()
   const token = searchParams.get('token')
   const code = searchParams.get('code')
+  const [request, setRequest] = useState<PendingInvitation | null>(null)
   const [info, setInfo] = useState<InviteInfoResult | null>(null)
   const [lookupError, setLookupError] = useState<string | null>(null)
   const [providers, setProviders] = useState<Array<{ name: string; label: string }>>([])
@@ -46,8 +48,13 @@ export default function InviteLanding() {
 
   useEffect(() => {
     if (!info?.valid || !isLoggedIn()) return
-    api.acceptInvite({ token: token ?? undefined, code: code ?? undefined })
-      .then(() => {
+    const input = { token: token ?? undefined, code: code ?? undefined }
+    api.acceptInvite(input)
+      .then(result => {
+        if (result.status === 'confirmation_required' || result.status === 'requested') {
+          setRequest({ input, result })
+          return
+        }
         navigate('/', { replace: true })
       })
       .catch(e => {
@@ -63,9 +70,14 @@ export default function InviteLanding() {
   // If not logged in, store token and show login options
   useEffect(() => {
     if (info?.valid && !isLoggedIn()) {
-      if (token) void platform.storage.set('invite_token', token)
-      else if (code) void platform.storage.set('invite_code', code)
-      api.getProviders().then(setProviders).catch(() => setProviders([]))
+      // The callback must never prefer a token from a previously opened invitation.
+      const store = token
+        ? [platform.storage.remove('invite_code'), platform.storage.set('invite_token', token)]
+        : [platform.storage.remove('invite_token'), platform.storage.set('invite_code', code!)]
+      Promise.all(store)
+        .then(() => api.getProviders())
+        .then(setProviders)
+        .catch(() => setLookupError('Could not start sign-in. Open the invitation again.'))
     }
   }, [info, token, code])
 
@@ -78,6 +90,8 @@ export default function InviteLanding() {
       setLookupError('Sign-in failed. Please try again.')
     }
   }
+
+  if (request) return <InvitationRequest invitation={request} onExit={() => navigate('/', { replace: true })} />
 
   if (loading || accepting) {
     return (
@@ -120,7 +134,7 @@ export default function InviteLanding() {
                 <strong>{info.inviter_name}</strong> has invited you to view their equity vesting data.
               </p>
               <p className="text-xs text-cs-muted">
-                Sign in with any account to accept this invitation. Your sign-in account does not need to match the email this was sent to.
+                Sign in with the invited email for immediate access if verified. Otherwise, you can request access and the sender must approve your account.
               </p>
             </Card>
 

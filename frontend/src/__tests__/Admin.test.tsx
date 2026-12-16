@@ -621,3 +621,25 @@ describe('Admin', () => {
     })
   })
 })
+
+it('lets an admin reset an outstanding request before any access is granted', async () => {
+  mockFetch({
+    '/api/admin/stats': STATS, '/api/admin/users': USERS_RESPONSE, '/api/admin/blocked': [],
+    '/api/admin/users/2/detail': {
+      ...USER_DETAIL_REGULAR,
+      invitations_sent: [{ id: 9, invitee_email: 'pat@example.org', status: 'requested' }],
+    },
+    '/api/admin/users/2/reset-invitations': { revoked_sent: 1, access_removed: 0 },
+  })
+  vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
+  const result = vi.spyOn(window, 'alert').mockImplementation(() => {})
+  renderPage('#users')
+  await userEvent.click(await screen.findByRole('button', { name: /user@test.com/ }))
+  const reset = await screen.findByRole('button', { name: 'Reset Invitations' })
+  expect(screen.getByText('requested')).toBeVisible()
+  await userEvent.click(reset)
+  expect(result).not.toHaveBeenCalled()
+  await userEvent.click(reset)
+  await waitFor(() => expect(result).toHaveBeenCalledWith('Revoked 1 sent, removed 0 received.'))
+  await waitFor(() => expect(screen.getByRole("button", { name: "Close" })).toHaveFocus())
+})

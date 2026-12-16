@@ -1,4 +1,5 @@
 import { accountUsage } from '../productUsage.ts'
+import { discardTrialPreview, hasTrialPayload, pendingCarryoverAccount, saveTrialDraft, takeStashedTrialPayload } from '../trialImport.ts'
 import { DisclosureSummary } from '../../scaffold/components/ui/Disclosure.tsx'
 import { DateInput } from '../../scaffold/components/ui/DateInput.tsx'
 import ExitDateComparison from '../components/ExitDateComparison.tsx'
@@ -94,7 +95,46 @@ function OwnerPositionTour() {
   return me ? <PositionTour key={me.id} accountId={me.id} /> : null
 }
 
+/**
+ * A trial preview whose automatic save failed is still on this device,
+ * bound to the account that attempted it. Offer the explicit choices —
+ * retry the save, or discard the preview — instead of silently
+ * replaying it on a later sign-in.
+ */
+function CarryoverRecovery({ onRecovered, onDiscarded }: { onRecovered: () => void; onDiscarded: () => void }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  async function retry() {
+    setBusy(true); setError('')
+    try {
+      const draft = await takeStashedTrialPayload()
+      if (!draft) { onDiscarded(); return }
+      await saveTrialDraft(draft)
+      onRecovered()
+    } catch {
+      setError('That still didn’t save. You can discard the preview, or import the files from the Import page instead.')
+      setBusy(false)
+    }
+  }
+  async function discard() {
+    setBusy(true)
+    await discardTrialPreview()
+    onDiscarded()
+  }
+  return (
+    <div role="alert" className="mb-4 rounded-xl border border-cs-border p-4 text-sm text-cs-text">
+      <p>We couldn’t save your preview automatically. It’s still on this device, kept for your account.</p>
+      {error && <p className="mt-2">{error}</p>}
+      <div className="mt-3 flex flex-wrap gap-3">
+        <button type="button" disabled={busy} onClick={() => void retry()} className="inline-flex min-h-11 items-center rounded-lg border border-cs-border-strong px-3 font-semibold text-cs-brand dark:text-rose-300 disabled:opacity-50">Retry saving my preview</button>
+        <button type="button" disabled={busy} onClick={() => void discard()} className="inline-flex min-h-11 items-center rounded-lg border border-cs-border-strong px-3 font-semibold text-cs-text disabled:opacity-50">Discard the preview</button>
+      </div>
+    </div>
+  )
+}
+
 export default function Dashboard() {
+  const me = useMe()
   const config = useConfig()
   const { viewing } = useViewing()
   const { hash } = useLocation()
@@ -115,6 +155,7 @@ export default function Dashboard() {
   const today = useToday()
   const [importSaved, setImportSaved] = useState(false)
   const [carryover, setCarryover] = useState('')
+  const [carryoverRecoverable, setCarryoverRecoverable] = useState(false)
   useEffect(() => {
     if (vid) return
     let active = true
@@ -125,6 +166,25 @@ export default function Dashboard() {
     })
     return () => { active = false }
   }, [vid])
+  // A retained failed preview is recoverable when its stash is still
+  // here and it is bound to this account (or to no known account yet).
+  const myEmail = me?.email
+  useEffect(() => {
+    if (vid || !myEmail) return
+    let active = true
+    void (async () => {
+      const pending = await pendingCarryoverAccount()
+      const present = await hasTrialPayload()
+      if (!active) return
+      if (present && pending && (pending === myEmail || pending === 'unknown')) {
+        setCarryover(prev => prev || 'failed')
+        setCarryoverRecoverable(true)
+      } else if (present && !pending) {
+        setCarryoverRecoverable(true)
+      }
+    })()
+    return () => { active = false }
+  }, [vid, myEmail])
 
   const fetchEvents = useCallback(() => vid ? api.getSharedEvents(vid) : api.getEvents(), [vid])
   const fetchPrices = useCallback(() => vid ? api.getSharedPrices(vid) : api.getPrices(), [vid])
@@ -383,7 +443,10 @@ export default function Dashboard() {
   </div>
 
   if (isEmpty && !readOnly) {
-    return <>{(carryover === 'failed' || carryover === 'expired') && <p role="alert" className="mb-4 rounded-xl border border-cs-border p-4 text-sm text-cs-text">{carryover === 'expired' ? 'Your preview expired after 30 minutes.' : 'We couldn’t save your preview automatically.'} Import your files again below; your account is ready.</p>}<GetStarted onImported={() => { setImportSaved(true); reloadEvents(); reloadPrices(); reloadLoans(); reloadDash(); reloadCharts(); reloadTaxSettings() }} /><div className="mt-4">{recordLinks}</div></>
+    return <>{carryover === 'expired' && <p role="alert" className="mb-4 rounded-xl border border-cs-border p-4 text-sm text-cs-text">Your preview expired after 30 minutes. Import your files again below; your account is ready.</p>}
+      {carryover === 'failed' && (carryoverRecoverable
+        ? <CarryoverRecovery onRecovered={() => { setCarryoverRecoverable(false); setCarryover('saved'); setImportSaved(true); reloadEvents(); reloadPrices(); reloadLoans(); reloadDash(); reloadCharts(); reloadTaxSettings() }} onDiscarded={() => { setCarryoverRecoverable(false); setCarryover('') }} />
+        : <p role="alert" className="mb-4 rounded-xl border border-cs-border p-4 text-sm text-cs-text">We couldn’t save your preview automatically. Import your files again below; your account is ready.</p>)}<GetStarted onImported={() => { void discardTrialPreview(); setCarryoverRecoverable(false); setImportSaved(true); reloadEvents(); reloadPrices(); reloadLoans(); reloadDash(); reloadCharts(); reloadTaxSettings() }} /><div className="mt-4">{recordLinks}</div></>
   }
 
   if (isEmpty && readOnly) {
@@ -561,7 +624,9 @@ export default function Dashboard() {
       {carryover === 'review' && <p role="status" className="text-sm text-cs-text">Your existing records were preserved. Your preview contains corrections that were not saved automatically. <Link to="/import" className="underline">Review those changes in Import</Link>.</p>}
       {carryover === 'matched' && <p role="status" className="text-sm text-cs-text">Your preview already matches your saved records. Here’s your position.</p>}
       {carryover === 'expired' && <p role="status" className="text-sm text-cs-text">Your preview expired after 30 minutes. <Link to="/import" className="underline">Import the files again</Link> to review and save them.</p>}
-      {carryover === 'failed' && <p role="alert" className="text-sm text-cs-text">We couldn’t save your preview automatically. <Link to="/import" className="underline">Import your files again</Link> to review and save it.</p>}
+      {carryover === 'failed' && (carryoverRecoverable
+        ? <CarryoverRecovery onRecovered={() => { setCarryoverRecoverable(false); setCarryover('saved'); setImportSaved(true); reloadEvents(); reloadPrices(); reloadLoans(); reloadDash(); reloadCharts(); reloadTaxSettings() }} onDiscarded={() => { setCarryoverRecoverable(false); setCarryover('') }} />
+        : <p role="alert" className="text-sm text-cs-text">We couldn’t save your preview automatically. <Link to="/import" className="underline">Import your files again</Link> to review and save it.</p>)}
       <p aria-live="polite" aria-atomic="true" className="sr-only">
         {cv && grantHoldings && <>
           {fmtFullDate(cardDate)}. {totalValue === null ? `${fmtNum(cv.total_shares)} vested shares. Stock value needs a share price.` : `Stock value ${fmt$(totalValue)}.`}

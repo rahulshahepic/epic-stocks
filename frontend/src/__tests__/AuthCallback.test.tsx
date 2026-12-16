@@ -255,6 +255,67 @@ describe('AuthCallback', () => {
     expect(await platform.storage.get('trial_carryover_result')).toBe('saved')
   })
 
+  it('binds a failed carryover to the account that attempted it', async () => {
+    vi.spyOn(api, 'exchangeCode').mockResolvedValue({ ok: true })
+    vi.spyOn(api, 'getMe').mockResolvedValue({ id: 7, email: 'owner@example.com', name: 'Owner', is_admin: false, is_content_admin: false })
+    vi.spyOn(api, 'draftChanges').mockRejectedValue(new Error('save failed'))
+    setCallbackUrl('?code=abc123&state=st-1')
+    await seedPendingLogin('st-1')
+    const draft = { grants: [{ year: 2022, type: 'Bonus', shares: 100 }], prices: [] }
+    await platform.storage.set('trial_draft', JSON.stringify(draft))
+    await platform.storage.set('trial_saved_at', String(Date.now()))
+
+    renderCallback()
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/', { replace: true }))
+    expect(await platform.storage.get('trial_carryover_account')).toBe('owner@example.com')
+    expect(await platform.storage.get('trial_draft')).toBe(JSON.stringify(draft))
+    expect(await platform.storage.get('trial_carryover_result')).toBe('failed')
+  })
+
+  it('never applies a carryover bound to a different account', async () => {
+    vi.spyOn(api, 'exchangeCode').mockResolvedValue({ ok: true })
+    vi.spyOn(api, 'getMe').mockResolvedValue({ id: 8, email: 'someone-else@example.com', name: 'Other', is_admin: false, is_content_admin: false })
+    const draftChanges = vi.spyOn(api, 'draftChanges')
+    setCallbackUrl('?code=abc123&state=st-1')
+    await seedPendingLogin('st-1')
+    const draft = { grants: [{ year: 2022, type: 'Bonus', shares: 100 }], prices: [] }
+    await platform.storage.set('trial_draft', JSON.stringify(draft))
+    await platform.storage.set('trial_saved_at', String(Date.now()))
+    await platform.storage.set('trial_carryover_account', 'owner@example.com')
+
+    renderCallback()
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/', { replace: true }))
+    expect(draftChanges).not.toHaveBeenCalled()
+    // The owner's recovery copy is untouched, and no failure is recorded
+    // against this account.
+    expect(await platform.storage.get('trial_draft')).toBe(JSON.stringify(draft))
+    expect(await platform.storage.get('trial_carryover_account')).toBe('owner@example.com')
+    expect(await platform.storage.get('trial_carryover_result')).toBeNull()
+  })
+
+  it('retries a carryover bound to this account and clears the binding', async () => {
+    vi.spyOn(api, 'exchangeCode').mockResolvedValue({ ok: true })
+    vi.spyOn(api, 'getMe').mockResolvedValue({ id: 7, email: 'owner@example.com', name: 'Owner', is_admin: false, is_content_admin: false })
+    const ADD = { kind: 'grant' as const, action: 'create' as const, values: { year: 2022 } }
+    const RES = { applied: true, changes: [], position_before: {}, position_after: {} }
+    vi.spyOn(api, 'draftChanges').mockResolvedValue({ changes: [ADD], findings: [], blocked: false })
+    vi.spyOn(api, 'previewChanges').mockResolvedValue({ ...RES, applied: false, confirm: 'tok' })
+    const apply = vi.spyOn(api, 'applyChanges').mockResolvedValue(RES)
+    setCallbackUrl('?code=abc123&state=st-1')
+    await seedPendingLogin('st-1')
+    const draft = { grants: [{ year: 2022, type: 'Bonus', shares: 100 }], prices: [] }
+    await platform.storage.set('trial_draft', JSON.stringify(draft))
+    await platform.storage.set('trial_saved_at', String(Date.now()))
+    await platform.storage.set('trial_carryover_account', 'owner@example.com')
+
+    renderCallback()
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/', { replace: true }))
+    expect(apply).toHaveBeenCalledTimes(1)
+    expect(await platform.storage.get('trial_draft')).toBeNull()
+    expect(await platform.storage.get('trial_carryover_account')).toBeNull()
+    expect(await platform.storage.get('trial_carryover_result')).toBe('saved')
+  })
+
   it('records a corrupt stash as failed instead of losing it silently', async () => {
     vi.spyOn(api, 'exchangeCode').mockResolvedValue({ ok: true })
     const draftChanges = vi.spyOn(api, 'draftChanges')

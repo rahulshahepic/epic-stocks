@@ -22,7 +22,7 @@ from app.routers.retirement import retirement_router, dashboard_prefs_router
 from scaffold.oauth import router as oauth_router
 from scaffold.oauth.router import well_known_router as oauth_well_known_router
 from app.mcp import transport as mcp_transport
-from scaffold.auth import get_current_user
+from scaffold.auth import SessionRejected, clear_session_cookies, get_current_user
 from scaffold.body_limit import BodyLimitMiddleware
 from scaffold.synthetic_accounts import SyntheticAccountBusy
 from scaffold.crypto import encryption_enabled, decrypt_user_key, set_current_key
@@ -692,6 +692,17 @@ _fastapi_app = FastAPI(
 @_fastapi_app.exception_handler(StaleDataError)
 async def stale_write_handler(request: Request, exc: StaleDataError):
     return JSONResponse(status_code=409, content={"detail": "modified_elsewhere"})
+
+
+@_fastapi_app.exception_handler(SessionRejected)
+async def session_rejected_handler(request: Request, exc: SessionRejected):
+    # The browser presented a session cookie and it was rejected: tell it
+    # to drop both cookies, or the readable auth_hint keeps claiming a
+    # session and sign-in becomes an infinite bounce.
+    response = JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
+    if request.cookies.get("session"):
+        clear_session_cookies(response)
+    return response
 
 
 def _is_admin_request(request: Request) -> bool:

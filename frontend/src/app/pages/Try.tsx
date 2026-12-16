@@ -29,8 +29,8 @@ import { useConfig } from '../../scaffold/hooks/useConfig.ts'
 import { vestedBy } from '../vesting.ts'
 import { lastTimelineDate } from './Dashboard.math.ts'
 import { platform } from '../../platform/index.ts'
-import { discardTrialPreview, hasTrialPayload, saveTrialDraft } from '../trialImport.ts'
-import { isLoggedIn } from '../../api.ts'
+import { discardTrialPreview, hasTrialPayload, markCarryoverPending, saveTrialDraft } from '../trialImport.ts'
+import { api, isLoggedIn } from '../../api.ts'
 
 type Stage = 'upload' | 'analyzing' | 'preview'
 type Tab = 'dashboard' | 'events'
@@ -516,7 +516,10 @@ export default function Try() {
       await measurementEvent('save_intent', result.measurementSequence)
       pingSaveIntent()
       if (isLoggedIn()) {
-        await discardTrialPreview()
+        // Keep the durable copy until the save lands: stash first, and
+        // saveTrialDraft clears the stash only on success, so a failed
+        // save leaves this exact draft recoverable instead of losing it.
+        await stashTrialPayload(result.draft)
         await saveTrialDraft(result.draft)
         navigate('/')
       } else {
@@ -529,6 +532,17 @@ export default function Try() {
       publicUsage('preview_save_failed')
       setFailedWorkflow('Save the pre-sign-in import preview')
       setError(e instanceof Error ? e.message : 'Could not save your preview. Your preview is still here; retry or import from your account.')
+      if (isLoggedIn()) {
+        // The durable copy is now a failed carryover for this account:
+        // bind it and leave the dashboard a recovery to offer.
+        try {
+          const me = await api.getMe()
+          await markCarryoverPending(me.email)
+        } catch {
+          await markCarryoverPending('unknown')
+        }
+        await platform.storage.set('trial_carryover_result', 'failed')
+      }
     }
   }
 

@@ -86,7 +86,23 @@ export function pingConverted(): void {
 const STORAGE_KEY = 'trial_draft'
 
 export async function discardTrialPreview(): Promise<void> {
-  await Promise.all(['trial_draft', 'trial_saved_at', 'trial_preview', 'trial_preview_expired'].map(key => platform.storage.remove(key)))
+  await Promise.all(['trial_draft', 'trial_saved_at', 'trial_preview', 'trial_preview_expired', 'trial_carryover_account', 'trial_carryover_failed'].map(key => platform.storage.remove(key)))
+}
+
+const PENDING_ACCOUNT_KEY = 'trial_carryover_account'
+
+/**
+ * The account a failed carryover belongs to. Once a save has failed for
+ * an account, the stash is never applied automatically for a different
+ * one: its owner can retry or discard it explicitly from their
+ * dashboard, and signing out discards it.
+ */
+export async function pendingCarryoverAccount(): Promise<string | null> {
+  return platform.storage.get(PENDING_ACCOUNT_KEY)
+}
+
+export async function markCarryoverPending(account: string): Promise<void> {
+  await platform.storage.set(PENDING_ACCOUNT_KEY, account)
 }
 
 /** Stashed before redirecting to sign-in so signup can save it without a re-upload. */
@@ -146,6 +162,7 @@ export async function saveTrialDraft(draft: Record<string, unknown>): Promise<vo
     pingConverted()
   }
   const outcome = additions.length ? (changes.some(c => c.action !== 'create') ? 'partial' : 'saved') : changes.length ? 'review' : 'matched'
+  await platform.storage.remove(PENDING_ACCOUNT_KEY)
   await platform.storage.set('trial_carryover_result', outcome)
   await platform.storage.remove('trial_preview')
   await platform.storage.remove(STORAGE_KEY)

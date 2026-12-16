@@ -14,7 +14,13 @@ const auth: AuthPlatform = {
   authHeaders: () => ({}),
   credentials: 'include',
   onSessionEstablished: async () => {},
-  clearSession: async () => {},
+  // The HttpOnly session cookie is the server's to clear, but the
+  // readable hint is ours: expire it whenever the session is known to
+  // be over, or it keeps claiming a session the server has rejected
+  // and the sign-in page bounces the user back to the rejecting page.
+  clearSession: async () => {
+    try { document.cookie = 'auth_hint=; Max-Age=0; path=/; SameSite=Lax' } catch { /* cookie write refused */ }
+  },
   redirectUri: () => window.location.origin + '/auth/callback',
   openAuthorizationUrl: async (url: string) => { window.location.href = url },
   // A mid-session 401 means the session died where the user stands.
@@ -23,6 +29,9 @@ const auth: AuthPlatform = {
   // deep link, the planning page, a task intent) survives the expiry
   // instead of stranding the user at the front door.
   onUnauthorized: () => {
+    // A 401 means this browser's session is not accepted: drop the
+    // hint first, so wherever we land next reads as signed out.
+    try { document.cookie = 'auth_hint=; Max-Age=0; path=/; SameSite=Lax' } catch { /* cookie write refused */ }
     const { pathname, search, hash } = window.location
     // Already on the sign-in or callback route: a failing call there
     // must not navigate again and throw away a kept destination.

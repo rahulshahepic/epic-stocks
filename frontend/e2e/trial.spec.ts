@@ -6,12 +6,18 @@
  * save routes to /login with the computed data stashed for signup to pick up.
  */
 import { test, expect } from '@playwright/test'
+import { loginAs } from './helpers'
+import AxeBuilder from '@axe-core/playwright'
+
+const AXE_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']
 import * as path from 'path'
 import { fileURLToPath } from 'url'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const CSV_PATH = path.resolve(__dirname, '../../test_data/epic_share_summary.csv')
 const PDF_PATH = path.resolve(__dirname, '../../test_data/epic_loan_statement.pdf')
+const XLSX_PATH = path.resolve(__dirname, '../../test_data/fixture.xlsx')
+const API_BASE = process.env.E2E_API_URL ?? process.env.E2E_BASE_URL ?? 'http://localhost:5173'
 
 test.describe('No-account trial (/try)', () => {
   test('reads Epic files and computes a timeline with no sign-in at all', async ({ page }) => {
@@ -114,5 +120,198 @@ test.describe('No-account trial — sign-in carryover edges', () => {
     await page.reload()
     await expect(page.getByText('Your preview expired after 30 minutes.')).toBeVisible()
     expect(await page.evaluate(() => sessionStorage.getItem('trial_draft'))).toBeNull()
+  })
+})
+
+test.describe('Signed-in trial carryover', () => {
+  async function preview(page: import('@playwright/test').Page) {
+    await page.goto('/try')
+    await page.locator('#trial-csv').setInputFiles(CSV_PATH)
+    await page.locator('#trial-pdf').setInputFiles(PDF_PATH)
+    await page.getByRole('button', { name: 'See my numbers' }).click()
+    await expect(page.getByRole('button', { name: 'Save & sign up' })).toBeVisible({ timeout: 20_000 })
+  }
+
+  async function grantCount(page: import('@playwright/test').Page): Promise<number> {
+    const resp = await page.request.get(`${API_BASE}/api/grants`)
+    expect(resp.ok()).toBeTruthy()
+    return (await resp.json() as unknown[]).length
+  }
+
+  test('a signed-in save lands the preview in the account, read back over the API', async ({ page }) => {
+    await loginAs(page, 'carry@e2e.test', 'Carry User')
+    await preview(page)
+    await page.getByRole('button', { name: 'Save & sign up' }).click()
+    await expect(page).toHaveURL(/\/$|\/#/)
+    expect(await grantCount(page)).toBe(8)
+    const prices = await page.request.get(`${API_BASE}/api/prices`)
+    expect((await prices.json() as unknown[]).length).toBe(3)
+    // The stash is cleared only because the save landed.
+    expect(await page.evaluate(() => sessionStorage.getItem('trial_draft'))).toBeNull()
+  })
+
+  test('a failed signed-in save keeps the draft, and the dashboard retry lands it exactly once', async ({ browser }, info) => {
+    // Service workers blocked so the failure stub cannot be bypassed.
+    const context = await browser.newContext({ serviceWorkers: 'block' })
+    const page = await context.newPage()
+    const email = `carry-retry-${info.retry}@e2e.test`
+    try {
+      await loginAs(page, email, 'Carry Retry')
+      await page.route('**/api/changes/apply', route => route.fulfill({
+        status: 500, contentType: 'application/json', body: '{"detail":"apply exploded"}',
+      }))
+      await preview(page)
+      await page.getByRole('button', { name: 'Save & sign up' }).click()
+      // Wait for the failure to fully land: the attempt binds the
+      // retained draft to this account for dashboard recovery.
+      await expect.poll(
+        () => page.evaluate(() => sessionStorage.getItem('trial_carryover_account')),
+        { timeout: 20_000 },
+      ).toBe(email)
+      expect(await page.evaluate(() => sessionStorage.getItem('trial_draft'))).not.toBeNull()
+      expect(await grantCount(page)).toBe(0)
+
+      await page.unroute('**/api/changes/apply')
+      await page.goto('/')
+      await page.getByRole('button', { name: 'Retry saving my preview' }).click()
+      await expect.poll(() => grantCount(page)).toBe(8)
+      expect(await page.evaluate(() => sessionStorage.getItem('trial_draft'))).toBeNull()
+      // No duplicate replay: a fresh dashboard visit offers nothing and
+      // the count stays at one copy of the preview.
+      await page.goto('/')
+      await expect(page.getByRole('navigation', { name: 'Mobile navigation' })).toBeVisible({ timeout: 15_000 })
+      await expect(page.getByRole('button', { name: 'Retry saving my preview' })).toHaveCount(0, { timeout: 10_000 })
+      expect(await grantCount(page)).toBe(8)
+    } finally {
+      await context.close()
+    }
+  })
+
+  test('a preview bound to one account is not offered to another account on the same tab', async ({ page }) => {
+    await loginAs(page, 'owner-a@e2e.test', 'Owner A')
+    await page.evaluate(() => {
+      sessionStorage.setItem('trial_draft', JSON.stringify({ grants: [{ year: 2022, type: 'Bonus', shares: 100 }], prices: [] }))
+      sessionStorage.setItem('trial_saved_at', String(Date.now()))
+      sessionStorage.setItem('trial_carryover_account', 'owner-a@e2e.test')
+    })
+    await loginAs(page, 'owner-b@e2e.test', 'Owner B')
+    await page.goto('/')
+    await expect(page.getByText('Connect an AI assistant')).toHaveCount(0)
+    expect(page.getByRole('button', { name: 'Retry saving my preview' })).toHaveCount(0)
+    expect(page.getByRole('button', { name: 'Discard the preview' })).toHaveCount(0)
+    expect(await grantCount(page)).toBe(0)
+    // Owner A's recovery copy is untouched.
+    expect(await page.evaluate(() => sessionStorage.getItem('trial_draft'))).not.toBeNull()
+  })
+
+  test('a landed manual import supersedes a retained preview', async ({ page }) => {
+    await loginAs(page, 'supersede@e2e.test', 'Supersede User')
+    await page.evaluate(() => {
+      sessionStorage.setItem('trial_draft', JSON.stringify({ grants: [{ year: 2022, type: 'Bonus', shares: 100 }], prices: [] }))
+      sessionStorage.setItem('trial_saved_at', String(Date.now()))
+      sessionStorage.setItem('trial_carryover_account', 'supersede@e2e.test')
+    })
+    await page.goto('/import')
+    await page.locator('#import-file').setInputFiles(XLSX_PATH)
+    await page.getByRole('button', { name: 'Import', exact: true }).click()
+    await expect(page.getByText(/^Imported /)).toBeVisible({ timeout: 20_000 })
+    expect(await page.evaluate(() => sessionStorage.getItem('trial_draft'))).toBeNull()
+    expect(await page.evaluate(() => sessionStorage.getItem('trial_carryover_account'))).toBeNull()
+  })
+})
+
+test.describe('Carryover accessibility', () => {
+  async function stashFromPreview(page: import('@playwright/test').Page) {
+    await page.goto('/try')
+    await page.locator('#trial-csv').setInputFiles(CSV_PATH)
+    await page.locator('#trial-pdf').setInputFiles(PDF_PATH)
+    await page.getByRole('button', { name: 'See my numbers' }).click()
+    await expect(page.getByRole('button', { name: 'Save & sign up' })).toBeVisible({ timeout: 20_000 })
+    await page.getByRole('button', { name: 'Save & sign up' }).click()
+    await expect(page).toHaveURL(/\/login$/)
+    await expect(page.getByRole('heading', { name: 'Sign in to save your numbers' })).toBeVisible()
+  }
+
+  for (const theme of ['light', 'dark'] as const) {
+    test(`the sign-in waiting state is axe-clean and keyboard-reachable — ${theme}`, async ({ browser }, info) => {
+      const context = await browser.newContext({ colorScheme: theme, viewport: { width: 375, height: 812 } })
+      const page = await context.newPage()
+      try {
+        await stashFromPreview(page)
+        const results = await new AxeBuilder({ page }).withTags(AXE_TAGS).analyze()
+        expect(results.violations).toEqual([])
+        // Keyboard: the way back to the preview is reachable and visible.
+        let focused = ''
+        for (let i = 0; i < 12 && focused !== 'Back to my preview'; i++) {
+          await page.keyboard.press('Tab')
+          focused = await page.evaluate(() => document.activeElement?.textContent?.trim() ?? '')
+        }
+        expect(focused).toBe('Back to my preview')
+        await page.screenshot({ path: info.outputPath(`sign-in-waiting-${theme}.png`), fullPage: true })
+      } finally {
+        await context.close()
+      }
+    })
+
+    test(`the expired-preview sign-in state is axe-clean — ${theme}`, async ({ browser }, info) => {
+      const context = await browser.newContext({ colorScheme: theme, viewport: { width: 375, height: 812 } })
+      const page = await context.newPage()
+      try {
+        await stashFromPreview(page)
+        await page.evaluate(() => sessionStorage.setItem('trial_saved_at', String(Date.now() - 31 * 60_000)))
+        await page.reload()
+        await expect(page.getByText('Your preview expired after 30 minutes.')).toBeVisible()
+        const results = await new AxeBuilder({ page }).withTags(AXE_TAGS).analyze()
+        expect(results.violations).toEqual([])
+        await page.screenshot({ path: info.outputPath(`sign-in-expired-${theme}.png`), fullPage: true })
+      } finally {
+        await context.close()
+      }
+    })
+
+    test(`the dashboard recovery is axe-clean and keyboard-operable — ${theme}`, async ({ browser }, info) => {
+      const context = await browser.newContext({ colorScheme: theme, viewport: { width: 375, height: 812 } })
+      const page = await context.newPage()
+      try {
+        const email = `carry-a11y-${theme}@e2e.test`
+        await loginAs(page, email, 'Carry A11y')
+        await page.evaluate((bound) => {
+          sessionStorage.setItem('trial_draft', JSON.stringify({ grants: [{ year: 2022, type: 'Bonus', shares: 100 }], prices: [] }))
+          sessionStorage.setItem('trial_saved_at', String(Date.now()))
+          sessionStorage.setItem('trial_carryover_account', bound)
+        }, email)
+        await page.goto('/')
+        const alert = page.getByRole('alert').filter({ has: page.getByRole('button', { name: 'Retry saving my preview' }) })
+        await expect(alert).toBeVisible({ timeout: 15_000 })
+        await alert.evaluate(el => el.setAttribute('id', 'carryover-recovery-under-test'))
+        const results = await new AxeBuilder({ page }).include('#carryover-recovery-under-test').withTags(AXE_TAGS).analyze()
+        expect(results.violations).toEqual([])
+        await alert.screenshot({ path: info.outputPath(`dashboard-recovery-${theme}.png`) })
+        // Keyboard: Tab reaches Discard and Enter activates it.
+        let focused = ''
+        for (let i = 0; i < 60 && focused !== 'Discard the preview'; i++) {
+          await page.keyboard.press('Tab')
+          focused = await page.evaluate(() => document.activeElement?.textContent?.trim() ?? '')
+        }
+        expect(focused).toBe('Discard the preview')
+        await page.keyboard.press('Enter')
+        await expect.poll(() => page.evaluate(() => sessionStorage.getItem('trial_draft'))).toBeNull()
+      } finally {
+        await context.close()
+      }
+    })
+  }
+
+  test('the sign-in waiting state is axe-clean on desktop', async ({ browser }, info) => {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+    const page = await context.newPage()
+    try {
+      await stashFromPreview(page)
+      const results = await new AxeBuilder({ page }).withTags(AXE_TAGS).analyze()
+      expect(results.violations).toEqual([])
+      await page.screenshot({ path: info.outputPath('sign-in-waiting-desktop.png'), fullPage: true })
+    } finally {
+      await context.close()
+    }
   })
 })

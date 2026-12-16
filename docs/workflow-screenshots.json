@@ -8,10 +8,12 @@
   "account-workflows.spec.ts": {
     "capture_kind": "feature spec capture; verify assertions separately",
     "pngs": [
+      "dashboard-preview-recovery-light-mobile.png",
       "invite-landing-dark-mobile.png",
       "invite-landing-decision-light-mobile.png",
       "invite-landing-request-light-mobile.png",
       "invite-landing-light-mobile.png",
+      "sign-in-preview-waiting-light-mobile.png",
       "system-wide-notice-unsubscribe-dark-mobile.png",
       "system-wide-notice-unsubscribe-light-mobile.png"
     ]

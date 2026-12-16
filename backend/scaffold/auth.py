@@ -190,6 +190,14 @@ def _token_from_request(request: Request) -> str | None:
     return None
 
 
+class SessionRejected(HTTPException):
+    """A presented session credential was rejected (revoked, expired, or
+    not a session at all). Distinct from a plain 401 so the app's handler
+    can tell the browser to drop both session cookies: without that, the
+    readable auth_hint outlives the dead session and the sign-in page
+    bounces the user straight back to the page that just rejected them."""
+
+
 def get_session_user(request: Request, db: Session) -> User:
     """Authenticate a session without loading its financial encryption key."""
     token = _token_from_request(request)
@@ -201,27 +209,27 @@ def get_session_user(request: Request, db: Session) -> User:
         token_sv = int(payload.get("sv", 0))
         siat = int(payload.get("siat", 0))
     except (ValueError, KeyError):
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token") from None
+        raise SessionRejected(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token") from None
     # A connector token authorizes an AI assistant against its MCP resource and nothing
     # else. Presented here it is not a weaker session, it is the wrong
     # credential entirely.
     if token_type(payload) != TOKEN_TYPE_SESSION:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token")
+        raise SessionRejected(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token")
     if siat and time.time() - siat > ABSOLUTE_SESSION_HOURS * 3600:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session expired — please log in again")
+        raise SessionRejected(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session expired — please log in again")
     user = db.get(User, user_id)
     from scaffold.reviewers import allowed_identity
     if not allowed_identity(db, user):
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found")
+        raise SessionRejected(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found")
     # "Sign out everywhere" bumps session_version, invalidating older tokens.
     if token_sv != int(user.session_version):
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session revoked")
+        raise SessionRejected(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session revoked")
     if "review_pair" in payload:
         from scaffold.staging_review import check_session
         try:
             check_session(db, user, payload["review_pair"])
         except ValueError:
-            raise HTTPException(401, "Review session expired or revoked") from None
+            raise SessionRejected(401, "Review session expired or revoked") from None
     # Older sessions and alternative sign-in methods carry no verification.
     request.state.verified_email = (
         user.email if payload.get("verified_address") == _address_tag(user.id, user.email) else None

@@ -42,9 +42,33 @@ describe('web platform — auth', () => {
     expect(location.href).toBe('/login?next=%2Fplanning')
   })
 
-  it('has nothing to store or clear — the session is an HttpOnly cookie', async () => {
+  it('has nothing to store — the session is an HttpOnly cookie', async () => {
     await expect(webPlatform.auth.onSessionEstablished('ignored')).resolves.toBeUndefined()
-    await expect(webPlatform.auth.clearSession()).resolves.toBeUndefined()
+  })
+
+  it('clearing the session expires the readable auth_hint', async () => {
+    const writes: string[] = []
+    Object.defineProperty(document, 'cookie', {
+      configurable: true,
+      get: () => 'auth_hint=1',
+      set: (v: string) => { writes.push(v) },
+    })
+    await webPlatform.auth.clearSession()
+    expect(writes.some(w => w.startsWith('auth_hint=') && w.includes('Max-Age=0'))).toBe(true)
+  })
+
+  it('a mid-session 401 expires the hint before redirecting', () => {
+    const writes: string[] = []
+    Object.defineProperty(document, 'cookie', {
+      configurable: true,
+      get: () => 'auth_hint=1',
+      set: (v: string) => { writes.push(v) },
+    })
+    const location = { ...window.location, pathname: '/planning', search: '', hash: '', href: '' }
+    Object.defineProperty(window, 'location', { value: location, configurable: true })
+    webPlatform.auth.onUnauthorized()
+    expect(writes.some(w => w.startsWith('auth_hint=') && w.includes('Max-Age=0'))).toBe(true)
+    expect(location.href).toBe('/login?next=%2Fplanning')
   })
 })
 

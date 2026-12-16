@@ -194,6 +194,18 @@ The import lists every change on one screen — grants and loans to add, figures
 - **A misread statement blocks.** A statement that does not match its own totals stops the import — something was misread. Differences between the two files and unusual loan rates are shown but do not block, because Epic's paperwork can disagree with itself.
 - **There is no automatic check on share counts.** The CSV's `Shares Granted` is the only source for them, so you are the check: read the list before saving.
 
+#### Saving your trial preview
+
+Trying the app with your own files needs no account: the preview is computed in your browser session and nothing is saved. When you choose **Save & sign up**, the preview waits on this device — in this tab, for up to 30 minutes — while you sign in, and signing in saves it to your account. Only records that are new are added; anything your account already has is left exactly as it is.
+
+![Sign in while your preview waits](../screenshots/sign-in-preview-waiting-light-mobile.png)
+
+If that automatic save fails — a dropped connection, a preview that needs review — the preview is not lost and it is not silently replayed later. It stays on this device, kept for the account that tried to save it, and your dashboard offers the choice explicitly: **Retry saving my preview**, or **Discard the preview**. Signing in as a different account on the same tab never triggers someone else's preview, importing your files yourself replaces it, and signing out discards it.
+
+![Preview recovery on the dashboard](../screenshots/dashboard-preview-recovery-light-mobile.png)
+
+Your preview never leaves this device until you sign in and save it. Closing the tab, or letting 30 minutes pass, removes it; choose your files again to make a fresh one.
+
 ---
 
 ### Exporting Your Data

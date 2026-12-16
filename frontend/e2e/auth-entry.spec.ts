@@ -18,6 +18,12 @@ test('signing out ends the session and the next protected visit asks with the ro
   // commit it a beat after the navigation lands, so poll the jar.
   await expect.poll(async () => (await page.context().cookies()).find(c => c.name === 'auth_hint'),
     { timeout: 10_000 }).toBeUndefined()
+  // The HttpOnly session cookie is gone too, and a protected call with
+  // this browser's (now empty) jar is refused — not just the hint.
+  await expect.poll(async () => (await page.context().cookies()).find(c => c.name === 'session'),
+    { timeout: 10_000 }).toBeUndefined()
+  const me = await page.request.get(`${API_BASE}/api/me`)
+  expect(me.status()).toBe(401)
   // Let the sign-in page finish booting before navigating away: its
   // own startup navigation can otherwise interrupt the goto below.
   await expect(page.getByText('Connect an AI assistant')).toBeVisible({ timeout: 15_000 })
@@ -74,4 +80,89 @@ test('the reviewer sign-in rejects a bogus credential without a session or a hin
   ])
   expect(second.status()).toBe(401)
   await expect(page.locator('body')).toContainText('Reviewer credentials are invalid or expired')
+})
+
+test('a session revoked elsewhere lands on a stable sign-in with the destination kept', async ({ browser }) => {
+  const contextA = await browser.newContext()
+  const contextB = await browser.newContext()
+  const pageA = await contextA.newPage()
+  const pageB = await contextB.newPage()
+  try {
+    await loginAs(pageA, 'revoked@e2e.test', 'Revoked User')
+    await loginAs(pageB, 'revoked@e2e.test', 'Revoked User')
+    await navigateTo(pageA, 'Planning')
+    await expect(pageA).toHaveURL(/\/planning$/)
+
+    // Sign out everywhere from the other browser: this browser's token
+    // is now revoked, but its cookies still claim a session.
+    const revoke = await pageB.request.post(`${API_BASE}/api/auth/logout-everywhere`)
+    expect(revoke.ok()).toBeTruthy()
+
+    await pageA.reload()
+    await expect(pageA).toHaveURL(/\/login\?next=%2Fplanning/)
+    // The sign-in page renders and STAYS: no bounce back to /planning.
+    await expect(pageA.getByText('Connect an AI assistant')).toBeVisible({ timeout: 15_000 })
+    await pageA.waitForTimeout(1_500)
+    await expect(pageA).toHaveURL(/\/login\?next=%2Fplanning/)
+    // The rejection cleared both cookies on this browser.
+    const cookies = await contextA.cookies()
+    expect(cookies.find(c => c.name === 'auth_hint')).toBeUndefined()
+    expect(cookies.find(c => c.name === 'session')).toBeUndefined()
+
+    // A renewed sign-in returns to the kept destination.
+    await loginAs(pageA, 'revoked@e2e.test', 'Revoked User')
+    await pageA.goto('/planning')
+    await expect(pageA).toHaveURL(/\/planning$/)
+    await expect(pageA.getByRole('button', { name: 'Sign out of your account' })).toBeVisible({ timeout: 15_000 })
+  } finally {
+    await contextA.close()
+    await contextB.close()
+  }
+})
+
+test('the reviewer sign-in answers a real login with a wrong password exactly like an unknown login', async ({ browser }) => {
+  const adminContext = await browser.newContext()
+  const adminPage = await adminContext.newPage()
+  const attemptContext = await browser.newContext()
+  try {
+    await loginAs(adminPage, 'admin@e2e.test', 'Admin User')
+    const provision = await adminPage.request.post(`${API_BASE}/api/admin/reviewers/access`, {
+      data: { platform: 'anthropic', scenario: 'established', days: 7 },
+    })
+    expect(provision.ok(), `provision → ${provision.status()}`).toBeTruthy()
+    const issued = await provision.json() as { login: string; password: string }
+    expect(issued.login).toBeTruthy()
+    expect(issued.password).toBeTruthy()
+
+    async function attempt(login: string, password: string) {
+      const form = await attemptContext.request.get(`${API_BASE}/reviewer-login`)
+      const html = await form.text()
+      const csrf = /name="csrf" value="([^"]+)"/.exec(html)?.[1]
+      expect(csrf).toBeTruthy()
+      return attemptContext.request.post(`${API_BASE}/reviewer-login`, {
+        form: { login, password, csrf: csrf!, next: '/' },
+        maxRedirects: 0,
+      })
+    }
+
+    const wrongPassword = await attempt(issued.login, 'definitely-wrong-password')
+    const unknownLogin = await attempt('no-such-reviewer@e2e.test', 'definitely-wrong-password')
+    expect(wrongPassword.status()).toBe(401)
+    expect(unknownLogin.status()).toBe(401)
+    // Byte-identical answers: the response must not disclose which
+    // half of a real credential failed.
+    expect(await unknownLogin.text()).toBe(await wrongPassword.text())
+    const jar = await attemptContext.cookies()
+    expect(jar.find(c => c.name === 'session')).toBeUndefined()
+    expect(jar.find(c => c.name === 'auth_hint')).toBeUndefined()
+
+    // Positive control: the real password signs in and sets a session.
+    const good = await attempt(issued.login, issued.password)
+    expect(good.status()).toBe(303)
+    const jarAfter = await attemptContext.cookies()
+    expect(jarAfter.find(c => c.name === 'session')).toBeTruthy()
+  } finally {
+    await adminContext.close()
+    await attemptContext.close()
+  }
 })

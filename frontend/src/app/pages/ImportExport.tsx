@@ -6,6 +6,7 @@ import EpicFileImport from '../components/EpicFileImport.tsx'
 import ChatImportIntro from '../components/ChatImportIntro.tsx'
 import { apiFetch, apiFetchBlob } from '../../api.ts'
 import { platform } from '../../platform/index.ts'
+import { discardTrialPreview } from '../trialImport.ts'
 import { Card } from '../../scaffold/components/ui/Card.tsx'
 import { useConfig } from '../../scaffold/hooks/useConfig.ts'
 
@@ -260,6 +261,8 @@ export default function ImportExport() {
       )
       setResult(data)
       setStatus('success')
+      // A landed manual import supersedes any retained trial preview.
+      void discardTrialPreview()
       setFailedImport(null)
       void loadBackups()
     } catch (e: unknown) {

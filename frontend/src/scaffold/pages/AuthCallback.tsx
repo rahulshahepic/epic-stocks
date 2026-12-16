@@ -8,7 +8,7 @@ import { api } from '../../api.ts'
 import { clearPendingLogin, completeLogin, readPendingLogin } from '../oidc.ts'
 import { takeNext } from '../postLogin.ts'
 import { platform } from '../../platform/index.ts'
-import { saveTrialDraft, takeStashedTrialPayload } from '../../app/trialImport.ts'
+import { markCarryoverPending, pendingCarryoverAccount, saveTrialDraft, takeStashedTrialPayload } from '../../app/trialImport.ts'
 
 export default function AuthCallback() {
   const navigate = useNavigate()
@@ -94,12 +94,23 @@ export default function AuthCallback() {
         await platform.storage.remove('trial_carryover_failed')
       }
       if (trialDraft) {
-        try {
-          await saveTrialDraft(trialDraft)
-        } catch {
-          publicUsage('preview_save_failed')
-          void measurementEvent('carryover_failed')
-          await platform.storage.set('trial_carryover_result', 'failed')
+        // The stash is applied automatically only for the account it
+        // already failed for, or when it has never failed. A failed
+        // preview is bound to its account: a different account signing
+        // in on this tab must not inherit it silently.
+        let accountEmail: string | null = null
+        try { accountEmail = (await api.getMe()).email } catch { /* binding unknown */ }
+        const pendingAccount = await pendingCarryoverAccount()
+        const boundElsewhere = !!pendingAccount && !!accountEmail && pendingAccount !== accountEmail
+        if (!boundElsewhere) {
+          try {
+            await saveTrialDraft(trialDraft)
+          } catch {
+            publicUsage('preview_save_failed')
+            void measurementEvent('carryover_failed')
+            await markCarryoverPending(accountEmail ?? 'unknown')
+            await platform.storage.set('trial_carryover_result', 'failed')
+          }
         }
       }
 

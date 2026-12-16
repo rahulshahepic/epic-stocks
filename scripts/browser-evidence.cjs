@@ -24,17 +24,36 @@ const expected = {
   reporting: [],
 }
 
-function allowedSkip(test) {
+function skipDestination(test) {
   switch (path.basename(test.location.file)) {
     case 'screenshots.spec.ts':
+      return /MCP Apps retirement card|settings page - (light|dark) - mobile/.test(test.title)
+        ? 'cards' : 'optional'
     case 'submission-demo.spec.ts':
+      return 'optional'
     case 'reporting.spec.ts':
-      return true
+      return 'reporting'
     case 'staging-mcp.spec.ts':
-      return test.title.startsWith('staging fake account and MCP setup ') ||
-        test.title === 'mobile fictional workspace persists edits and confirms profile changes'
-    default:
-      return false
+      if (test.title.startsWith('staging fake account and MCP setup ') ||
+          test.title === 'mobile fictional workspace persists edits and confirms profile changes') {
+        return 'staging'
+      }
+  }
+}
+
+function checkDeferred(output, phase, attempts) {
+  try {
+    const normal = JSON.parse(fs.readFileSync(path.join(output, 'normal.json'), 'utf8'))
+    if (normal.phase !== 'normal' || normal.sha !== process.env.GITHUB_SHA) {
+      return ['Normal evidence does not match this build']
+    }
+    const required = normal.attempts.filter(a => a.deferredTo === phase)
+    if (!required.length) return ['No normal cases mapped to ' + phase]
+    const outcomes = new Map(attempts.map(a => [a.id, a.status]))
+    return required.filter(a => outcomes.get(a.id) !== 'passed')
+      .map(a => 'Deferred test did not pass in ' + phase + ': ' + a.id)
+  } catch {
+    return ['Missing or invalid normal evidence']
   }
 }
 
@@ -67,9 +86,12 @@ class Evidence {
 
   onTestEnd(test, result) {
     const file = path.basename(test.location.file)
+    const skipped = result.status === 'skipped'
+    const destination = skipped && this.phase === 'normal' ? skipDestination(test) : undefined
+    const deferredTo = destination === 'optional' ? undefined : destination
     this.attempts.push({ file, line: test.location.line, id: test.id, retry: result.retry,
-      status: result.status, duration: result.duration })
-    if (result.status === 'skipped' && !(this.phase === 'normal' && allowedSkip(test))) {
+      status: result.status, duration: result.duration, deferredTo })
+    if (skipped && !destination) {
       this.errors.push('Unexpected skip: ' + file + ':' + test.location.line)
     }
   }
@@ -91,6 +113,9 @@ class Evidence {
       const missing = names.map(name => name + '.png').filter(file => !fresh.has(file))
       if (missing.length) this.errors.push('Missing or stale screenshots: ' + missing.join(', '))
       const output = path.join(this.root, 'browser-evidence')
+      if (this.phase !== 'normal') {
+        this.errors.push(...checkDeferred(output, this.phase, this.attempts))
+      }
       fs.mkdirSync(output, { recursive: true })
       fs.writeFileSync(path.join(output, this.phase + '.json'), JSON.stringify({
         sha: process.env.GITHUB_SHA, phase: this.phase, attempts: this.attempts, missing,

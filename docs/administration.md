@@ -364,6 +364,8 @@ Older named staging review grants no longer authorize test access: reconnect
 and select the new permission explicitly. Disconnect a connection to revoke
 its paired browser sessions.
 
+![Staging test account consent](../screenshots/staging-admin-review-consent-light-mobile.png)
+
 1. The implementer opens a staging feature PR, identifies all implementers
    in its body and labels, and calls `admin_prepare_review_account` with its
    number, exact head SHA and fictional scenario. This creates one shared

@@ -92,6 +92,7 @@ export default defineConfig({
       '/privacy.md': backendProxy,
       '/reviewer-login': backendProxy,
       '/test-user-login': backendProxy,
+      '/staging-review-login': backendProxy,
       '/api': backendProxy,
       '/mcp-setup': backendProxy,
       '/mcp/setup.json': backendProxy,

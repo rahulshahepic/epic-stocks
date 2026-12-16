@@ -606,3 +606,23 @@ actors again. Do not infer privileges from an agent's name.
 - [Available rules](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets)
 - [Review limitations](https://docs.github.com/en/pull-requests/how-tos/review-pull-requests/reviewing-proposed-changes-in-a-pull-request)
 - [Personal repository permissions](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/repository-access-and-collaboration/permission-levels-for-a-personal-account-repository)
+
+### Native staging browser handoff
+
+For browser review of a shared fictional fixture, use the separate named
+staging review MCP connections and the
+[staging-only browser pairing workflow](docs/administration.md#independent-agent-browser-review-staging-only).
+The implementer prepares the PR's account and records its account ID,
+scenario, fixture edits, expected results, and actual API build in the PR.
+The claimant independently pairs their own signed-out browser with the
+same account and exact head. Never post or relay passwords, bearer tokens,
+session cookies, or sign-in URLs. The public pairing ID is not a credential
+and is only useful to the separately authorized MCP connection.
+
+The staging application does not serve unmerged feature code simply because
+a PR head is supplied. Distinguish local or CI evidence from deployed-build
+evidence; after merging an affected feature, independently smoke the actual
+staging deployment when required before promotion. If the shared fixture
+or browser cannot be accessed, report the concrete blocker rather than
+claiming visual verification. No production or broad Cloudflare exception
+is authorized by this workflow.

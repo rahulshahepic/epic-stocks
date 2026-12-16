@@ -37,7 +37,7 @@ def page(title, body):
 
 @router.get('/reviewer-login.css')
 def reviewer_styles():
-    return Response('label{display:block;margin-top:1rem;font-weight:600}input{display:block;box-sizing:border-box;width:100%;min-height:44px;margin-top:.35rem;padding:.6rem;border:1px solid #8f8278;border-radius:.5rem;background:var(--surface);color:var(--text);font:inherit}button{min-height:44px;margin-top:1.25rem;background:#a30f28;color:white;font:inherit;font-weight:600}input:focus-visible,button:focus-visible{outline:3px solid #a30f28;outline-offset:3px}', media_type='text/css', headers={'Cache-Control': 'public, max-age=300'})
+    return Response('label{display:block;margin-top:1rem;font-weight:600}input{display:block;box-sizing:border-box;width:100%;min-height:44px;margin-top:.35rem;padding:.6rem;border:1px solid #8f8278;border-radius:.5rem;background:var(--surface);color:var(--text);font:inherit}button{min-height:44px;margin-top:1.25rem;background:#a30f28;color:white;font:inherit;font-weight:600}input:focus-visible,button:focus-visible{outline:3px solid #a30f28;outline-offset:3px}.review-pair-copy{margin-bottom:.75rem}.review-pair-id{display:block;overflow-wrap:anywhere;user-select:all;padding:.5rem;margin-top:.25rem;background:var(--raised);border-radius:.375rem}', media_type='text/css', headers={'Cache-Control': 'public, max-age=300'})
 
 
 @router.get('/reviewer-login', response_class=HTMLResponse)

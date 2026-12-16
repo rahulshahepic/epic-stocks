@@ -121,3 +121,27 @@ test('mobile fictional workspace persists edits and confirms profile changes', a
   }
   expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)).toBe(false)
 })
+
+for (const theme of ['light', 'dark'] as const) {
+  test(`staging review browser pairing ${theme}`, async ({ page }) => {
+    test.skip(!(await (await page.request.get('/api/config')).json()).staging_demo, 'Staging-only workflow')
+    await page.emulateMedia({ colorScheme: theme })
+    await page.setViewportSize({ width: 375, height: 812 })
+    const response = await page.goto('/staging-review-login')
+    expect(response?.status()).toBe(200)
+    await expect(page.getByRole('heading', { name: 'Staging review browser' })).toBeVisible()
+    await expect(page.locator('.review-pair-id')).toHaveText(/^[0-9a-f]{64}$/)
+    expect((await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()).violations).toEqual([])
+    expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)).toBe(false)
+    // Mask the public correlation value, which changes for every browser.
+    await page.screenshot({ path: `../screenshots/staging-review-pair-${theme}-mobile.png`, fullPage: true,
+      mask: [page.locator('.review-pair-id')], maskColor: theme === 'dark' ? '#252220' : '#F0EDE9' })
+    await page.keyboard.press('Tab')
+    const next = page.getByRole('button', { name: 'Continue to fictional account' })
+    await expect(next).toBeFocused()
+    await page.keyboard.press('Enter')
+    await expect(page.getByRole('status')).toContainText('No active approval')
+    expect((await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()).violations).toEqual([])
+    expect((await page.request.get('/api/me')).status()).toBe(401)
+  })
+}

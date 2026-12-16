@@ -353,3 +353,44 @@ Alembic migration. No new production environment variables.
 
 ![Internal test user sign-in](../screenshots/internal-test-user-login-light-mobile.png)
 ![Internal test user administration](../screenshots/internal-test-user-admin-light-mobile.png)
+
+### Independent agent browser review (staging only)
+
+Authorize a separate **named staging review** connection in the admin OAuth
+consent screen for each agent (Codex includes ChatGPT; Claude and Muse are
+separate). Select exactly one named review permission and no other admin
+permissions. These connections can only prepare and pair PR review accounts;
+they cannot read or operate Site Admin. Revoke a connection to immediately
+invalidate its paired sessions.
+
+1. The implementer opens a staging feature PR, identifies all implementers
+   in its body and labels, and calls `admin_prepare_review_account` with its
+   number, exact head SHA and fictional scenario. This creates one shared
+   fictional internal account for the PR, expiring after seven days.
+2. In a separate signed-out native browser, open
+   [the staging pairing page](https://staging.epic-stocks.com/staging-review-login).
+   Pass its public pairing ID, account ID and exact PR head to
+   `admin_pair_review_browser` with `reviewer: false`. Continue in that browser.
+   The server gives the browser its own HttpOnly session, expiring within one
+   hour. No password, sign-in link, or session cookie is returned to the AI.
+3. Record the account ID, scenario, fixture changes, expected result, tested
+   build and screenshots in the PR. The independent reviewer claims the PR
+   according to the review policy, opens their own browser pairing page, and
+   calls the same tool with `reviewer: true` using their separate named
+   connection. The staging service verifies the live claim, independent
+   authorship and exact head against GitHub before pairing and at redemption.
+4. Pairings expire in five minutes and are single-use. Account reset,
+   revocation, deletion and grant revocation invalidate sessions. Operators
+   can manage expired or finished accounts using the existing internal
+   test-user controls. Ordinary staging demo accounts remain separate.
+   Production does not expose these tools, permissions or login page.
+
+Native browsers use the existing Cloudflare protections; no general bot
+bypass or shared browser runner is needed. If the live edge challenges a
+reviewer's browser, record the failure rather than modifying production
+rules. The receipt reports the running API build, which is not necessarily
+the feature PR head. Repeat the affected smoke on the deployed staging build
+before promotion when the feature requires it.
+
+![Staging browser pairing, mobile](../screenshots/staging-review-pair-light-mobile.png)
+[Dark mode](../screenshots/staging-review-pair-dark-mobile.png)

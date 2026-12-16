@@ -204,8 +204,8 @@ export default function Admin() {
         {active?.hash === '#users' && <>
           <UsersSection users={users} totalUsers={totalUsers} searchInput={searchInput}
             onSearchInput={setSearchInput} onOpenUser={openUserDetail} />
-          <EmailLookup onChanged={load} onError={setError} />
-          <BlockedEmails blocked={blocked} onChanged={load} onError={setError} />
+          <EmailLookup onChanged={load} />
+          <BlockedEmails blocked={blocked} onChanged={load} />
         </>}
 
         {active?.hash === '#email' && <EmailAnnouncements />}

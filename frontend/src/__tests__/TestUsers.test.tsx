@@ -54,6 +54,133 @@ describe('Internal test users admin section', () => {
     await waitFor(() => expect(screen.queryByDisplayValue('one-time-secret-value')).toBeNull())
   })
 
+  it('rotate asks first: cancel makes no call, confirm rotates and shows the new password once', async () => {
+    render(<TestUsers />)
+    await userEvent.click(screen.getByRole('button', { name: 'Load test users' }))
+    await screen.findByText('test-abc123')
+    const accessCalls = () => calls.filter(c => c.url.includes('/api/admin/test-users/access'))
+    await userEvent.click(screen.getByRole('button', { name: 'Rotate / extend' }))
+    expect(await screen.findByText(/Confirm rotate \/ extend of test-abc123/)).toBeTruthy()
+    expect(screen.getByText(/invalidates its existing sessions and connections/)).toBeTruthy()
+    expect(accessCalls()).toHaveLength(0)
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(accessCalls()).toHaveLength(0)
+    await userEvent.click(screen.getByRole('button', { name: 'Rotate / extend' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Confirm rotate' }))
+    await waitFor(() => expect(accessCalls()).toHaveLength(1))
+    expect(JSON.parse(accessCalls()[0].body!)).toMatchObject({ test_user_id: 3 })
+    expect(await screen.findByDisplayValue('one-time-secret-value')).toBeTruthy()
+  })
+
+  it('a successful rotation whose list refresh fails keeps the secret, consumes the confirmation, and retries by loading', async () => {
+    let listBroken = false
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : (input as Request).url
+      const method = init?.method ?? 'GET'
+      calls.push({ url, method, body: typeof init?.body === 'string' ? init.body : undefined })
+      const json = (data: unknown) => new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      if (url.includes('/api/admin/test-users/access')) return json({ ...ROW, password: 'one-time-secret-value', notice: 'Copy now.' })
+      if (url.endsWith('/api/admin/test-users')) {
+        if (listBroken) return new Response(JSON.stringify({ detail: 'list unavailable' }), { status: 500 })
+        return json([ROW])
+      }
+      return json({})
+    })
+    render(<TestUsers />)
+    await userEvent.click(screen.getByRole('button', { name: 'Load test users' }))
+    await screen.findByText('test-abc123')
+    listBroken = true
+    await userEvent.click(screen.getByRole('button', { name: 'Rotate / extend' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Confirm rotate' }))
+    // The credential survives the failed read-back...
+    expect(await screen.findByDisplayValue('one-time-secret-value')).toBeTruthy()
+    // ...the confirmation is gone (a retry must not rotate a second time)...
+    expect(screen.queryByRole('button', { name: 'Confirm rotate' })).toBeNull()
+    // ...and the error says the password WAS issued and names the safe retry.
+    expect(await screen.findByRole('alert')).toHaveTextContent(/issued, but the list could not be reloaded/)
+    const accessCalls = () => calls.filter(c => c.url.includes('/api/admin/test-users/access'))
+    expect(accessCalls()).toHaveLength(1)
+    listBroken = false
+    await userEvent.click(screen.getByRole('button', { name: 'Load test users' }))
+    expect(await screen.findByText('test-abc123')).toBeTruthy()
+    expect(accessCalls()).toHaveLength(1)
+  })
+
+  it('rotation restores focus to the row only after the read-back settles — held, then success and failure', async () => {
+    let holdList = false
+    let failList = false
+    let release: (() => void) | null = null
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : (input as Request).url
+      const method = init?.method ?? 'GET'
+      calls.push({ url, method, body: typeof init?.body === 'string' ? init.body : undefined })
+      const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } })
+      if (url.includes('/api/admin/test-users/access')) return json({ ...ROW, password: 'one-time-secret-value', notice: 'Copy now.' })
+      if (url.endsWith('/api/admin/test-users')) {
+        if (holdList) return new Promise<Response>(resolve => { release = () => resolve(failList ? json({ detail: 'list unavailable' }, 500) : json([ROW])) })
+        return json([ROW])
+      }
+      return json({})
+    })
+    render(<TestUsers />)
+    await userEvent.click(screen.getByRole('button', { name: 'Load test users' }))
+    await screen.findByText('test-abc123')
+    const rotateButton = screen.getByRole('button', { name: 'Rotate / extend' })
+
+    // Held read-back: while the GET is outstanding the operation has not
+    // completed, so focus must not be pushed at the still-disabled button.
+    holdList = true
+    await userEvent.click(rotateButton)
+    await userEvent.click(screen.getByRole('button', { name: 'Confirm rotate' }))
+    await waitFor(() => expect(release).not.toBeNull())
+    expect(rotateButton).toBeDisabled()
+    expect(rotateButton).not.toHaveFocus()
+    release!()
+    await waitFor(() => expect(rotateButton).toHaveFocus())
+    expect(rotateButton).toBeEnabled()
+
+    // Failure branch: the refresh rejects, the issued-password error
+    // shows, and focus still lands on the row once busy clears.
+    holdList = true
+    failList = true
+    release = null
+    await userEvent.click(rotateButton)
+    await userEvent.click(screen.getByRole('button', { name: 'Confirm rotate' }))
+    await waitFor(() => expect(release).not.toBeNull())
+    expect(rotateButton).not.toHaveFocus()
+    release!()
+    expect(await screen.findByRole('alert')).toHaveTextContent(/issued, but the list could not be reloaded/)
+    await waitFor(() => expect(rotateButton).toHaveFocus())
+  })
+
+  it('reset can be cancelled at the confirm step', async () => {
+    render(<TestUsers />)
+    await userEvent.click(screen.getByRole('button', { name: 'Load test users' }))
+    await screen.findByText('test-abc123')
+    await userEvent.click(screen.getByRole('button', { name: 'reset' }))
+    expect(await screen.findByText(/Confirm reset of test-abc123/)).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByText(/Confirm reset of/)).toBeNull())
+    const manageCalls = calls.filter(c => c.url.includes('/manage'))
+    // Only the preview call happened; no confirmed write.
+    expect(manageCalls).toHaveLength(1)
+    expect(JSON.parse(manageCalls[0].body!)).toEqual({ action: 'reset' })
+  })
+
+  it('a failed provision surfaces the server error and makes no credential', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input)
+      if (url.includes('/api/admin/test-users/access')) {
+        return new Response(JSON.stringify({ detail: 'Test user limit reached' }), { status: 409 })
+      }
+      return new Response(JSON.stringify([]), { status: 200 })
+    })
+    render(<TestUsers />)
+    await userEvent.click(screen.getByRole('button', { name: 'Provision test user' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Test user limit reached')
+    expect(screen.queryByDisplayValue('one-time-secret-value')).toBeNull()
+  })
+
   it('requires the confirm step before revoking', async () => {
     render(<TestUsers />)
     await userEvent.click(screen.getByRole('button', { name: 'Load test users' }))

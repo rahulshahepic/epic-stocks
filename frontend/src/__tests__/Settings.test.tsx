@@ -1,3 +1,4 @@
+import { api } from '../api.ts'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -341,4 +342,55 @@ it('shows paused delivery without clearing an existing annual-summary preference
   await waitFor(() => expect(checkbox).toBeChecked())
   expect(checkbox).toBeEnabled()
   expect(screen.getByText(/delivery is paused/)).toBeVisible()
+})
+
+describe('Invitation requests', () => {
+  const email = 'sam@example.org'
+  const request = {
+    id: 7, invitee_email: 'pat@example.org', status: 'requested', invitee_id: 11, invitee_account_email: email,
+    short_code: null, created_at: '', expires_at: '', accepted_at: null, last_viewed_at: null, invitee_name: null,
+  } as const
+
+  it('binds the decision to the displayed account and handles stale requests', async () => {
+    mockFetch({ '/api/sharing/sent': [request], '/api/sharing/received': [] })
+    const approve = vi.spyOn(api, 'approveInvitation')
+      .mockRejectedValueOnce(new Error('Account changed'))
+      .mockResolvedValueOnce({ ...request, status: 'accepted' })
+    renderPage('#sharing')
+    const button = await screen.findByRole('button', { name: 'Approve access for ' + email })
+    expect(screen.getByText(request.invitee_email)).toBeVisible()
+    await userEvent.click(button)
+    expect(await screen.findByRole('alert')).toHaveTextContent('Account changed')
+    expect(approve).toHaveBeenCalledWith(7, 11, email)
+    await userEvent.click(button)
+    expect(await screen.findByText('accepted')).toBeVisible()
+    expect(screen.queryByRole('button', { name: /Approve access/ })).toBeNull()
+  })
+
+  it('denies access by revoking the invitation', async () => {
+    mockFetch({ '/api/sharing/sent': [request], '/api/sharing/received': [] })
+    const revoke = vi.spyOn(api, 'revokeInvitation').mockResolvedValue(undefined)
+    renderPage('#sharing')
+    await userEvent.click(await screen.findByRole('button', { name: 'Deny access for ' + email }))
+    expect(revoke).toHaveBeenCalledWith(7)
+    expect(await screen.findByText('Request denied.')).toBeVisible()
+    expect(screen.queryByRole('button', { name: /Approve access/ })).toBeNull()
+  })
+
+  it('does not list shared data for a code that requires approval', async () => {
+    mockFetch({ '/api/sharing/sent': [], '/api/sharing/received': [] })
+    const accept = vi.spyOn(api, 'acceptInvite')
+      .mockResolvedValueOnce({ status: 'confirmation_required', message: '', invitation_id: 7, invitee_account_email: email })
+      .mockResolvedValueOnce({ status: 'requested', message: '', invitation_id: 7 })
+    renderPage('#sharing')
+    const field = await screen.findByLabelText('Invitation code')
+    await userEvent.type(field, 'DEMO-1234{Enter}')
+    await userEvent.click(await screen.findByRole('button', { name: 'Request access' }))
+    expect(accept).toHaveBeenLastCalledWith({ code: 'DEMO-1234', request_access: true, invitee_account_email: email })
+    expect(await screen.findByText(/Request sent/)).toBeVisible()
+    expect(screen.queryByText('Data shared with me')).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Done' }))
+    await waitFor(() => expect(field).toHaveFocus())
+    expect(field).toHaveValue('')
+  })
 })

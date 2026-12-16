@@ -1,11 +1,7 @@
 """Invitation secrets, kept out of the database in usable form.
 
-An invitation token is a bearer credential: whoever presents it gets read
-access to the inviter's financial data. Both the token and the short code used
-to sit in `invitations` as plaintext, so anyone who could read the table — a
-dump, a backup, a replica, a stray SELECT — could redeem every pending
-invitation. Acceptance does not require the accepting account's email to match
-the one invited, so a stolen token works from any signed-in account.
+A verified matching address can accept immediately. Other accounts use
+the link or code to request approval from the sender.
 
 Nothing here is stored in a form the database alone can use:
 

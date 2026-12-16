@@ -7,7 +7,8 @@ import { test, expect, type Page } from '@playwright/test'
 import * as path from 'path'
 import { createHash } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
-import { readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import * as os from 'node:os'
 import { fileURLToPath } from 'url'
 import AxeBuilder from '@axe-core/playwright'
 import { navigateTo } from './helpers.ts'
@@ -758,9 +759,22 @@ test.describe('Screenshots', () => {
 
   test('import diagnostics page - light - mobile', async ({ page }) => {
     await authedPage(page, MOBILE, 'light')
+    // Populate the comparison so the published capture shows the
+    // workflow, not the empty form: this account's own export as the
+    // baseline, the synthetic Eureka files as the candidate. The
+    // importer derives grants/loans/prices the export does not carry
+    // the same way, so the report lists differences with rule ids.
+    const exported = await page.request.get(`${BASE}/api/export/excel`)
+    expect(exported.ok()).toBeTruthy()
+    const exportPath = path.join(mkdtempSync(path.join(os.tmpdir(), 'diag-shot-')), 'Vesting.xlsx')
+    writeFileSync(exportPath, await exported.body())
     await page.goto(`${BASE}/import-diagnostics`)
-    await page.waitForLoadState('networkidle')
-    await page.waitForTimeout(500)
+    await page.locator('#diag-export').setInputFiles(exportPath)
+    await page.locator('#diag-csv').setInputFiles(TRIAL_CSV)
+    await page.locator('#diag-pdf').setInputFiles(TRIAL_PDF)
+    await page.getByRole('button', { name: 'Compare' }).click()
+    await expect(page.getByText(/grants \/ \d+ loans \/ \d+ prices derived/)).toBeVisible({ timeout: 15_000 })
+    await expect(page.getByRole('button', { name: 'Download report (.md)' })).toBeVisible()
     await shoot(page, 'import-diagnostics-light-mobile', { fullPage: true })
   })
 

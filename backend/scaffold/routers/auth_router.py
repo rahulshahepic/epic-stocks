@@ -203,7 +203,7 @@ def auth_callback(body: CallbackRequest, request: Request, response: Response, d
         logger.warning("Sign-in rejected for provider %r", body.provider[:80])
         raise HTTPException(status_code=401, detail="Authentication failed") from None
     user = _upsert_user(identity, db)
-    token = create_token(user.id, user.session_version)
+    token = create_token(user.id, user.session_version, verified_email=identity.email)
     set_session_cookies(response, token)
     if body.return_token:
         return {"ok": True, "access_token": token}
@@ -235,7 +235,9 @@ def refresh(request: Request, response: Response, user: User = Depends(get_curre
             existing_siat = int(_decode_token(token).get("siat", 0)) or None
     except Exception:
         pass
-    set_session_cookies(response, create_token(user.id, user.session_version, siat=existing_siat))
+    set_session_cookies(response, create_token(
+        user.id, user.session_version, siat=existing_siat, verified_email=request.state.verified_email,
+    ))
     return {"ok": True}
 
 
@@ -299,5 +301,5 @@ if os.getenv("E2E_TEST") == "1":
         db.commit()
         if is_new:
             _notify_admin_new_user(user, db)
-        set_session_cookies(response, create_token(user.id, user.session_version))
+        set_session_cookies(response, create_token(user.id, user.session_version, verified_email=body.email))
         return {"ok": True}

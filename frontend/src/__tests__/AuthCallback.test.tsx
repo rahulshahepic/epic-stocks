@@ -1,3 +1,4 @@
+import userEvent from '@testing-library/user-event'
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { render, screen, waitFor } from '@testing-library/react'
 import { StrictMode } from 'react'
@@ -222,4 +223,24 @@ describe('AuthCallback', () => {
 
     await waitFor(() => expect(navigate).toHaveBeenCalledWith('/', { replace: true }))
   })
+})
+
+it('waits for consent after login and preserves the original destination', async () => {
+  vi.restoreAllMocks()
+  navigate.mockClear()
+  await seedPendingLogin('fresh')
+  setCallbackUrl('?code=auth&state=fresh')
+  await platform.storage.set('invite_code', 'DEMO-1234')
+  await platform.storage.set('post_login_next', '/import')
+  vi.spyOn(api, 'exchangeCode').mockResolvedValue({ ok: true })
+  const accept = vi.spyOn(api, 'acceptInvite').mockResolvedValue({
+    status: 'confirmation_required', message: '', invitation_id: 9, invitee_account_email: 'guest@example.org',
+  })
+  renderCallback(true)
+  expect(await screen.findByRole('button', { name: 'Request access' })).toHaveFocus()
+  expect(navigate).not.toHaveBeenCalled()
+  expect(await platform.storage.get('invite_code')).toBeNull()
+  await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+  expect(accept).toHaveBeenCalledOnce()
+  expect(navigate).toHaveBeenCalledWith('/import', { replace: true })
 })

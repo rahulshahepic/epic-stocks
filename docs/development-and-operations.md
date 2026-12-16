@@ -298,7 +298,7 @@ E2E_LOCAL=1 PLAYWRIGHT_SPECS="e2e/site-accessibility.spec.ts e2e/populated-contr
 
 #### Browser evidence in CI
 
-The e2e job runs Playwright four times. The normal suite checks 61 named
+The e2e job runs Playwright four times. The normal suite checks 79 named
 captures. The card and settings run supplies a synthetic screenshot account
 and checks nine images. The staging run enables fictional workspaces and
 checks 15 images. The encrypted reporting run exercises private attachments
@@ -646,7 +646,8 @@ Cross-origin requests are accepted only from the native shell origins (`capacito
 | GET | `/api/sharing/sent` | List invitations the current user has sent |
 | POST | `/api/sharing/invite/{id}/resend` | Resend an expiring invitation (resets 7-day timer) |
 | DELETE | `/api/sharing/invite/{id}` | Revoke a sent invitation |
-| POST | `/api/sharing/accept` | Accept invitation by token or code |
+| POST | `/api/sharing/accept` | Accept a verified match by token or code. On `confirmation_required`, ask before resubmitting with `request_access: true` and the shown `invitee_account_email`. A `requested` response grants no data access. |
+| POST | `/api/sharing/invite/{id}/approve` | Sender approves an unexpired request using the displayed `invitee_id` and `invitee_account_email`. Revoke to deny. |
 | GET | `/api/sharing/received` | List accepted invitations (accounts shared with me) |
 | POST | `/api/sharing/decline/{id}` | Decline a pending invitation |
 | DELETE | `/api/sharing/access/{id}` | Remove my access to someone's data (invitee side) |
@@ -726,6 +727,7 @@ Cross-origin requests are accepted only from the native shell origins (`capacito
 - **A cell is text unless the server wrote the formula.** The Events sheet is built from formulas that reference the other sheets, so the writer in `app/excel_io.py` has to emit real formulas — but a grant type is free text a user typed, and one starting with `=` used to reach the workbook as a formula, which the shared-account export then delivers to somebody else's spreadsheet. `w()` now escapes every value that opens with `=`, `+`, `-`, `@`, tab or carriage return; the server's own formulas go through `wf()`, which is the only way to write one. Anything reading user data into a workbook takes the same route.
 - **Cache invalidation is coalesced, never one thread per write.** Each write used to start its own daemon thread, and every price change started an all-user fan-out with a ten-worker pool of its own — so a loop of ordinary mutations could exhaust threads, connections and CPU. `app/event_cache.py` keeps one dispatcher draining a set of pending user ids into a fixed pool (`EVENT_CACHE_WORKERS`): repeats for the same user collapse into one recompute and concurrent fan-outs into one. Price rows belong to a single user, so price writes recompute that user only; the all-user fan-out is left to the internal invalidation webhook, which authenticates with a shared secret.
 - **What a write may store is bounded three ways.** The body limit caps one request, but not a run of them. Free-text fields carry explicit lengths in `schemas.py` (`MAX_LABEL_LEN`, `MAX_NOTES_LEN`) — an encrypted note stores several times the bytes it is given, so an unbounded one is a disk-exhaustion path against every user on the box. Bulk bodies cap their item count, `scaffold/quota.py` caps rows per user per table, and `MUTATION_RATE_LIMIT` caps writes per account per minute. A new user-writable field or list needs all three considered.
+- **Invitation verification follows the signed session.** Sign-in binds a keyed tag of the verified email and account ID to the session. Refresh preserves a valid tag without granting one to older sessions. A missing or stale tag requires sender approval, even if the current profile email matches. To verify reset behavior after staging deployment, use the [isolated admin check](administration.md).
 - **The invitation limit counts sends, not rows.** It used to count rows in `invitations`, and inviting an address that had been revoked *deletes* the earlier row — the unique constraint on (inviter, email) requires it. Deleting the row deleted the record of the email already sent, so invite → revoke → invite spent the same slot forever. The counter is now its own append-only table (`invite_send_events`), covering new invitations and resends alike, reserved before anything is written so a refusal leaves no pending invitation for an email that never went out.
 - **Only the push service may retire a subscription.** `send_push` distinguishes a dead subscription (404/410) from a transient failure, and just the former is deleted. Deleting on any failure meant one timeout or one 500 silently unsubscribed a device for good — and with `VAPID_PRIVATE_KEY` unset, every send "failed", which would have wiped every subscription of every user in a single nightly pass. A device whose subscription was lost that way now re-registers itself silently on next load, since permission is already granted and no prompt is needed.
 

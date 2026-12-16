@@ -9,6 +9,8 @@
     "capture_kind": "feature spec capture; verify assertions separately",
     "pngs": [
       "invite-landing-dark-mobile.png",
+      "invite-landing-decision-light-mobile.png",
+      "invite-landing-request-light-mobile.png",
       "invite-landing-light-mobile.png",
       "system-wide-notice-unsubscribe-dark-mobile.png",
       "system-wide-notice-unsubscribe-light-mobile.png"

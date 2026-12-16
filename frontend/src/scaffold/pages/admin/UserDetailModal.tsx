@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '../../../api.ts'
 import type { AdminUser, UserDetail } from '../../../api.ts'
 import { formatDate } from './format.ts'
@@ -18,6 +18,7 @@ export function UserDetailModal({ user, onClose, onChanged, onNotify, onError }:
   onError: (message: string) => void
 }) {
   const keyboard = useDialogKeyboard(onClose)
+  const closeButton = useRef<HTMLButtonElement>(null)
   const [detail, setDetail] = useState<UserDetail | null>(null)
   const [loading, setLoading] = useState(true)
   const [action, setAction] = useState('')
@@ -66,7 +67,7 @@ export function UserDetailModal({ user, onClose, onChanged, onNotify, onError }:
               )}
             </p>
           </div>
-          <button onClick={() => onClose()} aria-label="Close" className="text-cs-text-2 hover:text-cs-text-2 ">✕</button>
+          <button ref={closeButton} onClick={() => onClose()} aria-label="Close" className="text-cs-text-2 hover:text-cs-text-2 ">✕</button>
         </div>
 
         {loading && (
@@ -208,7 +209,7 @@ export function UserDetailModal({ user, onClose, onChanged, onNotify, onError }:
                   </button>
                 )}
 
-                {(detail.invitations_sent.some(i => i.status === 'pending' || i.status === 'accepted') ||
+                {(detail.invitations_sent.some(i => i.status === 'pending' || i.status === 'requested' || i.status === 'accepted') ||
                   detail.invitations_received.length > 0) && (
                   <button
                     onClick={async () => {
@@ -218,6 +219,7 @@ export function UserDetailModal({ user, onClose, onChanged, onNotify, onError }:
                         const result = await api.adminResetInvitations(detail.id)
                         alert(`Revoked ${result.revoked_sent} sent, removed ${result.access_removed} received.`)
                         await reload()
+                        closeButton.current?.focus()
                       } catch (err) {
                         onError(err instanceof Error ? err.message : 'Failed to reset invitations')
                       } finally {

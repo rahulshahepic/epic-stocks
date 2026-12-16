@@ -58,7 +58,15 @@ Sessions otherwise last 30 days, with a sliding refresh — the app silently ext
 
 Invite someone (a financial advisor, accountant, or family member) to view your data read-only from **Settings → Sharing**.
 
-They receive an email with a clickable link and a manual entry code. The link works with any sign-in provider — it doesn't need to match the email the invitation was sent to.
+The recipient can open the emailed link or enter the invitation code in **Settings → Sharing**. A verified sign-in with the invited email gives immediate access, including on a first visit.
+
+If the address differs or we cannot verify a match, the recipient can select **Request access** to show the sender their account email. Canceling leaves the invitation unused. A request alone grants no access.
+
+In **Settings → Sharing**, compare the requesting account with the address you invited. Check with the recipient if you are unsure. **Approve access** lets that account view and export your data. **Deny access** cancels the invitation. If the request expires, deny it and send a new invitation.
+
+| Recipient confirms the account | Sender reviews the request |
+|---|---|
+| ![Request access from a different account](../screenshots/invite-landing-request-light-mobile.png) | ![Approve or deny the requesting account](../screenshots/invite-landing-decision-light-mobile.png) |
 
 **What a viewer can see:** Dashboard, Events, Grants, Loans, Prices, and Sales — all read-only. They can also download your data as Excel.
 

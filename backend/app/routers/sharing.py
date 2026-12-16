@@ -4,7 +4,7 @@ import secrets
 from datetime import date, datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel, EmailStr
+from pydantic import BaseModel, EmailStr, Field, StrictBool
 from sqlalchemy.orm import Session
 
 from database import get_db
@@ -189,7 +189,7 @@ def send_invite(
     existing = db.query(Invitation).filter(
         Invitation.inviter_id == user.id,
         Invitation.invitee_email == email,
-        Invitation.status.in_(["pending", "accepted"]),
+        Invitation.status.in_(["pending", "requested", "accepted"]),
     ).first()
     if existing:
         if existing.status == "accepted":
@@ -306,7 +306,7 @@ def revoke_invite(
     ).first()
     if not inv:
         raise HTTPException(404, "Invitation not found")
-    if inv.status in ("pending", "accepted"):
+    if inv.status in ("pending", "requested", "accepted"):
         inv.status = "revoked"
         db.commit()
 
@@ -316,6 +316,8 @@ def revoke_invite(
 class AcceptRequest(BaseModel):
     token: str | None = None
     code: str | None = None
+    request_access: StrictBool = False
+    invitee_account_email: str | None = Field(None, max_length=320)
 
 
 @router.post("/accept")
@@ -332,7 +334,9 @@ def accept_invite(
     if not body.token and not body.code:
         raise HTTPException(400, "Provide token or code")
 
-    inv = _find_by_token(db, body.token) if body.token else _find_by_code(db, body.code)
+    verifier = (Invitation.token == token_verifier(body.token) if body.token else
+                Invitation.short_code == code_verifier(_normalize_code(body.code)))
+    inv = db.query(Invitation).filter(verifier).with_for_update().first()
 
     if not inv:
         raise HTTPException(404, "Invitation not found")
@@ -342,37 +346,86 @@ def accept_invite(
         raise HTTPException(410, "This invitation was declined")
     if inv.status == "accepted":
         if inv.invitee_id == user.id:
-            return {"message": "You already accepted this invitation", "invitation_id": inv.id}
+            return {"message": "You already accepted this invitation", "invitation_id": inv.id, "status": "accepted"}
         raise HTTPException(410, "This invitation has already been used by someone else")
     if inv.expires_at and inv.expires_at.replace(tzinfo=None) < datetime.utcnow():
         raise HTTPException(410, "This invitation has expired")
     if inv.inviter_id == user.id:
         raise HTTPException(422, "You cannot accept your own invitation")
 
-    # Check if this user already has access from this inviter via another invitation
-    existing_access = db.query(Invitation).filter(
-        Invitation.inviter_id == inv.inviter_id,
-        Invitation.invitee_id == user.id,
-        Invitation.status == "accepted",
-    ).first()
-    if existing_access:
-        raise HTTPException(409, "You already have access to this person's data")
-
-    inv.status = "accepted"
-    inv.invitee_id = user.id
-    inv.invitee_account_email = user.email
-    inv.accepted_at = datetime.now(timezone.utc)
-    db.commit()
-
-    # Notify the inviter
-    _notify_inviter_accepted(inv, db)
+    if body.request_access and body.invitee_account_email != user.email:
+        raise HTTPException(409, "Your account changed. Open the invitation again.")
 
     inviter = db.get(User, inv.inviter_id)
-    return {
-        "message": "Invitation accepted",
+    result = {
         "invitation_id": inv.id,
         "inviter_name": inviter.name or inviter.email if inviter else "Unknown",
     }
+    if inv.status == "requested" and inv.invitee_id == user.id:
+        return {**result, "status": "requested", "message": "Waiting for sender approval"}
+    if inv.status != "pending":
+        raise HTTPException(410, "This invitation is no longer available")
+
+    _check_existing_access(db, inv, user.id)
+    verified_match = (request.state.verified_email == user.email and
+                      user.email.lower() == inv.invitee_email.lower())
+    if not verified_match and not body.request_access:
+        return {**result, "status": "confirmation_required", "invitee_account_email": user.email,
+                "message": "The sender must approve this account"}
+
+    inv.invitee_id = user.id
+    inv.invitee_account_email = user.email
+    if not verified_match:
+        inv.status = "requested"
+        db.commit()
+        return {**result, "status": "requested", "message": "Waiting for sender approval"}
+
+    inv.status = "accepted"
+    inv.accepted_at = datetime.now(timezone.utc)
+    db.commit()
+    _notify_inviter_accepted(inv, db)
+    return {**result, "status": "accepted", "message": "Invitation accepted"}
+
+
+def _check_existing_access(db: Session, inv: Invitation, account_id: int):
+    if db.query(Invitation).filter(
+        Invitation.inviter_id == inv.inviter_id,
+        Invitation.invitee_id == account_id,
+        Invitation.status == "accepted",
+    ).first():
+        raise HTTPException(409, "This account already has access")
+
+
+class ApproveRequest(BaseModel):
+    invitee_id: int
+    invitee_account_email: str = Field(max_length=320)
+
+
+@router.post("/invite/{invitation_id}/approve")
+def approve_invite(
+    invitation_id: int,
+    body: ApproveRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    inv = db.query(Invitation).filter(
+        Invitation.id == invitation_id, Invitation.inviter_id == user.id,
+    ).with_for_update().first()
+    if not inv:
+        raise HTTPException(404, "Invitation not found")
+    if (inv.status != "requested" or inv.invitee_id != body.invitee_id or
+            inv.invitee_account_email != body.invitee_account_email):
+        raise HTTPException(409, "This request has changed. Refresh your invitations.")
+    if inv.expires_at.replace(tzinfo=None) < datetime.utcnow():
+        raise HTTPException(410, "This invitation has expired")
+    guest = db.get(User, inv.invitee_id)
+    if not guest or guest.email != inv.invitee_account_email:
+        raise HTTPException(409, "The requesting account changed. Revoke this invitation and invite again.")
+    _check_existing_access(db, inv, guest.id)
+    inv.status = "accepted"
+    inv.accepted_at = datetime.now(timezone.utc)
+    db.commit()
+    return _serialize_invitation(inv, db)
 
 
 @router.get("/received")
@@ -407,7 +460,7 @@ def decline_invite(
     if not inv:
         raise HTTPException(404, "Invitation not found")
     # Invitee can decline a pending invite (matched by email) or remove accepted access
-    if inv.invitee_id == user.id and inv.status == "accepted":
+    if inv.invitee_id == user.id and inv.status in ("requested", "accepted"):
         inv.status = "declined"
         db.commit()
         return
@@ -755,6 +808,7 @@ def _serialize_invitation(inv: Invitation, db: Session) -> dict:
         "accepted_at": inv.accepted_at.isoformat() if inv.accepted_at else None,
         "last_viewed_at": inv.last_viewed_at.isoformat() if inv.last_viewed_at else None,
         "invitee_account_email": inv.invitee_account_email,
+        "invitee_id": inv.invitee_id,
         "invitee_name": invitee.name if invitee else None,
     }
 

@@ -716,3 +716,33 @@ def test_admin_reset_removes_received_access_and_preserves_other_guests(client, 
                 "guest@test.com": "revoked", "spare@test.com": "pending",
             }
             assert client.post(reset).json() == {"revoked_sent": 0, "access_removed": 0}
+
+
+def test_invitation_email_describes_sender_approval():
+    from scaffold.email_sender import build_invitation_email
+    _, text, html, _ = build_invitation_email("Alice", "tok", "ABCD-EFGH")
+    for message in (text, html):
+        assert "verified email address" in message
+        assert "sender to approve your account" in message
+
+
+def test_requested_access_is_cancelled_by_unsubscribe_and_admin_reset(client, make_client):
+    from scaffold.email_sender import generate_unsubscribe_token
+    with _admin_env():
+        _register_admin(client)
+        with make_client("owner@test.com") as owner, make_client("guest@test.com") as guest:
+            for action in ["unsubscribe", "sender", "guest"]:
+                email = f"{action}@example.com"
+                inv = owner.post("/api/sharing/invite", json={"email": email}).json()
+                request = {"code": inv["short_code"], "request_access": True, "invitee_account_email": "guest@test.com"}
+                assert guest.post("/api/sharing/accept", json=request).json()["status"] == "requested"
+                if action == "unsubscribe":
+                    assert client.post("/api/unsubscribe", json={
+                        "token": generate_unsubscribe_token(email, "invite"), "email": email, "type": "invite",
+                    }).status_code == 200
+                else:
+                    target = (owner if action == "sender" else guest).get("/api/me").json()["id"]
+                    assert client.post(f"/api/admin/users/{target}/reset-invitations").status_code == 200
+                approval = {"invitee_id": guest.get("/api/me").json()["id"], "invitee_account_email": "guest@test.com"}
+                assert owner.post(f"/api/sharing/invite/{inv['id']}/approve", json=approval).status_code == 409
+                assert guest.get("/api/sharing/received").json() == []

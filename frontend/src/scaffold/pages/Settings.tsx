@@ -1,3 +1,4 @@
+import InvitationRequest, { type PendingInvitation } from '../components/InvitationRequest.tsx'
 import { measurementEvent } from '../onboarding.ts'
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { useLocation } from 'react-router-dom'
@@ -453,6 +454,10 @@ function AccountSettings({ epicMode }: { epicMode: boolean }) {
 // ── Sharing section ─────────────────────────────────────────────────────────
 
 function SharingSection() {
+  const [request, setRequest] = useState<PendingInvitation | null>(null)
+  const [deciding, setDeciding] = useState(false)
+  const codeField = useRef<HTMLInputElement>(null)
+  const feedback = useRef<HTMLParagraphElement>(null)
   const [sent, setSent] = useState<InvitationEntry[]>([])
   const [received, setReceived] = useState<ReceivedInvitation[]>([])
   const [inviteEmail, setInviteEmail] = useState('')
@@ -471,6 +476,30 @@ function SharingSection() {
     api.getReceivedInvitations().then(setReceived).catch(() => setLoadFailed(true))
   }, [])
   useEffect(() => { void loadSent(); void loadReceived() }, [loadSent, loadReceived])
+
+  async function decide(inv: InvitationEntry, approve: boolean) {
+    if (deciding || (approve && (!inv.invitee_id || !inv.invitee_account_email))) return
+    setDeciding(true)
+    setError('')
+    setSuccess('')
+    try {
+      if (approve && inv.invitee_id && inv.invitee_account_email) {
+        const accepted = await api.approveInvitation(inv.id, inv.invitee_id, inv.invitee_account_email)
+        setSent(items => items.map(i => i.id === inv.id ? accepted : i))
+        setSuccess(`Access approved for ${inv.invitee_account_email}.`)
+      } else {
+        await api.revokeInvitation(inv.id)
+        setSent(items => items.filter(i => i.id !== inv.id))
+        setSuccess('Request denied.')
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not update access. Try again.')
+      loadSent()
+    } finally {
+      setDeciding(false)
+      requestAnimationFrame(() => feedback.current?.focus())
+    }
+  }
 
   async function handleInvite(e: React.FormEvent) {
     e.preventDefault()
@@ -522,14 +551,20 @@ function SharingSection() {
     if (!inviteCode.trim()) return
     setAccepting(true); setError(''); setSuccess('')
     try {
-      const result = await api.acceptInvite({ code: inviteCode.trim() })
+      const input = { code: inviteCode.trim() }
+      const result = await api.acceptInvite(input)
+      if (result.status === 'confirmation_required' || result.status === 'requested') {
+        setRequest({ input, result })
+        return
+      }
       setInviteCode('')
       setSuccess(result.message || 'Invitation accepted!')
       loadReceived()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Invalid code')
+    } finally {
+      setAccepting(false)
     }
-    setAccepting(false)
   }
 
   async function handleRemoveAccess(id: number) {
@@ -568,8 +603,8 @@ function SharingSection() {
         Invite people to view your equity data, or enter a code you received.
       </p>
 
-      {error && <p role="alert" className="mt-2 rounded bg-red-50 p-2 text-xs text-red-700 dark:bg-red-900/30 dark:text-red-400">{error}</p>}
-      {success && <p role="status" className="mt-2 rounded bg-green-50 p-2 text-xs text-green-700 dark:bg-green-900/30 dark:text-green-400">{success}</p>}
+      {error && <p ref={feedback} tabIndex={-1} role="alert" className="mt-2 rounded bg-red-50 p-2 text-xs text-red-700 dark:bg-red-900/30 dark:text-red-400">{error}</p>}
+      {success && <p ref={feedback} tabIndex={-1} role="status" className="mt-2 rounded bg-green-50 p-2 text-xs text-green-700 dark:bg-green-900/30 dark:text-green-400">{success}</p>}
 
       {loadFailed && <div role="alert" className="mt-2 flex flex-wrap items-center gap-2 text-sm text-cs-text-2">
         <span>Could not load all invitations.</span>
@@ -600,7 +635,22 @@ function SharingSection() {
         <div className="mt-4">
           <p className="mb-1 text-xs font-medium text-cs-text-2">People I&rsquo;ve shared with</p>
           <div className="space-y-1.5">
-            {sent.map(inv => (
+            {sent.map(inv => inv.status === 'requested' ? (
+              <div key={inv.id} className="rounded border border-cs-border p-3 text-sm text-cs-text">
+                <p className="break-all text-xs text-cs-text-2">Invited <span>{inv.invitee_email}</span></p>
+                <p className="mt-1"><strong className="break-all">{inv.invitee_account_email || 'Unknown account'}</strong> requested access.</p>
+                <p className="mt-1 text-xs text-cs-text-2">Approve only if you trust this account to view and export your financial data.</p>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <button disabled={deciding || !inv.invitee_id || !inv.invitee_account_email}
+                    aria-label={`Approve access for ${inv.invitee_account_email || 'unknown account'}`}
+                    onClick={() => decide(inv, true)}
+                    className="min-h-11 rounded bg-cs-brand px-3 font-medium text-white">Approve access</button>
+                  <button disabled={deciding} aria-label={`Deny access for ${inv.invitee_account_email || 'unknown account'}`}
+                    onClick={() => decide(inv, false)}
+                    className="min-h-11 rounded bg-cs-raised px-3 font-medium text-cs-text">Deny access</button>
+                </div>
+              </div>
+            ) : (
               <div key={inv.id} className="flex items-center justify-between rounded border border-cs-border px-2 py-1.5 text-xs ">
                 <div className="min-w-0 flex-1">
                   <span className="break-all font-medium text-cs-text">{inv.invitee_email}</span>
@@ -669,6 +719,8 @@ function SharingSection() {
       <form onSubmit={handleAcceptCode} className="mt-1 flex gap-2">
         <input
           type="text"
+          ref={codeField}
+          disabled={accepting || !!request}
           value={inviteCode}
           onChange={e => setInviteCode(e.target.value)}
           id="settings-invite-code"
@@ -678,12 +730,21 @@ function SharingSection() {
         />
         <button
           type="submit"
-          disabled={accepting || !inviteCode.trim()}
+          disabled={accepting || !!request || !inviteCode.trim()}
           className="rounded bg-cs-raised min-h-11 px-3 text-sm font-medium text-cs-text hover:bg-cs-border disabled:opacity-50"
         >
           {accepting ? 'Accepting…' : 'Accept'}
         </button>
       </form>
+      {request && <InvitationRequest invitation={request} inline onExit={accepted => {
+        setRequest(null)
+        setInviteCode('')
+        if (accepted) {
+          setSuccess('Invitation accepted!')
+          loadReceived()
+        }
+        requestAnimationFrame(() => codeField.current?.focus())
+      }} />}
     </Card>
   )
 }

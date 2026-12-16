@@ -99,9 +99,14 @@ export function UserDetailModal({ user, onClose, onChanged, onNotify, onError }:
                   <button
                     onClick={async () => {
                       setAction('reenable-email')
-                      await api.adminReenableEmail(detail.id)
-                      await reload()
-                      setAction('')
+                      try {
+                        await api.adminReenableEmail(detail.id)
+                        await reload()
+                      } catch (err) {
+                        onError(err instanceof Error ? err.message : 'Failed to re-enable email')
+                      } finally {
+                        setAction('')
+                      }
                     }}
                     disabled={!!action}
                     className="ml-2 text-cs-brand hover:text-cs-brand-hover underline "
@@ -115,9 +120,14 @@ export function UserDetailModal({ user, onClose, onChanged, onNotify, onError }:
                   <button
                     onClick={async () => {
                       setAction('clear-optout')
-                      await api.adminClearOptOutByEmail(detail.email)
-                      await reload()
-                      setAction('')
+                      try {
+                        await api.adminClearOptOutByEmail(detail.email)
+                        await reload()
+                      } catch (err) {
+                        onError(err instanceof Error ? err.message : 'Failed to clear the invitation opt-out')
+                      } finally {
+                        setAction('')
+                      }
                     }}
                     disabled={!!action}
                     className="ml-2 text-cs-brand hover:text-cs-brand-hover underline "
@@ -183,9 +193,14 @@ export function UserDetailModal({ user, onClose, onChanged, onNotify, onError }:
                   <button
                     onClick={async () => {
                       setAction('unblock-sending')
-                      await api.adminUnblockSending(detail.id)
-                      await reload()
-                      setAction('')
+                      try {
+                        await api.adminUnblockSending(detail.id)
+                        await reload()
+                      } catch (err) {
+                        onError(err instanceof Error ? err.message : 'Failed to unblock sending')
+                      } finally {
+                        setAction('')
+                      }
                     }}
                     disabled={!!action}
                     className="rounded px-3 py-1.5 text-xs font-medium text-white bg-green-700 hover:bg-green-800 disabled:opacity-50"
@@ -198,9 +213,14 @@ export function UserDetailModal({ user, onClose, onChanged, onNotify, onError }:
                       const reason = prompt('Reason for blocking (optional):')
                       if (reason === null) return
                       setAction('block-sending')
-                      await api.adminBlockSending(detail.id, reason)
-                      await reload()
-                      setAction('')
+                      try {
+                        await api.adminBlockSending(detail.id, reason)
+                        await reload()
+                      } catch (err) {
+                        onError(err instanceof Error ? err.message : 'Failed to block sending')
+                      } finally {
+                        setAction('')
+                      }
                     }}
                     disabled={!!action}
                     className="rounded px-3 py-1.5 text-xs font-medium text-white bg-amber-700 hover:bg-amber-800 disabled:opacity-50"

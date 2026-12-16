@@ -66,8 +66,12 @@ export function EmailLookup({ onChanged, onError }: {
             {emailLookupResult.invitation_opt_out && emailLookupResult.opt_out_id && (
               <button
                 onClick={async () => {
-                  await api.adminClearOptOut(emailLookupResult.opt_out_id!)
-                  handleEmailLookup({ preventDefault: () => {} } as React.FormEvent)
+                  try {
+                    await api.adminClearOptOut(emailLookupResult.opt_out_id!)
+                    handleEmailLookup({ preventDefault: () => {} } as React.FormEvent)
+                  } catch (err) {
+                    onError(err instanceof Error ? err.message : 'Failed to clear the invitation opt-out')
+                  }
                 }}
                 className="ml-2 text-rose-600 hover:text-rose-800 underline "
               >clear</button>
@@ -79,9 +83,13 @@ export function EmailLookup({ onChanged, onError }: {
             {emailLookupResult.blocked_from_receiving && emailLookupResult.blocked_id && (
               <button
                 onClick={async () => {
-                  await api.adminUnblock(emailLookupResult.blocked_id!)
-                  handleEmailLookup({ preventDefault: () => {} } as React.FormEvent)
-                  onChanged()
+                  try {
+                    await api.adminUnblock(emailLookupResult.blocked_id!)
+                    handleEmailLookup({ preventDefault: () => {} } as React.FormEvent)
+                    onChanged()
+                  } catch (err) {
+                    onError(err instanceof Error ? err.message : 'Failed to unblock this email')
+                  }
                 }}
                 className="ml-2 text-rose-600 hover:text-rose-800 underline "
               >unblock</button>
@@ -95,8 +103,12 @@ export function EmailLookup({ onChanged, onError }: {
                 {emailLookupResult.sending_blocked && emailLookupResult.user_id && (
                   <button
                     onClick={async () => {
-                      await api.adminUnblockSending(emailLookupResult.user_id!)
-                      handleEmailLookup({ preventDefault: () => {} } as React.FormEvent)
+                      try {
+                        await api.adminUnblockSending(emailLookupResult.user_id!)
+                        handleEmailLookup({ preventDefault: () => {} } as React.FormEvent)
+                      } catch (err) {
+                        onError(err instanceof Error ? err.message : 'Failed to unblock sending')
+                      }
                     }}
                     className="ml-2 text-rose-600 hover:text-rose-800 underline "
                   >unblock</button>
@@ -106,8 +118,12 @@ export function EmailLookup({ onChanged, onError }: {
                 {emailLookupResult.email_notifications_enabled === false && emailLookupResult.user_id && (
                   <button
                     onClick={async () => {
-                      await api.adminReenableEmail(emailLookupResult.user_id!)
-                      handleEmailLookup({ preventDefault: () => {} } as React.FormEvent)
+                      try {
+                        await api.adminReenableEmail(emailLookupResult.user_id!)
+                        handleEmailLookup({ preventDefault: () => {} } as React.FormEvent)
+                      } catch (err) {
+                        onError(err instanceof Error ? err.message : 'Failed to re-enable email notifications')
+                      }
                     }}
                     className="mt-1 text-rose-600 hover:text-rose-800 underline "
                   >Re-enable email notifications</button>

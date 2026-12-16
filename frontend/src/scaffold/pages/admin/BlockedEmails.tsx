@@ -26,8 +26,12 @@ export function BlockedEmails({ blocked, onChanged, onError }: {
   }
 
   async function handleUnblock(id: number) {
-    await api.adminUnblock(id)
-    onChanged()
+    try {
+      await api.adminUnblock(id)
+      onChanged()
+    } catch {
+      onError('Failed to unblock email')
+    }
   }
 
   return (

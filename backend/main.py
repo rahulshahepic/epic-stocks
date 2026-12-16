@@ -16,7 +16,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.responses import FileResponse
 import database
 
-from scaffold.routers import auth_router, admin, backups, notifications, push, unsubscribe, reports, plugin_downloads, mcp_setup, onboarding, reviewers, test_users, public_privacy
+from scaffold.routers import auth_router, admin, backups, notifications, push, unsubscribe, reports, plugin_downloads, mcp_setup, onboarding, reviewers, test_users, public_privacy, staging_review
 from app.routers import demo, interest_checkpoints, changes, grants, loans, prices, events, flows, import_export, epic_import, sales, cache as cache_router, tips, content, sharing, trial, product_usage
 from app.routers.retirement import retirement_router, dashboard_prefs_router
 from scaffold.oauth import router as oauth_router
@@ -767,6 +767,7 @@ async def global_exception_handler(request: Request, exc: Exception):
 _fastapi_app.include_router(auth_router.router)
 _fastapi_app.include_router(reviewers.router)
 _fastapi_app.include_router(test_users.router)
+_fastapi_app.include_router(staging_review.router)
 _fastapi_app.include_router(grants.router)
 _fastapi_app.include_router(loans.router)
 _fastapi_app.include_router(prices.router)

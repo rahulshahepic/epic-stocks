@@ -125,14 +125,14 @@ def _page(title: str, body: str) -> str:
 
 
 # Permissions a person must tick themselves, even when the client asks for them.
-NEVER_PRESELECTED = frozenset({scope_defs.ADMIN_WRITE, scope_defs.ADMIN_REPORT_SENSITIVE, scope_defs.ADMIN_OPERATE})
+NEVER_PRESELECTED = frozenset({scope_defs.ADMIN_WRITE, scope_defs.ADMIN_REPORT_SENSITIVE, scope_defs.ADMIN_OPERATE, *scope_defs.REVIEW_SCOPES})
 
 
 def render_consent(*, client_name: str, redirect_origin: str, account_email: str,
                    requested_scopes: list[str], request_token: str, csrf: str,
                    admin: bool = False, action: str = "/oauth/authorize",
                    app_name: str = "Epic Stocks") -> str:
-    groups = (("Diagnostics", scope_defs.ADMIN_SCOPES),) if admin else (
+    groups = (("Diagnostics", scope_defs.admin_scopes()),) if admin else (
         ("Equity", (scope_defs.EQUITY_READ, scope_defs.EQUITY_WRITE)),
         ("Compensation", (scope_defs.COMP_READ, scope_defs.COMP_WRITE)),
     )
@@ -203,7 +203,11 @@ if (form) {
     if ((selected.has('admin:write') || directAdmin || sensitiveReports) && !selected.has('admin:read')) {
       adminRead.setCustomValidity('To select additional diagnostic permissions, also select read access.');
     }
-    if (directAdmin) {
+    const review = choices.filter(input => input.checked && input.value.startsWith('admin:review:'));
+    if (review.length) {
+      if (selected.size !== 1) review[0].setCustomValidity('Select one named review permission alone.');
+      summary.textContent = 'This separate staging-only connection can provision and sign in to fictional PR review accounts as the named assistant. It cannot read or operate Site Admin. Disconnect this connection to revoke access.';
+    } else if (directAdmin) {
       summary.textContent = 'This connection can operate Site Admin and Content Admin directly, ' +
         'including deleting data and changing access, without a separate in-app approval. ' +
         (sensitiveReports ? 'It can also retrieve consented reports and original documents. ' : '') +

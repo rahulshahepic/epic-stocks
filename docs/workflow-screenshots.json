@@ -271,7 +271,9 @@
       "mcp-public-setup-light-mobile.png",
       "staging-connect-ai-light-mobile.png",
       "staging-seed-light-mobile.png",
-      "staging-workspace-reset-dark-mobile.png"
+      "staging-workspace-reset-dark-mobile.png",
+      "staging-review-pair-dark-mobile.png",
+      "staging-review-pair-light-mobile.png"
     ]
   },
   "tax-assumptions.spec.ts": {

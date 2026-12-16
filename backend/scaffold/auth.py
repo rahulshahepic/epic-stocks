@@ -139,13 +139,13 @@ def token_type(payload: dict) -> str:
 _decode_token = decode_jwt
 
 
-def set_session_cookies(response, token: str) -> None:
+def set_session_cookies(response, token: str, *, max_age: int = COOKIE_MAX_AGE) -> None:
     """Set the HttpOnly session cookie and a non-HttpOnly auth hint readable by JS."""
     secure = cookie_secure()
     response.set_cookie(
         key="session",
         value=token,
-        max_age=COOKIE_MAX_AGE,
+        max_age=max_age,
         httponly=True,
         secure=secure,
         samesite="lax",
@@ -154,7 +154,7 @@ def set_session_cookies(response, token: str) -> None:
     response.set_cookie(
         key="auth_hint",
         value="1",
-        max_age=COOKIE_MAX_AGE,
+        max_age=max_age,
         httponly=False,
         secure=secure,
         samesite="lax",
@@ -216,6 +216,12 @@ def get_session_user(request: Request, db: Session) -> User:
     # "Sign out everywhere" bumps session_version, invalidating older tokens.
     if token_sv != int(user.session_version):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session revoked")
+    if "review_pair" in payload:
+        from scaffold.staging_review import check_session
+        try:
+            check_session(db, user, payload["review_pair"])
+        except ValueError:
+            raise HTTPException(401, "Review session expired or revoked") from None
     # Older sessions and alternative sign-in methods carry no verification.
     request.state.verified_email = (
         user.email if payload.get("verified_address") == _address_tag(user.id, user.email) else None

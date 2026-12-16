@@ -89,7 +89,7 @@ def _protected_resource_doc(request: Request, *, admin: bool = False) -> dict:
     return {
         "resource": canonical_resource(request, admin=admin),
         "authorization_servers": [issuer(request, admin=admin)],
-        "scopes_supported": list(scope_defs.ADMIN_SCOPES if admin else scope_defs.SUPPORTED_SCOPES),
+        "scopes_supported": list(scope_defs.admin_scopes() if admin else scope_defs.SUPPORTED_SCOPES),
         "bearer_methods_supported": ["header"],
         "resource_documentation": f"{issuer(request)}/mcp-setup",
         "resource_policy_uri": f"{issuer(request)}/privacy-policy",
@@ -106,7 +106,7 @@ def _authorization_server_doc(request: Request, *, admin: bool = False) -> dict:
         "token_endpoint": f"{endpoints}/token",
         "registration_endpoint": f"{endpoints}/register",
         "revocation_endpoint": f"{endpoints}/revoke",
-        "scopes_supported": list(scope_defs.ADMIN_SCOPES if admin else scope_defs.SUPPORTED_SCOPES),
+        "scopes_supported": list(scope_defs.admin_scopes() if admin else scope_defs.SUPPORTED_SCOPES),
         "response_types_supported": ["code"],
         "grant_types_supported": ["authorization_code", "refresh_token"],
         "code_challenge_methods_supported": ["S256"],
@@ -210,7 +210,7 @@ def _optional_user(request: Request, db: Session) -> User | None:
         return None
     try:
         payload = decode_jwt(token)
-        if token_type(payload) != TOKEN_TYPE_SESSION:
+        if token_type(payload) != TOKEN_TYPE_SESSION or "review_pair" in payload:
             return None
         user = db.get(User, int(payload["sub"]))
     except (ValueError, KeyError):
@@ -473,7 +473,7 @@ def authorize_decide(request: Request, decision: str = Form(...),
     if permission_selection is not None or selected_scope is not None:
         # The signed request fixes the client, resource and initial selection.
         # Only this session-authenticated, CSRF-checked consent may change it.
-        allowed = scope_defs.ADMIN_SCOPES if _admin(request) else scope_defs.SUPPORTED_SCOPES
+        allowed = scope_defs.admin_scopes() if _admin(request) else scope_defs.SUPPORTED_SCOPES
         if permission_selection != "1" or not selected_scope:
             return _error_page("Choose permissions", "Select at least one permission, or cancel.", 400)
         if len(selected_scope) > len(allowed) or any(s not in allowed for s in selected_scope):
@@ -484,6 +484,8 @@ def authorize_decide(request: Request, decision: str = Form(...),
             ))
         except scope_defs.ScopeError as exc:
             return _error_page("Invalid permissions", str(exc), 400)
+        if any(s in scope_defs.REVIEW_SCOPES for s in scope.split()) and not scope_defs.review_agent(scope):
+            return _error_page("Invalid permissions", "Select only one named staging review permission, separately from all other permissions.", 400)
     elif _admin(request):
         # Without an explicit selection (a consent form from before the
         # checkboxes), privileged permissions are never granted just because they were requested.

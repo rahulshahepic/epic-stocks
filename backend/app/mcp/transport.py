@@ -32,7 +32,7 @@ from scaffold.oauth.resource import Connector, require_connector
 from scaffold.oauth.settings import mcp_enabled
 from scaffold.rate_limit import check_rate_shared
 from . import admin_tools, admin_operations, comp_tools, equity_tools, import_tools, read_tools, ui_tools, retirement_tools, test_account_tools  # noqa: F401
-from . import compensation_calculator
+from . import compensation_calculator, staging_review_tools  # noqa: F401
 from .import_guide import CASH_BONUS_NOTICE
 from .ui_tools import RESOURCE_URIS, resource_contents, resource_descriptor
 from .retirement_tools import RETIREMENT_COMPARE_RESOURCE_URI, RETIREMENT_RESOURCE_URIS

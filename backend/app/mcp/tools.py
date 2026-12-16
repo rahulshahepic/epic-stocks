@@ -19,7 +19,7 @@ from starlette.requests import Request
 from scaffold.financial_notice import FINANCIAL_NOTICE
 from scaffold.oauth.resource import Connector
 from scaffold.auth import get_admin_emails
-from scaffold.oauth.scopes import ADMIN_OPERATE, ADMIN_SCOPES, ADMIN_WRITE
+from scaffold.oauth.scopes import ADMIN_OPERATE, ADMIN_REVIEW, ADMIN_SCOPES, ADMIN_WRITE, review_agent
 
 
 @dataclass
@@ -87,6 +87,8 @@ def register(tool: Tool) -> Tool:
 
 
 def granted_tool_scope(needed: str | None, granted: list[str]) -> bool:
+    if needed == ADMIN_REVIEW:
+        return review_agent(granted) is not None
     return needed is None or needed in granted or (needed == ADMIN_WRITE and ADMIN_OPERATE in granted)
 
 

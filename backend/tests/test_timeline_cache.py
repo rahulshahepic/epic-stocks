@@ -77,18 +77,18 @@ def test_cache_stores_one_entry_per_user():
 
 def test_redis_l2_cache_hit():
     """Timeline served from Redis without recomputing."""
-    import json
     from unittest.mock import MagicMock
     import app.event_cache as ec
 
     mock_redis = MagicMock()
     cached_tl = [{"event_type": "Vesting", "cum_shares": 100}]
     key = tc._hash(_grants(), _prices(), [], 10.0)
-    mock_redis.get.return_value = json.dumps(cached_tl).encode()
 
     ec._cache.client = mock_redis
     tc._cache.clear()
     try:
+        ec.put(1, key, cached_tl)
+        mock_redis.get.return_value = mock_redis.setex.call_args.args[2]
         result = tc.get_timeline(1, _grants(), _prices(), [], 10.0)
         assert result == cached_tl
         mock_redis.get.assert_called_once_with(ec._key(1, key))
@@ -137,3 +137,60 @@ def test_dropped_prewarm_cannot_serve_stale_timeline():
     finally:
         ec._cache.client = None
         tc._cache.clear()
+
+
+def test_nested_source_cannot_mutate_cached_events(monkeypatch):
+    from unittest.mock import MagicMock
+    from app import event_cache
+
+    redis = MagicMock()
+    redis.get.return_value = None
+    monkeypatch.setattr(event_cache._cache, "client", redis)
+    monkeypatch.setattr(tc, "_cache", {})
+
+    def read():
+        return tc.get_timeline(1, _grants(), _prices(), [], 10.0)
+
+    first = read()
+    source = first[0]["source"].copy()
+    first[0]["source"].clear()
+    assert read()[0]["source"] == source
+    redis.get.return_value = redis.setex.call_args.args[2]
+    tc._cache.clear()
+    from_redis = read()
+    from_redis[0]["source"]["index"] = 999
+    assert read()[0]["source"] == source
+    from_local = read()
+    from_local[0]["source"].clear()
+    assert read()[0]["source"] == source
+    assert redis.get.call_count == 2
+    redis.setex.assert_called_once()
+
+
+def test_invalid_cached_timelines_recompute_and_repair(monkeypatch):
+    from unittest.mock import MagicMock
+    from app import event_cache
+
+    redis = MagicMock()
+    redis.get.return_value = None
+    monkeypatch.setattr(event_cache._cache, "client", redis)
+    monkeypatch.setattr(tc, "_cache", {})
+
+    def cold_read():
+        tc._cache.clear()
+        return tc.get_timeline(1, _grants(), _prices(), [], 10.0)
+
+    expected = cold_read()
+    key, ttl, payload = redis.setex.call_args.args
+    assert expected[-1]["cum_shares"] == 100
+    for invalid in [b"{}", b"[]", b"not json", b"[{}]", payload[:-1],
+                    payload.replace(b"2020-06-01", b"2020-02-31"),
+                    payload.replace(b'"cum_shares": 100', b'"cum_shares": 900')]:
+        assert invalid != payload
+        redis.reset_mock()
+        redis.get.return_value = invalid
+        assert cold_read() == expected
+        redis.setex.assert_called_once_with(key, ttl, payload)
+        redis.get.return_value = payload
+        assert cold_read() == expected
+        redis.setex.assert_called_once()

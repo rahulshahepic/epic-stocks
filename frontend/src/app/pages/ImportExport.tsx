@@ -52,7 +52,7 @@ const COLUMN_GUIDE = {
   ],
 }
 
-type Status = 'idle' | 'uploading' | 'success' | 'error' | 'confirm' | 'exporting'
+type Status = 'idle' | 'uploading' | 'success' | 'error' | 'confirm'
 
 interface ImportResult {
   grants: number
@@ -96,11 +96,15 @@ const BACKUP_GROUPS: {
 
 function backupGroupLine(b: ImportBackup, g: (typeof BACKUP_GROUPS)[number]): string {
   const n = g.count(b)
+  // Interest checkpoints belong to the loan graph: replacing or clearing
+  // the loans replaces or clears their checkpoints with them, and the
+  // line says so rather than leaving checkpoints unmentioned.
+  const noun = g.key === 'loans' ? 'loans and their interest checkpoints' : g.label.toLowerCase()
   if (!b.included[g.key]) {
-    return `${g.label}: not in this backup — your current ${g.label.toLowerCase()} stay as they are`
+    return `${g.label}: not in this backup — your current ${noun} stay as they are`
   }
   if (n === 0) {
-    return `${g.label}: cleared — this backup holds none, so your current ${g.label.toLowerCase()} will be deleted`
+    return `${g.label}: cleared — this backup holds none, so your current ${noun} will be deleted`
   }
   return `${g.label}: replaced with the ${n} in this backup`
 }
@@ -147,6 +151,28 @@ export default function ImportExport() {
   }, [confirmingBackup])
   const [restoreError, setRestoreError] = useState('')
   const [restoreResult, setRestoreResult] = useState<RestoreResult | null>(null)
+  const [exporting, setExporting] = useState(false)
+  const [exportError, setExportError] = useState('')
+  const [downloadError, setDownloadError] = useState('')
+  // The destructive lock: import and restore replace data, so they never
+  // overlap. It is a ref (checked and set synchronously, before any await
+  // can interleave a second action) mirrored into state for disabling the
+  // controls. Export and the template/sample downloads are read-only and
+  // keep their own state — they must never touch the import status, or a
+  // finished download would re-enable the destructive controls while an
+  // import is still in flight.
+  const destructiveRef = useRef(false)
+  const [destructiveLock, setDestructiveLock] = useState(false)
+  function beginDestructive(): boolean {
+    if (destructiveRef.current) return false
+    destructiveRef.current = true
+    setDestructiveLock(true)
+    return true
+  }
+  function endDestructive() {
+    destructiveRef.current = false
+    setDestructiveLock(false)
+  }
 
   async function loadBackups() {
     // Only the newest load may publish: a slow earlier response must not
@@ -166,6 +192,7 @@ export default function ImportExport() {
   useEffect(() => { void loadBackups() }, [])
 
   async function restoreBackup(id: number) {
+    if (!beginDestructive()) return
     setRestoring(true)
     setRestoreError('')
     setRestoreResult(null)
@@ -180,11 +207,12 @@ export default function ImportExport() {
       setConfirmingBackup(null)
     } finally {
       setRestoring(false)
+      endDestructive()
     }
   }
 
   function handleFileSelect(e: React.ChangeEvent<HTMLInputElement>) {
-    if (restoring) return
+    if (destructiveRef.current) return
     const file = e.target.files?.[0]
     if (!file) return
     setFailedImport(null)
@@ -201,6 +229,13 @@ export default function ImportExport() {
   }
 
   async function runImport(file: File, genPayoffSales: boolean) {
+    if (!beginDestructive()) return
+    // A restore confirmation left open from before must not survive into
+    // the import: its backup is about to be superseded, and its Confirm
+    // button would otherwise stay live against a moving target.
+    setConfirmingBackup(null)
+    setRestoreResult(null)
+    setRestoreError('')
     setStatus('uploading')
     setError('')
     try {
@@ -222,6 +257,7 @@ export default function ImportExport() {
     } finally {
       setSelectedFile(null)
       if (fileRef.current) fileRef.current.value = ''
+      endDestructive()
     }
   }
 
@@ -232,46 +268,44 @@ export default function ImportExport() {
   }
 
   async function handleExport() {
-    setFailedImport(null)
-    setStatus('exporting')
-    setError('')
+    setExporting(true)
+    setExportError('')
     try {
       const qs = exportAsOf ? `?as_of=${encodeURIComponent(exportAsOf)}` : ''
       const blob = await apiFetchBlob(`/api/export/excel${qs}`, 'Export failed')
       await platform.files.saveBlob(blob, exportAsOf ? `Vesting_${exportAsOf}.xlsx` : 'Vesting.xlsx')
-      setStatus('idle')
     } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : 'Export failed')
-      setStatus('error')
+      setExportError(e instanceof Error ? e.message : 'Export failed')
+    } finally {
+      setExporting(false)
     }
   }
 
   async function handleTemplateDownload() {
-    setFailedImport(null)
+    setDownloadError('')
     try {
       const blob = await apiFetchBlob('/api/import/template', 'Download failed')
       await platform.files.saveBlob(blob, 'Vesting_Template.xlsx')
     } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : 'Template download failed')
-      setStatus('error')
+      setDownloadError(e instanceof Error ? e.message : 'Template download failed')
     }
   }
 
   async function handleSampleDownload() {
+    setDownloadError('')
     try {
       const blob = await apiFetchBlob('/api/import/sample', 'Download failed')
       await platform.files.saveBlob(blob, 'Vesting_Sample.xlsx')
     } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : 'Sample download failed')
-      setStatus('error')
+      setDownloadError(e instanceof Error ? e.message : 'Sample download failed')
     }
   }
 
   const isImporting = status === 'uploading'
-  // Import and restore both replace data; they never run at once. While
-  // either is in flight the other one's controls are disabled, and the
-  // restore confirmation stays bound to the backup it was opened for.
-  const destructiveBusy = isImporting || restoring
+  // Import and restore both replace data; they never run at once. The
+  // lock (not the display status) is what disables the controls, so a
+  // download finishing can never re-enable them mid-import.
+  const destructiveBusy = destructiveLock
 
   return (
     <div className="space-y-4">
@@ -339,14 +373,14 @@ export default function ImportExport() {
             <div className="mt-2 flex gap-2">
               <button
                 onClick={confirmImport}
-                disabled={restoring}
+                disabled={destructiveBusy}
                 className="rounded-md bg-red-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-red-700 disabled:opacity-50"
               >
                 Import
               </button>
               <button
                 onClick={cancelImport}
-                className="rounded-md bg-gray-200 px-3 py-1.5 text-xs font-medium text-cs-text-2 hover:bg-gray-300 "
+                className="rounded-md border border-cs-border bg-cs-raised px-3 py-1.5 text-xs font-medium text-cs-text hover:bg-stone-200 dark:hover:bg-stone-700"
               >
                 Cancel
               </button>
@@ -371,11 +405,11 @@ export default function ImportExport() {
           <div className="mt-3 rounded-md bg-red-50 p-3 dark:bg-red-900/30">
             <ReportableError message={error} source={failedImport ? 'import' : 'manual'} documents={[failedImport?.file]}
               workflow={failedImport ? `Import workbook; plan loan repayment sales: ${failedImport.generatePayoffSales}` : undefined}
-              className="whitespace-pre-wrap text-xs text-red-600 dark:text-red-400" />
+              className="whitespace-pre-wrap text-xs text-red-700 dark:text-red-300" />
             {failedImport && (
               <button
                 onClick={() => void runImport(failedImport.file, failedImport.generatePayoffSales)}
-                disabled={restoring}
+                disabled={destructiveBusy}
                 className="mt-2 rounded-md bg-red-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-red-700 disabled:opacity-50"
               >
                 Retry import
@@ -390,16 +424,19 @@ export default function ImportExport() {
         <button
           type="button"
           onClick={handleExport}
-          disabled={status === 'exporting'}
+          disabled={exporting}
           className="flex w-full flex-col text-left hover:opacity-80 disabled:opacity-50"
         >
           <span className="text-sm font-semibold text-cs-text">
-            {status === 'exporting' ? 'Exporting...' : 'Export to Excel'}
+            {exporting ? 'Exporting...' : 'Export to Excel'}
           </span>
           <span className="mt-1 text-xs text-cs-text-2">
             Download your data as Vesting.xlsx — Schedule, Loans, Prices, and Events sheets.
           </span>
         </button>
+        {exportError && (
+          <p role="alert" className="mt-2 text-xs font-medium text-red-700 dark:text-red-300">{exportError}</p>
+        )}
         <label className="mt-3 block border-t border-cs-border pt-3">
           <span className="text-xs font-medium text-cs-text">As of a past date (optional)</span>
           <DateInput
@@ -476,7 +513,7 @@ export default function ImportExport() {
                       <button
                         ref={confirmButtonRef}
                         onClick={() => void restoreBackup(b.id)}
-                        disabled={restoring}
+                        disabled={destructiveBusy}
                         className="rounded-md bg-red-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-red-700 disabled:opacity-50"
                       >
                         {restoring ? 'Restoring...' : 'Confirm restore'}
@@ -528,6 +565,9 @@ export default function ImportExport() {
             {showGuide ? 'Hide column guide' : 'Column guide'}
           </button>
         </div>
+        {downloadError && (
+          <p role="alert" className="mt-2 text-xs font-medium text-red-700 dark:text-red-300">{downloadError}</p>
+        )}
 
         {showGuide && (
           <div className="mt-4 space-y-4">

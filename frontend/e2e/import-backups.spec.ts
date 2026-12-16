@@ -58,7 +58,9 @@ test.describe('Import backups (browser)', () => {
     await navigateTo(page, 'Import')
     const backupRow = await twoImports(page)
 
-    // Published guide capture: the populated backups list.
+    // Published guide capture: the populated backups list, scrolled into
+    // view so the rows and their Restore controls are actually in frame.
+    await backupRow.scrollIntoViewIfNeeded()
     await page.screenshot({ path: '../screenshots/import-backups-light-mobile.png' })
 
     // Open the confirmation: it names what will be replaced and what
@@ -67,7 +69,7 @@ test.describe('Import backups (browser)', () => {
     await expect(page.getByText(/Restore this backup\? This cannot be undone/)).toBeVisible()
     await expect(page.getByText('Grants: replaced with the 12 in this backup')).toBeVisible()
     await expect(page.getByText(/Prices: not in this backup — your current prices stay/)).toBeVisible()
-    await expect(page.getByText(/Loans: not in this backup — your current loans stay/)).toBeVisible()
+    await expect(page.getByText(/Loans: not in this backup — your current loans and their interest checkpoints stay/)).toBeVisible()
 
     // The open confirmation passes the full axe gate in the light theme.
     const confirmAxe = await new AxeBuilder({ page }).withTags(AXE_TAGS).analyze()
@@ -91,6 +93,10 @@ test.describe('Import backups (browser)', () => {
     await expect(status).toHaveAttribute('role', 'status')
     expect(await grantCount(page)).toBe(12)
     expect(await priceCount(page)).toBe(8)
+
+    // The restored-result state passes the full axe gate too.
+    const restoredAxe = await new AxeBuilder({ page }).withTags(AXE_TAGS).analyze()
+    expect(restoredAxe.violations).toEqual([])
 
     // Published guide capture: the restored result.
     await page.screenshot({ path: '../screenshots/import-backups-restored-light-mobile.png' })
@@ -138,13 +144,43 @@ test.describe('Import backups (browser)', () => {
     await page.getByRole('button', { name: 'Confirm restore' }).click()
     await expect(page.getByRole('alert').filter({ hasText: 'Restore failed' })).toBeVisible()
     expect(await grantCount(page)).toBe(1)
+
+    // The failure state passes the full axe gate, and focus returned to
+    // the Restore button when the confirmation closed.
+    const failAxe = await new AxeBuilder({ page }).withTags(AXE_TAGS).analyze()
+    expect(failAxe.violations).toEqual([])
+    await expect.poll(() => page.evaluate(() =>
+      document.activeElement?.textContent?.trim())).toBe('Restore')
     await page.unroute('**/api/import/backups/*/restore')
 
-    // Retry through the same controls: the restore now lands.
+    // Retry through the same controls: the restore now lands, focus
+    // returns again, and the success state passes the gate as well.
     await backupRow.getByRole('button', { name: 'Restore' }).click()
     await page.getByRole('button', { name: 'Confirm restore' }).click()
     await expect(page.getByText(/Restored 12 grants/)).toBeVisible()
     expect(await grantCount(page)).toBe(12)
+    await expect.poll(() => page.evaluate(() =>
+      document.activeElement?.textContent?.trim())).toBe('Restore')
+    const okAxe = await new AxeBuilder({ page }).withTags(AXE_TAGS).analyze()
+    expect(okAxe.violations).toEqual([])
+  })
+
+  test('a failed restore in dark mode passes axe on the failure state', async ({ page }) => {
+    await page.emulateMedia({ colorScheme: 'dark' })
+    await loginAs(page, `backups-fail-dark-${Date.now()}@e2e.test`, 'Backup User')
+    await navigateTo(page, 'Import')
+    const backupRow = await twoImports(page)
+
+    await page.route('**/api/import/backups/*/restore', route =>
+      route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ detail: 'Restore failed (500)' }) }))
+    await backupRow.getByRole('button', { name: 'Restore' }).click()
+    await page.getByRole('button', { name: 'Confirm restore' }).click()
+    await expect(page.getByRole('alert').filter({ hasText: 'Restore failed' })).toBeVisible()
+    const darkFailAxe = await new AxeBuilder({ page }).withTags(AXE_TAGS).analyze()
+    expect(darkFailAxe.violations).toEqual([])
+    await expect.poll(() => page.evaluate(() =>
+      document.activeElement?.textContent?.trim())).toBe('Restore')
+    expect(await grantCount(page)).toBe(1)
   })
 
   test('a failed import retries through the browser and restores the workbook exactly once', async ({ page }) => {
@@ -158,6 +194,9 @@ test.describe('Import backups (browser)', () => {
     await page.getByRole('button', { name: 'Import', exact: true }).click()
     await expect(page.getByRole('button', { name: 'Retry import' })).toBeVisible()
     expect(await grantCount(page)).toBe(0)
+    // The failed-import state (error + retry offer) passes the full gate.
+    const importFailAxe = await new AxeBuilder({ page }).withTags(AXE_TAGS).analyze()
+    expect(importFailAxe.violations).toEqual([])
     await page.unroute('**/api/import/excel*')
 
     // The retry re-sends the picked file; the workbook lands exactly once

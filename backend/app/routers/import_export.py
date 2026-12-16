@@ -651,10 +651,22 @@ def _effective_included(data: dict) -> dict:
     """The groups a restore of this backup will replace. Schema-2 backups
     record the map at save time; older rows predate it, so inclusion is
     inferred from what they hold — the same rule restore itself applies,
-    so the list never promises a different restore than the one that runs."""
+    so the list never promises a different restore than the one that runs.
+
+    The map describes restore's real dependency closure: replacing the
+    loans rebuilds the loan graph, which deletes every current loan
+    payment, sale and interest checkpoint whether or not the backup
+    holds any, so a loans backup always includes those two groups (the
+    writer's stored map already has this shape). Without the closure a
+    legacy loans-only backup would promise that payments and sales
+    survive a restore that actually clears them."""
     stored = data.get("included") or {}
-    return {key: bool(stored.get(key, bool(data.get(key)))) if "included" in data
-            else bool(data.get(key)) for key in BACKUP_GROUPS}
+    included = {key: bool(stored.get(key, bool(data.get(key)))) if "included" in data
+                else bool(data.get(key)) for key in BACKUP_GROUPS}
+    if included["loans"]:
+        included["loan_payments"] = True
+        included["sales"] = True
+    return included
 
 
 class BackupOut(BaseModel):

@@ -47,7 +47,19 @@ test.describe('Import diagnostics (browser)', () => {
 
     await expect(page.getByText(/grants \/ \d+ loans \/ \d+ prices derived/)).toBeVisible({ timeout: 15_000 })
     await expect(page.getByRole('button', { name: 'Download report (.md)' })).toBeVisible()
-    // At least one difference row names the rule behind it.
-    await expect(page.locator('table tbody tr').first()).toBeVisible()
+    // The difference rows name the rule behind each one (ids like G3 are
+    // the vocabulary of backend/app/epic_import/RULES.md).
+    const firstRow = page.locator('table tbody tr').first()
+    await expect(firstRow).toBeVisible()
+    await expect(firstRow.locator('td').first()).toContainText(/^[A-Z]\d{1,2}$/)
+    // The downloaded Markdown report carries the same rule ids.
+    const downloadPromise = page.waitForEvent('download')
+    await page.getByRole('button', { name: 'Download report (.md)' }).click()
+    const download = await downloadPromise
+    const reportPath = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'diag-report-')), 'report.md')
+    await download.saveAs(reportPath)
+    const report = fs.readFileSync(reportPath, 'utf8')
+    expect(report).toMatch(/\b[A-Z]\d{1,2}\b/)
+    expect(report.toLowerCase()).toContain('import')
   })
 })

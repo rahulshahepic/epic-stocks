@@ -418,6 +418,81 @@ def test_restore_excluded_prices_leave_them_untouched(client, db_session):
     ]
 
 
+def test_legacy_loans_only_backup_restore_closure(client, db_session):
+    """The legacy shape the included map exists for: a pre-map backup that
+    holds loans and nothing else. Restoring loans rebuilds the loan graph,
+    which clears current payments, sales and checkpoints — so the list
+    must report those groups as included (the dependency closure), and
+    the restore read-back must match that promise exactly: loans and
+    their checkpoints replaced, payments and sales cleared, grants and
+    prices untouched."""
+    register_user(client)
+    with open(FIXTURE, "rb") as f:
+        resp = client.post("/api/import/excel", files={"file": ("fixture.xlsx", f)})
+    assert resp.status_code in (200, 201)
+
+    loans = client.get("/api/loans").json()
+    fixture_loan = next(ln for ln in loans if ln["loan_number"] == "001001")
+    assert client.post("/api/loan-payments", json={
+        "loan_id": fixture_loan["id"], "date": "2024-05-01",
+        "amount": 100.0, "notes": "doomed payment",
+    }).status_code == 201
+    assert client.post("/api/sales", json={
+        "date": "2024-06-01", "shares": 10, "price_per_share": 2.0,
+        "notes": "doomed sale",
+    }).status_code == 201
+    assert client.post("/api/loan-interest-checkpoints", json={
+        "loan_id": fixture_loan["id"], "statement_date": "2024-12-31",
+        "accrued_through": "2024-12-15", "accrued_interest": 50.0,
+        "source": "statement",
+    }).status_code == 201
+
+    backup_id = _craft_backup(db_session, "test@example.com", {
+        "grants": [], "prices": [],
+        "loans": [{
+            "id": 777001, "refinances_loan_id": None,
+            "grant_year": 2020, "grant_type": "RSU", "loan_type": "Purchase",
+            "loan_year": 2020, "amount": 12345.0, "interest_rate": 0.01,
+            "due_date": "2030-01-01", "loan_number": "009999",
+            "refinances_loan_number": "", "disbursed_on": "2020-03-01",
+            "interest_checkpoints": [{
+                "statement_date": "2024-12-31", "accrued_through": "2024-12-15",
+                "accrued_interest": 321.25, "source": "statement",
+            }],
+        }],
+        "loan_payments": [], "sales": [],
+    })
+
+    listed = next(b for b in client.get("/api/import/backups").json() if b["id"] == backup_id)
+    assert listed["included"] == {
+        "grants": False, "prices": False, "loans": True,
+        "loan_payments": True, "sales": True,
+    }
+
+    resp = client.post(f"/api/import/backups/{backup_id}/restore")
+    assert resp.status_code == 200
+    assert resp.json() == {
+        "restored_grants": 0, "restored_prices": 0, "restored_loans": 1,
+        "restored_loan_payments": 0, "restored_sales": 0,
+    }
+
+    loans_after = client.get("/api/loans").json()
+    assert [(ln["loan_number"], ln["amount"]) for ln in loans_after] == [("009999", 12345.0)]
+    assert client.get("/api/loan-payments").json() == []
+    assert client.get("/api/sales").json() == []
+    assert len(client.get("/api/grants").json()) == 12
+    assert len(client.get("/api/prices").json()) == 8
+
+    from scaffold.models import LoanInterestCheckpoint, User
+    from tests.conftest import user_key
+    user = db_session.query(User).filter(User.email == "test@example.com").first()
+    with user_key(user):
+        checkpoints = db_session.query(LoanInterestCheckpoint).all()
+        assert [(c.accrued_interest, str(c.statement_date)) for c in checkpoints] == [
+            (321.25, "2024-12-31"),
+        ]
+
+
 def test_bad_price_dates_do_not_replace_account_or_create_backup(client):
     from tests.conftest import seed_grant
 

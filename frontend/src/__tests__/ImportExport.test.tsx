@@ -185,8 +185,11 @@ describe('ImportExport', () => {
       const url = String(input)
       if (url.includes('/api/export/excel')) {
         exportCalls++
-        if (exportCalls === 1) return new Response('boom', { status: 500 })
-        return new Response(new Blob(['xlsx-data']), { status: 200 })
+        if (exportCalls === 1) return { ok: false, status: 500 } as unknown as Response
+        return {
+          ok: true, status: 200,
+          blob: () => Promise.resolve(new Blob(['xlsx-data'])),
+        } as unknown as Response
       }
       return new Response(JSON.stringify({}), { status: 200 })
     })
@@ -208,7 +211,7 @@ describe('ImportExport', () => {
     })
     await waitFor(() => {
       expect(createObjectURL).toHaveBeenCalled()
-    }, { timeout: 3000 })
+    })
   })
 
   it('a failed import can be retried with the same file, without re-picking it', async () => {
@@ -341,7 +344,7 @@ describe('ImportExport import backups', () => {
     // current rows stay, even when the backup's count is also zero.
     expect(screen.getByText('Grants: replaced with the 12 in this backup')).toBeInTheDocument()
     expect(screen.getByText(/Prices: cleared — this backup holds none/)).toBeInTheDocument()
-    expect(screen.getByText(/Loans: not in this backup — your current loans stay/)).toBeInTheDocument()
+    expect(screen.getByText(/Loans: not in this backup — your current loans and their interest checkpoints stay/)).toBeInTheDocument()
     expect(screen.getByText('Loan payments: replaced with the 3 in this backup')).toBeInTheDocument()
     expect(screen.getByText(/Sales: not in this backup — your current sales stay/)).toBeInTheDocument()
     expect(screen.getByText(/restoring does not save a backup of what you have now/)).toBeInTheDocument()
@@ -390,6 +393,65 @@ describe('ImportExport import backups', () => {
     await waitFor(() => {
       expect(document.activeElement).toBe(screen.getAllByRole('button', { name: 'Restore' })[0])
     })
+  })
+
+  it('an import closes an open restore confirmation and a finished export cannot unlock it early', async () => {
+    let resolveImport!: (r: Response) => void
+    let importCalls = 0
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input)
+      if (url.includes('/api/import/excel')) {
+        importCalls++
+        return new Promise<Response>(resolve => { resolveImport = resolve })
+      }
+      if (url.includes('/api/export/excel')) {
+        return {
+          ok: true, status: 200,
+          blob: () => Promise.resolve(new Blob(['xlsx-data'])),
+        } as unknown as Response
+      }
+      if (url.includes('/api/import/backups')) {
+        return new Response(JSON.stringify([BACKUP]), { status: 200 })
+      }
+      return new Response(JSON.stringify({}), { status: 200 })
+    })
+    globalThis.URL.createObjectURL = vi.fn(() => 'blob:test')
+    globalThis.URL.revokeObjectURL = vi.fn()
+    renderPage()
+    const restore = await screen.findByRole('button', { name: 'Restore' })
+    await userEvent.click(restore)
+    expect(screen.getByText(/Restore this backup\?/)).toBeInTheDocument()
+
+    // Pick a workbook and start the import while the confirmation is open.
+    const input = getExcelUploadInput()
+    const file = new File(['test'], 'Vesting.xlsx', { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
+    await userEvent.upload(input, file)
+    await userEvent.click(screen.getByRole('button', { name: 'Import' }))
+    await waitFor(() => expect(importCalls).toBe(1))
+
+    // The confirmation is gone (it cannot be confirmed against the moving
+    // import) and the destructive controls stay locked.
+    expect(screen.queryByText(/Restore this backup\?/)).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Restore' })).toBeDisabled()
+    expect(screen.getByText('Uploading and processing...')).toBeInTheDocument()
+
+    // An export that starts and finishes during the import must not
+    // re-enable anything: it no longer shares the import's status.
+    await userEvent.click(screen.getByText('Export to Excel'))
+    await waitFor(() => {
+      expect(screen.getByText('Export to Excel')).toBeInTheDocument()
+    })
+    expect(screen.getByText('Uploading and processing...')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Restore' })).toBeDisabled()
+
+    resolveImport(new Response(JSON.stringify({
+      grants: 12, loans: 21, prices: 8, payoff_sales: 0,
+      sheets_imported: ['Schedule', 'Loans', 'Prices'],
+    }), { status: 201 }))
+    await waitFor(() => {
+      expect(screen.getByText(/Imported Schedule, Loans, Prices/)).toBeInTheDocument()
+    })
+    expect(screen.getByRole('button', { name: 'Restore' })).not.toBeDisabled()
   })
 
   it('cancelling the confirmation returns focus to the Restore button', async () => {

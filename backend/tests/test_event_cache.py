@@ -25,10 +25,11 @@ def test_get_returns_cached_timeline():
     mock_redis = MagicMock()
     # Dates are stored as "YYYY-MM-DD" strings; get() must deserialize them back to datetime
     timeline = [{"event_type": "Vesting", "date": "2021-01-01"}]
-    mock_redis.get.return_value = json.dumps(timeline).encode()
 
     ec._cache.client = mock_redis
     try:
+        ec.put(42, "hash123", timeline)
+        mock_redis.get.return_value = mock_redis.setex.call_args.args[2]
         result = ec.get(42, "hash123")
         assert result[0]["event_type"] == "Vesting"
         assert result[0]["date"] == datetime(2021, 1, 1)
@@ -59,7 +60,7 @@ def test_put_stores_serialized_timeline():
         args = mock_redis.setex.call_args[0]
         assert args[0] == ec._key(42, "hash123")
         assert args[1] == ec._TTL
-        assert json.loads(args[2]) == timeline
+        assert json.loads(args[2].split(b"\n", 1)[1]) == timeline
     finally:
         ec._cache.client = None
 
@@ -234,7 +235,7 @@ def test_background_recompute_round_trips_encrypted_account(client, db_session, 
     redis.setex.assert_called_once()
     key, ttl, payload = redis.setex.call_args.args
     assert ttl == ec._TTL
-    redis.get.return_value = payload.encode()
+    redis.get.return_value = payload
     with user_key(user):
         assert inputs.timeline() == expected
     redis.get.assert_called_once_with(key)
@@ -293,7 +294,7 @@ def test_cold_outage_then_queued_recompute_and_cache_hit(monkeypatch):
         assert published == [7]
         key, ttl, payload = up.setex.call_args.args
         assert (key, ttl) == (ec._key(7, "current"), ec._TTL)
-        up.get.return_value = payload.encode()
+        up.get.return_value = payload
         assert ec.get(7, "current") == [{"shares": 2}]
         down.close.assert_called_once()
     finally:
@@ -332,3 +333,92 @@ def test_close_during_reconnect_discards_late_client(monkeypatch):
     assert ec._cache.client is None
     assert ec.redis_info() == {"connected": False}
     assert factory.call_count == 2
+
+
+def test_encrypted_worker_recovers_after_key_read_failure(client, monkeypatch):
+    from scaffold.crypto import get_current_key
+    from tests.conftest import register_user, seed_grant
+
+    register_user(client)
+    seed_grant(client)
+    uid = client.get("/api/me").json()["id"]
+    redis = MagicMock()
+    monkeypatch.setattr(ec._cache, "client", redis)
+    with monkeypatch.context() as failure:
+        decrypt = MagicMock(side_effect=ValueError("fictional unreadable key"))
+        failure.setattr("scaffold.crypto.decrypt_user_key", decrypt)
+        ec._do_recompute(uid)
+        decrypt.assert_called_once()
+        redis.setex.assert_not_called()
+        assert get_current_key() is None
+    ec._do_recompute(uid)
+    redis.setex.assert_called_once()
+    assert get_current_key() is None
+
+
+def test_cache_rejects_wrong_account_hash_and_unreadable_payload(monkeypatch):
+    redis = MagicMock()
+    monkeypatch.setattr(ec._cache, "client", redis)
+    ec.put(7, "first", [{"date": "2020-01-01"}])
+    redis.get.return_value = redis.setex.call_args.args[2]
+    assert ec.get(8, "first") is None
+    assert ec.get(7, "second") is None
+    for malformed in (b"{}", b"not json", b"[null]", b'[{"source":null}]', b'[{"date":"2020-02-31"}]'):
+        redis.get.return_value = ec._checksum(ec._key(7, "first"), malformed) + b"\n" + malformed
+        assert ec.get(7, "first") is None
+
+
+def test_events_api_and_mcp_recover_when_cache_repair_fails(client, monkeypatch):
+    from services import timeline_cache
+    from tests.conftest import register_user
+    from tests.test_mcp_tools import Mcp, seed
+
+    register_user(client)
+    seed(client)
+    mcp = Mcp(client)
+    monkeypatch.setattr(timeline_cache, "_cache", {})
+    expected = client.get("/api/events").json()
+    expected_tool = mcp.call("list_events")
+    assert expected and len(expected) == expected_tool["matched"]
+    redis = MagicMock()
+    monkeypatch.setattr(ec._cache, "client", redis)
+    redis.get.return_value = b"[]"
+    redis.setex.side_effect = ConnectionError("temporary outage")
+    timeline_cache._cache.clear()
+    assert client.get("/api/events").json() == expected
+    redis.setex.assert_called_once()
+    timeline_cache._cache.clear()
+    redis.setex.side_effect = None
+    assert mcp.call("list_events") == expected_tool
+    assert redis.setex.call_count == 2
+    redis.get.return_value = redis.setex.call_args.args[2]
+    timeline_cache._cache.clear()
+    assert client.get("/api/events").json() == expected
+    assert redis.setex.call_count == 2
+
+
+def test_dispatcher_processes_next_batch_after_worker_error(monkeypatch):
+    import threading
+
+    started, resume, finished = threading.Event(), threading.Event(), threading.Event()
+    calls = []
+
+    def worker(uid):
+        calls.append(uid)
+        if uid == 17:
+            started.set()
+            resume.wait(5)
+            raise RuntimeError("synthetic worker failure")
+        finished.set()
+
+    monkeypatch.setattr(ec._cache, "client", MagicMock())
+    monkeypatch.setattr(ec, "_do_recompute", worker)
+    ec.schedule_recompute(17)
+    try:
+        assert started.wait(5)
+        for _ in range(10):
+            ec.schedule_recompute(18)
+    finally:
+        resume.set()
+    assert finished.wait(5)
+    assert calls == [17, 18]

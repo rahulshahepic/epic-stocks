@@ -58,6 +58,8 @@ frontend/src/app/
 
 ## Auth providers
 
+The ID token must contain a nonblank string subject, an `email` without surrounding whitespace and the JSON boolean `email_verified: true`. A username cannot substitute for a verified address. Providers that return verification as a string must map it to a boolean before sign-in. Optional `name` and `picture` claims must be strings or null.
+
 Set `OIDC_PROVIDERS` as a GitHub Secret containing a JSON array. It supports any OIDC-compliant IdP (Google, Azure Entra ID, Okta, etc.). Multiple providers show as separate "Sign in with X" buttons on the login page. No frontend changes needed — the PKCE flow is provider-agnostic.
 
 **Session storage (BFF pattern):** After the PKCE code exchange, the backend issues a JWT stored in an `HttpOnly; Secure; SameSite=Lax` session cookie — never in `localStorage` or returned to JavaScript. Even if an XSS vulnerability existed in the app, an attacker's script cannot read the cookie and cannot replay it from another origin (`SameSite=Lax` blocks cross-site POST). A non-HttpOnly `auth_hint` cookie lets the SPA know whether a session exists without exposing the credential itself.

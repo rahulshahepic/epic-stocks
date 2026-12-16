@@ -20,6 +20,26 @@ async function expectInViewport(page: Page, locator: Locator) {
   expect(box!.y + box!.height).toBeLessThanOrEqual(viewport!.height)
 }
 
+/** Stronger than expectInViewport: the box must be fully inside the
+ * viewport AND the element at its centre must be the element itself
+ * (or a descendant/ancestor) — nothing painted over it. Measured as
+ * the page lies, with no scrolling first. */
+async function expectUnobscured(page: Page, locator: Locator) {
+  const box = await locator.boundingBox()
+  const viewport = page.viewportSize()
+  expect(box).not.toBeNull()
+  expect(viewport).not.toBeNull()
+  expect(box!.x).toBeGreaterThanOrEqual(0)
+  expect(box!.y).toBeGreaterThanOrEqual(0)
+  expect(box!.x + box!.width).toBeLessThanOrEqual(viewport!.width)
+  expect(box!.y + box!.height).toBeLessThanOrEqual(viewport!.height)
+  const hit = await locator.evaluate((el, b) => {
+    const top = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2)
+    return !!top && (top === el || el.contains(top) || top.contains(el))
+  }, box!)
+  expect(hit).toBe(true)
+}
+
 const ADMIN_EMAIL = 'admin@e2e.test'
 const API_BASE = process.env.E2E_API_URL ?? process.env.E2E_BASE_URL ?? 'http://localhost:5173'
 
@@ -304,27 +324,48 @@ test.describe('Admin workflows', () => {
       await page.emulateMedia({ colorScheme: cfg.theme })
       await loginAs(page, ADMIN_EMAIL, 'Admin User')
       if (cfg.desktop) await page.setViewportSize({ width: 1280, height: 800 })
-      // A populated list of disposable synthetic entries; the target is
-      // the last row, several screens down.
+      // A populated list of disposable synthetic entries. The list is
+      // ordered newest first, so the OLDEST seeded entry displays as
+      // the lowest row, several screens down — that is the target. (An
+      // earlier version of this test targeted the newest entry, which
+      // displays directly under the block form and proves nothing
+      // about lower-row feedback.)
       const stamp = Date.now()
       const createdIds: number[] = []
       let target = ''
-      for (let i = 0; i < 14; i++) {
-        const email = `admin-pop${cfg.theme}-${stamp}-${i}@example.com`
-        const res = await page.request.post(`${API_BASE}/api/admin/blocked`, { data: { email, reason: 'populated list (test)' } })
-        expect(res.ok(), `block ${email} → ${res.status()}`).toBeTruthy()
-        createdIds.push((await res.json()).id)
-        target = email
-      }
+      let newest = ''
       try {
+        for (let i = 0; i < 14; i++) {
+          const email = `admin-pop${cfg.theme}-${stamp}-${i}@example.com`
+          const res = await page.request.post(`${API_BASE}/api/admin/blocked`, { data: { email, reason: 'populated list (test)' } })
+          expect(res.ok(), `block ${email} → ${res.status()}`).toBeTruthy()
+          createdIds.push((await res.json()).id)
+          if (i === 0) target = email
+          newest = email
+        }
         await navigateTo(page, 'Site Admin')
         await page.getByRole('link', { name: /^Users & Access/ }).click()
         const blockedSection = page.locator('section:has(input[placeholder="email@example.com"])')
         const entry = page.locator('div.rounded-md')
           .filter({ hasText: target })
           .filter({ has: page.getByRole('button', { name: 'Unblock' }) }).last()
+        const firstRow = page.locator('div.rounded-md')
+          .filter({ hasText: newest })
+          .filter({ has: page.getByRole('button', { name: 'Unblock' }) }).last()
         await entry.scrollIntoViewIfNeeded()
         await expect(entry).toBeVisible()
+        // The target really is a lower row: it sits below the newest
+        // entry, and the block form at the top of the section — where
+        // a section-level alert would appear — is offscreen by the
+        // time the admin has reached the action.
+        const targetBox = await entry.boundingBox()
+        const firstBox = await firstRow.boundingBox()
+        expect(targetBox).not.toBeNull()
+        expect(firstBox).not.toBeNull()
+        expect(targetBox!.y).toBeGreaterThan(firstBox!.y)
+        const formBox = await blockedSection.locator('input[placeholder="email@example.com"]').boundingBox()
+        expect(formBox).not.toBeNull()
+        expect(formBox!.y + formBox!.height).toBeLessThanOrEqual(0)
 
         let failuresLeft = 1
         await page.route('**/api/admin/blocked/*', route => {
@@ -341,17 +382,20 @@ test.describe('Admin workflows', () => {
         // with the row still present.
         const rowAlert = entry.getByRole('alert').filter({ hasText: 'Failed to unblock email' })
         await expect(rowAlert).toBeVisible()
-        await expectInViewport(page, rowAlert)
+        await expectUnobscured(page, rowAlert)
         await expect(entry).toBeVisible()
         expect((await new AxeBuilder({ page }).include('section:has(input[placeholder="email@example.com"])').withTags(AXE_TAGS).analyze()).violations).toEqual([])
-        await blockedSection.screenshot({ path: info.outputPath(`admin-blocked-populated-failed-${cfg.theme}-${cfg.desktop ? 'desktop' : 'mobile'}.png`) })
+        // Capture the viewport as it lies: a section element capture
+        // re-scrolls the section to the top and clips the very alert
+        // this test is about behind the page chrome.
+        await page.screenshot({ path: info.outputPath(`admin-blocked-populated-failed-${cfg.theme}-${cfg.desktop ? 'desktop' : 'mobile'}.png`) })
         // The retry lands: the row is gone (server read-back drives the
         // list) and the row alert retires with it.
         await entry.getByRole('button', { name: 'Unblock' }).press('Enter')
         await expect(entry).toHaveCount(0)
         await expect(blockedSection.getByRole('alert')).toHaveCount(0)
         expect((await new AxeBuilder({ page }).include('section:has(input[placeholder="email@example.com"])').withTags(AXE_TAGS).analyze()).violations).toEqual([])
-        await blockedSection.screenshot({ path: info.outputPath(`admin-blocked-populated-recovered-${cfg.theme}-${cfg.desktop ? 'desktop' : 'mobile'}.png`) })
+        await page.screenshot({ path: info.outputPath(`admin-blocked-populated-recovered-${cfg.theme}-${cfg.desktop ? 'desktop' : 'mobile'}.png`) })
       } finally {
         for (const id of createdIds) {
           await page.request.delete(`${API_BASE}/api/admin/blocked/${id}`).catch(() => {})
@@ -399,7 +443,7 @@ test.describe('Admin workflows', () => {
     // The sticky alert rides the top of the scrolled dialog: visible,
     // in the viewport, unobscured, with the dialog still scrolled.
     await expect(dialog.getByRole('alert')).toContainText('reset unavailable')
-    await expectInViewport(page, dialog.getByRole('alert'))
+    await expectUnobscured(page, dialog.getByRole('alert'))
     expect(await dialog.evaluate(el => el.scrollTop)).toBeGreaterThan(0)
     expect((await new AxeBuilder({ page }).include('[role="dialog"]').withTags(AXE_TAGS).analyze()).violations).toEqual([])
     await dialog.screenshot({ path: info.outputPath('admin-modal-populated-failed-dark-mobile.png') })
@@ -450,6 +494,7 @@ test.describe('Admin workflows', () => {
     await page.getByRole('button', { name: 'unblock', exact: true }).press('Enter')
     await expect(page.getByText(/Sending blocked:/)).toContainText('No')
     await expect(lookupSection.getByRole('alert')).toHaveCount(0)
+    expect((await new AxeBuilder({ page }).include('section:has(input[placeholder="Search by exact email..."])').withTags(AXE_TAGS).analyze()).violations).toEqual([])
     await lookupSection.screenshot({ path: info.outputPath('admin-lookup-unblock-recovered-light-desktop.png') })
   })
 

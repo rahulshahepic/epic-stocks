@@ -1251,7 +1251,17 @@ export interface SaleEntry {
   lot_overrides?: Array<{ vest_date: string; grant_year: number | null; grant_type: string | null; basis_price: number; shares: number }> | null
   sale_plan_id?: number | null
   actual_tax_paid?: number | null
+  niit_filing_status?: NiitFilingStatus | null
+  niit_pre_sale_magi?: number | null
+  niit_income_source?: 'compensation' | 'direct' | null
 }
+
+export type NiitFilingStatus =
+  | 'single'
+  | 'married_filing_jointly'
+  | 'married_filing_separately'
+  | 'head_of_household'
+  | 'qualifying_surviving_spouse'
 
 export interface PayoffSaleOptions {
   enabled: boolean
@@ -1287,6 +1297,12 @@ export interface SaleEstimate {
   net_proceeds: number
   covers_loan: boolean | null
   loan_balance: number | null
+  niit_taxable_gain: number
+  niit_tax: number
+  niit_threshold: number | null
+  niit_pre_sale_magi: number | null
+  niit_filing_status: NiitFilingStatus | null
+  niit_assumption: 'threshold' | 'maximum'
 }
 
 export interface SaleLots {
@@ -1435,6 +1451,13 @@ export interface TaxBreakdown {
   taxable_st_gain: number
   st_rate: number
   st_tax: number
+  niit_rate: number
+  niit_taxable_gain: number
+  niit_tax: number
+  niit_threshold: number | null
+  niit_pre_sale_magi: number | null
+  niit_filing_status: NiitFilingStatus | null
+  niit_assumption: 'threshold' | 'maximum'
   unvested_shares: number
   unvested_proceeds: number
   unvested_rate: number

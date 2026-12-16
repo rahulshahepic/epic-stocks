@@ -69,7 +69,7 @@ function dayOfYearLocal(year: number, dateStr: string): number {
 
 // Weighted salary actually earned in `year` given the salary change history.
 // Each salary rate is prorated by the fraction of the year it was in effect.
-function annualSalaryForYear(events: CompEvent[], year: number): number {
+export function annualSalaryForYear(events: CompEvent[], year: number): number {
   const salaryEvents = events
     .filter((e): e is SalaryEvent => e.type === 'salary')
     .sort((a, b) => a.effective_date.localeCompare(b.effective_date))
@@ -120,7 +120,7 @@ function hasSalaryProration(events: CompEvent[], year: number): boolean {
   )
 }
 
-function bonusesForYear(events: CompEvent[], year: number): BonusEvent[] {
+export function bonusesForYear(events: CompEvent[], year: number): BonusEvent[] {
   return events.filter((e): e is BonusEvent => e.type === 'bonus' && parseInt(e.date.slice(0, 4)) === year)
 }
 

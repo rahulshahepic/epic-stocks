@@ -6,7 +6,7 @@ import { Link } from 'react-router-dom'
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
 import { useIsMobile } from '../hooks/useIsMobile.ts'
 import { api, ConflictError } from '../../api.ts'
-import type { PriceEntry, SaleEntry, SaleEstimate, TaxBreakdown, TaxSettings, TrancheLine, TrancheAllocation } from '../../api.ts'
+import type { NiitFilingStatus, PriceEntry, SaleEntry, SaleEstimate, TaxBreakdown, TaxSettings, TrancheLine, TrancheAllocation } from '../../api.ts'
 import { useApiData } from '../hooks/useApiData.ts'
 import { broadcastChange, useDataSync } from '../hooks/useDataSync.ts'
 import { useConfig } from '../../scaffold/hooks/useConfig.ts'
@@ -17,6 +17,7 @@ import { ConflictBanner } from '../../scaffold/components/ui/ConflictBanner.tsx'
 import { DEFAULT_RATES, ratesFromDefaults, ratesFromSale, type TaxRates } from './salesTaxRates.ts'
 import { Card } from '../../scaffold/components/ui/Card.tsx'
 import { useToday } from '../dateUtils.ts'
+import { annualSalaryForYear, bonusesForYear, normalizeCompEvents, type CompEvent } from './compensation-results.ts'
 
 type SaleMethod = 'fifo' | 'lifo' | 'epic_lifo' | 'manual_tranche'
 
@@ -209,6 +210,22 @@ export function TaxCard({ breakdown }: { breakdown: TaxBreakdown }) {
             taxableGain={breakdown.taxable_st_gain} rate={breakdown.st_rate} tax={breakdown.st_tax}
           />
         )}
+        {breakdown.niit_taxable_gain > 0 && (
+          <Row
+            label={`NIIT (${fmtPct(breakdown.niit_rate)}) on ${fmtUSD(breakdown.niit_taxable_gain)}`}
+            value={fmtUSD(breakdown.niit_tax)}
+          />
+        )}
+        {breakdown.net_gain > 0 && breakdown.niit_assumption === 'maximum' && (
+          <p className="py-1 text-[11px] text-amber-800 dark:text-amber-300">
+            Quick quote: NIIT assumes the entire net gain is taxable because filing status and pre-sale household MAGI were not provided.
+          </p>
+        )}
+        {breakdown.niit_assumption === 'threshold' && breakdown.niit_threshold != null && (
+          <p className="py-1 text-[11px] text-cs-text-2">
+            NIIT uses {fmtUSD(breakdown.niit_pre_sale_magi ?? 0)} pre-sale MAGI and the {fmtUSD(breakdown.niit_threshold)} filing-status threshold.
+          </p>
+        )}
         {hasUnvested && (
           <Row
             label={` Unvested (${fmtNum(breakdown.unvested_shares)} shares) × ${fmtPct(breakdown.unvested_rate)}`}
@@ -305,6 +322,26 @@ function RateField({ label, value, onChange }: { label: string; value: number; o
   )
 }
 
+function MoneyField({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) {
+  return (
+    <label className="block">
+      <span className="text-xs text-cs-muted">{label}</span>
+      <div className="relative mt-0.5">
+        <span className="pointer-events-none absolute inset-y-0 left-2 flex items-center text-xs text-cs-text-2">$</span>
+        <input
+          aria-label={label}
+          type="number"
+          min="0"
+          step="100"
+          value={value}
+          onChange={event => onChange(event.target.value)}
+          className="block w-full rounded-md border border-cs-border-strong bg-cs-surface py-1.5 pl-5 pr-2 text-xs text-cs-text"
+        />
+      </div>
+    </label>
+  )
+}
+
 export default function Sales() {
   const records = useRecordList()
   const { viewing } = useViewing()
@@ -321,6 +358,16 @@ export default function Sales() {
   const { data: taxSettings } = useApiData<TaxSettings>(fetchTaxSettings)
   const fetchPrices = useCallback(() => vid ? api.getSharedPrices(vid) : api.getPrices(), [vid])
   const { data: prices } = useApiData<PriceEntry[]>(fetchPrices)
+
+  const [compEvents, setCompEvents] = useState<CompEvent[]>([])
+  useEffect(() => {
+    if (readOnly) return
+    let active = true
+    api.getCompEntries()
+      .then(result => { if (active) setCompEvents(normalizeCompEvents(result.entries)) })
+      .catch(() => {})
+    return () => { active = false }
+  }, [readOnly])
 
   const [expenseFunding, setExpenseFunding] = useState<Awaited<ReturnType<typeof api.getExpenseFundingPlans>>>({})
   useEffect(() => {
@@ -368,6 +415,33 @@ export default function Sales() {
 
   // Actual tax paid (recording mode only)
   const [actualTaxPaid, setActualTaxPaid] = useState('')
+  const [niitMode, setNiitMode] = useState<'compensation' | 'direct'>('compensation')
+  const [storedNiitSource, setStoredNiitSource] = useState<'compensation' | 'direct' | null>(null)
+  const [niitFilingStatus, setNiitFilingStatus] = useState<NiitFilingStatus | ''>('')
+  const [spouseIncome, setSpouseIncome] = useState('')
+  const [otherIncome, setOtherIncome] = useState('')
+  const [pretaxDeductions, setPretaxDeductions] = useState('')
+  const [directMagi, setDirectMagi] = useState('')
+
+  const saleYear = Number(form.date.slice(0, 4))
+  const savedSalary = Number.isFinite(saleYear) ? Math.round(annualSalaryForYear(compEvents, saleYear)) : 0
+  const savedBonus = Number.isFinite(saleYear)
+    ? bonusesForYear(compEvents, saleYear).reduce((total, bonus) => total + bonus.amount, 0)
+    : 0
+  const hasSavedSalary = Number.isFinite(saleYear) && compEvents.some(event =>
+    event.type === 'salary' && event.effective_date <= `${saleYear}-12-31`,
+  )
+  const inputAmount = (value: string) => value === '' ? 0 : Number(value)
+  const componentMagi = savedSalary + savedBonus + inputAmount(spouseIncome)
+    + inputAmount(otherIncome) - inputAmount(pretaxDeductions)
+  const niitInputsValid = (niitMode === 'direct' ? [directMagi] : [spouseIncome, otherIncome, pretaxDeductions])
+    .every(value => value === '' || (Number.isFinite(Number(value)) && Number(value) >= 0))
+  const niitPreSaleMagi = niitFilingStatus && niitInputsValid
+    ? (niitMode === 'direct'
+      ? (directMagi === '' ? null : Number(directMagi))
+      : (hasSavedSalary ? Math.max(0, componentMagi) : null))
+    : null
+  const niitReady = niitPreSaleMagi != null
 
   // In Epic mode, price per share is always derived from the prices table
   useEffect(() => {
@@ -429,6 +503,9 @@ export default function Sales() {
           loan_id: form.loan_id, exclude_sale_id: editId ?? undefined,
           ...(target == null ? { shares: form.shares } : { target_net_cash: target }),
           lot_selection_method: automatic, lot_overrides: manualLots, actual_tax_paid: actual,
+          niit_filing_status: niitReady && niitFilingStatus ? niitFilingStatus : null,
+          niit_pre_sale_magi: niitPreSaleMagi,
+          niit_income_source: niitReady ? (storedNiitSource ?? niitMode) : null,
         })
         if (!active) return
         setEstimate(result)
@@ -444,7 +521,8 @@ export default function Sales() {
     }, 400)
     return () => { active = false; clearTimeout(timer) }
   }, [dollarTarget, form.shares, form.price_per_share, form.date, form.loan_id, inputMode, mode,
-    method, automatic, actual, invalidTax, taxRates, editId, manualLots, incomplete, readOnly])
+    method, automatic, actual, invalidTax, taxRates, editId, manualLots, incomplete, readOnly,
+    niitFilingStatus, niitMode, niitPreSaleMagi, niitReady, storedNiitSource])
 
   function resetForm() {
     setForm(emptyForm(today))
@@ -458,6 +536,13 @@ export default function Sales() {
     setTrancheAlloc(null)
     setManualAlloc({})
     setActualTaxPaid('')
+    setNiitMode('compensation')
+    setStoredNiitSource(null)
+    setNiitFilingStatus('')
+    setSpouseIncome('')
+    setOtherIncome('')
+    setPretaxDeductions('')
+    setDirectMagi('')
     setInputMode('dollars')
   }
 
@@ -476,6 +561,7 @@ export default function Sales() {
       federal_income_rate, federal_lt_cg_rate, federal_st_cg_rate,
       niit_rate, state_income_rate, state_lt_cg_rate, state_st_cg_rate, lt_holding_days,
       lot_overrides, lot_selection_method, actual_tax_paid, sale_plan_id: _sp,
+      niit_filing_status, niit_pre_sale_magi, niit_income_source,
       ...rest
     } = s
     setForm(rest as SaleForm)
@@ -501,6 +587,13 @@ export default function Sales() {
       setManualAlloc({})
     }
     setActualTaxPaid(actual_tax_paid != null ? String(actual_tax_paid) : '')
+    setNiitFilingStatus(niit_filing_status ?? '')
+    setNiitMode(niit_pre_sale_magi != null ? 'direct' : 'compensation')
+    setStoredNiitSource(niit_pre_sale_magi != null ? (niit_income_source ?? 'direct') : null)
+    setDirectMagi(niit_pre_sale_magi != null ? String(niit_pre_sale_magi) : '')
+    setSpouseIncome('')
+    setOtherIncome('')
+    setPretaxDeductions('')
     setInputMode('shares')
     setMethodChanged(lot_selection_method != null)
     setMode('edit')
@@ -541,6 +634,9 @@ export default function Sales() {
         lot_selection_method: automatic,
         lot_overrides: manualLots,
         actual_tax_paid: actual,
+        niit_filing_status: niitReady && niitFilingStatus ? niitFilingStatus : null,
+        niit_pre_sale_magi: niitPreSaleMagi,
+        niit_income_source: niitReady ? (storedNiitSource ?? niitMode) : null,
       }
       if (mode === 'add') {
         saved = await api.createSale(payload)
@@ -719,12 +815,100 @@ export default function Sales() {
                 )}
                 <Row label="Total from sale" value={fmtUSD(estimate.gross_proceeds)} />
                 <Row label="Est. tax" value={fmtUSD(estimate.estimated_tax)} />
+                {estimate.niit_tax > 0 && <Row label="NIIT" value={fmtUSD(estimate.niit_tax)} />}
                 {actual != null && form.date <= today && <Row label="Actual tax paid" value={fmtUSD(actual)} />}
                 <Row label="Net cash" value={fmtUSD(estimate.net_proceeds)} bold />
+                {estimate.niit_assumption === 'maximum' && (
+                  <p className="pt-1 text-[11px] text-amber-800 dark:text-amber-300">
+                    Quick NIIT quote assumes the entire net gain is taxable.
+                  </p>
+                )}
               </div>
             )}
           </div>
         )}
+
+        <fieldset className="space-y-3 rounded-lg border border-cs-border p-3">
+          <legend className="px-1 text-xs font-semibold text-cs-text">Tax assumptions</legend>
+          <label className="block">
+            <span className="text-xs text-cs-muted">Federal filing status</span>
+            <select
+              aria-label="Federal filing status"
+              value={niitFilingStatus}
+              onChange={event => setNiitFilingStatus(event.target.value as NiitFilingStatus | '')}
+              className={FIELD_INPUT_CLASS}
+            >
+              <option value="">Choose filing status</option>
+              <option value="single">Single</option>
+              <option value="married_filing_jointly">Married filing jointly</option>
+              <option value="married_filing_separately">Married filing separately</option>
+              <option value="head_of_household">Head of household</option>
+              <option value="qualifying_surviving_spouse">Qualifying surviving spouse</option>
+            </select>
+          </label>
+
+          <div className="flex gap-1 rounded-md border border-cs-border bg-cs-raised p-0.5" role="group" aria-label="Household income input">
+            <button
+              type="button"
+              aria-pressed={niitMode === 'compensation'}
+              onClick={() => { setNiitMode('compensation'); setStoredNiitSource(null) }}
+              className={`min-h-11 flex-1 rounded px-2 py-1 text-xs font-medium ${niitMode === 'compensation' ? 'bg-cs-surface text-cs-text shadow-sm' : 'text-cs-muted'}`}
+            >
+              Use saved pay
+            </button>
+            <button
+              type="button"
+              aria-pressed={niitMode === 'direct'}
+              onClick={() => { setNiitMode('direct'); setStoredNiitSource(null) }}
+              className={`min-h-11 flex-1 rounded px-2 py-1 text-xs font-medium ${niitMode === 'direct' ? 'bg-cs-surface text-cs-text shadow-sm' : 'text-cs-muted'}`}
+            >
+              Enter MAGI directly
+            </button>
+          </div>
+
+          {niitMode === 'compensation' ? (
+            <div className="space-y-3">
+              <div className="rounded-md bg-cs-raised px-3 py-2 text-xs text-cs-text-2">
+                <div className="flex justify-between gap-3"><span>Saved {saleYear || 'sale-year'} salary</span><span className="tabular-nums">{hasSavedSalary ? fmtUSD(savedSalary) : 'Not available'}</span></div>
+                <div className="flex justify-between gap-3"><span>Saved cash bonus</span><span className="tabular-nums">{fmtUSD(savedBonus)}</span></div>
+                <Link to="/comp-calculator#pay" className="mt-1 inline-flex min-h-11 items-center font-medium underline">
+                  Source: Compensation Calculator
+                </Link>
+              </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <MoneyField label="Spouse income" value={spouseIncome} onChange={setSpouseIncome} />
+                <MoneyField label="Other household income" value={otherIncome} onChange={setOtherIncome} />
+                <MoneyField label="Pretax deductions" value={pretaxDeductions} onChange={setPretaxDeductions} />
+              </div>
+              <p className="text-[11px] text-cs-text-2">Include investment income and gains from earlier sales in this tax year.</p>
+              {hasSavedSalary && (
+                <p className="text-[11px] text-cs-text-2">Projected household MAGI before this sale: {fmtUSD(Math.max(0, componentMagi))}</p>
+              )}
+            </div>
+          ) : (
+            <div className="space-y-2">
+              <MoneyField label="Projected household MAGI before this sale" value={directMagi} onChange={value => {
+                setStoredNiitSource(null)
+                setDirectMagi(value)
+              }} />
+              {storedNiitSource === 'compensation' && (
+                <p className="text-[11px] text-cs-text-2">Saved from the Compensation Calculator; this edit keeps that recorded snapshot.</p>
+              )}
+            </div>
+          )}
+
+          {!niitInputsValid && <p role="alert" className="text-xs text-red-700 dark:text-red-300">Income adjustments must be zero or greater.</p>}
+          {!niitReady && (
+            <p className="text-[11px] text-amber-800 dark:text-amber-300">
+              Quick quote: until filing status and pre-sale household MAGI are available, NIIT assumes the entire net investment gain is taxable.
+            </p>
+          )}
+          {niitReady && (
+            <p className="text-[11px] text-cs-text-2">
+              The estimate applies the filing-status NIIT threshold to {fmtUSD(niitPreSaleMagi ?? 0)} before this sale, then adds this sale's net investment gain once.
+            </p>
+          )}
+        </fieldset>
 
         {/* Tax rates (non-epic mode) */}
         {!epicMode && (

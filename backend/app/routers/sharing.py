@@ -713,6 +713,9 @@ def shared_sale_tax(
             "state_lt_cg_rate": s.state_lt_cg_rate if s.state_lt_cg_rate is not None else ts_row.state_lt_cg_rate,
             "state_st_cg_rate": s.state_st_cg_rate if s.state_st_cg_rate is not None else ts_row.state_st_cg_rate,
             "lt_holding_days": s.lt_holding_days if s.lt_holding_days is not None else ts_row.lt_holding_days,
+            "niit_filing_status": s.niit_filing_status,
+            "niit_pre_sale_magi": s.niit_pre_sale_magi,
+            "niit_income_source": s.niit_income_source,
         },
     } for s in all_sales]
     results, _ = compute_all_sale_taxes(

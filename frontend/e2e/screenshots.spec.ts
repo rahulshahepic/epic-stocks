@@ -752,6 +752,28 @@ test.describe('Screenshots', () => {
     await shoot(page, 'sales-dark-mobile', { fullPage: true })
   })
 
+  for (const theme of ['light', 'dark'] as const) {
+    test(`sale NIIT assumptions - ${theme} - mobile`, async ({ page }) => {
+      await authedPage(page, MOBILE, theme)
+      await navigateTo(page, 'Sales')
+      await page.getByRole('button', { name: '+ Sale' }).click()
+      await page.getByLabel('Sale Date').fill('2027-06-15')
+      await page.getByRole('button', { name: '# Shares' }).click()
+      await page.getByLabel('Shares to sell', { exact: true }).fill('10')
+      await page.getByLabel('Price per Share').fill('110')
+      await page.getByLabel('Federal filing status').selectOption('single')
+      await page.getByRole('button', { name: 'Enter MAGI directly' }).click()
+      const magi = page.getByLabel('Projected household MAGI before this sale')
+      await magi.fill('210000')
+      await magi.press('Tab')
+      await expect(page.getByText(/The estimate applies the filing-status NIIT threshold/)).toBeVisible()
+      await expect(page.getByText('Loading lots…')).toHaveCount(0)
+      await expect(page.getByText('Calculating…')).toHaveCount(0)
+      await expect(page.getByText('Est. tax', { exact: true })).toBeVisible()
+      await shoot(page, `sale-niit-${theme}-mobile`, { fullPage: true })
+    })
+  }
+
   test('settings page - light - mobile', async ({ page }) => {
     await authedPage(page, MOBILE, 'light')
     await navigateTo(page, 'Settings')

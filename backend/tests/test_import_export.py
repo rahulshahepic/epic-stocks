@@ -493,6 +493,64 @@ def test_legacy_loans_only_backup_restore_closure(client, db_session):
         ]
 
 
+def test_loans_only_import_clears_dependent_groups(client, db_session):
+    """The import-side dependency closure the confirmation copy states:
+    a workbook carrying ONLY a Loans sheet still clears the current loan
+    payments, sales and interest checkpoints, because they belong to the
+    loans — while grants and prices, also absent from the file, are left
+    untouched."""
+    register_user(client)
+    with open(FIXTURE, "rb") as f:
+        resp = client.post("/api/import/excel", files={"file": ("fixture.xlsx", f)})
+    assert resp.status_code in (200, 201)
+
+    loans = client.get("/api/loans").json()
+    fixture_loan = next(ln for ln in loans if ln["loan_number"] == "001001")
+    assert client.post("/api/loan-payments", json={
+        "loan_id": fixture_loan["id"], "date": "2024-05-01",
+        "amount": 100.0, "notes": "doomed payment",
+    }).status_code == 201
+    assert client.post("/api/sales", json={
+        "date": "2024-06-01", "shares": 10, "price_per_share": 2.0,
+        "notes": "doomed sale",
+    }).status_code == 201
+    assert client.post("/api/loan-interest-checkpoints", json={
+        "loan_id": fixture_loan["id"], "statement_date": "2024-12-31",
+        "accrued_through": "2024-12-15", "accrued_interest": 50.0,
+        "source": "statement",
+    }).status_code == 201
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Loans"
+    ws.append(["Loan number", "Grant Year", "Type", "Loan Type", "Loan year",
+               "Amount", "Interest Rate", "Due", "Annual Interest"])
+    ws.append(["009998", 2020, "Purchase", "Purchase",
+               datetime.datetime(2020, 1, 1), 7777.0, 0.01,
+               datetime.datetime(2030, 1, 1), None])
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    resp = client.post(
+        "/api/import/excel",
+        files={"file": ("loans-only.xlsx", buf,
+                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+    )
+    assert resp.status_code in (200, 201), resp.text
+
+    assert [ln["loan_number"] for ln in client.get("/api/loans").json()] == ["009998"]
+    assert client.get("/api/loan-payments").json() == []
+    assert client.get("/api/sales").json() == []
+    assert len(client.get("/api/grants").json()) == 12
+    assert len(client.get("/api/prices").json()) == 8
+
+    from scaffold.models import LoanInterestCheckpoint, User
+    from tests.conftest import user_key
+    user = db_session.query(User).filter(User.email == "test@example.com").first()
+    with user_key(user):
+        assert db_session.query(LoanInterestCheckpoint).all() == []
+
+
 def test_bad_price_dates_do_not_replace_account_or_create_backup(client):
     from tests.conftest import seed_grant
 

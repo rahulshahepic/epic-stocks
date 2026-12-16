@@ -106,6 +106,9 @@ function backupGroupLine(b: ImportBackup, g: (typeof BACKUP_GROUPS)[number]): st
   if (n === 0) {
     return `${g.label}: cleared — this backup holds none, so your current ${noun} will be deleted`
   }
+  if (g.key === 'loans') {
+    return `${g.label}: replaced with the ${n} in this backup — every current interest checkpoint is deleted, and only the checkpoints saved in this backup come back`
+  }
   return `${g.label}: replaced with the ${n} in this backup`
 }
 
@@ -193,6 +196,15 @@ export default function ImportExport() {
 
   async function restoreBackup(id: number) {
     if (!beginDestructive()) return
+    // Mirror of the import-first rule: an import confirmation left open,
+    // or a previous import's result, must not survive into the restore —
+    // the operator should see exactly one operation's state.
+    setSelectedFile(null)
+    setStatus('idle')
+    setResult(null)
+    setError('')
+    setFailedImport(null)
+    if (fileRef.current) fileRef.current.value = ''
     setRestoring(true)
     setRestoreError('')
     setRestoreResult(null)
@@ -368,7 +380,7 @@ export default function ImportExport() {
         {status === 'confirm' && selectedFile && (
           <div className="mt-3 rounded-md border border-amber-300 bg-amber-50 p-3 dark:border-amber-700 dark:bg-amber-900/30">
             <p className="text-xs font-medium text-amber-800 dark:text-amber-300">
-              Data for each imported sheet will be replaced. Sheets not in the file are left untouched.
+              Data for each imported sheet will be replaced, and sheets not in the file are normally left untouched. One exception: a Loans sheet also clears your current loan payments, sales and interest checkpoints, because they belong to the loans — they come back only if the file carries their sheets too.
             </p>
             <div className="mt-2 flex gap-2">
               <button
@@ -393,7 +405,7 @@ export default function ImportExport() {
         )}
 
         {status === 'success' && result && (
-          <div className="mt-3 rounded-md bg-green-50 p-3 dark:bg-green-900/30">
+          <div role="status" className="mt-3 rounded-md bg-green-50 p-3 dark:bg-green-900/30">
             <p className="text-xs font-medium text-green-800 dark:text-green-300">
               Imported {result.sheets_imported.join(', ')}: {result.grants} grants, {result.loans} loans, {result.prices} prices
               {result.payoff_sales > 0 && `, ${result.payoff_sales} repayment sales planned`}
@@ -425,7 +437,7 @@ export default function ImportExport() {
           type="button"
           onClick={handleExport}
           disabled={exporting}
-          className="flex w-full flex-col text-left hover:opacity-80 disabled:opacity-50"
+          className="flex w-full flex-col text-left hover:bg-stone-100 disabled:opacity-50 dark:hover:bg-stone-800"
         >
           <span className="text-sm font-semibold text-cs-text">
             {exporting ? 'Exporting...' : 'Export to Excel'}
@@ -554,13 +566,13 @@ export default function ImportExport() {
           </button>
           <button
             onClick={handleTemplateDownload}
-            className="rounded-md bg-cs-raised px-3 py-1.5 text-xs font-medium text-cs-text-2 hover:bg-stone-200 dark:hover:bg-stone-700 "
+            className="rounded-md bg-cs-raised px-3 py-1.5 text-xs font-medium text-cs-text-2 hover:bg-stone-200 dark:text-stone-200 dark:hover:bg-stone-700"
           >
             Download Blank Template
           </button>
           <button
             onClick={() => setShowGuide(v => !v)}
-            className="rounded-md bg-cs-raised px-3 py-1.5 text-xs font-medium text-cs-text-2 hover:bg-stone-200 dark:hover:bg-stone-700 "
+            className="rounded-md bg-cs-raised px-3 py-1.5 text-xs font-medium text-cs-text-2 hover:bg-stone-200 dark:text-stone-200 dark:hover:bg-stone-700"
           >
             {showGuide ? 'Hide column guide' : 'Column guide'}
           </button>

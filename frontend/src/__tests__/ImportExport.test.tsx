@@ -350,6 +350,34 @@ describe('ImportExport import backups', () => {
     expect(screen.getByText(/restoring does not save a backup of what you have now/)).toBeInTheDocument()
   })
 
+  it('the confirmation shows the legacy loans-only closure the API reports: loans replaced with the checkpoint warning, dependents cleared', async () => {
+    // A legacy loans-only backup: the API's effective map closes over the
+    // loan dependents, so payments and sales arrive included with zero
+    // rows even though the backup never held them.
+    const legacy = {
+      ...BACKUP,
+      loan_payment_count: 0, sale_count: 0,
+      included: { grants: false, prices: false, loans: true, loan_payments: true, sales: true },
+    }
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input)
+      if (url.includes('/api/import/backups')) {
+        return new Response(JSON.stringify([legacy]), { status: 200 })
+      }
+      return new Response(JSON.stringify({}), { status: 200 })
+    })
+    renderPage()
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Restore' })).toBeInTheDocument()
+    })
+    await userEvent.click(screen.getByRole('button', { name: 'Restore' }))
+    expect(screen.getByText(/Loans: replaced with the 21 in this backup — every current interest checkpoint is deleted/)).toBeInTheDocument()
+    expect(screen.getByText(/Loan payments: cleared — this backup holds none/)).toBeInTheDocument()
+    expect(screen.getByText(/Sales: cleared — this backup holds none/)).toBeInTheDocument()
+    expect(screen.getByText(/Grants: not in this backup/)).toBeInTheDocument()
+    expect(screen.getByText(/Prices: not in this backup/)).toBeInTheDocument()
+  })
+
   it('while a restore runs, the other destructive controls are disabled and focus returns afterwards', async () => {
     const other = { ...BACKUP, id: 9, created_at: '2026-11-01T10:00:00' }
     let resolveRestore!: (r: Response) => void
@@ -452,6 +480,91 @@ describe('ImportExport import backups', () => {
       expect(screen.getByText(/Imported Schedule, Loans, Prices/)).toBeInTheDocument()
     })
     expect(screen.getByRole('button', { name: 'Restore' })).not.toBeDisabled()
+  })
+
+  it('a restore closes an open import confirmation and clears the previous import result', async () => {
+    let importCalls = 0
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input)
+      if (url.includes('/api/import/excel')) {
+        importCalls++
+        return new Response(JSON.stringify({
+          grants: 1, loans: 0, prices: 0, payoff_sales: 0, sheets_imported: ['Schedule'],
+        }), { status: 201 })
+      }
+      if (url.includes('/restore')) {
+        return new Response(JSON.stringify({
+          restored_grants: 12, restored_prices: 8, restored_loans: 21,
+          restored_loan_payments: 3, restored_sales: 2,
+        }), { status: 200 })
+      }
+      if (url.includes('/api/import/backups')) {
+        return new Response(JSON.stringify([BACKUP]), { status: 200 })
+      }
+      return new Response(JSON.stringify({}), { status: 200 })
+    })
+    renderPage()
+    // A completed import leaves its result on the page.
+    const input = getExcelUploadInput()
+    const file = new File(['test'], 'Vesting.xlsx', { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
+    await userEvent.upload(input, file)
+    await userEvent.click(screen.getByRole('button', { name: 'Import' }))
+    expect(await screen.findByText(/Imported Schedule: 1 grants/)).toBeInTheDocument()
+    expect(screen.getByText(/Imported Schedule: 1 grants/).closest('[role="status"]')).not.toBeNull()
+    expect(importCalls).toBe(1)
+
+    // Opening a new import confirmation and then restoring instead: the
+    // confirmation closes and the stale import result disappears, so the
+    // restore result is the only operation state on the page.
+    await userEvent.upload(input, file)
+    expect(screen.getByText(/Data for each imported sheet will be replaced/)).toBeInTheDocument()
+    await userEvent.click(await screen.findByRole('button', { name: 'Restore' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Confirm restore' }))
+    expect(await screen.findByText(/Restored 12 grants/)).toBeInTheDocument()
+    expect(screen.queryByText(/Data for each imported sheet will be replaced/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Imported Schedule/)).not.toBeInTheDocument()
+    expect(importCalls).toBe(1)
+  })
+
+  it('a failed template download during an import neither unlocks the destructive controls nor re-posts the import', async () => {
+    let resolveImport!: (r: Response) => void
+    let importCalls = 0
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input)
+      if (url.includes('/api/import/excel')) {
+        importCalls++
+        return new Promise<Response>(resolve => { resolveImport = resolve })
+      }
+      if (url.includes('/api/import/template')) {
+        return new Response(JSON.stringify({ detail: 'template unavailable' }), { status: 500 })
+      }
+      if (url.includes('/api/import/backups')) {
+        return new Response(JSON.stringify([BACKUP]), { status: 200 })
+      }
+      return new Response(JSON.stringify({}), { status: 200 })
+    })
+    renderPage()
+    const input = getExcelUploadInput()
+    const file = new File(['test'], 'Vesting.xlsx', { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
+    await userEvent.upload(input, file)
+    await userEvent.click(screen.getByRole('button', { name: 'Import' }))
+    await waitFor(() => expect(importCalls).toBe(1))
+    expect(screen.getByText('Uploading and processing...')).toBeInTheDocument()
+
+    // The template download fails on its own state: the import is still
+    // running, the lock still holds, and no second import was posted.
+    await userEvent.click(screen.getByRole('button', { name: 'Download Blank Template' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('template unavailable')
+    expect(screen.getByText('Uploading and processing...')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Restore' })).toBeDisabled()
+    expect(importCalls).toBe(1)
+
+    resolveImport(new Response(JSON.stringify({
+      grants: 12, loans: 21, prices: 8, payoff_sales: 0,
+      sheets_imported: ['Schedule', 'Loans', 'Prices'],
+    }), { status: 201 }))
+    expect(await screen.findByText(/Imported Schedule, Loans, Prices/)).toBeInTheDocument()
+    expect(importCalls).toBe(1)
   })
 
   it('cancelling the confirmation returns focus to the Restore button', async () => {

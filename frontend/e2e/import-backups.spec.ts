@@ -52,6 +52,19 @@ async function twoImports(page: Page) {
   return backupRow
 }
 
+
+async function expectVisibleFocus(page: Page) {
+  const style = await page.evaluate(() => {
+    const el = document.activeElement as HTMLElement | null
+    if (!el) return null
+    const cs = getComputedStyle(el)
+    return { outlineStyle: cs.outlineStyle, outlineWidth: cs.outlineWidth, boxShadow: cs.boxShadow }
+  })
+  expect(style, 'an element holds focus').not.toBeNull()
+  const visible = (style!.outlineStyle !== 'none' && style!.outlineWidth !== '0px') || style!.boxShadow !== 'none'
+  expect(visible, `focus is visible: ${JSON.stringify(style)}`).toBe(true)
+}
+
 test.describe('Import backups (browser)', () => {
   test('a backup is listed, its confirmation scopes the restore exactly, cancel changes nothing, and restore reads the old data back', async ({ page }) => {
     await loginAs(page, `backups-${Date.now()}@e2e.test`, 'Backup User')
@@ -117,6 +130,7 @@ test.describe('Import backups (browser)', () => {
     await expect(page.getByText(/Restore this backup\?/)).toBeVisible()
     await expect.poll(() => page.evaluate(() =>
       document.activeElement?.textContent?.trim())).toBe('Confirm restore')
+    await expectVisibleFocus(page)
 
     // The dark confirmation — including its Cancel control — passes the
     // full axe gate.
@@ -130,6 +144,7 @@ test.describe('Import backups (browser)', () => {
     await expect(page.getByText(/Restore this backup\?/)).toHaveCount(0)
     await expect.poll(() => page.evaluate(() =>
       document.activeElement?.textContent?.trim())).toBe('Restore')
+    await expectVisibleFocus(page)
     expect(await grantCount(page)).toBe(1)
   })
 
@@ -165,7 +180,7 @@ test.describe('Import backups (browser)', () => {
     expect(okAxe.violations).toEqual([])
   })
 
-  test('a failed restore in dark mode passes axe on the failure state', async ({ page }) => {
+  test('a failed restore in dark mode passes axe on the failure state', async ({ page }, info) => {
     await page.emulateMedia({ colorScheme: 'dark' })
     await loginAs(page, `backups-fail-dark-${Date.now()}@e2e.test`, 'Backup User')
     await navigateTo(page, 'Import')
@@ -178,12 +193,13 @@ test.describe('Import backups (browser)', () => {
     await expect(page.getByRole('alert').filter({ hasText: 'Restore failed' })).toBeVisible()
     const darkFailAxe = await new AxeBuilder({ page }).withTags(AXE_TAGS).analyze()
     expect(darkFailAxe.violations).toEqual([])
+    await page.screenshot({ path: info.outputPath('import-restore-failed-dark-mobile.png') })
     await expect.poll(() => page.evaluate(() =>
       document.activeElement?.textContent?.trim())).toBe('Restore')
     expect(await grantCount(page)).toBe(1)
   })
 
-  test('a failed import retries through the browser and restores the workbook exactly once', async ({ page }) => {
+  test('a failed import retries through the browser and restores the workbook exactly once', async ({ page }, info) => {
     await loginAs(page, `backups-retry-${Date.now()}@e2e.test`, 'Backup User')
     await navigateTo(page, 'Import')
 
@@ -191,8 +207,17 @@ test.describe('Import backups (browser)', () => {
       route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ detail: 'Import failed (500)' }) }))
     await page.locator('#import-file').setInputFiles(FIXTURE)
     await expect(page.getByText('Data for each imported sheet will be replaced')).toBeVisible()
+    // The open legacy import confirmation — the state whose copy states
+    // the loan dependency closure — passes the full axe gate, and its
+    // text names that closure.
+    await expect(page.getByText(/a Loans sheet also clears your current loan payments, sales and interest checkpoints/)).toBeVisible()
+    const confirmAxe = await new AxeBuilder({ page }).withTags(AXE_TAGS).analyze()
+    expect(confirmAxe.violations).toEqual([])
     await page.getByRole('button', { name: 'Import', exact: true }).click()
+    // The failure is announced as an alert, not only offered as a retry.
+    await expect(page.getByRole('alert').filter({ hasText: 'Import failed' })).toBeVisible()
     await expect(page.getByRole('button', { name: 'Retry import' })).toBeVisible()
+    await page.screenshot({ path: info.outputPath('import-failed-light-mobile.png') })
     expect(await grantCount(page)).toBe(0)
     // The failed-import state (error + retry offer) passes the full gate.
     const importFailAxe = await new AxeBuilder({ page }).withTags(AXE_TAGS).analyze()
@@ -205,5 +230,48 @@ test.describe('Import backups (browser)', () => {
     await expect(page.getByText(/^Imported /)).toBeVisible({ timeout: 15_000 })
     expect(await grantCount(page)).toBe(12)
     expect(await priceCount(page)).toBe(8)
+  })
+
+  test('a restored result in dark mode is announced and passes axe', async ({ page }, info) => {
+    await page.emulateMedia({ colorScheme: 'dark' })
+    await loginAs(page, `backups-restored-dark-${Date.now()}@e2e.test`, 'Backup User')
+    await navigateTo(page, 'Import')
+    const backupRow = await twoImports(page)
+
+    await backupRow.getByRole('button', { name: 'Restore' }).click()
+    await page.getByRole('button', { name: 'Confirm restore' }).click()
+    const status = page.getByText(/Restored 12 grants, 0 prices, 0 loans, 0 loan payments, 0 sales\./)
+    await expect(status).toBeVisible()
+    await expect(status).toHaveAttribute('role', 'status')
+    expect(await grantCount(page)).toBe(12)
+    const darkRestoredAxe = await new AxeBuilder({ page }).withTags(AXE_TAGS).analyze()
+    expect(darkRestoredAxe.violations).toEqual([])
+    await page.screenshot({ path: info.outputPath('import-restored-dark-mobile.png') })
+  })
+
+  test('a failed import in dark mode is announced, passes axe, and retries to success', async ({ page }, info) => {
+    await page.emulateMedia({ colorScheme: 'dark' })
+    await loginAs(page, `backups-retry-dark-${Date.now()}@e2e.test`, 'Backup User')
+    await navigateTo(page, 'Import')
+
+    await page.route('**/api/import/excel*', route =>
+      route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ detail: 'Import failed (500)' }) }))
+    await page.locator('#import-file').setInputFiles(FIXTURE)
+    await expect(page.getByText('Data for each imported sheet will be replaced')).toBeVisible()
+    // The open import confirmation passes the gate in dark too.
+    const confirmAxe = await new AxeBuilder({ page }).withTags(AXE_TAGS).analyze()
+    expect(confirmAxe.violations).toEqual([])
+    await page.getByRole('button', { name: 'Import', exact: true }).click()
+    await expect(page.getByRole('alert').filter({ hasText: 'Import failed' })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Retry import' })).toBeVisible()
+    expect(await grantCount(page)).toBe(0)
+    const importFailAxe = await new AxeBuilder({ page }).withTags(AXE_TAGS).analyze()
+    expect(importFailAxe.violations).toEqual([])
+    await page.screenshot({ path: info.outputPath('import-failed-dark-mobile.png') })
+    await page.unroute('**/api/import/excel*')
+
+    await page.getByRole('button', { name: 'Retry import' }).click()
+    await expect(page.getByText(/^Imported /)).toBeVisible({ timeout: 15_000 })
+    expect(await grantCount(page)).toBe(12)
   })
 })

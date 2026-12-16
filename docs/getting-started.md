@@ -204,6 +204,12 @@ The **Import** page also keeps the last 3 backup snapshots from previous imports
 
 ![Import backups on the Import page](../screenshots/import-backups-light-mobile.png)
 
+The confirmation lists every group in the backup before you decide: what will be replaced, what will be cleared because the backup holds none of it, and what is not in the backup and stays as it is. Restoring cannot be undone, and it does not save a backup of what you have now.
+
+![Restore confirmation listing exactly what will change](../screenshots/import-backups-confirm-light-mobile.png)
+
+![The restored result, announced on the page](../screenshots/import-backups-restored-light-mobile.png)
+
 If an Excel import itself fails — one bad price date is enough — the page keeps the file you picked and offers **Retry import**, so fixing the problem never means finding and re-picking the file. The same applies to a failed export: the **Export to Excel** button simply runs it again.
 
 ### Reporting a Problem

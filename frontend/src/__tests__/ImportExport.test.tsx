@@ -255,6 +255,7 @@ describe('ImportExport', () => {
 const BACKUP = {
   id: 7, created_at: '2026-12-01T10:00:00', grant_count: 12, price_count: 8,
   loan_count: 21, loan_payment_count: 3, sale_count: 2,
+  included: { grants: true, prices: true, loans: true, loan_payments: true, sales: true },
 }
 
 function mockBackupsFetch(onRestore?: () => Response) {
@@ -280,7 +281,7 @@ describe('ImportExport import backups', () => {
     mockBackupsFetch()
     renderPage()
     await waitFor(() => {
-      expect(screen.getByText('12 grants · 8 prices · 21 loans · 2 sales')).toBeInTheDocument()
+      expect(screen.getByText('12 grants · 8 prices · 21 loans · 3 loan payments · 2 sales')).toBeInTheDocument()
     })
     expect(screen.getByText(new Date(BACKUP.created_at).toLocaleString())).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Restore' })).toBeInTheDocument()
@@ -301,17 +302,106 @@ describe('ImportExport import backups', () => {
     })
 
     await userEvent.click(screen.getByRole('button', { name: 'Restore' }))
-    expect(screen.getByText('Replace your current data with this backup?')).toBeInTheDocument()
+    expect(screen.getByText(/Restore this backup\? This cannot be undone/)).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(restoreCalls).toBe(0)
-    expect(screen.queryByText('Replace your current data with this backup?')).not.toBeInTheDocument()
+    expect(screen.queryByText(/Restore this backup\?/)).not.toBeInTheDocument()
 
     await userEvent.click(screen.getByRole('button', { name: 'Restore' }))
     await userEvent.click(screen.getByRole('button', { name: 'Confirm restore' }))
     await waitFor(() => {
-      expect(screen.getByText(/Restored 12 grants, 8 prices, 21 loans, 2 sales/)).toBeInTheDocument()
+      expect(screen.getByText(/Restored 12 grants/)).toHaveTextContent(
+        'Restored 12 grants, 8 prices, 21 loans, 3 loan payments, 2 sales.')
     })
+    // The result is announced, not just shown.
+    expect(screen.getByText(/Restored 12 grants/)).toHaveAttribute('role', 'status')
     expect(restoreCalls).toBe(1)
+  })
+
+  it('the confirmation names exactly what a restore replaces, clears and leaves alone', async () => {
+    const mixed = {
+      ...BACKUP,
+      price_count: 0, sale_count: 0,
+      included: { grants: true, prices: true, loans: false, loan_payments: true, sales: false },
+    }
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input)
+      if (url.includes('/api/import/backups')) {
+        return new Response(JSON.stringify([mixed]), { status: 200 })
+      }
+      return new Response(JSON.stringify({}), { status: 200 })
+    })
+    renderPage()
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Restore' })).toBeInTheDocument()
+    })
+    await userEvent.click(screen.getByRole('button', { name: 'Restore' }))
+    // Included with rows: replaced. Included but empty: the current rows
+    // are cleared — the dangerous zero, stated plainly. Not included: the
+    // current rows stay, even when the backup's count is also zero.
+    expect(screen.getByText('Grants: replaced with the 12 in this backup')).toBeInTheDocument()
+    expect(screen.getByText(/Prices: cleared — this backup holds none/)).toBeInTheDocument()
+    expect(screen.getByText(/Loans: not in this backup — your current loans stay/)).toBeInTheDocument()
+    expect(screen.getByText('Loan payments: replaced with the 3 in this backup')).toBeInTheDocument()
+    expect(screen.getByText(/Sales: not in this backup — your current sales stay/)).toBeInTheDocument()
+    expect(screen.getByText(/restoring does not save a backup of what you have now/)).toBeInTheDocument()
+  })
+
+  it('while a restore runs, the other destructive controls are disabled and focus returns afterwards', async () => {
+    const other = { ...BACKUP, id: 9, created_at: '2026-11-01T10:00:00' }
+    let resolveRestore!: (r: Response) => void
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input)
+      if (url.includes('/restore')) {
+        return new Promise<Response>(resolve => { resolveRestore = resolve })
+      }
+      if (url.includes('/api/import/backups')) {
+        return new Response(JSON.stringify([BACKUP, other]), { status: 200 })
+      }
+      return new Response(JSON.stringify({}), { status: 200 })
+    })
+    renderPage()
+    const restoreButtons = await screen.findAllByRole('button', { name: 'Restore' })
+    expect(restoreButtons).toHaveLength(2)
+    const firstRestore = restoreButtons[0]
+
+    await userEvent.click(firstRestore)
+    const confirm = screen.getByRole('button', { name: 'Confirm restore' })
+    // Opening the confirmation moves focus to it.
+    expect(document.activeElement).toBe(confirm)
+
+    await userEvent.click(confirm)
+    // The in-flight restore locks the other backup's Restore and the
+    // import file picker: the two destructive actions cannot overlap.
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Restore' })).toBeDisabled()
+    })
+    expect(document.querySelector('#import-file')).toBeDisabled()
+
+    resolveRestore(new Response(JSON.stringify({
+      restored_grants: 12, restored_prices: 8, restored_loans: 21,
+      restored_loan_payments: 3, restored_sales: 2,
+    }), { status: 200 }))
+    await waitFor(() => {
+      expect(screen.getByText(/Restored 12 grants/)).toHaveTextContent('Restored 12 grants')
+    })
+    expect(screen.getByText(/Restored 12 grants/)).toHaveAttribute('role', 'status')
+    // Focus returns to the Restore button that opened the confirmation.
+    await waitFor(() => {
+      expect(document.activeElement).toBe(screen.getAllByRole('button', { name: 'Restore' })[0])
+    })
+  })
+
+  it('cancelling the confirmation returns focus to the Restore button', async () => {
+    mockBackupsFetch()
+    renderPage()
+    const restore = await screen.findByRole('button', { name: 'Restore' })
+    await userEvent.click(restore)
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Confirm restore' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => {
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Restore' }))
+    })
   })
 
   it('a failed restore shows the error and the backup can be tried again', async () => {
@@ -347,7 +437,7 @@ describe('ImportExport import backups', () => {
     })
     await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
     await waitFor(() => {
-      expect(screen.getByText('12 grants · 8 prices · 21 loans · 2 sales')).toBeInTheDocument()
+      expect(screen.getByText('12 grants · 8 prices · 21 loans · 3 loan payments · 2 sales')).toBeInTheDocument()
     })
   })
 

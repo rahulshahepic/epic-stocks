@@ -85,7 +85,12 @@ def sign_jwt(payload: dict) -> str:
     return f"{header}.{body}.{signature}"
 
 
-def create_token(user_id: int, session_version: int = 0, siat: int | None = None) -> str:
+def _address_tag(user_id: int, email: str) -> str:
+    return hmac.new(JWT_SECRET.encode(), f"verified:{user_id}:{email}".encode(), hashlib.sha256).hexdigest()
+
+
+def create_token(user_id: int, session_version: int = 0, siat: int | None = None, *,
+                 verified_email: str | None = None) -> str:
     """Mint a signed session JWT.
 
     siat (session-issued-at) is set on first login and carried forward unchanged
@@ -99,6 +104,7 @@ def create_token(user_id: int, session_version: int = 0, siat: int | None = None
         "sv": int(session_version),
         "siat": siat if siat is not None else int(now.timestamp()),
         "typ": TOKEN_TYPE_SESSION,
+        **({"verified_address": _address_tag(user_id, verified_email)} if verified_email else {}),
     })
 
 
@@ -210,6 +216,10 @@ def get_session_user(request: Request, db: Session) -> User:
     # "Sign out everywhere" bumps session_version, invalidating older tokens.
     if token_sv != int(user.session_version):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session revoked")
+    # Older sessions and alternative sign-in methods carry no verification.
+    request.state.verified_email = (
+        user.email if payload.get("verified_address") == _address_tag(user.id, user.email) else None
+    )
     return user
 
 

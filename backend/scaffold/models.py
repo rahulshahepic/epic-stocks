@@ -352,6 +352,9 @@ class Sale(Base):
     sale_plan_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     # User-recorded actual tax paid; overrides estimated tax in display for past sales
     actual_tax_paid: Mapped[float | None] = mapped_column(EncryptedFloat, nullable=True)
+    niit_filing_status: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    niit_pre_sale_magi: Mapped[float | None] = mapped_column(EncryptedFloat, nullable=True)
+    niit_income_source: Mapped[str | None] = mapped_column(String(20), nullable=True)
 
     user: Mapped["User"] = relationship(back_populates="sales")
 

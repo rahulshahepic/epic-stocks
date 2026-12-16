@@ -186,3 +186,17 @@ def test_callback_rejects_invalid_identity_before_user_write(
     retry = client.post("/api/auth/callback", json={**CALLBACK, "code": "retry"})
     assert retry.json() == {"ok": True} and retry.cookies
     assert db_session.query(User).one().email == "test@example.com"
+
+
+@pytest.mark.parametrize("existing", [False, True], ids=["new", "returning"])
+def test_verified_callback_allows_matching_invitation(client, make_client, provider, existing):
+    with make_client("sender@example.com") as owner:
+        if existing:
+            assert client.post("/api/auth/callback", json=CALLBACK).status_code == 200
+            client.cookies.clear()
+        invite = owner.post("/api/sharing/invite", json={"email": "test@example.com"}).json()
+        login = client.post("/api/auth/callback", json={**CALLBACK, "code": "fresh"})
+        assert login.status_code == 200
+        accepted = client.post("/api/sharing/accept", json={"code": invite["short_code"]})
+        assert accepted.json()["status"] == "accepted"
+        assert client.get("/api/sharing/received").json()[0]["id"] == invite["id"]

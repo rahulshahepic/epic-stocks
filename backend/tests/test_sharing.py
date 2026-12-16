@@ -129,11 +129,11 @@ class TestAcceptance:
         register_user(client, "alice@test.com", "Alice")
         _invite(client, "bob@test.com")
         code = client.get("/api/sharing/sent").json()[0]["short_code"]
-        with make_client("bob@actual.com", "Bob") as bob:
+        with make_client("bob@test.com", "Bob") as bob:
             bob.post("/api/sharing/accept", json={"code": code})
         sent = client.get("/api/sharing/sent").json()[0]
         assert sent["status"] == "accepted"
-        assert sent["invitee_account_email"] == "bob@actual.com"
+        assert sent["invitee_account_email"] == "bob@test.com"
         assert sent["invitee_name"] == "Bob"
 
     def test_double_accept_same_user(self, client, make_client):
@@ -615,3 +615,74 @@ def test_decline_before_and_after_acceptance(client, make_client):
             info = client.get("/api/sharing/invite-info", params={"code": code}).json()
             assert not info["valid"] and "declined" in info["reason"]
         assert client.get("/api/sharing/sent").json()[0]["status"] == "declined"
+
+
+def _request_access(guest, invite, email):
+    path = "/api/sharing/accept"
+    body = {"code": invite["short_code"]}
+    preview = guest.post(path, json=body).json()
+    assert preview["status"] == "confirmation_required"
+    assert preview["invitee_account_email"] == email
+    assert guest.post(path, json={**body, "request_access": True}).status_code == 409
+    confirmed = {**body, "request_access": True, "invitee_account_email": email}
+    assert guest.post(path, json=confirmed).json()["status"] == "requested"
+    assert guest.post(path, json=confirmed).json()["status"] == "requested"
+
+
+def test_request_is_bound_to_account_and_approval(client, make_client):
+    register_user(client, "alice@test.com")
+    _seed_data(client)
+    inv = _invite(client, "bob@test.com").json()
+    path = f"/api/sharing/invite/{inv['id']}/approve"
+    view = f"/api/sharing/view/{inv['id']}"
+    with make_client("other@test.com", "Other") as guest:
+        _request_access(guest, inv, "other@test.com")
+        sent = client.get("/api/sharing/sent").json()[0]
+        assert sent["status"] == "requested" and sent["accepted_at"] is None
+        assert sent["invitee_account_email"] == "other@test.com"
+        assert sent["invitee_id"] == guest.get("/api/me").json()["id"]
+        approval = {k: sent[k] for k in ("invitee_id", "invitee_account_email")}
+        assert _invite(client, "bob@test.com").status_code == 409
+        assert guest.post(path, json=approval).status_code == 404
+        assert client.post(path, json={**approval, "invitee_id": 12345}).status_code == 409
+        assert client.post(path, json={**approval, "invitee_account_email": "stale@test.com"}).status_code == 409
+        with make_client("second@test.com") as second:
+            assert second.post("/api/sharing/accept", json={"code": inv["short_code"]}).status_code == 410
+        assert guest.get("/api/sharing/received").json() == []
+        assert guest.get("/api/me").json()["shared_accounts"] == []
+        for resource in ["dashboard", "grants", "export/excel"]:
+            assert guest.get(f"{view}/{resource}").status_code == 404
+        assert client.post(path, json=approval).json()["status"] == "accepted"
+        assert client.post(path, json=approval).status_code == 409
+        assert guest.get(f"{view}/dashboard").json()["current_price"] == 20
+        assert guest.get("/api/sharing/received").json()[0]["id"] == inv["id"]
+        client.delete(f"/api/sharing/invite/{inv['id']}")
+        assert guest.get(f"{view}/dashboard").status_code == 404
+
+
+def test_unverified_session_cannot_gain_access_by_refresh(client, make_client):
+    from scaffold.auth import create_token
+    register_user(client, "owner@test.com")
+    inv = _invite(client, "guest@test.com").json()
+    with make_client("guest@test.com") as guest:
+        user_id = guest.get("/api/me").json()["id"]
+        guest.cookies.clear()
+        guest.cookies.set("session", create_token(user_id), domain="testserver.local", path="/")
+        assert guest.post("/api/auth/refresh").status_code == 200
+        _request_access(guest, inv, "guest@test.com")
+        assert guest.get("/api/sharing/received").json() == []
+        assert client.delete(f"/api/sharing/invite/{inv['id']}").status_code == 204
+        assert client.post(f"/api/sharing/invite/{inv['id']}/approve", json={
+            "invitee_id": user_id, "invitee_account_email": "guest@test.com",
+        }).status_code == 409
+        assert guest.get("/api/me").json()["shared_accounts"] == []
+
+
+def test_verified_existing_session_after_refresh(client, make_client):
+    register_user(client, "owner@test.com")
+    with make_client("guest@test.com") as guest:
+        inv = _invite(client, "Guest@test.com").json()
+        assert guest.post("/api/auth/refresh").status_code == 200
+        resp = guest.post("/api/sharing/accept", json={"code": inv["short_code"]})
+        assert resp.json()["status"] == "accepted"
+        assert guest.get("/api/sharing/received").json()[0]["id"] == inv["id"]

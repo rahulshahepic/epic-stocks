@@ -9,6 +9,8 @@
     "capture_kind": "feature spec capture; verify assertions separately",
     "pngs": [
       "invite-landing-dark-mobile.png",
+      "invite-landing-decision-light-mobile.png",
+      "invite-landing-request-light-mobile.png",
       "invite-landing-light-mobile.png",
       "system-wide-notice-unsubscribe-dark-mobile.png",
       "system-wide-notice-unsubscribe-light-mobile.png"
@@ -243,6 +245,8 @@
       "retirement-purchase-outcomes-light-mobile.png",
       "retirement-risk-details-dark-mobile.png",
       "rollout-dashboard-light-mobile.png",
+      "sale-niit-dark-mobile.png",
+      "sale-niit-light-mobile.png",
       "settings-ai-connections-light-mobile.png",
       "settings-light-mobile.png",
       "settings-sharing-light-mobile.png",

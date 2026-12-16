@@ -1,6 +1,6 @@
 # Privacy Policy
 
-**Last updated:** 2026-12-02
+**Last updated:** 2026-12-15
 
 Epic Stocks is open-source software that you or your organization self-host. This policy explains what data the application collects, how it's stored, and who can access it.
 
@@ -134,7 +134,8 @@ You can invite others by email to view your financial data in read-only form. **
 **How invitations work:**
 - You enter an email address in Settings → Sharing → Invite
 - The system sends an email with a clickable link and a manual-entry code
-- The recipient can sign in with any configured provider (Google, Microsoft, etc.) — it does not need to match the email the invitation was sent to
+- The recipient can sign in with any configured provider. A verified email matching the invitation gives immediate access.
+- If the email differs or the session cannot verify a match, the recipient can choose to request access. The request shows you their account email in Settings → Sharing. They cannot see your data unless you approve that account.
 - Invitation links expire after 7 days if unused; you can resend to extend
 - Once accepted, the invitation token is permanently bound to the accepting user — no one else can use it
 - Both you (the inviter) and the viewer can revoke access at any time

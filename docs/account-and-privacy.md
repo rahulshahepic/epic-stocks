@@ -58,7 +58,15 @@ Sessions otherwise last 30 days, with a sliding refresh — the app silently ext
 
 Invite someone (a financial advisor, accountant, or family member) to view your data read-only from **Settings → Sharing**.
 
-They receive an email with a clickable link and a manual entry code. The link works with any sign-in provider — it doesn't need to match the email the invitation was sent to.
+The recipient can open the emailed link or enter the invitation code in **Settings → Sharing**. A verified sign-in with the invited email gives immediate access, including on a first visit.
+
+If the address differs or we cannot verify a match, the recipient can select **Request access** to show the sender their account email. Canceling leaves the invitation unused. A request alone grants no access.
+
+In **Settings → Sharing**, compare the requesting account with the address you invited. Check with the recipient if you are unsure. **Approve access** lets that account view and export your data. **Deny access** cancels the invitation. If the request expires, deny it and send a new invitation.
+
+| Recipient confirms the account | Sender reviews the request |
+|---|---|
+| ![Request access from a different account](../screenshots/invite-landing-request-light-mobile.png) | ![Approve or deny the requesting account](../screenshots/invite-landing-decision-light-mobile.png) |
 
 **What a viewer can see:** Dashboard, Events, Grants, Loans, Prices, and Sales — all read-only. They can also download your data as Excel.
 
@@ -76,7 +84,7 @@ This application stores sensitive financial data. Read **[PRIVACY.md](../PRIVACY
 
 - **BFF auth / XSS protection** — the JWT is stored in an `HttpOnly; Secure; SameSite=Lax` session cookie, not in `localStorage` or a JS variable. JavaScript cannot read it, so a successful XSS attack cannot exfiltrate the credential and replay it from an external origin.
 - **Data isolation** — every API query filters by authenticated user ID. Users cannot see each other's data.
-- **Encryption at rest** — all sensitive user data is encrypted per-user with AES-256-GCM: grants, loans, prices, sale prices, sale notes, actual tax paid, loan payment amounts, loan payment notes, tax rates, date of birth, retirement scenario parameters, and import backup snapshots. Two-level key hierarchy: `KEY_ENCRYPTION_KEY` (env var, set once) wraps an operational master key stored encrypted in the database. The master key and private support keys use versioned AES-GCM wrapping with a fresh salt and scrypt for each key. Each user gets a unique key wrapped by the master key. The master key can be rotated live from the admin panel; all replicas pick it up automatically within seconds.
+- **Encryption at rest** — all sensitive user data is encrypted per-user with AES-256-GCM: grants, loans, prices, sale prices, sale notes, sale household-income estimates used for NIIT, actual tax paid, loan payment amounts, loan payment notes, tax rates, date of birth, retirement scenario parameters, and import backup snapshots. Two-level key hierarchy: `KEY_ENCRYPTION_KEY` (env var, set once) wraps an operational master key stored encrypted in the database. The master key and private support keys use versioned AES-GCM wrapping with a fresh salt and scrypt for each key. Each user gets a unique key wrapped by the master key. The master key can be rotated live from the admin panel; all replicas pick it up automatically within seconds.
 - **Open source** — users can audit the code, self-host, or fork.
 - **Data portability** — users can export their financial records to Excel at any time; account preferences are not a complete part of this export.
 

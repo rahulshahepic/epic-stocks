@@ -188,6 +188,15 @@ def _unvested_income_rate(tax_settings: dict) -> float:
     return float(tax_settings.get("federal_income_rate", 0.37)) + float(tax_settings.get("state_income_rate", 0.0765))
 
 
+NIIT_THRESHOLDS = {
+    "single": 200_000.0,
+    "head_of_household": 200_000.0,
+    "married_filing_jointly": 250_000.0,
+    "qualifying_surviving_spouse": 250_000.0,
+    "married_filing_separately": 125_000.0,
+}
+
+
 def compute_grossup_shares(
     lots: deque, cash_due: float, price: float, sale_date: date, tax_settings: dict, *,
     tax_unvested: bool = False,
@@ -376,12 +385,37 @@ def compute_sale_tax(timeline_events: list, sale: dict, tax_settings: dict,
     # the rates. Keep the original bucket gains for the sale breakdown.
     taxable_lt_gain = round(max(0.0, lt_gain + min(0.0, st_gain)), 2)
     taxable_st_gain = round(max(0.0, st_gain + min(0.0, lt_gain)), 2)
-    lt_tax = round(taxable_lt_gain * (fed_lt + niit + state_lt), 2)
-    st_tax = round(taxable_st_gain * (fed_st + niit + state_st), 2)
+    # NIIT is a separate tax on the lesser of net investment income and the
+    # amount by which MAGI (including this sale's net gain) exceeds the filing
+    # status threshold.  When the user has not supplied enough income context,
+    # retain the old conservative quote but say explicitly that it assumes the
+    # entire net gain is exposed to NIIT.
+    net_investment_income = round(max(0.0, lt_gain + st_gain), 2)
+    filing_status = ts.get("niit_filing_status")
+    pre_sale_magi = ts.get("niit_pre_sale_magi")
+    threshold = NIIT_THRESHOLDS.get(filing_status)
+    if threshold is not None and pre_sale_magi is not None:
+        pre_sale_magi = float(pre_sale_magi)
+        # Unvested proceeds are ordinary income. They increase MAGI for the
+        # threshold test but are not themselves net investment income.
+        magi_excess = max(
+            0.0,
+            pre_sale_magi + unvested_proceeds + net_investment_income - threshold,
+        )
+        niit_taxable_gain = round(min(net_investment_income, magi_excess), 2)
+        niit_assumption = "threshold"
+    else:
+        pre_sale_magi = None
+        niit_taxable_gain = net_investment_income
+        niit_assumption = "maximum"
+    niit_tax = round(niit_taxable_gain * niit, 2)
+
+    lt_tax = round(taxable_lt_gain * (fed_lt + state_lt), 2)
+    st_tax = round(taxable_st_gain * (fed_st + state_st), 2)
     unvested_rate = _unvested_income_rate(ts)
     unvested_tax = round(unvested_proceeds * unvested_rate, 2) if unvested_shares > 0 else 0.0
 
-    estimated_tax = round(lt_tax + st_tax + unvested_tax, 2)
+    estimated_tax = round(lt_tax + st_tax + niit_tax + unvested_tax, 2)
     net_gain = round(lt_gain + st_gain, 2)
     total_cost_basis = vested_cost_basis  # unvested has no prior basis
     net_proceeds = round(gross_proceeds - estimated_tax, 2)
@@ -393,13 +427,20 @@ def compute_sale_tax(timeline_events: list, sale: dict, tax_settings: dict,
         "lt_shares": lt_shares,
         "lt_gain": round(lt_gain, 2),
         "taxable_lt_gain": taxable_lt_gain,
-        "lt_rate": round(fed_lt + niit + state_lt, 4),
+        "lt_rate": round(fed_lt + state_lt, 4),
         "lt_tax": lt_tax,
         "st_shares": st_shares,
         "st_gain": round(st_gain, 2),
         "taxable_st_gain": taxable_st_gain,
-        "st_rate": round(fed_st + niit + state_st, 4),
+        "st_rate": round(fed_st + state_st, 4),
         "st_tax": st_tax,
+        "niit_rate": round(niit, 4),
+        "niit_taxable_gain": niit_taxable_gain,
+        "niit_tax": niit_tax,
+        "niit_threshold": threshold,
+        "niit_pre_sale_magi": pre_sale_magi,
+        "niit_filing_status": filing_status if threshold is not None else None,
+        "niit_assumption": niit_assumption,
         "unvested_shares": unvested_shares,
         "unvested_proceeds": unvested_proceeds,
         "unvested_rate": round(unvested_rate, 4),

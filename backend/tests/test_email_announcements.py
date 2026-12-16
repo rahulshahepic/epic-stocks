@@ -365,3 +365,94 @@ def test_provider_retry_only_after_definite_rejection(client, db_session, monkey
         assert client.get(path).json()["counts"]["uncertain"] == 1
         assert deliveries == [recipient]
     assert not announcements.dispatch(db_session, pause=0)
+
+
+@pytest.mark.parametrize("change", ["blocked", "address", "opt_out", "synthetic"])
+def test_retry_rechecks_recipient_and_hides_replacement_address(client, db_session, configure_email, change):
+    address = "original@example.com"
+    _user(client, address)
+    register_user(client, "admin@example.com")
+    draft = client.post(URL, json={**DRAFT, "recipient_email": address}).json()
+    path = f"{URL}/{draft['id']}"
+    assert client.post(f"{path}/approve", json={"expected_round": 0}).status_code == 200
+    configure_email.return_value = False
+    assert announcements.dispatch(db_session, pause=0)
+    failed = client.get(path).json()
+    assert failed["counts"]["failed"] == 1
+    assert failed["delivery_issues"][0]["email"] == address
+    assert client.post(f"{path}/approve", json={"retry": True, "expected_round": 1}).status_code == 200
+
+    if change == "blocked":
+        db_session.add(BlockedEmail(email=address))
+    elif change == "address":
+        db_session.query(User).filter_by(email=address).update({"email": "replacement@example.com"})
+    elif change == "opt_out":
+        register_user(client, address)
+        assert client.put(PREF, params={"enabled": False}).json() == {"enabled": False}
+        register_user(client, "admin@example.com")
+    else:
+        db_session.query(User).filter_by(email=address).update({"is_synthetic": True})
+    db_session.commit()
+
+    configure_email.return_value = True
+    assert announcements.dispatch(db_session, pause=0)
+    final = client.get(path).json()
+    assert final["status"] == "complete" and final["counts"]["skipped"] == 1
+    assert final["delivery_issues"] == []
+    if change == "address":
+        assert final["recipient_email"] is None
+    assert client.post(f"{path}/approve", json={"retry": True, "expected_round": 2}).status_code == 400
+    configure_email.assert_called_once()
+    assert configure_email.call_args.args[0] == address
+
+
+def test_sender_change_stops_draft_and_queued_delivery_until_restored(client, db_session, configure_email):
+    _user(client, "reader@example.com")
+    register_user(client, "admin@example.com")
+    draft = client.post(URL, json=DRAFT).json()
+    path = f"{URL}/{draft['id']}"
+    sender = "/api/admin/email-sender"
+    original = client.get(sender).json()
+    change = {"display_name": "Other", "email_address": "other@example.com", "expected_from": draft["from"]}
+    assert client.put(sender, json=change).status_code == 200
+    assert "sender changed" in client.get(path).json()["delivery_problem"]
+    assert client.post(f"{path}/test", json={}).status_code == 400
+    assert client.post(f"{path}/approve", json={"expected_round": 0}).status_code == 400
+    assert client.get(path).json()["send_round"] == 0
+    restore = {key: original[key] for key in ("display_name", "email_address")}
+    restore["expected_from"] = client.get(sender).json()["from"]
+    assert client.put(sender, json=restore).json()["from"] == draft["from"]
+    assert client.post(f"{path}/approve", json={"expected_round": 0}).status_code == 200
+    assert client.put(sender, json=change).status_code == 200
+    assert announcements.dispatch(db_session, pause=0)
+    assert client.get(path).json()["counts"]["failed"] == 1
+    retry = {"retry": True, "expected_round": 1}
+    assert client.post(f"{path}/approve", json=retry).status_code == 400
+    configure_email.assert_not_called()
+
+    assert client.put(sender, json=restore).json()["from"] == draft["from"]
+    assert client.post(f"{path}/approve", json=retry).status_code == 200
+    assert announcements.dispatch(db_session, pause=0)
+    assert client.get(path).json()["counts"]["accepted"] == 1
+    configure_email.assert_called_once()
+    assert configure_email.call_args.kwargs["expected_from"] == draft["from"]
+
+
+@pytest.mark.parametrize("action,status", [("cancel", "cancelled"), ("reject", "rejected")])
+def test_closed_announcement_request_cannot_be_approved(client, db_session, configure_email, monkeypatch, action, status):
+    push = Mock(return_value=["push"])
+    monkeypatch.setattr("scaffold.oauth.approval_delivery.deliver", push)
+    _user(client, "reader@example.com")
+    _, call = _admin_session(client, WRITE)
+    draft = call("admin_draft_email_announcement", DRAFT)["announcement"]
+    args = {"announcement_id": draft["id"]}
+    request = call("admin_request_email_announcement", args)["request"]
+    code = re.search(r"Code: (\d{4}) (\d{4})", push.call_args.args[3])
+    assert code
+    target = {"request_id": request["id"]}
+    assert call(f"admin_{action}_request", target)["request"]["status"] == status
+    assert status in call("admin_approve_request", {**target, "code": "".join(code.groups())}, ok=False)
+    current = call("admin_get_email_announcement", args)["announcement"]
+    assert current["status"] == "draft" and current["send_round"] == 0
+    assert not announcements.dispatch(db_session, pause=0)
+    configure_email.assert_not_called()

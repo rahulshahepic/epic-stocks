@@ -4,6 +4,7 @@ import os
 import math
 from datetime import date
 import pytest
+from fastapi import HTTPException
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from tests.conftest import register_user, seed_grant
@@ -172,9 +173,11 @@ def test_fifo_lt_classification():
     assert result["gross_proceeds"] == 2000.0
     assert result["cost_basis"] == 1000.0
     assert result["net_gain"] == 1000.0
-    # LT rate = 0.20 + 0.038 + 0.0536 = 0.2916
-    assert abs(result["lt_rate"] - 0.2916) < 0.0001
-    assert abs(result["lt_tax"] - 291.6) < 0.01
+    # Capital-gains rate is shown separately from NIIT.
+    assert abs(result["lt_rate"] - 0.2536) < 0.0001
+    assert result["niit_rate"] == 0.038
+    assert abs(result["lt_tax"] - 253.6) < 0.01
+    assert result["niit_tax"] == 38.0
 
 
 def test_fifo_st_classification():
@@ -185,8 +188,8 @@ def test_fifo_st_classification():
     result = compute_sale_tax(events, sale, WI_DEFAULTS)
     assert result["st_shares"] == 100
     assert result["lt_shares"] == 0
-    # ST rate = 0.37 + 0.038 + 0.0765 = 0.4845
-    assert abs(result["st_rate"] - 0.4845) < 0.0001
+    assert abs(result["st_rate"] - 0.4465) < 0.0001
+    assert result["niit_rate"] == 0.038
 
 
 @pytest.mark.parametrize("acquired,sold,long_term", [
@@ -303,11 +306,11 @@ def test_fifo_mixed_lt_and_st():
 @pytest.mark.parametrize(
     ("lt_basis", "st_basis", "lt_gain", "st_gain", "lt_tax", "st_tax"),
     [
-        (60.0, 130.0, 400.0, -300.0, 29.16, 0.0),
-        (130.0, 60.0, -300.0, 400.0, 0.0, 48.45),
+        (60.0, 130.0, 400.0, -300.0, 25.36, 0.0),
+        (130.0, 60.0, -300.0, 400.0, 0.0, 44.65),
         (60.0, 140.0, 400.0, -400.0, 0.0, 0.0),
         (60.0, 150.0, 400.0, -500.0, 0.0, 0.0),
-        (60.0, 90.0, 400.0, 100.0, 116.64, 48.45),
+        (60.0, 90.0, 400.0, 100.0, 101.44, 44.65),
     ],
 )
 def test_sale_tax_nets_vested_gains_and_losses_across_holding_periods(
@@ -329,12 +332,14 @@ def test_sale_tax_nets_vested_gains_and_losses_across_holding_periods(
     assert result["lt_tax"] == lt_tax
     assert result["st_tax"] == st_tax
     assert result["unvested_tax"] == 44.65
+    niit_tax = round(max(0.0, lt_gain + st_gain) * WI_DEFAULTS["niit_rate"], 2)
+    assert result["niit_tax"] == niit_tax
     estimate = estimate_sale_from_timeline(
         events, sale_date, WI_DEFAULTS, price_per_share=100.0, shares=21,
     )
     assert estimate["shares_needed"] == 21
-    assert estimate["estimated_tax"] == round(lt_tax + st_tax + 44.65, 2)
-    assert estimate["net_proceeds"] == round(2100 - lt_tax - st_tax - 44.65, 2)
+    assert estimate["estimated_tax"] == round(lt_tax + st_tax + niit_tax + 44.65, 2)
+    assert estimate["net_proceeds"] == round(2100 - lt_tax - st_tax - niit_tax - 44.65, 2)
 
 
 @pytest.mark.parametrize("event_type", ["Sale", "Liquidation (projected)"])
@@ -439,8 +444,8 @@ def test_unvested_tax_rate():
 
 
 def test_wi_defaults_lt_rate():
-    """Combined LT rate for Wisconsin = 0.20 + 0.038 + 0.0536 = 0.2916."""
-    expected = 0.20 + 0.038 + 0.0536
+    """The capital-gains row excludes separately itemized NIIT."""
+    expected = 0.20 + 0.0536
     events = [_make_vesting_event(date(2020, 1, 1), 100, 10.0)]
     sale = {"date": date(2022, 1, 1), "shares": 100, "price_per_share": 20.0}
     result = compute_sale_tax(events, sale, WI_DEFAULTS)
@@ -448,8 +453,8 @@ def test_wi_defaults_lt_rate():
 
 
 def test_wi_defaults_st_rate():
-    """Combined ST rate for Wisconsin = 0.37 + 0.038 + 0.0765 = 0.4845."""
-    expected = 0.37 + 0.038 + 0.0765
+    """The capital-gains row excludes separately itemized NIIT."""
+    expected = 0.37 + 0.0765
     events = [_make_vesting_event(date(2023, 6, 1), 100, 10.0)]
     sale = {"date": date(2023, 7, 1), "shares": 100, "price_per_share": 20.0}
     result = compute_sale_tax(events, sale, WI_DEFAULTS)
@@ -678,6 +683,158 @@ def test_grossup_insufficient_lots_fallback():
     shares = compute_grossup_shares(lots, cash_due, price, sale_date, WI_DEFAULTS)
     assert shares == 101
     assert compute_grossup_shares(lots, cash_due, price, sale_date, WI_DEFAULTS, tax_unvested=True) == 181
+
+
+@pytest.mark.parametrize(
+    ("pre_sale_magi", "expected_base", "expected_tax"),
+    [
+        (140_000.0, 0.0, 0.0),
+        (180_000.0, 30_000.0, 1_140.0),
+        (220_000.0, 50_000.0, 1_900.0),
+    ],
+)
+def test_niit_uses_single_threshold_and_includes_sale_gain_once(
+    pre_sale_magi, expected_base, expected_tax,
+):
+    lots = deque([[date(2020, 1, 1), 100, 50.0, 2020, "Purchase", date(2020, 1, 1)]])
+    settings = {
+        **WI_DEFAULTS,
+        "niit_filing_status": "single",
+        "niit_pre_sale_magi": pre_sale_magi,
+    }
+
+    result = compute_sale_tax(
+        [], {"date": date(2026, 1, 2), "shares": 100, "price_per_share": 550.0},
+        settings, prebuilt_lots=lots,
+    )
+
+    assert result["net_gain"] == 50_000.0
+    assert result["niit_taxable_gain"] == expected_base
+    assert result["niit_tax"] == expected_tax
+    assert result["niit_threshold"] == 200_000.0
+    assert result["niit_assumption"] == "threshold"
+
+
+def test_niit_counts_unvested_ordinary_income_in_magi_not_in_investment_income():
+    lots = deque([[date(2020, 1, 1), 10, 0.0, 2020, "Purchase", date(2020, 1, 1)]])
+    settings = {
+        **WI_DEFAULTS,
+        "niit_filing_status": "single",
+        "niit_pre_sale_magi": 150_000.0,
+    }
+
+    result = compute_sale_tax(
+        [], {"date": date(2026, 1, 2), "shares": 110, "price_per_share": 1_000.0},
+        settings, prebuilt_lots=lots,
+    )
+
+    assert result["net_gain"] == 10_000.0
+    assert result["unvested_proceeds"] == 100_000.0
+    assert result["niit_taxable_gain"] == 10_000.0
+    assert result["niit_tax"] == 380.0
+
+
+def test_niit_quick_quote_labels_missing_income_and_nets_opposite_losses():
+    lots = deque([
+        [date(2020, 1, 1), 50, 0.0, 2020, "Purchase", date(2020, 1, 1)],
+        [date(2026, 1, 1), 50, 200.0, 2026, "Bonus", date(2026, 1, 1)],
+    ])
+
+    result = compute_sale_tax(
+        [], {"date": date(2026, 6, 1), "shares": 100, "price_per_share": 100.0},
+        WI_DEFAULTS, prebuilt_lots=lots,
+    )
+
+    assert result["lt_gain"] == 5_000.0
+    assert result["st_gain"] == -5_000.0
+    assert result["niit_taxable_gain"] == 0.0
+    assert result["niit_tax"] == 0.0
+    assert result["niit_assumption"] == "maximum"
+    assert result["niit_pre_sale_magi"] is None
+
+
+def test_target_cash_sizing_finds_minimum_after_offsetting_loss():
+    from app.routers.sales import estimate_sale_from_timeline
+
+    lots = deque([
+        [date(2020, 1, 1), 100, 0.0, 2020, "Purchase", date(2020, 1, 1)],
+        [date(2026, 1, 1), 100, 200.0, 2026, "Bonus", date(2026, 1, 1)],
+    ])
+    target = 12_000.0
+    result = estimate_sale_from_timeline(
+        [], date(2026, 6, 1), WI_DEFAULTS, price_per_share=100.0,
+        target_net_cash=target, manual=lots,
+    )
+    previous = estimate_sale_from_timeline(
+        [], date(2026, 6, 1), WI_DEFAULTS, price_per_share=100.0,
+        shares=result["shares_needed"] - 1, manual=lots,
+    )
+
+    assert result["net_proceeds"] >= target
+    assert previous["net_proceeds"] < target
+
+
+def test_sale_persists_niit_context(client):
+    register_user(client)
+    response = client.post("/api/sales", json={
+        **SALE_DATA,
+        "niit_filing_status": "married_filing_jointly",
+        "niit_pre_sale_magi": 225_000,
+        "niit_income_source": "compensation",
+    })
+
+    assert response.status_code == 201
+    saved = response.json()
+    assert saved["niit_filing_status"] == "married_filing_jointly"
+    assert saved["niit_pre_sale_magi"] == 225_000
+    assert saved["niit_income_source"] == "compensation"
+
+
+def test_sale_accepts_zero_pre_sale_magi_on_preview_create_and_update(client):
+    register_user(client)
+    preview = client.post("/api/sales/estimate", json={
+        **SALE_DATA,
+        "niit_filing_status": "single",
+        "niit_pre_sale_magi": 0,
+        "niit_income_source": "direct",
+    })
+    assert preview.status_code == 200
+    assert preview.json()["niit_pre_sale_magi"] == 0
+
+    created = client.post("/api/sales", json={
+        **SALE_DATA,
+        "niit_filing_status": "single",
+        "niit_pre_sale_magi": 0,
+        "niit_income_source": "direct",
+    })
+    assert created.status_code == 201
+    saved = created.json()
+    assert saved["niit_pre_sale_magi"] == 0
+
+    updated = client.put(f"/api/sales/{saved['id']}", json={
+        "version": saved["version"],
+        "niit_pre_sale_magi": 0,
+    })
+    assert updated.status_code == 200
+    assert updated.json()["niit_pre_sale_magi"] == 0
+
+
+def test_target_cash_sizing_rejects_unreachable_tax_assumptions():
+    from app.routers.sales import estimate_sale_from_timeline
+
+    settings = {
+        **WI_DEFAULTS,
+        "federal_income_rate": 1.0,
+        "state_income_rate": 1.0,
+    }
+
+    with pytest.raises(HTTPException, match="cannot be reached") as exc:
+        estimate_sale_from_timeline(
+            [], date(2026, 12, 1), settings, price_per_share=100.0,
+            target_net_cash=1_000.0,
+        )
+
+    assert exc.value.status_code == 422
 
 
 def test_estimate_grosses_up_shares_beyond_vested_lots():

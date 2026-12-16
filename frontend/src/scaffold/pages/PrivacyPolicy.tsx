@@ -142,7 +142,7 @@ export default function PrivacyPolicy() {
                 <li><strong>You are sharing real financial data.</strong> Share prices, grant details, loan balances, and tax information will be visible to anyone you invite. Only invite people you trust with this information.</li>
                 <li><strong>You control access.</strong> You can revoke an invitation at any time from Settings. The invited person can also remove their own access.</li>
                 <li><strong>Invitations expire.</strong> Unused invitation links expire after 7 days. You can resend to extend.</li>
-                <li><strong>Sign-in flexibility:</strong> The invited person signs in with any configured provider (Google, Microsoft, etc.) — it does not need to match the email the invitation was sent to. You will see both the email you invited and the account they actually signed in with.</li>
+                <li><strong>Who gets access?</strong> A verified email matching the invitation gives immediate access. Otherwise, the recipient can request access. You’ll see their sign-in email alongside the invited address in Settings → Sharing. They can only view your data after you approve that account.</li>
               </Ul>
               <P>
                 <strong>Risk to understand:</strong> once someone accepts your invitation, they can view

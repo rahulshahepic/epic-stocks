@@ -868,10 +868,12 @@ export const api = {
   sendInvite: (email: string) => post<InvitationEntry>('/api/sharing/invite', { email }),
   getSentInvitations: () => apiFetch<InvitationEntry[]>('/api/sharing/sent'),
   resendInvitation: (id: number) => post<InvitationEntry>(`/api/sharing/invite/${id}/resend`, {}),
+  approveInvitation: (id: number, invitee_id: number, invitee_account_email: string) =>
+    post<InvitationEntry>(`/api/sharing/invite/${id}/approve`, { invitee_id, invitee_account_email }),
   revokeInvitation: (id: number) => apiFetch<void>(`/api/sharing/invite/${id}`, { method: 'DELETE' }),
 
   // Invitee actions
-  acceptInvite: (data: { token?: string; code?: string }) => post<AcceptInviteResult>('/api/sharing/accept', data),
+  acceptInvite: (data: InvitationInput) => post<AcceptInviteResult>('/api/sharing/accept', data),
   getReceivedInvitations: () => apiFetch<ReceivedInvitation[]>('/api/sharing/received'),
   declineInvitation: (id: number) => apiFetch<void>(`/api/sharing/decline/${id}`, { method: 'POST' }),
   removeSharedAccess: (id: number) => apiFetch<void>(`/api/sharing/access/${id}`, { method: 'DELETE' }),
@@ -1449,7 +1451,8 @@ export interface TaxBreakdown {
 export interface InvitationEntry {
   id: number
   invitee_email: string
-  status: 'pending' | 'accepted' | 'declined' | 'revoked'
+  status: 'pending' | 'requested' | 'accepted' | 'declined' | 'revoked'
+  invitee_id: number | null
   // Null when the server cannot recover the code — it is stored sealed under a
   // key held in the environment, so a rotated secret makes it undisplayable.
   // The invitation still works; it just has to be revoked and re-sent.
@@ -1463,7 +1466,16 @@ export interface InvitationEntry {
   email_sent?: boolean
 }
 
+export interface InvitationInput {
+  token?: string
+  code?: string
+  request_access?: boolean
+  invitee_account_email?: string
+}
+
 export interface AcceptInviteResult {
+  status: 'confirmation_required' | 'requested' | 'accepted'
+  invitee_account_email?: string
   message: string
   invitation_id: number
   inviter_name?: string

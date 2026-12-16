@@ -227,8 +227,8 @@ def build_invitation_email(inviter_name: str, token: str, short_code: str,
         f"{who} has invited you to view their equity vesting data.\n\n"
         + (f"Accept the invitation: {link}\n\n" if link else "")
         + f"Or sign in and enter this code: {short_code}\n\n"
-        "You can sign in with any account (Google, Microsoft, etc.) — "
-        "it does not need to match this email address.\n"
+        "Sign in with this verified email address to accept immediately. "
+        "If your address differs or cannot be verified, request access and wait for the sender to approve your account.\n"
         "If you don't have an account yet, one will be created when you sign in.\n\n"
         "If you didn't expect this invitation, you can safely ignore this email.\n\n"
         + APP_DISCLAIMER
@@ -251,8 +251,8 @@ def build_invitation_email(inviter_name: str, token: str, short_code: str,
   </p>
   <hr style="border:none;border-top:1px solid #e5e5e5;margin:20px 0;">
   <p style="font-size:12px;color:#888;">
-    You can sign in with any account (Google, Microsoft, etc.) &mdash;
-    it does not need to match this email address.
+    Sign in with this verified email address to accept immediately.
+    If your address differs or cannot be verified, request access and wait for the sender to approve your account.
     If you don&rsquo;t have an account yet, one will be created when you sign in.
   </p>
   <p style="font-size:12px;color:#888;">

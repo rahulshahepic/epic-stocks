@@ -23,7 +23,17 @@ describe('directory reviewer management', () => {
     expect(await screen.findByText('fictional-reviewer', { exact: true })).toBeVisible()
     fireEvent.click(screen.getByRole('button', { name: 'Hide credential' }))
     expect(screen.queryByLabelText('Password')).not.toBeInTheDocument()
+    // Rotation replaces the password and kills existing sessions, so it
+    // asks first like reset/revoke/delete do: opening the prompt makes no
+    // access call, and cancelling makes none either.
+    const accessCalls = () => request.mock.calls.filter(([path]) => path.endsWith('/access'))
     fireEvent.click(screen.getByRole('button', { name: 'Rotate / extend' }))
+    expect(await screen.findByText(/Confirm rotate \/ extend of/)).toBeVisible()
+    expect(accessCalls()).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(accessCalls()).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Rotate / extend' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirm rotate' }))
     await waitFor(() => expect(screen.getByLabelText('Password')).toHaveValue('synthetic-only'))
     expect(payload(request.mock.calls.findLast(([path]) => path.endsWith('/access'))![1])).toEqual({
       platform: 'anthropic', scenario: 'early', days: 15, reviewer_id: 5,

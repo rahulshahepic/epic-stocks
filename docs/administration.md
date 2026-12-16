@@ -64,7 +64,11 @@ Failed report updates, deletions and error-log clears show an error without remo
 
 ![Recovering from a fictional report and error-log request failure](../screenshots/admin-report-retry-light.png)
 
+![An expanded error log entry with its traceback](../screenshots/admin-error-log-expanded-light-mobile.png)
+
 - **Build version** — a 7-character commit SHA at the bottom of the Admin page confirms exactly which build is running
+
+![System Health, deployment and database state on a phone](../screenshots/admin-health-light-mobile.png)
 
 > Admins **cannot** see any user's financial data (share counts, prices, loan amounts, computed events). Only aggregate counts and account metadata are exposed.
 

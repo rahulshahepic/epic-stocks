@@ -15,6 +15,27 @@ async function createUser(email: string, name: string) {
   await ctx.dispose()
 }
 
+/** Create a user and have them send one sharing invitation. */
+async function createUserWithInvitation(email: string, name: string, invitee: string) {
+  const ctx = await playwrightRequest.newContext()
+  await ctx.post(`${API_BASE}/api/auth/test-login`, { data: { email, name } })
+  const invite = await ctx.post(`${API_BASE}/api/sharing/invite`, { data: { email: invitee } })
+  expect(invite.ok(), `invite → ${invite.status()}`).toBeTruthy()
+  await ctx.dispose()
+}
+
+async function openUserModal(page: import('@playwright/test').Page, email: string) {
+  await page.getByPlaceholder('Search by email or name...').fill(email)
+  await expect(page.getByText(email).first()).toBeVisible()
+  await page.getByText(email).first().click()
+  await expect(page.getByText('Actions')).toBeVisible()
+}
+
+async function lookup(page: import('@playwright/test').Page, email: string) {
+  await page.getByPlaceholder('Search by exact email...').fill(email)
+  await page.getByRole('button', { name: 'Lookup' }).click()
+}
+
 test.describe('Admin workflows', () => {
   test('admin sees user list and can search', async ({ page }) => {
     await createUser('admin-search-target@e2e.test', 'Search Target')
@@ -74,6 +95,78 @@ test.describe('Admin workflows', () => {
     await page.getByRole('button', { name: 'Unblock' }).first().click()
     await page.waitForLoadState('networkidle')
     await expect(page.getByText('e2e-blocked@example.com').first()).not.toBeVisible()
+  })
+
+  test('admin blocks and unblocks a user\'s sending, read back in the modal and the lookup', async ({ page }) => {
+    const target = `admin-sendblock-${Date.now()}@e2e.test`
+    await createUser(target, 'Send Block Target')
+    await loginAs(page, ADMIN_EMAIL, 'Admin User')
+    await navigateTo(page, 'Site Admin')
+    await page.getByRole('link', { name: /^Users & Access/ }).click()
+
+    // The modal's Block Sending asks for a reason via prompt.
+    page.on('dialog', dialog => {
+      void dialog.accept(dialog.type() === 'prompt' ? 'E2E block reason' : undefined)
+    })
+    await openUserModal(page, target)
+    await page.getByRole('button', { name: 'Block Sending' }).click()
+    await expect(page.getByRole('button', { name: 'Unblock Sending' })).toBeVisible()
+    await expect(page.getByText(/Sending invitations:/)).toContainText('Blocked — E2E block reason')
+    await page.getByRole('button', { name: 'Close' }).click()
+
+    // The lookup reads the same state back.
+    await lookup(page, target)
+    await expect(page.getByText(/Sending blocked:/)).toContainText('Yes — E2E block reason')
+
+    await openUserModal(page, target)
+    await page.getByRole('button', { name: 'Unblock Sending' }).click()
+    await expect(page.getByRole('button', { name: 'Block Sending' })).toBeVisible()
+    await page.getByRole('button', { name: 'Close' }).click()
+
+    await lookup(page, target)
+    await expect(page.getByText(/Sending blocked:/)).toContainText('No')
+  })
+
+  test('admin grants and revokes content admin, read back on reopen', async ({ page }) => {
+    const target = `admin-content-${Date.now()}@e2e.test`
+    await createUser(target, 'Content Target')
+    await loginAs(page, ADMIN_EMAIL, 'Admin User')
+    await navigateTo(page, 'Site Admin')
+    await page.getByRole('link', { name: /^Users & Access/ }).click()
+
+    await openUserModal(page, target)
+    await page.getByRole('button', { name: 'Make Content Admin' }).click()
+    await expect(page.getByRole('button', { name: 'Revoke Content Admin' })).toBeVisible()
+    await page.getByRole('button', { name: 'Close' }).click()
+
+    // Reopening reads the persisted flag back from the reloaded list.
+    await openUserModal(page, target)
+    await expect(page.getByRole('button', { name: 'Revoke Content Admin' })).toBeVisible()
+    await page.getByRole('button', { name: 'Revoke Content Admin' }).click()
+    await expect(page.getByRole('button', { name: 'Make Content Admin' })).toBeVisible()
+    await page.getByRole('button', { name: 'Close' }).click()
+  })
+
+  test('admin resets a user\'s invitations and the modal reads the empty state back', async ({ page }) => {
+    const target = `admin-invites-${Date.now()}@e2e.test`
+    // The invitee address must pass the API's email validation, which
+    // rejects special-use domains like e2e.test — example.com is fine.
+    await createUserWithInvitation(target, 'Invite Target', `friend-${Date.now()}@example.com`)
+    await loginAs(page, ADMIN_EMAIL, 'Admin User')
+    await navigateTo(page, 'Site Admin')
+    await page.getByRole('link', { name: /^Users & Access/ }).click()
+
+    page.on('dialog', dialog => { void dialog.accept() })
+    await openUserModal(page, target)
+    await expect(page.getByText('Invitations Sent (1)')).toBeVisible()
+    await page.getByRole('button', { name: 'Reset Invitations' }).click()
+    // The reloaded detail keeps the invitation listed with its status
+    // flipped to revoked (the detail endpoint returns every sent
+    // invitation), and the Reset action disappears because nothing
+    // active remains to reset.
+    await expect(page.getByText('revoked', { exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Reset Invitations' })).toHaveCount(0)
+    await page.getByRole('button', { name: 'Close' }).click()
   })
 
   test('non-admin cannot access admin dashboard', async ({ page }) => {

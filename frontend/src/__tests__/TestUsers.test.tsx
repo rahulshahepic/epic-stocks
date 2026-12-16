@@ -54,6 +54,52 @@ describe('Internal test users admin section', () => {
     await waitFor(() => expect(screen.queryByDisplayValue('one-time-secret-value')).toBeNull())
   })
 
+  it('rotate asks first: cancel makes no call, confirm rotates and shows the new password once', async () => {
+    render(<TestUsers />)
+    await userEvent.click(screen.getByRole('button', { name: 'Load test users' }))
+    await screen.findByText('test-abc123')
+    const accessCalls = () => calls.filter(c => c.url.includes('/api/admin/test-users/access'))
+    await userEvent.click(screen.getByRole('button', { name: 'Rotate / extend' }))
+    expect(await screen.findByText(/Confirm rotate \/ extend of test-abc123/)).toBeTruthy()
+    expect(screen.getByText(/invalidates its existing sessions and connections/)).toBeTruthy()
+    expect(accessCalls()).toHaveLength(0)
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(accessCalls()).toHaveLength(0)
+    await userEvent.click(screen.getByRole('button', { name: 'Rotate / extend' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Confirm rotate' }))
+    await waitFor(() => expect(accessCalls()).toHaveLength(1))
+    expect(JSON.parse(accessCalls()[0].body!)).toMatchObject({ test_user_id: 3 })
+    expect(await screen.findByDisplayValue('one-time-secret-value')).toBeTruthy()
+  })
+
+  it('reset can be cancelled at the confirm step', async () => {
+    render(<TestUsers />)
+    await userEvent.click(screen.getByRole('button', { name: 'Load test users' }))
+    await screen.findByText('test-abc123')
+    await userEvent.click(screen.getByRole('button', { name: 'reset' }))
+    expect(await screen.findByText(/Confirm reset of test-abc123/)).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByText(/Confirm reset of/)).toBeNull())
+    const manageCalls = calls.filter(c => c.url.includes('/manage'))
+    // Only the preview call happened; no confirmed write.
+    expect(manageCalls).toHaveLength(1)
+    expect(JSON.parse(manageCalls[0].body!)).toEqual({ action: 'reset' })
+  })
+
+  it('a failed provision surfaces the server error and makes no credential', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input)
+      if (url.includes('/api/admin/test-users/access')) {
+        return new Response(JSON.stringify({ detail: 'Test user limit reached' }), { status: 409 })
+      }
+      return new Response(JSON.stringify([]), { status: 200 })
+    })
+    render(<TestUsers />)
+    await userEvent.click(screen.getByRole('button', { name: 'Provision test user' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Test user limit reached')
+    expect(screen.queryByDisplayValue('one-time-secret-value')).toBeNull()
+  })
+
   it('requires the confirm step before revoking', async () => {
     render(<TestUsers />)
     await userEvent.click(screen.getByRole('button', { name: 'Load test users' }))

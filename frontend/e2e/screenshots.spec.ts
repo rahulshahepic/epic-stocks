@@ -565,6 +565,33 @@ test.describe('Screenshots', () => {
     await shoot(page, 'admin-dark-mobile')
   })
 
+  test('admin error log expanded - light - mobile', async ({ page }) => {
+    await authedPage(page, MOBILE, 'light')
+    // The populated error list is a controlled fictional response, the
+    // same approach as admin-recovery.spec.ts: seeding or clearing real
+    // rows would fight the other suites for the shared log table.
+    await page.route('**/api/admin/errors?*', route => route.fulfill({ json: [
+      { id: 901, method: 'POST', path: '/api/import/excel', error_type: 'ValueError', error_message: 'Workbook date 2026-13-40 is not a real date', traceback: 'Traceback (most recent call last):\n  File "import_export.py", line 412, in import_excel\nValueError: Workbook date 2026-13-40 is not a real date', timestamp: '2026-12-15T14:03:00Z', user_id: null },
+      { id: 900, method: 'GET', path: '/api/grants', error_type: 'TimeoutError', error_message: 'Price service did not answer in time', traceback: 'Traceback (most recent call last):\nTimeoutError: Price service did not answer in time', timestamp: '2026-12-15T11:47:00Z', user_id: null },
+    ] }))
+    await page.goto('/admin#support')
+    const errorRow = page.getByRole('button', { name: /Workbook date 2026-13-40/ })
+    await expect(errorRow).toBeVisible()
+    await errorRow.click()
+    await expect(page.getByText('import_export.py', { exact: false }).first()).toBeVisible()
+    await expect(errorRow).toHaveAttribute('aria-expanded', 'true')
+    await shoot(page, 'admin-error-log-expanded-light-mobile', { fullPage: true })
+  })
+
+  test('admin health - light - mobile', async ({ page }) => {
+    await authedPage(page, MOBILE, 'light')
+    await page.goto('/admin#health')
+    await expect(page.locator('h3', { hasText: 'System Health' })).toBeVisible()
+    await page.waitForLoadState('networkidle')
+    await page.waitForTimeout(1000)
+    await shoot(page, 'admin-health-light-mobile', { fullPage: true })
+  })
+
   test('admin email sender - light - mobile', async ({ page }) => {
     await page.route('**/api/admin/email-sender', route => route.fulfill({ json: {
       environment: 'staging', provider: 'resend',

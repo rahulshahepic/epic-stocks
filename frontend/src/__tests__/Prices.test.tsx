@@ -3,7 +3,7 @@ import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import Prices from '../app/pages/Prices.tsx'
-import { api } from '../api.ts'
+import { api, ConflictError } from '../api.ts'
 
 const MOCK_PRICES = [
   { id: 1, effective_date: '2020-12-31', price: 1.99 },
@@ -159,4 +159,43 @@ it('keeps the price available for retry when deletion is rejected and sends no r
   await userEvent.click((await screen.findAllByText('Del'))[0])
   await waitFor(() => expect(remove).toHaveBeenCalledTimes(2))
   expect(confirmDelete).toHaveBeenCalledTimes(3)
+})
+
+it('keeps the draft and explains how to recover from a stale price edit', async () => {
+  mockApi()
+  const price = {...MOCK_PRICES[0], version: 1, is_estimate: false}
+  vi.spyOn(api, 'getPrices').mockResolvedValueOnce([price]).mockResolvedValue([{...price, price: 60, version: 2}])
+  const update = vi.spyOn(api, 'updatePrice').mockRejectedValue(new ConflictError(2))
+  renderPrices()
+  await userEvent.click(await screen.findByText('Edit'))
+  const amount = screen.getByLabelText('Price per Share')
+  await userEvent.clear(amount)
+  await userEvent.type(amount, '50')
+  await userEvent.click(screen.getByText('Save'))
+  expect(await screen.findByRole('alert')).toHaveTextContent(/select Cancel/)
+  expect(amount).toHaveValue(50)
+  await userEvent.click(screen.getByText('Cancel'))
+  expect(await screen.findByText('$60.00')).toBeVisible()
+  expect(update).toHaveBeenCalledExactlyOnceWith(1, expect.objectContaining({version: 1, price: 50, announced_date: null, expected_announcement_date: null}))
+})
+
+it('requires an actual date when confirming a guess and preserves an existing expected date', async () => {
+  mockApi()
+  const row = { id: 4, version: 3, effective_date: '2020-01-01', price: 110,
+    is_estimate: true, expected_announcement_date: '2020-02-25' }
+  vi.spyOn(api, 'getPrices').mockResolvedValue([row])
+  const save = vi.spyOn(api, 'updatePrice').mockResolvedValue(row)
+  renderPrices()
+  await userEvent.click(await screen.findByText('Edit'))
+  await userEvent.click(screen.getByLabelText('Tentative estimate'))
+  const announced = screen.getByLabelText('Actual Announcement Date')
+  await userEvent.clear(announced)
+  await userEvent.click(screen.getByText('Save'))
+  expect(await screen.findByRole('alert')).toHaveTextContent('Enter the actual announcement date')
+  expect(save).not.toHaveBeenCalled()
+  await userEvent.type(announced, '2020-02-27')
+  await userEvent.click(screen.getByText('Save'))
+  expect(save).toHaveBeenCalledWith(4, expect.objectContaining({
+    announced_date: '2020-02-27', expected_announcement_date: '2020-02-25', is_estimate: false,
+  }))
 })

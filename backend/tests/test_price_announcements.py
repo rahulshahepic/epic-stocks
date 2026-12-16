@@ -339,3 +339,229 @@ def test_current_confirmed_price_suppresses_annual_missing_price_reminder(client
     user = db_session.query(User).one()
     with user_key(user):
         assert not get_todays_events_for_user(user, db_session, date(2020, 3, 2))
+
+
+def test_move_confirmed_price_over_estimate(client):
+    register_user(client)
+    url = "/api/prices"
+    source = client.post(url, json={"effective_date": "2024-01-02", "price": 100}).json()
+    target = {"effective_date": "2024-01-01", "price": 90, "is_estimate": True}
+    assert client.post(url, json=target).status_code == 201
+    edit = {"effective_date": target["effective_date"], "version": source["version"]}
+    response = client.put(f"{url}/{source['id']}", json=edit)
+    assert response.status_code == 200
+    assert client.get(url).json() == [dict(source, effective_date="2024-01-01", version=source["version"] + 1)]
+
+
+@pytest.mark.parametrize("source_estimate,target_estimate", [(True, True), (False, False), (True, False)])
+def test_price_collision_rejected_then_retry(client, source_estimate, target_estimate):
+    register_user(client)
+    url = "/api/prices"
+    source = client.post(url, json={"effective_date": "2024-01-02", "price": 100,
+                                    "is_estimate": source_estimate}).json()
+    target = {"effective_date": "2024-01-01", "price": 90, "is_estimate": target_estimate}
+    assert client.post(url, json=target).status_code == 201
+    before = client.get(url).json()
+    assert client.post(url, json=target).status_code == 409
+    path = f"{url}/{source['id']}"
+    edit = {"effective_date": target["effective_date"], "price": 101, "version": source["version"]}
+    assert client.put(path, json=edit).status_code == 409
+    assert client.put(path, json=dict(edit, announced_date="2099-01-01")).status_code == 422
+    assert client.get(url).json() == before
+    retry = client.put(path, json=dict(edit, effective_date="2023-12-31"))
+    assert retry.status_code == 200
+    assert retry.json()["is_estimate"] is source_estimate
+    stale = client.put(path, json=edit)
+    assert stale.status_code == 409
+    assert stale.json()["current_version"] == retry.json()["version"]
+    assert client.get(url).json() == [retry.json(), before[0]]
+
+
+def test_price_move_mcp_preview_and_confirmation(client):
+    register_user(client)
+    url = "/api/prices"
+    for day in (1, 2):
+        assert client.post(url, json={"effective_date": f"2024-01-0{day}", "price": day * 100,
+                                      "is_estimate": True}).status_code == 201
+    original = client.get(url).json()
+    target, source = original
+    changes = [{"kind": "price", "action": "update", "id": source["id"], "version": source["version"],
+                "values": {"effective_date": target["effective_date"], "announced_date": "2024-03-01"}}]
+    mcp = Mcp(client)
+    preview = mcp.call("apply_changes", changes=changes)
+    assert preview["applied"] is False
+    assert client.get(url).json() == original
+    updated = client.put(f"{url}/{target['id']}", json={"price": 150, "version": target["version"]})
+    assert updated.status_code == 200
+    assert "preview" in mcp.error("apply_changes", changes=changes, confirm=preview["confirm"])
+    assert client.get(url).json() == [updated.json(), source]
+    retry = mcp.call("apply_changes", changes=changes)
+    assert mcp.call("apply_changes", changes=changes, confirm=retry["confirm"])["applied"]
+    saved, = client.get(url).json()
+    assert saved["id"] == source["id"]
+    assert saved["effective_date"] == target["effective_date"]
+    assert saved["announced_date"] == "2024-03-01"
+    assert not saved["is_estimate"]
+    assert mcp.call("list_prices")["current_price"] == saved["price"] == 200
+
+
+def test_price_move_over_new_placeholder_in_one_batch(client):
+    register_user(client)
+    assert client.post("/api/grants", json=GRANT).status_code == 201
+    url = "/api/prices"
+    for day, amount in [("2024-01-01", 50), ("2026-01-01", 100), ("2090-01-01", 150)]:
+        assert client.post(url, json={"effective_date": day, "price": amount}).status_code == 201
+    before = client.get(url).json()
+    prior, source, future = before
+    date_to_fix = "2025-12-31"
+    changes = [
+        {"kind": "price", "action": "create",
+         "values": {"effective_date": date_to_fix, "price": 90, "is_estimate": True}},
+        {"kind": "price", "action": "update", "id": source["id"], "version": source["version"],
+         "values": {"effective_date": date_to_fix}},
+    ]
+    mcp = Mcp(client)
+    preview = mcp.call("apply_changes", changes=changes)
+    assert not preview["applied"]
+    assert client.get(url).json() == before
+    assert mcp.call("apply_changes", changes=changes, confirm=preview["confirm"])["applied"]
+    corrected = dict(source, effective_date=date_to_fix, version=source["version"] + 1)
+    assert client.get(url).json() == [prior, corrected, future]
+    for cutoff, amount in [("2025-12-30", 50), (date_to_fix, 100), ("2090-01-02", 150)]:
+        dashboard = client.get("/api/dashboard", params={"as_of": cutoff}).json()
+        assert dashboard["current_price"] == amount
+        assert dashboard["price_is_estimate"] is (amount == 150)
+        assert client.get("/api/preview-exit", params={"date": cutoff}).json()["share_price"] == amount
+    events = client.get("/api/events").json()
+    assert any(e["date"] == date_to_fix and e["share_price"] == 100 for e in events)
+
+
+@pytest.mark.parametrize("move", [False, True], ids=["create", "move"])
+def test_price_commit_conflict_restores_flushed_placeholder_and_allows_retry(client, db_session, monkeypatch, move):
+    from sqlalchemy.exc import IntegrityError
+    from scaffold.models import Price
+
+    register_user(client)
+    target = "2024-01-01"
+    placeholder = client.post("/api/prices", json={
+        "effective_date": target, "price": 15, "is_estimate": True,
+    }).json()
+    payload = {"effective_date": target, "price": 20, "is_estimate": False}
+    if move:
+        source = client.post("/api/prices", json={"effective_date": "2023-01-01", "price": 10}).json()
+        payload["version"] = source["version"]
+        url = f"/api/prices/{source['id']}"
+    before = client.get("/api/prices").json()
+
+    def replace():
+        return client.put(url, json=payload) if move else client.post("/api/prices", json=payload)
+
+    def conflict():
+        # The router has already flushed the delete. Fail the replacement at commit.
+        with db_session.no_autoflush:
+            assert db_session.query(Price).filter_by(id=placeholder["id"]).count() == 0
+        raise IntegrityError("price write", {}, ValueError("simulated date collision"))
+
+    with monkeypatch.context() as patch:
+        patch.setattr(db_session, "commit", conflict)
+        response = replace()
+    assert response.status_code == 409
+    assert response.json()["detail"] == "A price already exists for that date"
+    assert client.get("/api/prices").json() == before
+    assert replace().status_code == (200 if move else 201)
+    saved, = client.get("/api/prices").json()
+    assert (saved["effective_date"], saved["price"], saved["is_estimate"]) == (target, 20, False)
+    assert client.get(f"/api/prices/{saved['id']}").json() == saved
+
+
+def test_price_quota_allows_replacement_and_retry_after_delete(client, monkeypatch):
+    from scaffold.quota import ROW_QUOTAS
+
+    register_user(client)
+    monkeypatch.setitem(ROW_QUOTAS, "Price", 1)
+    url = "/api/prices"
+    estimate = {"effective_date": "2024-01-01", "price": 10, "is_estimate": True}
+    original = client.post(url, json=estimate)
+    assert original.status_code == 201
+    next_price = {"effective_date": "2025-01-01", "price": 30}
+    rejected = client.post(url, json=next_price)
+    assert rejected.status_code == 409
+    assert "Limit reached" in rejected.json()["detail"]
+    assert client.get(url).json() == [original.json()]
+
+    confirmed = client.post(url, json=dict(estimate, price=20, is_estimate=False))
+    assert confirmed.status_code == 201
+    row = confirmed.json()
+    assert row["price"] == 20 and row["is_estimate"] is False
+    assert client.get(url).json() == [row]
+    path = f"{url}/{row['id']}"
+    assert client.delete(path).status_code == 204
+    assert client.get(path).status_code == 404
+    assert client.delete(path).status_code == 404
+    assert client.get(url).json() == []
+    retry = client.post(url, json=next_price)
+    assert retry.status_code == 201
+    saved, = client.get(url).json()
+    assert saved == retry.json()
+    assert saved["price"] == 30 and saved["effective_date"] == "2025-01-01"
+
+
+def test_same_date_replacement_cannot_displace_another_accounts_estimate(client, make_client):
+    register_user(client)
+    url = "/api/prices"
+    estimate = {"effective_date": "2024-01-01", "price": 10, "is_estimate": True}
+    owner = client.post(url, json=estimate).json()
+    path = f"{url}/{owner['id']}"
+    with make_client("other@example.com") as other:
+        assert other.get(url).json() == []
+        assert other.get(path).status_code == 404
+        assert other.put(path, json={"version": owner["version"], "price": 15}).status_code == 404
+        assert other.delete(path).status_code == 404
+        assert other.post(url, json=estimate).status_code == 201
+        confirmed = other.post(url, json=dict(estimate, price=20, is_estimate=False))
+        assert confirmed.status_code == 201
+        assert other.get(url).json() == [confirmed.json()]
+        assert confirmed.json()["id"] != owner["id"]
+    assert client.get(path).json() == owner
+    assert client.get(url).json() == [owner]
+
+
+def test_reopening_confirmed_price_rearms_same_date_reminder_only_on_transition(client, db_session):
+    from datetime import datetime, timezone
+    from scaffold.models import Price, User
+    from scaffold.notifications import get_todays_events_for_user
+
+    register_user(client)
+    row = client.post("/api/prices", json={
+        "effective_date": "2020-01-01", "price": 10, "is_estimate": True,
+    }).json()
+    path = f"/api/prices/{row['id']}"
+    user = db_session.query(User).one()
+    with user_key(user):
+        db_session.query(Price).update({Price.announcement_notified_at: datetime.now(timezone.utc)})
+        db_session.commit()
+
+    def edit(**changes):
+        current = client.get(path).json()
+        response = client.put(path, json=dict(changes, version=current["version"]))
+        assert response.status_code == 200
+        return response.json()
+
+    assert edit(price=12)["is_estimate"] is True
+    with user_key(user):
+        assert get_todays_events_for_user(user, db_session, date(2020, 3, 5)) == []
+    confirmed = edit(announced_date="2020-03-03")
+    assert confirmed["is_estimate"] is False
+    invalid = client.put(path, json={"version": confirmed["version"], "is_estimate": True,
+                                     "announced_date": "2020-03-03"})
+    assert invalid.status_code == 422
+    assert client.get(path).json() == confirmed
+    with user_key(user):
+        assert db_session.query(Price).one().announcement_notified_at is not None
+    reopened = edit(is_estimate=True)
+    assert reopened["announced_date"] is None
+    assert reopened["expected_announcement_date"] == confirmed["expected_announcement_date"] == "2020-03-01"
+    with user_key(user):
+        event, = get_todays_events_for_user(user, db_session, date(2020, 3, 5))
+        assert event["event_type"] == "Share Price Update"
+        assert event["price_effective_date"] == "2020-01-01"

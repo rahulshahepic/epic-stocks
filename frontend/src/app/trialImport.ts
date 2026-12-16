@@ -86,11 +86,12 @@ export function pingConverted(): void {
 const STORAGE_KEY = 'trial_draft'
 
 export async function discardTrialPreview(): Promise<void> {
-  await Promise.all(['trial_draft', 'trial_saved_at', 'trial_preview', 'trial_preview_expired', 'trial_carryover_account', 'trial_carryover_failed'].map(key => platform.storage.remove(key)))
+  await Promise.all(['trial_draft', 'trial_saved_at', 'trial_preview', 'trial_preview_expired', 'trial_carryover_account', 'trial_carryover_failed', 'trial_carryover_attempted'].map(key => platform.storage.remove(key)))
 }
 
 const PENDING_ACCOUNT_KEY = 'trial_carryover_account'
 const FAILED_KEY = 'trial_carryover_failed'
+const ATTEMPTED_KEY = 'trial_carryover_attempted'
 
 /**
  * The account a carryover attempt is bound to. A signed-in save binds
@@ -119,26 +120,43 @@ export async function markCarryoverFailed(): Promise<void> {
   await platform.storage.set(FAILED_KEY, '1')
 }
 
+/** Whether a write of the current stash has ever been STARTED. The
+ * stamp is written before the first network call of any save, so a
+ * 401 that expires the session mid-write, an interrupted request or
+ * a closed tab all leave the same durable fact behind: this draft
+ * may already be (partly) saved, and only an explicit retry — which
+ * re-derives what is new — may touch it again. Automatic application
+ * at a later sign-in is never allowed once this is set. */
+export async function carryoverWasAttempted(): Promise<boolean> {
+  return !!(await platform.storage.get(ATTEMPTED_KEY))
+}
+
+export async function markCarryoverAttempted(): Promise<void> {
+  await platform.storage.set(ATTEMPTED_KEY, '1')
+}
+
 /**
  * The gate every entry point (sign-in callback, /try, dashboard) must
  * pass before reading, offering or applying a stashed draft:
- * - 'apply': a fresh stash with no conflicting binding and no earlier
- *   failure may be saved now.
- * - 'wait': the stash already failed once; it stays put until its
- *   owner explicitly retries or discards it.
- * - 'blocked': the stash is bound to an account, and either a
- *   different account is signed in or the current account could not be
- *   established. A transient identity failure is not evidence of
- *   identity, so this fails closed and leaves the stash untouched.
+ * - 'apply': the stash may be saved now. That requires an ESTABLISHED
+ *   identity: either the stash is bound to exactly this account and
+ *   no write of it has ever been attempted, or it is unbound and the
+ *   current account is established (the caller binds it to that
+ *   account before writing).
+ * - 'wait': a write of this stash was already attempted or failed;
+ *   it stays put until its owner explicitly retries or discards it.
+ *   Never replayed automatically, however the earlier attempt ended.
+ * - 'blocked': the stash is bound to a different account, or the
+ *   current account could not be established at all. An unproven
+ *   identity never gets a write, so this fails closed and leaves the
+ *   stash and its binding untouched.
  */
 export async function carryoverGate(accountEmail: string | null): Promise<'apply' | 'wait' | 'blocked'> {
   const pending = await pendingCarryoverAccount()
-  const failed = await carryoverHasFailed()
-  if (pending) {
-    if (!accountEmail || pending !== accountEmail) return 'blocked'
-    return failed ? 'wait' : 'apply'
-  }
-  return failed ? 'wait' : 'apply'
+  if (pending && pending !== accountEmail) return 'blocked'
+  if (!pending && !accountEmail) return 'blocked'
+  if (await carryoverWasAttempted() || await carryoverHasFailed()) return 'wait'
+  return 'apply'
 }
 
 /** Stashed before redirecting to sign-in so signup can save it without a re-upload. */
@@ -152,6 +170,7 @@ export async function stashTrialPayload(draft: Record<string, unknown>): Promise
   // failure stamp left by an earlier draft must not attach to this one.
   await platform.storage.remove(PENDING_ACCOUNT_KEY)
   await platform.storage.remove(FAILED_KEY)
+  await platform.storage.remove(ATTEMPTED_KEY)
   await platform.storage.remove('trial_carryover_result')
 }
 
@@ -165,6 +184,7 @@ export async function hasTrialPayload(): Promise<boolean> {
     await platform.storage.remove('trial_saved_at')
     await platform.storage.remove(PENDING_ACCOUNT_KEY)
     await platform.storage.remove(FAILED_KEY)
+    await platform.storage.remove(ATTEMPTED_KEY)
     await platform.storage.set('trial_preview_expired', '1')
     return false
   }
@@ -202,6 +222,11 @@ export type TrialSaveOutcome = 'saved' | 'partial' | 'review' | 'matched'
  * ('partial'), corrections only ('review'), or everything already
  * present ('matched') — so callers report what actually happened. */
 export async function saveTrialDraft(draft: Record<string, unknown>): Promise<TrialSaveOutcome> {
+  // Stamp the attempt BEFORE the first write of any kind: if this
+  // save is interrupted — a 401 expiring the session, a dropped
+  // request, a closed tab — the stamp survives and no later sign-in
+  // may replay the draft automatically.
+  await markCarryoverAttempted()
   await claimMeasurement()
   const { changes, blocked } = await api.draftChanges(draft)
   if (blocked) throw new Error('Your preview needs review. Import the files again to resolve the findings.')
@@ -216,6 +241,7 @@ export async function saveTrialDraft(draft: Record<string, unknown>): Promise<Tr
   const outcome: TrialSaveOutcome = additions.length ? (changes.some(c => c.action !== 'create') ? 'partial' : 'saved') : changes.length ? 'review' : 'matched'
   await platform.storage.remove(PENDING_ACCOUNT_KEY)
   await platform.storage.remove(FAILED_KEY)
+  await platform.storage.remove(ATTEMPTED_KEY)
   await platform.storage.set('trial_carryover_result', outcome)
   await platform.storage.remove('trial_preview')
   await platform.storage.remove(STORAGE_KEY)

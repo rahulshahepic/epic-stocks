@@ -1,5 +1,5 @@
 import { accountUsage } from '../productUsage.ts'
-import { carryoverHasFailed, discardTrialPreview, hasTrialPayload, pendingCarryoverAccount, saveTrialDraft, takeStashedTrialPayload, type TrialSaveOutcome } from '../trialImport.ts'
+import { discardTrialPreview, hasTrialPayload, pendingCarryoverAccount, saveTrialDraft, takeStashedTrialPayload, type TrialSaveOutcome } from '../trialImport.ts'
 import { DisclosureSummary } from '../../scaffold/components/ui/Disclosure.tsx'
 import { DateInput } from '../../scaffold/components/ui/DateInput.tsx'
 import ExitDateComparison from '../components/ExitDateComparison.tsx'
@@ -107,6 +107,18 @@ function CarryoverRecovery({ onRecovered, onDiscarded }: { onRecovered: (outcome
   async function retry() {
     setBusy(true); setError('')
     try {
+      // The identity that counts is the live one, checked at click
+      // time: the session may have changed accounts in another tab
+      // since this dashboard rendered. Only the account the draft is
+      // bound to may submit it; anything else — a different account,
+      // an unverifiable one — submits nothing and keeps the draft.
+      const me = await api.getMe().catch(() => null)
+      const pending = await pendingCarryoverAccount()
+      if (!me || pending !== me.email) {
+        setError('We couldn’t verify that this preview belongs to the signed-in account, so nothing was saved. It’s still on this device for its account.')
+        setBusy(false)
+        return
+      }
       const draft = await takeStashedTrialPayload()
       if (!draft) { onDiscarded(); return }
       // Report the save's real outcome — saved, partial, review-only or
@@ -168,12 +180,10 @@ export default function Dashboard() {
     })
     return () => { active = false }
   }, [vid])
-  // A retained failed preview is recoverable when its stash is still
-  // here and it is bound to this account. An unbound stash is
-  // recoverable only once a save has actually failed (the dashboard
-  // retry binds the attempt to this account before writing); any other
-  // account's binding — including an unverifiable one — is never
-  // offered here.
+  // A retained failed preview is recoverable only by the account it
+  // is bound to. A failed draft with no binding is never offered here:
+  // it cannot be attributed to this account, and offering it would
+  // hand one account's preview to whoever happens to be signed in.
   const myEmail = me?.email
   useEffect(() => {
     if (vid || !myEmail) return
@@ -182,7 +192,7 @@ export default function Dashboard() {
       const pending = await pendingCarryoverAccount()
       const present = await hasTrialPayload()
       if (!active || !present) return
-      if (pending === myEmail || (!pending && await carryoverHasFailed())) {
+      if (pending === myEmail) {
         setCarryover(prev => prev || 'failed')
         setCarryoverRecoverable(true)
       }
@@ -659,7 +669,7 @@ export default function Dashboard() {
   return (
     <div className="campus-dashboard space-y-5 sm:space-y-6">
       <h1 className="sr-only">Dashboard</h1>
-      {importSaved && <p ref={statusRef} tabIndex={-1} role="status" data-carryover-status className="text-sm text-cs-text">Your import is saved. Here’s your position.</p>}
+      {importSaved && (carryover === '' || carryover === 'saved') && <p ref={statusRef} tabIndex={-1} role="status" data-carryover-status className="text-sm text-cs-text">Your import is saved. Here’s your position.</p>}
       {carryover === 'partial' && <p ref={statusRef} tabIndex={-1} role="status" data-carryover-status className="text-sm text-cs-text">New records from your preview were saved. Existing records were preserved; re-import to review any corrections.</p>}
       {carryover === 'review' && <p ref={statusRef} tabIndex={-1} role="status" data-carryover-status className="text-sm text-cs-text">Your existing records were preserved. Your preview contains corrections that were not saved automatically. <Link to="/import" className="underline">Review those changes in Import</Link>.</p>}
       {carryover === 'matched' && <p ref={statusRef} tabIndex={-1} role="status" data-carryover-status className="text-sm text-cs-text">Your preview already matches your saved records. Here’s your position.</p>}

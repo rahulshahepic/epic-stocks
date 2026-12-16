@@ -447,6 +447,7 @@ export default function Try() {
   const [repricing, setRepricing] = useState(false)
   const [pricedAt, setPricedAt] = useState<number | null>(null)
   const countedLoad = useRef(false)
+  const restoredRef = useRef(false)
   useEffect(() => {
     if (countedLoad.current) return
     countedLoad.current = true
@@ -468,7 +469,7 @@ export default function Try() {
       }
       const raw = await platform.storage.get('trial_preview')
       if (!raw || !active) return
-      try { const cached = JSON.parse(raw) as TrialAnalyzeResponse; if (cached.draft && cached.timeline) { setResult(cached); setStage('preview') } } catch { /* damaged local draft */ }
+      try { const cached = JSON.parse(raw) as TrialAnalyzeResponse; if (cached.draft && cached.timeline) { restoredRef.current = true; setResult(cached); setStage('preview') } } catch { /* damaged local draft */ }
     })()
     return () => { active = false }
   }, [])
@@ -479,6 +480,7 @@ export default function Try() {
     setError('')
     try {
       const r = await trialAnalyze(csv, pdf, currentPrice)
+      restoredRef.current = false
       setResult(r)
       setTab('dashboard')
       setAsOf(today)
@@ -507,6 +509,7 @@ export default function Try() {
   }
 
   async function startOver() {
+    restoredRef.current = false
     await discardTrialPreview()
     void resetMeasurement()
     setCsv(null)
@@ -526,11 +529,19 @@ export default function Try() {
     try {
       await measurementEvent('save_intent', result.measurementSequence)
       pingSaveIntent()
+      // The binding a restored preview already carries is its owner's
+      // claim on it. Read it before anything is stashed or written: a
+      // session that changed accounts in another tab must not be able
+      // to rebind or submit the previous owner's draft.
+      const priorBinding = await pendingCarryoverAccount()
       if (isLoggedIn()) {
         // Establish the account and bind this attempt to it BEFORE any
         // write. If the account cannot be established, the save is not
         // attempted at all — an unverified identity never gets a write.
         const me = await api.getMe().catch(() => { throw new Error('We could not verify your account just now. Your preview is still here; try saving again in a moment.') })
+        if (priorBinding && priorBinding !== me.email) {
+          throw new Error('This preview belongs to a different account. It is still saved on this device for that account; sign in with it to save the preview.')
+        }
         // Keep the durable copy until the save lands: stash first, and
         // saveTrialDraft clears the stash only on success, so a failed
         // save leaves this exact draft recoverable instead of losing it.
@@ -541,6 +552,12 @@ export default function Try() {
         navigate('/')
       } else {
         await stashTrialPayload(result.draft)
+        // A restored preview keeps the binding it arrived with: the
+        // signed-out detour to the login page must not strip the
+        // owner's claim and leave the draft unbound for whoever
+        // signs in next. (A fresh preview has no binding to keep —
+        // stashTrialPayload has already cleared any stale one.)
+        if (restoredRef.current && priorBinding) await bindCarryoverAccount(priorBinding)
         await platform.storage.set('trial_preview', JSON.stringify(result))
         navigate('/login')
       }
@@ -549,10 +566,13 @@ export default function Try() {
       publicUsage('preview_save_failed')
       setFailedWorkflow('Save the pre-sign-in import preview')
       setError(e instanceof Error ? e.message : 'Could not save your preview. Your preview is still here; retry or import from your account.')
-      if (isLoggedIn() && attemptBound) {
+      if (attemptBound) {
         // The attempt was bound to this account before the write; stamp
-        // it failed so it is never replayed silently. The dashboard
-        // offers its owner the explicit retry/discard choice.
+        // it failed so it is never replayed silently. This does not
+        // depend on the session still looking alive here: a 401 will
+        // already have expired the hint, and the failure is a fact
+        // about the attempt, not about the current session. The
+        // dashboard offers its owner the explicit retry/discard choice.
         await markCarryoverFailed()
         await platform.storage.set('trial_carryover_result', 'failed')
       }

@@ -104,10 +104,13 @@ export default function AuthCallback() {
         let accountEmail: string | null = null
         try { accountEmail = (await api.getMe()).email } catch { /* identity unestablished */ }
         const gate = await carryoverGate(accountEmail)
-        if (gate === 'apply') {
-          // Bind the attempt to this account before any write, so an
-          // ambiguous result is always attributable to its owner.
-          if (accountEmail) await bindCarryoverAccount(accountEmail)
+        if (gate === 'apply' && accountEmail) {
+          // The gate only returns 'apply' for an established identity:
+          // bind the attempt to this account before any write, so an
+          // ambiguous result is always attributable to its owner, and
+          // a failed attempt is never an unbound draft other accounts
+          // could pick up.
+          await bindCarryoverAccount(accountEmail)
           try {
             await saveTrialDraft(trialDraft)
           } catch {

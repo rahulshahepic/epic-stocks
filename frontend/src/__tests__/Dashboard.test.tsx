@@ -778,6 +778,60 @@ describe('Dashboard — trial carryover recovery', () => {
     expect(screen.queryByText('Your import is saved.')).toBeNull()
   })
 
+  it('shows no recovery for a FAILED preview with no account binding', async () => {
+    // Regression (third review): an unbound failed draft cannot be
+    // attributed to the signed-in account. Offering it here would
+    // hand one account's preview to whoever happens to be signed in.
+    mockEmptyAccount()
+    sessionStorage.setItem('trial_draft', JSON.stringify(DRAFT))
+    sessionStorage.setItem('trial_saved_at', String(Date.now()))
+    sessionStorage.setItem('trial_carryover_failed', '1')
+    renderDashboard()
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Retry saving my preview' })).toBeNull())
+    expect(screen.queryByRole('button', { name: 'Discard the preview' })).toBeNull()
+    expect(sessionStorage.getItem('trial_draft')).toBe(JSON.stringify(DRAFT))
+  })
+
+  it('a session switch before the retry click submits nothing and keeps the draft', async () => {
+    // Regression (third review): the dashboard rendered for the owner,
+    // then the shared browser's session changed accounts in another
+    // tab. The retry must re-verify identity at click time and refuse.
+    let switched = false
+    const calls: string[] = []
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : (input as Request).url
+      calls.push(url)
+      const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 })
+      if (url.includes('/api/me')) {
+        const email = switched ? 'someone-else@example.com' : 'owner@example.com'
+        return json({ id: 7, email, name: 'Owner', is_admin: false, is_content_admin: false })
+      }
+      if (url.includes('/api/epic-import/changes')) return json({ changes: [{ kind: 'grant', action: 'create', values: { year: 2022 } }], findings: [], blocked: false })
+      if (url.includes('/api/changes/preview')) return json({ applied: false, confirm: 'tok', changes: [], position_before: {}, position_after: {} })
+      if (url.includes('/api/changes/apply')) return json({ applied: true, changes: [], position_before: {}, position_after: {} })
+      if (url.includes('/api/dashboard')) return json(snapshotFor(''))
+      if (url.includes('/api/events')) return json([])
+      if (url.includes('/api/prices')) return json([])
+      if (url.includes('/api/loans')) return json([])
+      if (url.includes('/api/grants')) return json([])
+      if (url.includes('/api/sales')) return json([])
+      if (url.includes('/api/tax-settings')) return json(MOCK_TAX_SETTINGS)
+      if (url.includes('/api/tips')) return json([])
+      return new Response('Not found', { status: 404 })
+    })
+    seedStash('owner@example.com')
+    renderDashboard()
+    const retry = await screen.findByRole('button', { name: 'Retry saving my preview' })
+    switched = true
+    await userEvent.click(retry)
+    expect(await screen.findByText(/couldn’t verify that this preview belongs/i)).toBeVisible()
+    expect(calls.some(u => u.includes('/api/epic-import/changes'))).toBe(false)
+    expect(calls.some(u => u.includes('/api/changes/apply'))).toBe(false)
+    expect(sessionStorage.getItem('trial_draft')).toBe(JSON.stringify(DRAFT))
+    expect(sessionStorage.getItem('trial_carryover_account')).toBe('owner@example.com')
+    expect(screen.getByRole('button', { name: 'Retry saving my preview' })).toBeVisible()
+  })
+
   it('shows no recovery for a preview bound to another account', async () => {
     mockEmptyAccount()
     seedStash('someone-else@example.com')

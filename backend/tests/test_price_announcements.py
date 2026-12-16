@@ -434,3 +434,41 @@ def test_price_move_over_new_placeholder_in_one_batch(client):
         assert client.get("/api/preview-exit", params={"date": cutoff}).json()["share_price"] == amount
     events = client.get("/api/events").json()
     assert any(e["date"] == date_to_fix and e["share_price"] == 100 for e in events)
+
+
+@pytest.mark.parametrize("move", [False, True], ids=["create", "move"])
+def test_price_commit_conflict_restores_flushed_placeholder_and_allows_retry(client, db_session, monkeypatch, move):
+    from sqlalchemy.exc import IntegrityError
+    from scaffold.models import Price
+
+    register_user(client)
+    target = "2024-01-01"
+    placeholder = client.post("/api/prices", json={
+        "effective_date": target, "price": 15, "is_estimate": True,
+    }).json()
+    payload = {"effective_date": target, "price": 20, "is_estimate": False}
+    if move:
+        source = client.post("/api/prices", json={"effective_date": "2023-01-01", "price": 10}).json()
+        payload["version"] = source["version"]
+        url = f"/api/prices/{source['id']}"
+    before = client.get("/api/prices").json()
+
+    def replace():
+        return client.put(url, json=payload) if move else client.post("/api/prices", json=payload)
+
+    def conflict():
+        # The router has already flushed the delete. Fail the replacement at commit.
+        with db_session.no_autoflush:
+            assert db_session.query(Price).filter_by(id=placeholder["id"]).count() == 0
+        raise IntegrityError("price write", {}, ValueError("simulated date collision"))
+
+    with monkeypatch.context() as patch:
+        patch.setattr(db_session, "commit", conflict)
+        response = replace()
+    assert response.status_code == 409
+    assert response.json()["detail"] == "A price already exists for that date"
+    assert client.get("/api/prices").json() == before
+    assert replace().status_code == (200 if move else 201)
+    saved, = client.get("/api/prices").json()
+    assert (saved["effective_date"], saved["price"], saved["is_estimate"]) == (target, 20, False)
+    assert client.get(f"/api/prices/{saved['id']}").json() == saved

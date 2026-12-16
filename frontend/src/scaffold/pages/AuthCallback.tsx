@@ -40,11 +40,13 @@ export default function AuthCallback() {
       const pending = await readPendingLogin()
 
       if (!state || state !== pending.state) {
+        await clearPendingLogin()
         setExchangeError('Invalid state — possible CSRF attempt. Please try signing in again.')
         return
       }
 
       if (!pending.verifier || !pending.provider) {
+        await clearPendingLogin()
         setExchangeError('Session data missing. Please try signing in again.')
         return
       }
@@ -85,6 +87,11 @@ export default function AuthCallback() {
         publicUsage('preview_save_failed')
         await platform.storage.set('trial_carryover_result', 'expired')
         await platform.storage.remove('trial_preview_expired')
+      }
+      if (!trialDraft && await platform.storage.get('trial_carryover_failed')) {
+        publicUsage('preview_save_failed')
+        await platform.storage.set('trial_carryover_result', 'failed')
+        await platform.storage.remove('trial_carryover_failed')
       }
       if (trialDraft) {
         try {

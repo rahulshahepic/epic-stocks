@@ -84,3 +84,35 @@ test.describe('No-account trial (/try)', () => {
     await expect(page).toHaveURL(/\/login$/)
   })
 })
+
+test.describe('No-account trial — sign-in carryover edges', () => {
+  async function stashFromPreview(page: import('@playwright/test').Page) {
+    await page.goto('/try')
+    await page.locator('#trial-csv').setInputFiles(CSV_PATH)
+    await page.locator('#trial-pdf').setInputFiles(PDF_PATH)
+    await page.getByRole('button', { name: 'See my numbers' }).click()
+    await expect(page.getByRole('button', { name: 'Save & sign up' })).toBeVisible({ timeout: 20_000 })
+    await page.getByRole('button', { name: 'Save & sign up' }).click()
+    await expect(page).toHaveURL(/\/login$/)
+  }
+
+  test('a canceled sign-in keeps the preview waiting on this device', async ({ page }) => {
+    await stashFromPreview(page)
+    await expect(page.getByRole('heading', { name: 'Sign in to save your numbers' })).toBeVisible()
+    await page.getByRole('link', { name: 'Back to my preview' }).click()
+    await expect(page).toHaveURL(/\/try$/)
+    // The cached preview is restored with no re-upload, and the draft
+    // is still stashed for a later sign-in.
+    await expect(page.getByRole('button', { name: 'Save & sign up' })).toBeVisible({ timeout: 20_000 })
+    await expect(page.getByText('Preview · nothing saved')).toBeVisible()
+    expect(await page.evaluate(() => sessionStorage.getItem('trial_draft'))).not.toBeNull()
+  })
+
+  test('an expired preview is announced on the sign-in page and the stash is cleared', async ({ page }) => {
+    await stashFromPreview(page)
+    await page.evaluate(() => sessionStorage.setItem('trial_saved_at', String(Date.now() - 31 * 60_000)))
+    await page.reload()
+    await expect(page.getByText('Your preview expired after 30 minutes.')).toBeVisible()
+    expect(await page.evaluate(() => sessionStorage.getItem('trial_draft'))).toBeNull()
+  })
+})

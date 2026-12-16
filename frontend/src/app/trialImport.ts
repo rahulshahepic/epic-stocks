@@ -110,14 +110,24 @@ export async function hasTrialPayload(): Promise<boolean> {
   return !!await platform.storage.get(STORAGE_KEY)
 }
 
+/**
+ * Read the stashed draft WITHOUT discarding it. The stash is the only
+ * copy of the visitor's trial work, so it is cleared by saveTrialDraft
+ * only after the save succeeds; a failed save leaves it in place for the
+ * next sign-in to retry (the save is addition-only, so a retry cannot
+ * duplicate rows). A stash that no longer parses can never be saved:
+ * discard it and leave a marker so the callback records the failure
+ * instead of losing the work silently.
+ */
 export async function takeStashedTrialPayload(): Promise<Record<string, unknown> | null> {
   if (!await hasTrialPayload()) return null
   const raw = await platform.storage.get(STORAGE_KEY)
   if (!raw) return null
-  await discardTrialPreview()
   try {
     return JSON.parse(raw) as Record<string, unknown>
   } catch {
+    await discardTrialPreview()
+    await platform.storage.set('trial_carryover_failed', '1')
     return null
   }
 }

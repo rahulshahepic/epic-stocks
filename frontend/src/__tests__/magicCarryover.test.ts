@@ -35,11 +35,24 @@ it('does not claim records were saved when only corrections were skipped', async
   expect(await platform.storage.get('trial_carryover_result')).toBe('review')
 })
 
-it('clears trial preview storage before attempting to save after sign-in', async () => {
+it('keeps the stash until the save succeeds, then clears it', async () => {
   await stashTrialPayload({grants: []})
   await platform.storage.set('trial_preview', '{}')
+  // Taking the payload for a save attempt must not destroy the only
+  // copy: a failed save leaves it for the next sign-in to retry.
   expect(await takeStashedTrialPayload()).toEqual({grants: []})
+  expect(await platform.storage.get('trial_draft')).not.toBeNull()
+  vi.spyOn(api, 'draftChanges').mockResolvedValue({blocked: false, findings: [], changes: []})
+  await saveTrialDraft({grants: []})
+  expect(await platform.storage.get('trial_draft')).toBeNull()
   expect(await platform.storage.get('trial_preview')).toBeNull()
-  expect(await platform.storage.get('trial_saved_at')).toBeNull()
   expect(await takeStashedTrialPayload()).toBeNull()
+})
+
+it('a corrupt stash is discarded with a failure marker, never silently', async () => {
+  await platform.storage.set('trial_draft', '{not json')
+  await platform.storage.set('trial_saved_at', String(Date.now()))
+  expect(await takeStashedTrialPayload()).toBeNull()
+  expect(await platform.storage.get('trial_draft')).toBeNull()
+  expect(await platform.storage.get('trial_carryover_failed')).toBe('1')
 })

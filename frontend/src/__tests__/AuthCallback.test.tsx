@@ -223,6 +223,66 @@ describe('AuthCallback', () => {
 
     await waitFor(() => expect(navigate).toHaveBeenCalledWith('/', { replace: true }))
   })
+
+  it('keeps the draft after a failed save so the next sign-in retries and lands it', async () => {
+    vi.spyOn(api, 'exchangeCode').mockResolvedValue({ ok: true })
+    const draftChanges = vi.spyOn(api, 'draftChanges')
+      .mockRejectedValueOnce(new Error('save failed'))
+    setCallbackUrl('?code=abc123&state=st-1')
+    await seedPendingLogin('st-1')
+    const draft = { grants: [{ year: 2022, type: 'Bonus', shares: 100 }], prices: [] }
+    await platform.storage.set('trial_draft', JSON.stringify(draft))
+    await platform.storage.set('trial_saved_at', String(Date.now()))
+
+    const first = renderCallback()
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/', { replace: true }))
+    // The only copy of the visitor's work survives the failed save.
+    expect(await platform.storage.get('trial_draft')).toBe(JSON.stringify(draft))
+    expect(await platform.storage.get('trial_carryover_result')).toBe('failed')
+    first.unmount()
+    navigate.mockClear()
+
+    // A later sign-in picks the same draft up; the addition-only save
+    // lands it exactly once and only then is the stash cleared.
+    draftChanges.mockResolvedValue({ changes: [ADD_GRANT], findings: [], blocked: false })
+    vi.spyOn(api, 'previewChanges').mockResolvedValue({ ...RESULT, applied: false, confirm: 'tok' })
+    const apply = vi.spyOn(api, 'applyChanges').mockResolvedValue(RESULT)
+    await seedPendingLogin('st-1')
+    renderCallback()
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/', { replace: true }))
+    expect(apply).toHaveBeenCalledTimes(1)
+    expect(await platform.storage.get('trial_draft')).toBeNull()
+    expect(await platform.storage.get('trial_carryover_result')).toBe('saved')
+  })
+
+  it('records a corrupt stash as failed instead of losing it silently', async () => {
+    vi.spyOn(api, 'exchangeCode').mockResolvedValue({ ok: true })
+    const draftChanges = vi.spyOn(api, 'draftChanges')
+    setCallbackUrl('?code=abc123&state=st-1')
+    await seedPendingLogin('st-1')
+    await platform.storage.set('trial_draft', '{corrupt')
+    await platform.storage.set('trial_saved_at', String(Date.now()))
+
+    renderCallback()
+
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/', { replace: true }))
+    expect(draftChanges).not.toHaveBeenCalled()
+    expect(await platform.storage.get('trial_carryover_result')).toBe('failed')
+    expect(await platform.storage.get('trial_draft')).toBeNull()
+  })
+
+  it('clears the PKCE material when the returned state does not match', async () => {
+    const exchange = vi.spyOn(api, 'exchangeCode')
+    setCallbackUrl('?code=abc123&state=attacker')
+    await seedPendingLogin('st-1')
+
+    renderCallback()
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/CSRF/)
+    expect(exchange).not.toHaveBeenCalled()
+    expect(await platform.storage.get('pkce_verifier')).toBeNull()
+    expect(await platform.storage.get('auth_state')).toBeNull()
+  })
 })
 
 it('waits for consent after login and preserves the original destination', async () => {

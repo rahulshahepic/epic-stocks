@@ -21,6 +21,27 @@ describe('web platform — auth', () => {
     expect(webPlatform.auth.redirectUri()).toBe(window.location.origin + '/auth/callback')
   })
 
+  it('a mid-session 401 keeps a destination the guard would keep', () => {
+    const location = { ...window.location, pathname: '/admin', search: '', hash: '#users', href: '' }
+    Object.defineProperty(window, 'location', { value: location, configurable: true })
+    webPlatform.auth.onUnauthorized()
+    expect(location.href).toBe('/login?next=%2Fadmin%23users')
+  })
+
+  it('a mid-session 401 on an ordinary page goes to the plain sign-in, like the guard', () => {
+    const location = { ...window.location, pathname: '/grants', search: '?year=2026', hash: '', href: '' }
+    Object.defineProperty(window, 'location', { value: location, configurable: true })
+    webPlatform.auth.onUnauthorized()
+    expect(location.href).toBe('/login')
+  })
+
+  it('a 401 on the sign-in route itself navigates nowhere and keeps the destination', () => {
+    const location = { ...window.location, pathname: '/login', search: '?next=%2Fplanning', hash: '', href: '/login?next=%2Fplanning' }
+    Object.defineProperty(window, 'location', { value: location, configurable: true })
+    webPlatform.auth.onUnauthorized()
+    expect(location.href).toBe('/login?next=%2Fplanning')
+  })
+
   it('has nothing to store or clear — the session is an HttpOnly cookie', async () => {
     await expect(webPlatform.auth.onSessionEstablished('ignored')).resolves.toBeUndefined()
     await expect(webPlatform.auth.clearSession()).resolves.toBeUndefined()

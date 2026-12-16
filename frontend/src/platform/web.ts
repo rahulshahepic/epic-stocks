@@ -3,6 +3,8 @@ import type {
   StoragePlatform,
 } from './types.ts'
 
+import { signInUrlFor } from '../signInUrl.ts'
+
 const AUTH_HINT_COOKIE = 'auth_hint='
 
 const auth: AuthPlatform = {
@@ -15,7 +17,18 @@ const auth: AuthPlatform = {
   clearSession: async () => {},
   redirectUri: () => window.location.origin + '/auth/callback',
   openAuthorizationUrl: async (url: string) => { window.location.href = url },
-  onUnauthorized: () => { window.location.href = '/login' },
+  // A mid-session 401 means the session died where the user stands.
+  // Send them to the same sign-in URL the router guard builds for a
+  // logged-out visit to this route, so a kept destination (an admin
+  // deep link, the planning page, a task intent) survives the expiry
+  // instead of stranding the user at the front door.
+  onUnauthorized: () => {
+    const { pathname, search, hash } = window.location
+    // Already on the sign-in or callback route: a failing call there
+    // must not navigate again and throw away a kept destination.
+    if (pathname === '/login' || pathname.startsWith('/auth/')) return
+    window.location.href = signInUrlFor(pathname, search, hash)
+  },
 }
 
 // PKCE material lives in sessionStorage: scoped to the tab that started the

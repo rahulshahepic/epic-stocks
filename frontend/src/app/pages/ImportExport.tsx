@@ -1,6 +1,6 @@
 import { DateInput } from '../../scaffold/components/ui/DateInput.tsx'
 import { ReportableError } from '../../scaffold/components/ReportProblem.tsx'
-import { useState, useRef } from 'react'
+import { useEffect, useState, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import EpicFileImport from '../components/EpicFileImport.tsx'
 import ChatImportIntro from '../components/ChatImportIntro.tsx'
@@ -52,7 +52,7 @@ const COLUMN_GUIDE = {
   ],
 }
 
-type Status = 'idle' | 'uploading' | 'success' | 'error' | 'confirm' | 'exporting'
+type Status = 'idle' | 'uploading' | 'success' | 'error' | 'confirm'
 
 interface ImportResult {
   grants: number
@@ -60,6 +60,64 @@ interface ImportResult {
   loans: number
   payoff_sales: number
   sheets_imported: string[]
+}
+
+interface ImportBackup {
+  id: number
+  created_at: string
+  grant_count: number
+  price_count: number
+  loan_count: number
+  loan_payment_count: number
+  sale_count: number
+  // Which groups a restore of this backup will replace — the server's
+  // effective map, the same one restore itself applies. A group can be
+  // included with a count of zero: restoring then clears the current rows.
+  included: {
+    grants: boolean
+    prices: boolean
+    loans: boolean
+    loan_payments: boolean
+    sales: boolean
+  }
+}
+
+const BACKUP_GROUPS: {
+  key: keyof ImportBackup['included']
+  label: string
+  count: (b: ImportBackup) => number
+}[] = [
+  { key: 'grants', label: 'Grants', count: b => b.grant_count },
+  { key: 'prices', label: 'Prices', count: b => b.price_count },
+  { key: 'loans', label: 'Loans', count: b => b.loan_count },
+  { key: 'loan_payments', label: 'Loan payments', count: b => b.loan_payment_count },
+  { key: 'sales', label: 'Sales', count: b => b.sale_count },
+]
+
+function backupGroupLine(b: ImportBackup, g: (typeof BACKUP_GROUPS)[number]): string {
+  const n = g.count(b)
+  // Interest checkpoints belong to the loan graph: replacing or clearing
+  // the loans replaces or clears their checkpoints with them, and the
+  // line says so rather than leaving checkpoints unmentioned.
+  const noun = g.key === 'loans' ? 'loans and their interest checkpoints' : g.label.toLowerCase()
+  if (!b.included[g.key]) {
+    return `${g.label}: not in this backup — your current ${noun} stay as they are`
+  }
+  if (n === 0) {
+    return `${g.label}: cleared — this backup holds none, so your current ${noun} will be deleted`
+  }
+  if (g.key === 'loans') {
+    return `${g.label}: replaced with the ${n} in this backup — every current interest checkpoint is deleted, and only the checkpoints saved in this backup come back`
+  }
+  return `${g.label}: replaced with the ${n} in this backup`
+}
+
+interface RestoreResult {
+  restored_grants: number
+  restored_prices: number
+  restored_loans: number
+  restored_loan_payments: number
+  restored_sales: number
 }
 
 export default function ImportExport() {
@@ -74,8 +132,99 @@ export default function ImportExport() {
   const [showGuide, setShowGuide] = useState(false)
   const [exportAsOf, setExportAsOf] = useState('')
   const fileRef = useRef<HTMLInputElement>(null)
+  const [backups, setBackups] = useState<ImportBackup[] | null>(null)
+  const [backupsError, setBackupsError] = useState('')
+  const [confirmingBackup, setConfirmingBackup] = useState<number | null>(null)
+  const [restoring, setRestoring] = useState(false)
+  const backupsGen = useRef(0)
+  const restoreButtonRefs = useRef(new Map<number, HTMLButtonElement>())
+  const confirmButtonRef = useRef<HTMLButtonElement>(null)
+  const prevConfirming = useRef<number | null>(null)
+
+  // Opening the restore confirmation moves focus to it; closing it (cancel,
+  // failure or success) returns focus to the Restore button that opened it,
+  // so keyboard users are never dropped at the top of the page.
+  useEffect(() => {
+    if (confirmingBackup !== null) {
+      confirmButtonRef.current?.focus()
+    } else if (prevConfirming.current !== null) {
+      restoreButtonRefs.current.get(prevConfirming.current)?.focus()
+    }
+    prevConfirming.current = confirmingBackup
+  }, [confirmingBackup])
+  const [restoreError, setRestoreError] = useState('')
+  const [restoreResult, setRestoreResult] = useState<RestoreResult | null>(null)
+  const [exporting, setExporting] = useState(false)
+  const [exportError, setExportError] = useState('')
+  const [downloadError, setDownloadError] = useState('')
+  // The destructive lock: import and restore replace data, so they never
+  // overlap. It is a ref (checked and set synchronously, before any await
+  // can interleave a second action) mirrored into state for disabling the
+  // controls. Export and the template/sample downloads are read-only and
+  // keep their own state — they must never touch the import status, or a
+  // finished download would re-enable the destructive controls while an
+  // import is still in flight.
+  const destructiveRef = useRef(false)
+  const [destructiveLock, setDestructiveLock] = useState(false)
+  function beginDestructive(): boolean {
+    if (destructiveRef.current) return false
+    destructiveRef.current = true
+    setDestructiveLock(true)
+    return true
+  }
+  function endDestructive() {
+    destructiveRef.current = false
+    setDestructiveLock(false)
+  }
+
+  async function loadBackups() {
+    // Only the newest load may publish: a slow earlier response must not
+    // overwrite the list a later import or restore already refreshed.
+    const gen = ++backupsGen.current
+    try {
+      const data = await apiFetch<ImportBackup[]>('/api/import/backups', undefined, 'Could not load your backups')
+      if (gen !== backupsGen.current) return
+      setBackups(Array.isArray(data) ? data : [])
+      setBackupsError('')
+    } catch (e: unknown) {
+      if (gen !== backupsGen.current) return
+      setBackupsError(e instanceof Error ? e.message : 'Could not load your backups')
+    }
+  }
+
+  useEffect(() => { void loadBackups() }, [])
+
+  async function restoreBackup(id: number) {
+    if (!beginDestructive()) return
+    // Mirror of the import-first rule: an import confirmation left open,
+    // or a previous import's result, must not survive into the restore —
+    // the operator should see exactly one operation's state.
+    setSelectedFile(null)
+    setStatus('idle')
+    setResult(null)
+    setError('')
+    setFailedImport(null)
+    if (fileRef.current) fileRef.current.value = ''
+    setRestoring(true)
+    setRestoreError('')
+    setRestoreResult(null)
+    try {
+      const data = await apiFetch<RestoreResult>(
+        `/api/import/backups/${id}/restore`, { method: 'POST' }, 'Restore failed')
+      setRestoreResult(data)
+      setConfirmingBackup(null)
+      void loadBackups()
+    } catch (e: unknown) {
+      setRestoreError(e instanceof Error ? e.message : 'Restore failed')
+      setConfirmingBackup(null)
+    } finally {
+      setRestoring(false)
+      endDestructive()
+    }
+  }
 
   function handleFileSelect(e: React.ChangeEvent<HTMLInputElement>) {
+    if (destructiveRef.current) return
     const file = e.target.files?.[0]
     if (!file) return
     setFailedImport(null)
@@ -91,68 +240,84 @@ export default function ImportExport() {
     if (fileRef.current) fileRef.current.value = ''
   }
 
-  async function confirmImport() {
-    if (!selectedFile) return
-    setFailedImport(null)
+  async function runImport(file: File, genPayoffSales: boolean) {
+    if (!beginDestructive()) return
+    // A restore confirmation left open from before must not survive into
+    // the import: its backup is about to be superseded, and its Confirm
+    // button would otherwise stay live against a moving target.
+    setConfirmingBackup(null)
+    setRestoreResult(null)
+    setRestoreError('')
     setStatus('uploading')
     setError('')
     try {
       const form = new FormData()
-      form.append('file', selectedFile)
+      form.append('file', file)
       const data = await apiFetch<ImportResult>(
-        `/api/import/excel?generate_payoff_sales=${generatePayoffSales}`,
+        `/api/import/excel?generate_payoff_sales=${genPayoffSales}`,
         { method: 'POST', body: form },
         'Import failed',
       )
       setResult(data)
       setStatus('success')
+      setFailedImport(null)
+      void loadBackups()
     } catch (e: unknown) {
-      setFailedImport({ file: selectedFile, generatePayoffSales })
+      setFailedImport({ file, generatePayoffSales: genPayoffSales })
       setError(e instanceof Error ? e.message : 'Import failed')
       setStatus('error')
     } finally {
       setSelectedFile(null)
       if (fileRef.current) fileRef.current.value = ''
+      endDestructive()
     }
   }
 
-  async function handleExport() {
+  async function confirmImport() {
+    if (!selectedFile) return
     setFailedImport(null)
-    setStatus('exporting')
-    setError('')
+    await runImport(selectedFile, generatePayoffSales)
+  }
+
+  async function handleExport() {
+    setExporting(true)
+    setExportError('')
     try {
       const qs = exportAsOf ? `?as_of=${encodeURIComponent(exportAsOf)}` : ''
       const blob = await apiFetchBlob(`/api/export/excel${qs}`, 'Export failed')
       await platform.files.saveBlob(blob, exportAsOf ? `Vesting_${exportAsOf}.xlsx` : 'Vesting.xlsx')
-      setStatus('idle')
     } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : 'Export failed')
-      setStatus('error')
+      setExportError(e instanceof Error ? e.message : 'Export failed')
+    } finally {
+      setExporting(false)
     }
   }
 
   async function handleTemplateDownload() {
-    setFailedImport(null)
+    setDownloadError('')
     try {
       const blob = await apiFetchBlob('/api/import/template', 'Download failed')
       await platform.files.saveBlob(blob, 'Vesting_Template.xlsx')
     } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : 'Template download failed')
-      setStatus('error')
+      setDownloadError(e instanceof Error ? e.message : 'Template download failed')
     }
   }
 
   async function handleSampleDownload() {
+    setDownloadError('')
     try {
       const blob = await apiFetchBlob('/api/import/sample', 'Download failed')
       await platform.files.saveBlob(blob, 'Vesting_Sample.xlsx')
     } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : 'Sample download failed')
-      setStatus('error')
+      setDownloadError(e instanceof Error ? e.message : 'Sample download failed')
     }
   }
 
   const isImporting = status === 'uploading'
+  // Import and restore both replace data; they never run at once. The
+  // lock (not the display status) is what disables the controls, so a
+  // download finishing can never re-enable them mid-import.
+  const destructiveBusy = destructiveLock
 
   return (
     <div className="space-y-4">
@@ -180,7 +345,7 @@ export default function ImportExport() {
       <div className="flex flex-col rounded-lg border-2 border-cs-border bg-cs-surface p-4 ">
         <span className="text-sm font-semibold text-cs-text">Import from Excel</span>
         <span className="mt-1 text-xs text-cs-muted">
-          Upload a .xlsx file with Schedule, Loans, Prices, and/or Sales sheets. Only sheets present in your file will be processed — others are left unchanged.
+          Upload a .xlsx file with Schedule, Loans, Prices, and/or Sales sheets. Only sheets present in your file will be processed — others are left unchanged, except that a Loans sheet also replaces your loan payments, sales and interest checkpoints, which belong to the loans.
         </span>
 
 
@@ -193,7 +358,7 @@ export default function ImportExport() {
             type="file"
             accept=".xlsx,.xls"
             onChange={handleFileSelect}
-            disabled={isImporting}
+            disabled={destructiveBusy}
             className="block w-full text-xs text-cs-muted file:mr-3 file:rounded-md file:border-0 file:bg-rose-50 file:px-3 file:py-1.5 file:text-xs file:font-medium file:text-cs-brand hover:file:bg-rose-100 disabled:opacity-50 dark:file:bg-rose-900/40 dark:file:text-rose-300"
           />
           <label className="flex items-start gap-2 text-xs text-cs-text-2">
@@ -215,18 +380,19 @@ export default function ImportExport() {
         {status === 'confirm' && selectedFile && (
           <div className="mt-3 rounded-md border border-amber-300 bg-amber-50 p-3 dark:border-amber-700 dark:bg-amber-900/30">
             <p className="text-xs font-medium text-amber-800 dark:text-amber-300">
-              Data for each imported sheet will be replaced. Sheets not in the file are left untouched.
+              Data for each imported sheet will be replaced, and sheets not in the file are normally left untouched. One exception: a Loans sheet also clears your current loan payments, sales and interest checkpoints, because they belong to the loans — they come back only if the file carries their sheets too.
             </p>
             <div className="mt-2 flex gap-2">
               <button
                 onClick={confirmImport}
-                className="rounded-md bg-red-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-red-700"
+                disabled={destructiveBusy}
+                className="rounded-md bg-red-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-red-700 disabled:opacity-50"
               >
                 Import
               </button>
               <button
                 onClick={cancelImport}
-                className="rounded-md bg-gray-200 px-3 py-1.5 text-xs font-medium text-cs-text-2 hover:bg-gray-300 "
+                className="rounded-md border border-cs-border bg-cs-raised px-3 py-1.5 text-xs font-medium text-cs-text hover:bg-stone-200 dark:hover:bg-stone-700"
               >
                 Cancel
               </button>
@@ -239,7 +405,7 @@ export default function ImportExport() {
         )}
 
         {status === 'success' && result && (
-          <div className="mt-3 rounded-md bg-green-50 p-3 dark:bg-green-900/30">
+          <div role="status" className="mt-3 rounded-md bg-green-50 p-3 dark:bg-green-900/30">
             <p className="text-xs font-medium text-green-800 dark:text-green-300">
               Imported {result.sheets_imported.join(', ')}: {result.grants} grants, {result.loans} loans, {result.prices} prices
               {result.payoff_sales > 0 && `, ${result.payoff_sales} repayment sales planned`}
@@ -251,7 +417,16 @@ export default function ImportExport() {
           <div className="mt-3 rounded-md bg-red-50 p-3 dark:bg-red-900/30">
             <ReportableError message={error} source={failedImport ? 'import' : 'manual'} documents={[failedImport?.file]}
               workflow={failedImport ? `Import workbook; plan loan repayment sales: ${failedImport.generatePayoffSales}` : undefined}
-              className="whitespace-pre-wrap text-xs text-red-600 dark:text-red-400" />
+              className="whitespace-pre-wrap text-xs text-red-700 dark:text-red-300" />
+            {failedImport && (
+              <button
+                onClick={() => void runImport(failedImport.file, failedImport.generatePayoffSales)}
+                disabled={destructiveBusy}
+                className="mt-2 rounded-md bg-red-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-red-700 disabled:opacity-50"
+              >
+                Retry import
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -261,16 +436,19 @@ export default function ImportExport() {
         <button
           type="button"
           onClick={handleExport}
-          disabled={status === 'exporting'}
-          className="flex w-full flex-col text-left hover:opacity-80 disabled:opacity-50"
+          disabled={exporting}
+          className="flex w-full flex-col text-left hover:bg-stone-100 disabled:opacity-50 dark:hover:bg-stone-800"
         >
           <span className="text-sm font-semibold text-cs-text">
-            {status === 'exporting' ? 'Exporting...' : 'Export to Excel'}
+            {exporting ? 'Exporting...' : 'Export to Excel'}
           </span>
           <span className="mt-1 text-xs text-cs-text-2">
             Download your data as Vesting.xlsx — Schedule, Loans, Prices, and Events sheets.
           </span>
         </button>
+        {exportError && (
+          <p role="alert" className="mt-2 text-xs font-medium text-red-700 dark:text-red-300">{exportError}</p>
+        )}
         <label className="mt-3 block border-t border-cs-border pt-3">
           <span className="text-xs font-medium text-cs-text">As of a past date (optional)</span>
           <DateInput
@@ -286,6 +464,98 @@ export default function ImportExport() {
         </label>
       </div>
 
+      {/* Import backups */}
+      <div className="rounded-lg border-2 border-cs-border bg-cs-surface p-4">
+        <span className="text-sm font-semibold text-cs-text">Import backups</span>
+        <p className="mt-1 text-xs text-cs-muted">
+          Before an Excel import replaces your data, the app saves a backup of what was there.
+          The last 3 are kept. Restoring one puts back the groups it holds — a group it holds
+          empty comes back empty — and leaves the groups it does not hold as they are. A backup
+          holding Loans also restores the payments, sales and interest checkpoints that belong
+          to them. The confirmation lists exactly which is which before you decide.
+        </p>
+        {backupsError ? (
+          <div className="mt-3">
+            <p role="alert" className="text-xs text-red-700 dark:text-red-300">{backupsError}</p>
+            <button
+              onClick={() => void loadBackups()}
+              className="mt-2 rounded-md bg-cs-raised px-3 py-1.5 text-xs font-medium text-cs-text-2 hover:bg-stone-200 dark:hover:bg-stone-700"
+            >
+              Try again
+            </button>
+          </div>
+        ) : backups === null ? (
+          <p className="mt-3 text-xs text-cs-muted">Loading backups...</p>
+        ) : backups.length === 0 ? (
+          <p className="mt-3 text-xs text-cs-muted">
+            No backups yet — one is saved automatically the first time an import replaces your data.
+          </p>
+        ) : (
+          <ul className="mt-3 space-y-2">
+            {backups.map(b => (
+              <li key={b.id} className="rounded-md border border-cs-border p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-medium text-cs-text">{new Date(b.created_at).toLocaleString()}</p>
+                    <p className="text-xs text-cs-muted">
+                      {b.grant_count} grants · {b.price_count} prices · {b.loan_count} loans · {b.loan_payment_count} loan payments · {b.sale_count} sales
+                    </p>
+                  </div>
+                  {confirmingBackup !== b.id && (
+                    <button
+                      ref={el => { if (el) restoreButtonRefs.current.set(b.id, el) }}
+                      onClick={() => { setConfirmingBackup(b.id); setRestoreError(''); setRestoreResult(null) }}
+                      disabled={destructiveBusy}
+                      className="rounded-md bg-cs-raised px-3 py-1.5 text-xs font-medium text-cs-text-2 hover:bg-stone-200 disabled:opacity-50 dark:hover:bg-stone-700"
+                    >
+                      Restore
+                    </button>
+                  )}
+                </div>
+                {confirmingBackup === b.id && (
+                  <div className="mt-2">
+                    <p className="text-xs font-medium text-amber-800 dark:text-amber-300">
+                      Restore this backup? This cannot be undone, and restoring does not
+                      save a backup of what you have now.
+                    </p>
+                    <ul className="mt-1 space-y-0.5">
+                      {BACKUP_GROUPS.map(g => (
+                        <li key={g.key} className="text-xs text-cs-text-2">{backupGroupLine(b, g)}</li>
+                      ))}
+                    </ul>
+                    <div className="mt-2 flex flex-wrap items-center gap-2">
+                      <button
+                        ref={confirmButtonRef}
+                        onClick={() => void restoreBackup(b.id)}
+                        disabled={destructiveBusy}
+                        className="rounded-md bg-red-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-red-700 disabled:opacity-50"
+                      >
+                        {restoring ? 'Restoring...' : 'Confirm restore'}
+                      </button>
+                      <button
+                        onClick={() => setConfirmingBackup(null)}
+                        disabled={restoring}
+                        className="rounded-md border border-cs-border bg-cs-raised px-3 py-1.5 text-xs font-medium text-cs-text hover:bg-stone-200 disabled:opacity-50 dark:hover:bg-stone-700"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+        {restoreError && (
+          <p role="alert" className="mt-3 text-xs font-medium text-red-700 dark:text-red-300">{restoreError}</p>
+        )}
+        {restoreResult && (
+          <p role="status" className="mt-3 rounded-md bg-green-50 p-3 text-xs font-medium text-green-800 dark:bg-green-900/30 dark:text-green-300">
+            Restored {restoreResult.restored_grants} grants, {restoreResult.restored_prices} prices, {restoreResult.restored_loans} loans, {restoreResult.restored_loan_payments} loan payments, {restoreResult.restored_sales} sales.
+          </p>
+        )}
+      </div>
+
       {/* Templates & Reference */}
       <Card pad="md">
         <p className="text-sm font-semibold text-cs-text">Templates &amp; Reference</p>
@@ -298,17 +568,20 @@ export default function ImportExport() {
           </button>
           <button
             onClick={handleTemplateDownload}
-            className="rounded-md bg-cs-raised px-3 py-1.5 text-xs font-medium text-cs-text-2 hover:bg-stone-200 dark:hover:bg-stone-700 "
+            className="rounded-md bg-cs-raised px-3 py-1.5 text-xs font-medium text-cs-text-2 hover:bg-stone-200 dark:text-stone-200 dark:hover:bg-stone-700"
           >
             Download Blank Template
           </button>
           <button
             onClick={() => setShowGuide(v => !v)}
-            className="rounded-md bg-cs-raised px-3 py-1.5 text-xs font-medium text-cs-text-2 hover:bg-stone-200 dark:hover:bg-stone-700 "
+            className="rounded-md bg-cs-raised px-3 py-1.5 text-xs font-medium text-cs-text-2 hover:bg-stone-200 dark:text-stone-200 dark:hover:bg-stone-700"
           >
             {showGuide ? 'Hide column guide' : 'Column guide'}
           </button>
         </div>
+        {downloadError && (
+          <p role="alert" className="mt-2 text-xs font-medium text-red-700 dark:text-red-300">{downloadError}</p>
+        )}
 
         {showGuide && (
           <div className="mt-4 space-y-4">

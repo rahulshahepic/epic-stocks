@@ -64,6 +64,14 @@
       "first-use-trial-light-mobile.png"
     ]
   },
+  "import-backups.spec.ts": {
+    "capture_kind": "feature spec capture; verify assertions separately",
+    "pngs": [
+      "import-backups-confirm-light-mobile.png",
+      "import-backups-light-mobile.png",
+      "import-backups-restored-light-mobile.png"
+    ]
+  },
   "import-followthrough.spec.ts": {
     "capture_kind": "feature spec capture; verify assertions separately",
     "pngs": [
@@ -158,6 +166,7 @@
     "pngs": [
       "admin-ai-plugin-downloads-light-mobile.png",
       "admin-ai-redirects-light-mobile.png",
+      "admin-ai-request-history-light-mobile.png",
       "admin-ai-requests-light-mobile.png",
       "admin-backups-dark-mobile.png",
       "admin-backups-light-mobile.png",
@@ -248,6 +257,7 @@
       "rollout-dashboard-light-mobile.png",
       "sale-niit-dark-mobile.png",
       "sale-niit-light-mobile.png",
+      "settings-ai-connections-active-light-mobile.png",
       "settings-ai-connections-light-mobile.png",
       "settings-light-mobile.png",
       "settings-sharing-light-mobile.png",

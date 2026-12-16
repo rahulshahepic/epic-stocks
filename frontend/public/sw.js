@@ -12,9 +12,13 @@ self.addEventListener('activate', (event) => {
 // Take control immediately on install
 self.addEventListener('install', () => self.skipWaiting())
 
-// Network-first for navigation (HTML), so index.html is always fresh
+// Network-first for navigation (HTML), so index.html is always fresh.
+// GET only: a form POST is also a navigation, and re-fetching one here
+// swallows the server's redirect (the OAuth consent form posts and expects
+// a 302 to the assistant's callback), so POST navigations go straight to
+// the network untouched.
 self.addEventListener('fetch', (event) => {
-  if (event.request.mode === 'navigate') {
+  if (event.request.mode === 'navigate' && event.request.method === 'GET') {
     event.respondWith(
       fetch(event.request).catch(() => caches.match('/index.html'))
     )

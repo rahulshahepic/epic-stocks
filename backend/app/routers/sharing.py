@@ -791,7 +791,10 @@ def shared_export_excel(
     """
     owner = _get_shared_owner(invitation_id, user, db)
     from app.routers.import_export import export_excel
-    return export_excel(user=owner, db=db)
+    # Pass as_of explicitly: called directly, the handler would otherwise
+    # inherit its FastAPI Query default object instead of a value, and the
+    # export crashed with a 500 for every approved viewer.
+    return export_excel(as_of=None, user=owner, db=db)
 
 
 # ── Helpers ─────────────────────────────────────────────────────────────────

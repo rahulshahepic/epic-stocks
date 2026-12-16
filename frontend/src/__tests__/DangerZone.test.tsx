@@ -84,6 +84,28 @@ describe('DangerZone maintenance confirmation', () => {
     expect(setMaintenance).not.toHaveBeenCalled()
   })
 
+  it('a failed enable returns focus to Confirm enable once the request settles', async () => {
+    vi.spyOn(api, 'adminSetMaintenance').mockRejectedValue(new Error('boom'))
+    const props = renderZone(false)
+    await userEvent.click(screen.getByRole('button', { name: 'Enable Maintenance' }))
+    const confirm = await screen.findByRole('button', { name: 'Confirm enable' })
+    await userEvent.click(confirm)
+    await waitFor(() => expect(props.onError).toHaveBeenCalledWith('Failed to toggle maintenance mode'))
+    // The buttons disable while the request runs, which drops focus to
+    // the body; the settled failure hands it back to the control the
+    // admin just used, inside the still-open prompt.
+    await waitFor(() => expect(confirm).toHaveFocus())
+  })
+
+  it('disabling restores focus to the toggle once the request settles', async () => {
+    vi.spyOn(api, 'adminSetMaintenance').mockResolvedValue({ active: false })
+    const props = renderZone(true)
+    const toggle = screen.getByRole('button', { name: 'Disable Maintenance' })
+    await userEvent.click(toggle)
+    await waitFor(() => expect(props.setMaintenanceActive).toHaveBeenCalledWith(false))
+    await waitFor(() => expect(toggle).toHaveFocus())
+  })
+
   it('disabling stays one click, with no prompt', async () => {
     const setMaintenance = vi.spyOn(api, 'adminSetMaintenance').mockResolvedValue({ active: false })
     const props = renderZone(true)

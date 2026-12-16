@@ -27,7 +27,9 @@ export function DangerZone({
   const [maintenanceConfirm, setMaintenanceConfirm] = useState(false)
   const enableButtonRef = useRef<HTMLButtonElement>(null)
   const cancelEnableRef = useRef<HTMLButtonElement>(null)
+  const confirmEnableRef = useRef<HTMLButtonElement>(null)
   const confirmSeenRef = useRef(false)
+  const maintenanceWasLoadingRef = useRef(false)
 
   // Enabling maintenance takes the whole site's financial data offline,
   // so it confirms first (disabling stays one click: it is the recovery
@@ -46,6 +48,29 @@ export function DangerZone({
       enableButtonRef.current?.focus()
     }
   }, [maintenanceConfirm, maintenanceLoading])
+
+  // While a maintenance request runs, the toggle and the prompt's
+  // buttons are disabled, and a disabled control drops focus to the
+  // page body. When the request settles, give the focus back: to
+  // Confirm enable when a failed enable left the prompt open, and to
+  // the toggle when the prompt is closed and nothing else took focus.
+  useEffect(() => {
+    if (maintenanceLoading) {
+      maintenanceWasLoadingRef.current = true
+      return
+    }
+    if (!maintenanceWasLoadingRef.current) return
+    maintenanceWasLoadingRef.current = false
+    const active = document.activeElement
+    if (maintenanceConfirm) {
+      // The prompt's controls were disabled for the whole request, so
+      // focus could not have moved deliberately; the admin just
+      // activated Confirm enable, and it gets the focus back.
+      confirmEnableRef.current?.focus()
+    } else if (active === null || active === document.body) {
+      enableButtonRef.current?.focus()
+    }
+  }, [maintenanceLoading, maintenanceConfirm])
 
   /** The opener: opens the confirmation, or disables when on. */
   function handleToggleClick() {
@@ -109,7 +134,7 @@ export function DangerZone({
           </button>
         </div>
         {maintenanceActive && (
-          <p className="mt-1.5 text-xs text-amber-700 dark:text-amber-300">
+          <p role="status" className="mt-1.5 text-xs text-amber-700 dark:text-amber-300">
             Site is currently in maintenance mode. Users see a 503 page.
           </p>
         )}
@@ -119,7 +144,7 @@ export function DangerZone({
               Enable maintenance mode? Financial data becomes unavailable for
               everyone until you turn it off. Sign-in and admin stay accessible.
             </p>
-            <button disabled={maintenanceLoading}
+            <button ref={confirmEnableRef} disabled={maintenanceLoading}
               onClick={() => void setMaintenance(true)}
               className="mt-2 min-h-11 px-3 text-xs font-semibold text-red-700 underline disabled:opacity-50 dark:text-red-300">
               Confirm enable

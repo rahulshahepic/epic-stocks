@@ -8,7 +8,11 @@ import { defineConfig } from '@playwright/test'
 // and admin-maintenance.spec.ts (it enables global maintenance mode —
 // every other user's financial routes answer 503 — and rotates/restores
 // the global encryption key). Each runs alone in its own project after
-// the parallel "main" project completes.
+// the parallel "main" project completes, and the two global-state
+// projects are chained (global-admin depends on epic-mode, which
+// depends on main) so they can never overlap each other either: with
+// several workers, sibling projects that only share the "main"
+// dependency are allowed to run concurrently.
 export default defineConfig({
   testDir: './e2e',
   timeout: 30000,
@@ -33,7 +37,7 @@ export default defineConfig({
     {
       name: 'global-admin',
       testMatch: ['**/admin-maintenance.spec.ts'],
-      dependencies: ['main'],
+      dependencies: ['epic-mode'],
     },
   ],
 })

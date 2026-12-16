@@ -5,9 +5,11 @@
  *
  * This spec mutates GLOBAL state (maintenance mode, the encryption key),
  * so playwright.config.ts isolates it in the "global-admin" project,
- * which runs only after the parallel "main" project completes. Cleanup
- * never depends on what the page happens to show: it drives the admin
- * API directly, checks every response, and reads the result back.
+ * chained after "epic-mode", which runs after "main": the two
+ * global-state projects can never overlap. Cleanup never depends on
+ * what the page happens to show: it drives the admin API directly,
+ * checks every response, reads the result back, and attempts every
+ * step even when an earlier one failed.
  * Requires the E2E backend (E2E_TEST=1, ADMIN_EMAIL=admin@e2e.test).
  */
 import { test, expect, request as playwrightRequest, type Page } from '@playwright/test'
@@ -68,12 +70,41 @@ async function ensureRotationRestored() {
     if (status.snapshot_exists) {
       const restore = await ctx.post(`${API_BASE}/api/admin/rotation-restore`, { data: {} })
       expect(restore.ok(), `rotation-restore → ${restore.status()}`).toBeTruthy()
-      const after = await (await ctx.get(`${API_BASE}/api/admin/rotation-status`)).json()
+      const afterResponse = await ctx.get(`${API_BASE}/api/admin/rotation-status`)
+      expect(afterResponse.ok(), `rotation-status read-back → ${afterResponse.status()}`).toBeTruthy()
+      const after = await afterResponse.json()
       expect(after.snapshot_exists).toBeFalsy()
     }
   } finally {
     await ctx.dispose()
   }
+}
+
+/**
+ * Attempt every cleanup step even when one fails, then surface the
+ * first failure: a failed rotation restore must not skip the
+ * maintenance-off step that other suites depend on.
+ */
+async function cleanupAll(steps: Array<() => Promise<void>>) {
+  let firstError: unknown = null
+  for (const step of steps) {
+    try {
+      await step()
+    } catch (error) {
+      firstError ??= error
+    }
+  }
+  if (firstError) throw firstError
+}
+
+/** The focused control must show a visible focus indicator. */
+async function expectVisibleFocus(locator: ReturnType<Page['getByRole']>) {
+  await expect(locator).toBeFocused()
+  const indicator = await locator.evaluate(el => {
+    const style = getComputedStyle(el)
+    return (style.outlineStyle !== 'none' && style.outlineWidth !== '0px') || style.boxShadow !== 'none'
+  })
+  expect(indicator, 'focused control shows an outline or focus ring').toBeTruthy()
 }
 
 async function openDangerZone(page: Page) {
@@ -117,6 +148,8 @@ for (const theme of ['light', 'dark'] as const) {
     const toggle = zone.getByRole('button', { name: 'Enable Maintenance' })
     try {
       expect(await grantsStatus()).toBe(200)
+      // The populated idle zone is axe-clean before anything opens.
+      await expectZoneAxeClean(page)
       // Opening the prompt changes nothing: the opener disables, focus
       // lands on the safe action, and the populated zone is axe-clean.
       await toggle.click()
@@ -137,8 +170,11 @@ for (const theme of ['light', 'dark'] as const) {
       await toggle.click()
       await zone.getByRole('button', { name: 'Confirm enable' }).click()
       await expect(zone.getByRole('button', { name: 'Disable Maintenance' })).toBeVisible()
-      await expect(zone.getByText('Site is currently in maintenance mode.')).toBeVisible()
+      // The in-maintenance note is a live status region, so the outcome
+      // is announced to assistive technology, not just painted.
+      await expect(zone.getByRole('status').filter({ hasText: 'Site is currently in maintenance mode.' })).toBeVisible()
       await expectZoneAxeClean(page)
+      await zone.screenshot({ path: info.outputPath(`admin-maintenance-active-${theme}-mobile.png`) })
       await expect.poll(grantsStatus, { timeout: 10_000 }).toBe(503)
       // Disabling is the recovery path: one click, no prompt, and the
       // financial route recovers.
@@ -166,50 +202,91 @@ test('the maintenance confirmation is fully keyboard operable, with safe focus t
     await expect(prompt).toHaveCount(0)
     await expect(toggle).toBeFocused()
     expect(await grantsStatus()).toBe(200)
-    // Confirming by keyboard: reopen, move to Confirm enable, activate.
+    // Confirming by keyboard: reopen, then walk the prompt with real
+    // sequential navigation. The prompt's DOM order is Confirm, then
+    // Cancel, so from the entry focus on Cancel, Shift+Tab reaches
+    // Confirm enable and Tab returns to Cancel — asserted at each stop,
+    // with a visible focus indicator.
     await page.keyboard.press('Enter')
     await expect(prompt).toContainText('Enable maintenance mode?')
-    await zone.getByRole('button', { name: 'Confirm enable' }).focus()
+    const confirm = zone.getByRole('button', { name: 'Confirm enable' })
+    const cancel = zone.getByRole('button', { name: 'Cancel' })
+    await expectVisibleFocus(cancel)
+    await page.keyboard.press('Shift+Tab')
+    await expectVisibleFocus(confirm)
+    await page.keyboard.press('Tab')
+    await expectVisibleFocus(cancel)
+    await page.keyboard.press('Shift+Tab')
+    await expectVisibleFocus(confirm)
     await page.keyboard.press('Enter')
-    await expect(zone.getByRole('button', { name: 'Disable Maintenance' })).toBeVisible()
+    // Success restores focus to the toggle, which now reads Disable.
+    const disable = zone.getByRole('button', { name: 'Disable Maintenance' })
+    await expect(disable).toBeVisible()
+    await expectVisibleFocus(disable)
     await expect.poll(grantsStatus, { timeout: 10_000 }).toBe(503)
-    await zone.getByRole('button', { name: 'Disable Maintenance' }).focus()
     await page.keyboard.press('Enter')
     await expect(zone.getByRole('button', { name: 'Enable Maintenance' })).toBeVisible()
+    await expectVisibleFocus(toggle)
     await expect.poll(grantsStatus, { timeout: 10_000 }).toBe(200)
   } finally {
     await ensureMaintenanceOff()
   }
 })
 
-test('a failed enable keeps the prompt, surfaces the error, and the retry lands', async ({ browser }) => {
-  test.setTimeout(120_000)
-  // Service workers blocked so the failure stub cannot be bypassed.
-  const context = await browser.newContext({ serviceWorkers: 'block' })
-  const page = await context.newPage()
-  try {
-    await page.emulateMedia({ colorScheme: 'dark' })
-    const zone = await openDangerZone(page)
-    await page.route('**/api/admin/maintenance', route => route.fulfill({
-      status: 500, contentType: 'application/json', body: '{"detail":"boom"}',
-    }))
-    await zone.getByRole('button', { name: 'Enable Maintenance' }).click()
-    await zone.getByRole('button', { name: 'Confirm enable' }).click()
-    // The failure is announced at the page level and the prompt stays
-    // open for a retry; nothing was enabled behind the error.
-    await expect(page.getByRole('alert').filter({ hasText: 'Failed to toggle maintenance mode' })).toBeVisible()
-    await expect(zone.getByRole('alert')).toContainText('Enable maintenance mode?')
-    await expectZoneAxeClean(page)
-    expect(await grantsStatus()).toBe(200)
-    await page.unroute('**/api/admin/maintenance')
-    await zone.getByRole('button', { name: 'Confirm enable' }).click()
-    await expect(zone.getByRole('button', { name: 'Disable Maintenance' })).toBeVisible()
-    await expect.poll(grantsStatus, { timeout: 10_000 }).toBe(503)
-  } finally {
-    await ensureMaintenanceOff()
-    await context.close()
-  }
-})
+for (const theme of ['light', 'dark'] as const) {
+  test(`a failed enable keeps the prompt, surfaces the error, and the retry lands — ${theme}`, async ({ browser }, info) => {
+    test.setTimeout(120_000)
+    // Service workers blocked so the failure stub cannot be bypassed.
+    const context = await browser.newContext({ serviceWorkers: 'block' })
+    const page = await context.newPage()
+    try {
+      await page.emulateMedia({ colorScheme: theme })
+      const zone = await openDangerZone(page)
+      await page.route('**/api/admin/maintenance', route => route.fulfill({
+        status: 500, contentType: 'application/json', body: '{"detail":"boom"}',
+      }))
+      await zone.getByRole('button', { name: 'Enable Maintenance' }).click()
+      const confirm = zone.getByRole('button', { name: 'Confirm enable' })
+      // Activate by keyboard (focus enters on Cancel; Shift+Tab reaches
+      // Confirm enable), so the focus assertions below exercise the
+      // keyboard modality and its visible indicator.
+      await page.keyboard.press('Shift+Tab')
+      await expectVisibleFocus(confirm)
+      await page.keyboard.press('Enter')
+      // The failure is announced at the page level and the prompt stays
+      // open for a retry; nothing was enabled behind the error. Focus
+      // returns to Confirm enable, inside the still-open prompt.
+      const pageError = page.getByRole('alert').filter({ hasText: 'Failed to toggle maintenance mode' })
+      await expect(pageError).toBeVisible()
+      await expect(zone.getByRole('alert')).toContainText('Enable maintenance mode?')
+      await expectVisibleFocus(confirm)
+      // Scan the zone and the visible page error together.
+      await pageError.evaluate(el => el.setAttribute('id', 'page-error-under-test'))
+      await page.evaluate(() => {
+        const heading = [...document.querySelectorAll('h3')]
+          .find(h => h.textContent?.includes('Danger Zone'))
+        heading?.closest('section')?.setAttribute('id', 'danger-zone-under-test')
+      })
+      const results = await new AxeBuilder({ page })
+        .include('#danger-zone-under-test')
+        .include('#page-error-under-test')
+        .withTags(AXE_TAGS)
+        .analyze()
+      expect(results.violations).toEqual([])
+      await zone.screenshot({ path: info.outputPath(`admin-maintenance-failed-${theme}-mobile.png`) })
+      expect(await grantsStatus()).toBe(200)
+      await page.unroute('**/api/admin/maintenance')
+      await confirm.click()
+      const disable = zone.getByRole('button', { name: 'Disable Maintenance' })
+      await expect(disable).toBeVisible()
+      // The successful retry restores focus to the toggle.
+      await expect(disable).toBeFocused()
+      await expect.poll(grantsStatus, { timeout: 10_000 }).toBe(503)
+    } finally {
+      await cleanupAll([ensureMaintenanceOff, () => context.close()])
+    }
+  })
+}
 
 test('the maintenance confirmation on a desktop viewport', async ({ page }) => {
   // loginAs asserts the mobile nav, so sign in small, then widen.
@@ -218,6 +295,7 @@ test('the maintenance confirmation on a desktop viewport', async ({ page }) => {
   await page.goto('/admin#maintenance')
   const toggle = zone.getByRole('button', { name: 'Enable Maintenance' })
   try {
+    await expectZoneAxeClean(page)
     await toggle.click()
     await expect(zone.getByRole('alert')).toContainText('Enable maintenance mode?')
     await expect(zone.getByRole('button', { name: 'Cancel' })).toBeFocused()
@@ -226,30 +304,43 @@ test('the maintenance confirmation on a desktop viewport', async ({ page }) => {
     await expect(zone.getByRole('alert')).toHaveCount(0)
     await expect(toggle).toBeFocused()
     expect(await grantsStatus()).toBe(200)
+    // The active state is scanned on the desktop layout as well.
+    await toggle.click()
+    await zone.getByRole('button', { name: 'Confirm enable' }).click()
+    await expect(zone.getByRole('button', { name: 'Disable Maintenance' })).toBeVisible()
+    await expect(zone.getByRole('status').filter({ hasText: 'Site is currently in maintenance mode.' })).toBeVisible()
+    await expectZoneAxeClean(page)
+    await expect.poll(grantsStatus, { timeout: 10_000 }).toBe(503)
+    await zone.getByRole('button', { name: 'Disable Maintenance' }).click()
+    await expect(zone.getByRole('button', { name: 'Enable Maintenance' })).toBeVisible()
+    await expect.poll(grantsStatus, { timeout: 10_000 }).toBe(200)
   } finally {
     await ensureMaintenanceOff()
   }
 })
 
-test('the key rotation asks first and cancelling issues no rotation request', async ({ page }, info) => {
-  const zone = await openDangerZone(page)
-  let rotatePosts = 0
-  page.on('request', request => {
-    if (request.method() === 'POST' && request.url().includes('/api/admin/rotate-key')) rotatePosts++
+for (const theme of ['light', 'dark'] as const) {
+  test(`the key rotation asks first and cancelling issues no rotation request — ${theme}`, async ({ page }, info) => {
+    await page.emulateMedia({ colorScheme: theme })
+    const zone = await openDangerZone(page)
+    let rotatePosts = 0
+    page.on('request', request => {
+      if (request.method() === 'POST' && request.url().includes('/api/admin/rotate-key')) rotatePosts++
+    })
+    await zone.getByRole('button', { name: 'Rotate Encryption Master Key' }).click()
+    await zone.getByRole('button', { name: 'Rotate Master Key' }).click()
+    await expect(zone.getByText('Are you sure?')).toBeVisible()
+    expect(rotatePosts).toBe(0)
+    // Full four-tag scan of the populated zone with the prompt open —
+    // no impact filtering, in both themes.
+    await expectZoneAxeClean(page)
+    await zone.screenshot({ path: info.outputPath(`admin-rotation-confirm-${theme}-mobile.png`) })
+    await zone.getByRole('button', { name: 'Cancel' }).click()
+    await expect(zone.getByText('Are you sure?')).toHaveCount(0)
+    expect(rotatePosts).toBe(0)
+    await expect(zone.getByRole('button', { name: 'Rotate Master Key' })).toBeVisible()
   })
-  await zone.getByRole('button', { name: 'Rotate Encryption Master Key' }).click()
-  await zone.getByRole('button', { name: 'Rotate Master Key' }).click()
-  await expect(zone.getByText('Are you sure?')).toBeVisible()
-  expect(rotatePosts).toBe(0)
-  // Full four-tag scan of the populated zone with the prompt open —
-  // no impact filtering.
-  await expectZoneAxeClean(page)
-  await zone.screenshot({ path: info.outputPath('admin-rotation-confirm-light-mobile.png') })
-  await zone.getByRole('button', { name: 'Cancel' }).click()
-  await expect(zone.getByText('Are you sure?')).toHaveCount(0)
-  expect(rotatePosts).toBe(0)
-  await expect(zone.getByRole('button', { name: 'Rotate Master Key' })).toBeVisible()
-})
+}
 
 test('confirming the key rotation runs it to a terminal state, exactly one request', async ({ page }) => {
   const zone = await openDangerZone(page)
@@ -271,7 +362,6 @@ test('confirming the key rotation runs it to a terminal state, exactly one reque
       .or(zone.getByText('Rotation failed — all changes were rolled back, no data was modified.')))
       .toBeVisible({ timeout: 60_000 })
   } finally {
-    await ensureRotationRestored()
-    await ensureMaintenanceOff()
+    await cleanupAll([ensureRotationRestored, ensureMaintenanceOff])
   }
 })

@@ -32,11 +32,16 @@ export function UserDetailModal({ user, onClose, onChanged, onNotify, onError }:
   // kept in step here rather than by refetching the whole list.
   const [isContentAdmin, setIsContentAdmin] = useState(user.is_content_admin)
 
-  useEffect(() => { if (action) setError('') }, [action])
+  // A new action supersedes the last failure everywhere it was shown:
+  // the in-dialog alert clears, and so does the page header's copy, so a
+  // successful retry never leaves a stale failure standing behind it.
+  useEffect(() => { if (action) { setError(''); onError('') } }, [action, onError])
 
   const reload = useCallback(async () => {
     try {
       setDetail(await api.adminUserDetail(user.id))
+      setError('')
+      onError('')
     } catch {
       fail('Failed to load user details')
     }

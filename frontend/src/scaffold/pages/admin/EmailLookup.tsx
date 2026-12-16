@@ -17,6 +17,10 @@ export function EmailLookup({ onChanged, onError }: {
     if (!emailLookup.trim()) return
     setEmailLookupLoading(true)
     setEmailLookupResult(null)
+    // Every inline action re-runs this lookup as its read-back, so
+    // clearing here is what makes a successful retry retire the failure
+    // it superseded instead of leaving it next to the fresh result.
+    onError('')
     try {
       setEmailLookupResult(await api.adminEmailLookup(emailLookup.trim()))
     } catch {
@@ -52,17 +56,17 @@ export function EmailLookup({ onChanged, onError }: {
           <p className="font-medium text-cs-text">{emailLookupResult.email}</p>
           <div className="mt-2 space-y-1 text-cs-text-2">
             <p>Account: {emailLookupResult.has_account
-              ? <span className="text-green-600 dark:text-green-400">Yes — {emailLookupResult.user_name ?? 'No name'} (id:{emailLookupResult.user_id})</span>
+              ? <span className="text-green-700 dark:text-green-300">Yes — {emailLookupResult.user_name ?? 'No name'} (id:{emailLookupResult.user_id})</span>
               : <span className="text-cs-muted">No account</span>}
             </p>
             <p>Email notifications: {emailLookupResult.email_notifications_enabled === null
               ? 'N/A' : emailLookupResult.email_notifications_enabled
-                ? <span className="text-green-600 dark:text-green-400">Enabled</span>
-                : <span className="text-red-500">Disabled</span>}
+                ? <span className="text-green-700 dark:text-green-300">Enabled</span>
+                : <span className="text-red-700 dark:text-red-300">Disabled</span>}
             </p>
             <p>Invitation opt-out: {emailLookupResult.invitation_opt_out
-              ? <span className="text-red-500">Yes</span>
-              : <span className="text-green-600 dark:text-green-400">No</span>}
+              ? <span className="text-red-700 dark:text-red-300">Yes</span>
+              : <span className="text-green-700 dark:text-green-300">No</span>}
             {emailLookupResult.invitation_opt_out && emailLookupResult.opt_out_id && (
               <button
                 onClick={async () => {
@@ -73,13 +77,13 @@ export function EmailLookup({ onChanged, onError }: {
                     onError(err instanceof Error ? err.message : 'Failed to clear the invitation opt-out')
                   }
                 }}
-                className="ml-2 text-rose-600 hover:text-rose-800 underline "
+                className="ml-2 text-rose-600 dark:text-rose-300 hover:text-rose-800 dark:hover:text-rose-200 underline "
               >clear</button>
             )}
             </p>
             <p>Blocked from receiving: {emailLookupResult.blocked_from_receiving
-              ? <span className="text-red-500">Yes{emailLookupResult.blocked_reason ? ` — ${emailLookupResult.blocked_reason}` : ''}</span>
-              : <span className="text-green-600 dark:text-green-400">No</span>}
+              ? <span className="text-red-700 dark:text-red-300">Yes{emailLookupResult.blocked_reason ? ` — ${emailLookupResult.blocked_reason}` : ''}</span>
+              : <span className="text-green-700 dark:text-green-300">No</span>}
             {emailLookupResult.blocked_from_receiving && emailLookupResult.blocked_id && (
               <button
                 onClick={async () => {
@@ -91,15 +95,15 @@ export function EmailLookup({ onChanged, onError }: {
                     onError(err instanceof Error ? err.message : 'Failed to unblock this email')
                   }
                 }}
-                className="ml-2 text-rose-600 hover:text-rose-800 underline "
+                className="ml-2 text-rose-600 dark:text-rose-300 hover:text-rose-800 dark:hover:text-rose-200 underline "
               >unblock</button>
             )}
             </p>
             {emailLookupResult.has_account && (
               <>
                 <p>Sending blocked: {emailLookupResult.sending_blocked
-                  ? <span className="text-red-500">Yes{emailLookupResult.sending_block_reason ? ` — ${emailLookupResult.sending_block_reason}` : ''}</span>
-                  : <span className="text-green-600 dark:text-green-400">No</span>}
+                  ? <span className="text-red-700 dark:text-red-300">Yes{emailLookupResult.sending_block_reason ? ` — ${emailLookupResult.sending_block_reason}` : ''}</span>
+                  : <span className="text-green-700 dark:text-green-300">No</span>}
                 {emailLookupResult.sending_blocked && emailLookupResult.user_id && (
                   <button
                     onClick={async () => {
@@ -110,7 +114,7 @@ export function EmailLookup({ onChanged, onError }: {
                         onError(err instanceof Error ? err.message : 'Failed to unblock sending')
                       }
                     }}
-                    className="ml-2 text-rose-600 hover:text-rose-800 underline "
+                    className="ml-2 text-rose-600 dark:text-rose-300 hover:text-rose-800 dark:hover:text-rose-200 underline "
                   >unblock</button>
                 )}
                 </p>
@@ -125,7 +129,7 @@ export function EmailLookup({ onChanged, onError }: {
                         onError(err instanceof Error ? err.message : 'Failed to re-enable email notifications')
                       }
                     }}
-                    className="mt-1 text-rose-600 hover:text-rose-800 underline "
+                    className="mt-1 text-rose-600 dark:text-rose-300 hover:text-rose-800 dark:hover:text-rose-200 underline "
                   >Re-enable email notifications</button>
                 )}
               </>

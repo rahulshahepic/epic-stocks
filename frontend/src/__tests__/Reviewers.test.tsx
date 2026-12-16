@@ -40,6 +40,42 @@ describe('directory reviewer management', () => {
     })
   })
 
+  it('rotation restores focus to the row only after the read-back settles — held, then success and failure', async () => {
+    let holdList = false
+    let failList = false
+    let release: (() => void) | null = null
+    vi.spyOn(transport, 'apiFetchRaw').mockImplementation(async (path) => {
+      if (path.endsWith('/access')) return json({ login: row.login, password: 'synthetic-only' })
+      if (holdList) return new Promise<Response>(resolve => { release = () => resolve(failList ? json({ detail: 'list unavailable' }, 500) : json([row])) })
+      return json([row])
+    })
+    render(<Reviewers />)
+    fireEvent.click(screen.getByRole('button', { name: 'Load reviewers' }))
+    expect(await screen.findByText('fictional-reviewer', { exact: true })).toBeVisible()
+    const rotateButton = screen.getByRole('button', { name: 'Rotate / extend' })
+
+    holdList = true
+    fireEvent.click(rotateButton)
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirm rotate' }))
+    await waitFor(() => expect(release).not.toBeNull())
+    expect(rotateButton).toBeDisabled()
+    expect(rotateButton).not.toHaveFocus()
+    release!()
+    await waitFor(() => expect(rotateButton).toHaveFocus())
+    expect(rotateButton).toBeEnabled()
+
+    holdList = true
+    failList = true
+    release = null
+    fireEvent.click(rotateButton)
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirm rotate' }))
+    await waitFor(() => expect(release).not.toBeNull())
+    expect(rotateButton).not.toHaveFocus()
+    release!()
+    expect(await screen.findByRole('alert')).toHaveTextContent(/issued, but the list could not be reloaded/)
+    await waitFor(() => expect(rotateButton).toHaveFocus())
+  })
+
   it('a successful rotation whose list refresh fails keeps the secret, consumes the confirmation, and retries by loading', async () => {
     let listBroken = false
     const request = vi.spyOn(transport, 'apiFetchRaw').mockImplementation(async (path) => {

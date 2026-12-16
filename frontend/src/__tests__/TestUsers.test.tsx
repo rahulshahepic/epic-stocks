@@ -106,6 +106,53 @@ describe('Internal test users admin section', () => {
     expect(accessCalls()).toHaveLength(1)
   })
 
+  it('rotation restores focus to the row only after the read-back settles — held, then success and failure', async () => {
+    let holdList = false
+    let failList = false
+    let release: (() => void) | null = null
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : (input as Request).url
+      const method = init?.method ?? 'GET'
+      calls.push({ url, method, body: typeof init?.body === 'string' ? init.body : undefined })
+      const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } })
+      if (url.includes('/api/admin/test-users/access')) return json({ ...ROW, password: 'one-time-secret-value', notice: 'Copy now.' })
+      if (url.endsWith('/api/admin/test-users')) {
+        if (holdList) return new Promise<Response>(resolve => { release = () => resolve(failList ? json({ detail: 'list unavailable' }, 500) : json([ROW])) })
+        return json([ROW])
+      }
+      return json({})
+    })
+    render(<TestUsers />)
+    await userEvent.click(screen.getByRole('button', { name: 'Load test users' }))
+    await screen.findByText('test-abc123')
+    const rotateButton = screen.getByRole('button', { name: 'Rotate / extend' })
+
+    // Held read-back: while the GET is outstanding the operation has not
+    // completed, so focus must not be pushed at the still-disabled button.
+    holdList = true
+    await userEvent.click(rotateButton)
+    await userEvent.click(screen.getByRole('button', { name: 'Confirm rotate' }))
+    await waitFor(() => expect(release).not.toBeNull())
+    expect(rotateButton).toBeDisabled()
+    expect(rotateButton).not.toHaveFocus()
+    release!()
+    await waitFor(() => expect(rotateButton).toHaveFocus())
+    expect(rotateButton).toBeEnabled()
+
+    // Failure branch: the refresh rejects, the issued-password error
+    // shows, and focus still lands on the row once busy clears.
+    holdList = true
+    failList = true
+    release = null
+    await userEvent.click(rotateButton)
+    await userEvent.click(screen.getByRole('button', { name: 'Confirm rotate' }))
+    await waitFor(() => expect(release).not.toBeNull())
+    expect(rotateButton).not.toHaveFocus()
+    release!()
+    expect(await screen.findByRole('alert')).toHaveTextContent(/issued, but the list could not be reloaded/)
+    await waitFor(() => expect(rotateButton).toHaveFocus())
+  })
+
   it('reset can be cancelled at the confirm step', async () => {
     render(<TestUsers />)
     await userEvent.click(screen.getByRole('button', { name: 'Load test users' }))

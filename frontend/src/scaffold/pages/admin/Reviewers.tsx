@@ -24,8 +24,15 @@ export function Reviewers() {
   const [pendingRotate, setPendingRotate] = useState<Reviewer | null>(null)
   useEffect(() => {
     if (pendingRotate) confirmRotateRef.current?.focus()
-    else if (lastRotateId.current != null) rotateButtons.current.get(lastRotateId.current)?.focus()
-  }, [pendingRotate])
+    else if (!busy && lastRotateId.current != null) {
+      // Restore focus only once the operation has fully completed: while
+      // busy the row button is disabled and cannot take focus, so a
+      // restore attempted when the confirmation closes is lost. Clearing
+      // the id keeps the restore one-shot, not a magnet for later runs.
+      rotateButtons.current.get(lastRotateId.current)?.focus()
+      lastRotateId.current = null
+    }
+  }, [pendingRotate, busy])
   async function run(fn: () => Promise<void>) {
     setBusy(true); setError('')
     try { await fn() } catch (e) { setError(e instanceof Error ? e.message : 'Reviewer request failed') }

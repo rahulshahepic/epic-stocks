@@ -2,8 +2,24 @@
  * E2E tests for admin workflows: user list, delete user, block/unblock email.
  * Requires backend started with E2E_TEST=1 and ADMIN_EMAIL=admin@e2e.test.
  */
-import { test, expect, request as playwrightRequest } from '@playwright/test'
+import { test, expect, request as playwrightRequest, type Locator, type Page } from '@playwright/test'
+import AxeBuilder from '@axe-core/playwright'
 import { loginAs, navigateTo } from './helpers'
+
+const AXE_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']
+
+/** toBeVisible does not prove an alert is actually in the viewport (a
+ * page-header alert can sit above the scrolled position): scroll it into
+ * view and assert its box lands inside the viewport. */
+async function expectInViewport(page: Page, locator: Locator) {
+  await locator.scrollIntoViewIfNeeded()
+  const box = await locator.boundingBox()
+  const viewport = page.viewportSize()
+  expect(box).not.toBeNull()
+  expect(viewport).not.toBeNull()
+  expect(box!.y).toBeGreaterThanOrEqual(0)
+  expect(box!.y + box!.height).toBeLessThanOrEqual(viewport!.height)
+}
 
 const ADMIN_EMAIL = 'admin@e2e.test'
 const API_BASE = process.env.E2E_API_URL ?? process.env.E2E_BASE_URL ?? 'http://localhost:5173'
@@ -127,72 +143,136 @@ test.describe('Admin workflows', () => {
     await expect(page.getByText(/Sending blocked:/)).toContainText('No')
   })
 
-  test('a failed modal action is announced inside the dialog and the retry lands', async ({ page }) => {
-    const target = `admin-modalfail-${Date.now()}@e2e.test`
-    await createUser(target, 'Modal Failure Target')
-    await loginAs(page, ADMIN_EMAIL, 'Admin User')
-    await navigateTo(page, 'Site Admin')
-    await page.getByRole('link', { name: /^Users & Access/ }).click()
-    page.on('dialog', dialog => {
-      void dialog.accept(dialog.type() === 'prompt' ? 'E2E block reason' : undefined)
-    })
-    await openUserModal(page, target)
-    await page.getByRole('button', { name: 'Block Sending' }).click()
-    await expect(page.getByRole('button', { name: 'Unblock Sending' })).toBeVisible()
+  for (const theme of ['light', 'dark'] as const) {
+    test(`a failed modal action is announced inside the dialog and the retry lands — ${theme}`, async ({ page }, info) => {
+      await page.emulateMedia({ colorScheme: theme })
+      const target = `admin-modalfail-${theme}-${Date.now()}@e2e.test`
+      await createUser(target, 'Modal Failure Target')
+      await loginAs(page, ADMIN_EMAIL, 'Admin User')
+      await navigateTo(page, 'Site Admin')
+      await page.getByRole('link', { name: /^Users & Access/ }).click()
+      page.on('dialog', dialog => {
+        void dialog.accept(dialog.type() === 'prompt' ? 'E2E block reason' : undefined)
+      })
+      await openUserModal(page, target)
+      await page.getByRole('button', { name: 'Block Sending' }).click()
+      await expect(page.getByRole('button', { name: 'Unblock Sending' })).toBeVisible()
 
-    // The unblock call fails once: the error must appear INSIDE the
-    // dialog (the page header sits behind the modal overlay), the action
-    // frees up, and the same button retries successfully.
-    let failuresLeft = 1
-    await page.route('**/api/admin/users/*/block-sending', route => {
-      if (route.request().method() === 'DELETE' && failuresLeft > 0) {
-        failuresLeft--
-        return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ detail: 'unblock unavailable (test)' }) })
-      }
-      return route.continue()
+      // The unblock call fails once: the error must appear INSIDE the
+      // dialog (the page header sits behind the modal overlay), in the
+      // viewport, axe-clean, and the action frees up for a retry.
+      let failuresLeft = 1
+      await page.route('**/api/admin/users/*/block-sending', route => {
+        if (route.request().method() === 'DELETE' && failuresLeft > 0) {
+          failuresLeft--
+          return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ detail: 'unblock unavailable (test)' }) })
+        }
+        return route.continue()
+      })
+      const dialog = page.getByRole('dialog')
+      await page.getByRole('button', { name: 'Unblock Sending' }).click()
+      await expect(dialog.getByRole('alert')).toContainText('unblock unavailable')
+      await expectInViewport(page, dialog.getByRole('alert'))
+      expect((await new AxeBuilder({ page }).include('[role="dialog"]').withTags(AXE_TAGS).analyze()).violations).toEqual([])
+      await dialog.screenshot({ path: info.outputPath(`admin-modal-unblock-failed-${theme}-mobile.png`) })
+      await expect(page.getByRole('button', { name: 'Unblock Sending' })).toBeEnabled()
+      // The retry is driven by keyboard, and it lands.
+      await page.getByRole('button', { name: 'Unblock Sending' }).press('Enter')
+      await expect(page.getByRole('button', { name: 'Block Sending' })).toBeVisible()
+      await expect(page.getByText(/Sending invitations:/)).toContainText('Allowed')
+      await page.getByRole('button', { name: 'Close' }).click()
+      // Recovery is current: no stale failure stands in the page header
+      // after the successful retry and close.
+      await expect(page.getByRole('alert').filter({ hasText: 'unblock unavailable' })).toHaveCount(0)
+      await page.screenshot({ path: info.outputPath(`admin-modal-unblock-recovered-${theme}-mobile.png`) })
     })
-    const dialog = page.getByRole('dialog')
-    await page.getByRole('button', { name: 'Unblock Sending' }).click()
-    await expect(dialog.getByRole('alert')).toContainText('unblock unavailable')
-    await expect(page.getByRole('button', { name: 'Unblock Sending' })).toBeEnabled()
-    await page.getByRole('button', { name: 'Unblock Sending' }).click()
-    await expect(page.getByRole('button', { name: 'Block Sending' })).toBeVisible()
-    await expect(page.getByText(/Sending invitations:/)).toContainText('Allowed')
-    await page.getByRole('button', { name: 'Close' }).click()
-  })
+  }
 
-  test('a failed email lookup action shows its error and the retry lands', async ({ page }) => {
-    const target = `admin-lkfail-${Date.now()}@e2e.test`
-    await createUser(target, 'Email Retry Target')
-    await loginAs(page, ADMIN_EMAIL, 'Admin User')
-    await navigateTo(page, 'Site Admin')
-    await page.getByRole('link', { name: /^Users & Access/ }).click()
-    page.on('dialog', dialog => {
-      void dialog.accept(dialog.type() === 'prompt' ? 'E2E block reason' : undefined)
-    })
-    await openUserModal(page, target)
-    await page.getByRole('button', { name: 'Block Sending' }).click()
-    await expect(page.getByRole('button', { name: 'Unblock Sending' })).toBeVisible()
-    await page.getByRole('button', { name: 'Close' }).click()
+  for (const theme of ['light', 'dark'] as const) {
+    test(`a failed email lookup action shows its error and the retry lands — ${theme}`, async ({ page }, info) => {
+      await page.emulateMedia({ colorScheme: theme })
+      const target = `admin-lkfail-${theme}-${Date.now()}@e2e.test`
+      await createUser(target, 'Email Retry Target')
+      await loginAs(page, ADMIN_EMAIL, 'Admin User')
+      await navigateTo(page, 'Site Admin')
+      await page.getByRole('link', { name: /^Users & Access/ }).click()
+      page.on('dialog', dialog => {
+        void dialog.accept(dialog.type() === 'prompt' ? 'E2E block reason' : undefined)
+      })
+      await openUserModal(page, target)
+      await page.getByRole('button', { name: 'Block Sending' }).click()
+      await expect(page.getByRole('button', { name: 'Unblock Sending' })).toBeVisible()
+      await page.getByRole('button', { name: 'Close' }).click()
 
-    // In the lookup, the same unblock fails once: the page-level alert
-    // names it, the row state is unchanged, and the retry succeeds.
-    let failuresLeft = 1
-    await page.route('**/api/admin/users/*/block-sending', route => {
-      if (route.request().method() === 'DELETE' && failuresLeft > 0) {
-        failuresLeft--
-        return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ detail: 'unblock unavailable (test)' }) })
-      }
-      return route.continue()
+      // In the lookup, the same unblock fails once: the page-level alert
+      // names it, the row state is unchanged, and the retry succeeds.
+      let failuresLeft = 1
+      await page.route('**/api/admin/users/*/block-sending', route => {
+        if (route.request().method() === 'DELETE' && failuresLeft > 0) {
+          failuresLeft--
+          return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ detail: 'unblock unavailable (test)' }) })
+        }
+        return route.continue()
+      })
+      await lookup(page, target)
+      await expect(page.getByText(/Sending blocked:/)).toContainText('Yes')
+      await page.getByRole('button', { name: 'unblock', exact: true }).click()
+      const alert = page.getByRole('alert').filter({ hasText: 'unblock unavailable' })
+      await expect(alert).toBeVisible()
+      await expectInViewport(page, alert)
+      // Scoped to the changed section, the established pattern on this
+      // page: the full admin page carries pre-existing contrast debt in
+      // unrelated sections that this package does not change.
+      expect((await new AxeBuilder({ page }).include('section:has(input[placeholder="Search by exact email..."])').withTags(AXE_TAGS).analyze()).violations).toEqual([])
+      await page.screenshot({ path: info.outputPath(`admin-lookup-unblock-failed-${theme}-mobile.png`) })
+      await expect(page.getByText(/Sending blocked:/)).toContainText('Yes')
+      // Keyboard retry: the fresh read-back shows the unblock, and the
+      // failure alert is gone — recovery feedback is current.
+      await page.getByRole('button', { name: 'unblock', exact: true }).press('Enter')
+      await expect(page.getByText(/Sending blocked:/)).toContainText('No')
+      await expect(page.getByRole('alert').filter({ hasText: 'unblock unavailable' })).toHaveCount(0)
+      await page.screenshot({ path: info.outputPath(`admin-lookup-unblock-recovered-${theme}-mobile.png`) })
     })
-    await lookup(page, target)
-    await expect(page.getByText(/Sending blocked:/)).toContainText('Yes')
-    await page.getByRole('button', { name: 'unblock', exact: true }).click()
-    await expect(page.getByRole('alert').filter({ hasText: 'unblock unavailable' })).toBeVisible()
-    await expect(page.getByText(/Sending blocked:/)).toContainText('Yes')
-    await page.getByRole('button', { name: 'unblock', exact: true }).click()
-    await expect(page.getByText(/Sending blocked:/)).toContainText('No')
-  })
+  }
+
+  for (const theme of ['light', 'dark'] as const) {
+    test(`a failed blocked-list unblock shows its error and the retry lands — ${theme}`, async ({ page }, info) => {
+      await page.emulateMedia({ colorScheme: theme })
+      const blockedAddress = `admin-listfail-${theme}-${Date.now()}@example.com`
+      await loginAs(page, ADMIN_EMAIL, 'Admin User')
+      await navigateTo(page, 'Site Admin')
+      await page.getByRole('link', { name: /^Users & Access/ }).click()
+      await page.getByPlaceholder('email@example.com').fill(blockedAddress)
+      await page.getByPlaceholder('Reason (optional)').fill('E2E list failure')
+      await page.getByPlaceholder('email@example.com').press('Enter')
+      const entry = page.locator('div', { hasText: blockedAddress })
+        .filter({ has: page.getByRole('button', { name: 'Unblock' }) }).last()
+      await expect(entry).toBeVisible()
+
+      // The blocked list's unblock fails once: the page alert names it,
+      // the entry stays, the state passes axe; the keyboard retry lands
+      // and the alert clears.
+      let failuresLeft = 1
+      await page.route('**/api/admin/blocked/*', route => {
+        if (route.request().method() === 'DELETE' && failuresLeft > 0) {
+          failuresLeft--
+          return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ detail: 'list unavailable (test)' }) })
+        }
+        return route.continue()
+      })
+      await entry.getByRole('button', { name: 'Unblock' }).click()
+      const alert = page.getByRole('alert').filter({ hasText: 'Failed to unblock email' })
+      await expect(alert).toBeVisible()
+      await expectInViewport(page, alert)
+      await expect(entry).toBeVisible()
+      expect((await new AxeBuilder({ page }).include('section:has(input[placeholder="email@example.com"])').withTags(AXE_TAGS).analyze()).violations).toEqual([])
+      await page.screenshot({ path: info.outputPath(`admin-blocked-unblock-failed-${theme}-mobile.png`) })
+      await entry.getByRole('button', { name: 'Unblock' }).press('Enter')
+      await expect(entry).toHaveCount(0)
+      await expect(page.getByRole('alert').filter({ hasText: 'Failed to unblock email' })).toHaveCount(0)
+      await page.screenshot({ path: info.outputPath(`admin-blocked-unblock-recovered-${theme}-mobile.png`) })
+    })
+  }
 
   test('admin grants and revokes content admin, read back on reopen', async ({ page }) => {
     const target = `admin-content-${Date.now()}@e2e.test`

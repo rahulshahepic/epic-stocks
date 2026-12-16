@@ -91,6 +91,30 @@ describe('UserDetailModal action failures', () => {
     expect(unblock).toHaveBeenCalledWith(42)
     expect(screen.getByText(/Sending invitations:/)).toHaveTextContent('Allowed')
   })
+
+  it('a failed unblock retried to success clears the failure in the dialog and on the page', async () => {
+    const unblocked = { ...detail, sending_blocked: false, sending_block_reason: null }
+    vi.spyOn(api, 'adminUserDetail')
+      .mockResolvedValueOnce(detail)
+      .mockResolvedValue(unblocked)
+    vi.spyOn(api, 'adminUnblockSending')
+      .mockRejectedValueOnce(new Error('unblock unavailable'))
+      .mockResolvedValue(undefined)
+    const onError = renderModal()
+    const dialog = screen.getByRole('dialog')
+    await userEvent.click(await screen.findByRole('button', { name: 'Unblock Sending' }))
+    await waitFor(() => expect(onError).toHaveBeenCalledWith('unblock unavailable'))
+    expect(within(dialog).getByRole('alert')).toHaveTextContent('unblock unavailable')
+    await userEvent.click(screen.getByRole('button', { name: 'Unblock Sending' }))
+    expect(await screen.findByRole('button', { name: 'Block Sending' })).toBeInTheDocument()
+    // The recovery retires the failure in both scopes: no in-dialog
+    // alert remains, and the page copy was cleared after the failure
+    // was recorded (the last onError call is the clear).
+    expect(within(dialog).queryByRole('alert')).not.toBeInTheDocument()
+    const calls = onError.mock.calls.map(([message]) => message)
+    expect(calls.lastIndexOf('')).toBeGreaterThan(calls.indexOf('unblock unavailable'))
+    expect(screen.getByText(/Sending invitations:/)).toHaveTextContent('Allowed')
+  })
 })
 
 const lookupResult: EmailLookupResult = {
@@ -166,6 +190,27 @@ describe('EmailLookup action failures', () => {
     })
     expect(screen.queryByRole('button', { name: 'clear' })).not.toBeInTheDocument()
   })
+
+  it('a failed unblock-sending retried to success clears the recorded failure', async () => {
+    runLookup.onError = vi.fn()
+    const unblocked = { ...lookupResult, sending_blocked: false, sending_block_id: null }
+    vi.spyOn(api, 'adminEmailLookup')
+      .mockResolvedValueOnce(lookupResult)
+      .mockResolvedValue(unblocked)
+    vi.spyOn(api, 'adminUnblockSending')
+      .mockRejectedValueOnce(new Error('unblock unavailable'))
+      .mockResolvedValue(undefined)
+    await runLookup()
+    const row = screen.getByText(/Sending blocked:/).closest('p')!
+    await userEvent.click(within(row).getByRole('button', { name: 'unblock' }))
+    await waitFor(() => expect(runLookup.onError).toHaveBeenCalledWith('unblock unavailable'))
+    await userEvent.click(within(screen.getByText(/Sending blocked:/).closest('p')!).getByRole('button', { name: 'unblock' }))
+    await waitFor(() => {
+      expect(screen.getByText(/Sending blocked:/).closest('p')).toHaveTextContent('No')
+    })
+    const calls = runLookup.onError.mock.calls.map(([message]) => message)
+    expect(calls.lastIndexOf('')).toBeGreaterThan(calls.indexOf('unblock unavailable'))
+  })
 })
 
 describe('BlockedEmails action failures', () => {
@@ -188,6 +233,21 @@ describe('BlockedEmails action failures', () => {
     render(<BlockedEmails blocked={[entry]} onChanged={onChanged} onError={vi.fn()} />)
     await userEvent.click(screen.getByRole('button', { name: 'Unblock' }))
     await waitFor(() => expect(onChanged).toHaveBeenCalled())
+  })
+
+  it('a failed unblock retried to success clears the recorded failure', async () => {
+    const onChanged = vi.fn()
+    const onError = vi.fn()
+    vi.spyOn(api, 'adminUnblock')
+      .mockRejectedValueOnce(new Error('nope'))
+      .mockResolvedValue(undefined)
+    render(<BlockedEmails blocked={[entry]} onChanged={onChanged} onError={onError} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Unblock' }))
+    await waitFor(() => expect(onError).toHaveBeenCalledWith('Failed to unblock email'))
+    await userEvent.click(screen.getByRole('button', { name: 'Unblock' }))
+    await waitFor(() => expect(onChanged).toHaveBeenCalled())
+    const calls = onError.mock.calls.map(([message]) => message)
+    expect(calls.lastIndexOf('')).toBeGreaterThan(calls.indexOf('Failed to unblock email'))
   })
 
   it('a failed block reports the error and keeps the typed address', async () => {

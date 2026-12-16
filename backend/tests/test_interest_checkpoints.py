@@ -1,6 +1,8 @@
 """Statement anchors are optional, dated, per-loan uncapitalized balances."""
 from datetime import date
 
+import pytest
+
 from app.loan_projection import project, outstanding_at_stop
 from tests.test_loan_projection import _loan
 from tests.conftest import register_user
@@ -102,6 +104,84 @@ def test_connector_preview_apply_readback(client):
     rows = client.get('/api/loan-interest-checkpoints').json()
     assert rows[0]['accrued_interest'] == 330
     assert mcp.call('list_interest_checkpoints')['checkpoints'][0]['id'] == rows[0]['id']
+
+
+@pytest.mark.parametrize("channel", ["http", "mcp"])
+def test_checkpoint_lifecycle_reconciles_dated_dashboard(client, channel):
+    loan = setup_account(client)
+    mcp = Mcp(client)
+    path = "/api/loan-interest-checkpoints"
+    cutoff = "2025-11-01"
+    body = {**checkpoint_body(loan), "statement_date": "2025-11-03",
+            "accrued_through": cutoff, "accrued_interest": 350}
+
+    def read_rows():
+        rows = client.get(path).json()
+        assert mcp.call("list_interest_checkpoints")["checkpoints"] == rows
+        return rows
+
+    def dashboard(day):
+        response = client.get(f"/api/dashboard?as_of={day}&include_charts=false")
+        assert response.status_code == 200
+        return response.json()
+
+    def check_balance(anchor, *, has_statement):
+        # The fictional loan accrues exactly one dollar per day.
+        for day, expected in [("2025-10-01", 273), (cutoff, anchor), ("2025-11-15", anchor + 14)]:
+            data = dashboard(day)
+            assert data["accrued_unbooked_interest"] == expected
+            assert data["net_equity"] == data["total_stock_value"] - data["outstanding_loan_balance"] - expected
+            status = data["interest_reconciliation"]
+            reconciled = has_statement and day >= cutoff
+            assert status["status"] == ("reconciled" if reconciled else "calculated")
+            assert status["reconciled_through"] == (cutoff if reconciled else None)
+
+    def apply(action, **fields):
+        changes = [{"kind": "interest_checkpoint", "action": action, **fields}]
+        before = read_rows()
+        preview = mcp.call("apply_changes", changes=changes)
+        assert preview["applied"] is False
+        assert read_rows() == before
+        assert mcp.call("apply_changes", changes=changes, confirm=preview["confirm"])["applied"]
+
+    check_balance(304, has_statement=False)
+    if channel == "http":
+        assert client.post(path, json=body).status_code == 201
+    else:
+        apply("create", values=body)
+    original, = read_rows()
+    assert original["accrued_interest"] == 350
+    check_balance(350, has_statement=True)
+
+    url = f"{path}/{original['id']}"
+    key = {"id": original["id"], "version": original["version"]}
+    correction = {"accrued_interest": 320}
+    if channel == "http":
+        update = {**correction, "version": original["version"]}
+        assert client.put(url, json=update).status_code == 200
+        assert client.put(url, json={**update, "accrued_interest": 399}).status_code == 409
+    else:
+        apply("update", **key, values=correction)
+        stale = {"kind": "interest_checkpoint", "action": "delete", **key}
+        assert "changed" in mcp.error("apply_changes", changes=[stale])
+    corrected, = read_rows()
+    assert corrected["id"] == original["id"]
+    assert corrected["version"] > original["version"]
+    assert corrected["accrued_interest"] == 320
+    check_balance(320, has_statement=True)
+
+    # A statement matching the estimate still changes the source of truth.
+    apply("update", id=corrected["id"], version=corrected["version"], values={"accrued_interest": 304})
+    matched, = read_rows()
+    assert matched["accrued_interest"] == 304
+    check_balance(304, has_statement=True)
+
+    if channel == "http":
+        assert client.delete(url).status_code == 204
+    else:
+        apply("delete", id=matched["id"], version=matched["version"])
+    assert read_rows() == []
+    check_balance(304, has_statement=False)
 
 
 def test_validation_and_ownership(client, make_client):

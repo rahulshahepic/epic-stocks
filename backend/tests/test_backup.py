@@ -72,9 +72,10 @@ class FakeS3(BaseHTTPRequestHandler):
         return True
 
     def do_PUT(self):
+        # Drain uploads before replying so the client sees the injected HTTP failure.
+        body = self.rfile.read(int(self.headers["Content-Length"]))
         if not self._authorized():
             return
-        body = self.rfile.read(int(self.headers["Content-Length"]))
         assert hashlib.sha256(body).hexdigest() == self.headers["x-amz-content-sha256"]
         self.objects[self._key()] = body
         self.log.append(("PUT", self._key()))
@@ -750,3 +751,92 @@ def test_marker_retention_follows_actual_archives_through_retry(host, tmp_path, 
     kept = protocol.read_entries(path)
     assert len(kept) == 7
     assert protocol.subject_hash("google", "new") in {e["subject_hash"] for e in kept}
+
+
+@pytest.mark.parametrize("failure", ["PUT", "HEAD", "GET"])
+def test_admin_tracks_host_retry_and_restore_across_destination_change(host, tmp_path, monkeypatch, client, failure):
+    from tests.test_backup_admin import SETTINGS, admin_login
+
+    deploy, env, status = host
+    controls = tmp_path / "controls"
+    controls.mkdir()
+    snapshot = tmp_path / "host.json"
+    monkeypatch.setenv("APP_ENV", "staging")
+    monkeypatch.setenv("ADMIN_EMAIL", "admin@example.com")
+    monkeypatch.setenv("BACKUP_SETTINGS_DIR", str(controls))
+    monkeypatch.setenv("DIAGNOSTICS_HOST_FILE", str(snapshot))
+    monkeypatch.setattr(collector, "command", lambda args: None)
+    store = backup.Store
+    stores = []
+
+    def local_store(endpoint, bucket, key, secret):
+        assert bucket == ("replacement-backups" if stores else SETTINGS["bucket"])
+        stores.append(store(env["BACKUP_S3_ENDPOINT"], bucket, key, secret))
+        return stores[-1]
+
+    monkeypatch.setattr(backup, "Store", local_store)
+    admin_login(client)
+    url = "/api/admin/backups"
+    start = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(minutes=3)
+
+    def collect():
+        collector.collect("staging", snapshot, status)
+        response = client.get(url)
+        assert response.status_code == 200
+        for secret in (env["BACKUP_SECRET_ACCESS_KEY"], "THE-KEK"):
+            assert secret not in snapshot.read_text() and secret not in response.text
+        return response.json()
+
+    def fire(minute):
+        backup.run("staging", deploy, status, env=env, now=start + timedelta(minutes=minute),
+                   cmd=dump_cmd(), settings_path=controls / "settings.json")
+
+    def confirm(run_id):
+        return client.post(url + "/restore-test", json={"run_id": run_id, "confirmed": True})
+
+    assert client.put(url + "/settings", json=SETTINGS).status_code == 200
+    fire(0)
+    first = collect()
+    old = start.strftime(backup.STAMP_FORMAT)
+    assert first["state"] == "succeeded" and first["backup"]["last_success_run"] == old
+    assert confirm(old).status_code == 200
+    receipt = (controls / "restore-test.json").read_bytes()
+    replacement = {**SETTINGS, "bucket": "replacement-backups", "expected_revision": first["revision"]}
+    changed = client.put(url + "/settings", json=replacement).json()
+    assert changed["state"] == "pending" and changed["restore_test"] is None
+    assert confirm(old).status_code == 400
+    assert client.post(url + "/run").json() == {"queued": True}
+    assert set(json.loads((controls / "request.json").read_text())) == {"requested_at_utc"}
+
+    FakeS3.fail = {failure}
+    attempt = (start + timedelta(minutes=1)).strftime(backup.STAMP_FORMAT)
+    if failure == "GET":  # Retention inventory failed after the manifest was published.
+        fire(1)
+        result = collect()
+        assert result["state"] == "succeeded" and result["backup"]["prune_error"]
+        assert result["backup"]["last_success_run"] == attempt
+        assert f"staging/{attempt}/manifest.json" in FakeS3.objects
+    else:
+        with pytest.raises(backup.BackupError, match=f"{failure} failed: HTTP 500"):
+            fire(1)
+        result = collect()
+        assert result["state"] == "failed" and result["backup"]["error"]
+        assert result["backup"]["last_success_run"] == old
+        assert f"staging/{attempt}/manifest.json" not in FakeS3.objects
+        assert confirm(attempt).status_code == 400
+    assert result["revision"] == changed["revision"] and result["restore_test"] is None
+    assert confirm(old).status_code == 400
+    assert (controls / "restore-test.json").read_bytes() == receipt
+
+    FakeS3.fail.clear()
+    fire(2)
+    recovered = collect()
+    latest = (start + timedelta(minutes=2)).strftime(backup.STAMP_FORMAT)
+    assert recovered["state"] == "succeeded" and recovered["backup"]["last_success_run"] == latest
+    assert recovered["backup"]["error"] is None and recovered["backup"]["prune_error"] is None
+    assert recovered["restore_test"] is None and confirm(attempt).status_code == 400
+    dest = tmp_path / "verified"
+    backup.fetch(stores[-1], "staging", latest, dest)
+    assert {p.name for p in dest.iterdir()} == {"manifest.json", "database.dump.age", "secrets.tar.age"}
+    assert confirm(latest).status_code == 200
+    assert collect()["restore_test"]["run_id"] == latest

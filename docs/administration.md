@@ -86,6 +86,10 @@ Click any user in the list to open a detail card:
 | **Rotate encryption key** | Generates a new master key, re-wraps all per-user keys, smoke-tests, and persists to the database. Propagates to all replicas automatically within seconds — no deploy or env var change needed. On PostgreSQL, rotation includes accounts created while the recovery snapshot was saved. New key creation may briefly wait for rotation to finish. The new master key and all wrapped user keys commit together. A failed check rolls back the changes. Check rotation status before retrying. An existing recovery snapshot blocks a new rotation. |
 | **Restore from snapshot** | Appears when an interrupted rotation left a snapshot in the database. Recovers from a crash without SSH access. |
 
+Enabling maintenance always asks first, and the toggle stays disabled while the prompt is open, so only the explicit **Confirm enable** can take the site down; focus starts on **Cancel**. Disabling never asks.
+
+![The maintenance confirmation prompt on a phone](../screenshots/admin-maintenance-confirm-light-mobile.png)
+
 ### Backups (admin)
 
 Admin → **Backups** shows the last attempt and successful upload, backup age, encrypted sizes, duration, host-credential readiness and safe failure details. Retention failures have their own warning: a completed upload stays successful, while old backups may accumulate. Status becomes unavailable when the host collector is stale instead of displaying an old green result.

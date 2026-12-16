@@ -30,7 +30,8 @@ describe('DangerZone maintenance confirmation', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Enable maintenance mode?')
     expect(setMaintenance).not.toHaveBeenCalled()
     expect(props.setMaintenanceActive).not.toHaveBeenCalled()
-    expect(screen.getByRole('button', { name: 'Confirm enable' })).toHaveFocus()
+    // Focus enters on the safe action, never on Confirm enable.
+    expect(screen.getByRole('button', { name: 'Cancel' })).toHaveFocus()
     await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     expect(setMaintenance).not.toHaveBeenCalled()
@@ -56,6 +57,31 @@ describe('DangerZone maintenance confirmation', () => {
     await waitFor(() => expect(props.onError).toHaveBeenCalledWith('Failed to toggle maintenance mode'))
     expect(screen.getByRole('alert')).toBeInTheDocument()
     expect(props.setMaintenanceActive).not.toHaveBeenCalled()
+  })
+
+  it('repeated activation of the opener can never enable: the prompt open disables it', async () => {
+    const setMaintenance = vi.spyOn(api, 'adminSetMaintenance')
+    renderZone(false)
+    const toggle = screen.getByRole('button', { name: 'Enable Maintenance' })
+    await userEvent.click(toggle)
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    expect(toggle).toBeDisabled()
+    // A second pointer activation lands nowhere: the button is
+    // disabled, so user-event cannot click it, and no call is made.
+    await userEvent.click(toggle).catch(() => {})
+    expect(setMaintenance).not.toHaveBeenCalled()
+    expect(screen.getByRole('alert')).toBeInTheDocument()
+  })
+
+  it('holding Enter on the opener opens the prompt and enables nothing', async () => {
+    const setMaintenance = vi.spyOn(api, 'adminSetMaintenance')
+    renderZone(false)
+    const toggle = screen.getByRole('button', { name: 'Enable Maintenance' })
+    toggle.focus()
+    // The first Enter opens the prompt and focus moves to Cancel, so
+    // the repeats land on the safe action and simply close it again.
+    await userEvent.keyboard('{Enter>2/}')
+    expect(setMaintenance).not.toHaveBeenCalled()
   })
 
   it('disabling stays one click, with no prompt', async () => {

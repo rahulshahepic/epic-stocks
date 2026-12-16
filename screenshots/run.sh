@@ -88,7 +88,12 @@ echo "    Both services ready."
 echo "==> Capturing screenshots..."
 cd frontend
 SCREENSHOT_EMAIL="demo@example.com" SCREENSHOT_BASE_URL="http://localhost:5173" \
-  npx playwright test --project=main ${PLAYWRIGHT_SPECS:-e2e/screenshots.spec.ts} ${GREP:+-g "$GREP"} 2>&1
+  PROJECT=main
+  case "${PLAYWRIGHT_SPECS:-}" in
+    *epic-mode*) PROJECT=epic-mode ;;
+    *admin-maintenance*) PROJECT=global-admin ;;
+  esac
+  npx playwright test --project=$PROJECT ${PLAYWRIGHT_SPECS:-e2e/screenshots.spec.ts} ${GREP:+-g "$GREP"} 2>&1
 cd ..
 
 echo "==> Done. Screenshots:"

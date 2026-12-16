@@ -26,31 +26,40 @@ export function DangerZone({
   const [maintenanceLoading, setMaintenanceLoading] = useState(false)
   const [maintenanceConfirm, setMaintenanceConfirm] = useState(false)
   const enableButtonRef = useRef<HTMLButtonElement>(null)
-  const confirmEnableRef = useRef<HTMLButtonElement>(null)
+  const cancelEnableRef = useRef<HTMLButtonElement>(null)
   const confirmSeenRef = useRef(false)
 
   // Enabling maintenance takes the whole site's financial data offline,
   // so it confirms first (disabling stays one click: it is the recovery
-  // path). Focus enters the prompt on open and returns to the toggle
-  // when the prompt closes, once the toggle is enabled again.
+  // path). While the prompt is open the opener is disabled, so no
+  // repeated activation of it — pointer or keyboard — can reach the
+  // enable call; Confirm enable is the only path. Focus enters the
+  // prompt on its safe action (Cancel), never on the destructive one,
+  // and returns to the toggle when the prompt closes, once the toggle
+  // is enabled again.
   useEffect(() => {
     if (maintenanceConfirm) {
       confirmSeenRef.current = true
-      confirmEnableRef.current?.focus()
+      cancelEnableRef.current?.focus()
     } else if (confirmSeenRef.current && !maintenanceLoading) {
       confirmSeenRef.current = false
       enableButtonRef.current?.focus()
     }
   }, [maintenanceConfirm, maintenanceLoading])
 
-  async function toggleMaintenance() {
-    if (!maintenanceActive && !maintenanceConfirm) {
+  /** The opener: opens the confirmation, or disables when on. */
+  function handleToggleClick() {
+    if (maintenanceActive) {
+      void setMaintenance(false)
+    } else if (!maintenanceConfirm) {
       setMaintenanceConfirm(true)
-      return
     }
+  }
+
+  async function setMaintenance(next: boolean) {
     setMaintenanceLoading(true)
     try {
-      const res = await api.adminSetMaintenance(!maintenanceActive)
+      const res = await api.adminSetMaintenance(next)
       setMaintenanceConfirm(false)
       setMaintenanceActive(res.active)
     } catch {
@@ -82,8 +91,8 @@ export function DangerZone({
           </div>
           <button
             ref={enableButtonRef}
-            disabled={maintenanceActive === null || maintenanceLoading}
-            onClick={() => void toggleMaintenance()}
+            disabled={maintenanceActive === null || maintenanceLoading || maintenanceConfirm}
+            onClick={handleToggleClick}
             className={`ml-4 shrink-0 rounded-md px-3 py-1.5 text-xs font-semibold text-white transition-colors disabled:opacity-50 ${
               maintenanceActive
                 ? 'bg-green-700 hover:bg-green-800'
@@ -110,12 +119,12 @@ export function DangerZone({
               Enable maintenance mode? Financial data becomes unavailable for
               everyone until you turn it off. Sign-in and admin stay accessible.
             </p>
-            <button ref={confirmEnableRef} disabled={maintenanceLoading}
-              onClick={() => void toggleMaintenance()}
+            <button disabled={maintenanceLoading}
+              onClick={() => void setMaintenance(true)}
               className="mt-2 min-h-11 px-3 text-xs font-semibold text-red-700 underline disabled:opacity-50 dark:text-red-300">
               Confirm enable
             </button>
-            <button disabled={maintenanceLoading} onClick={() => setMaintenanceConfirm(false)}
+            <button ref={cancelEnableRef} disabled={maintenanceLoading} onClick={() => setMaintenanceConfirm(false)}
               className="mt-2 min-h-11 px-3 text-xs underline disabled:opacity-50">
               Cancel
             </button>

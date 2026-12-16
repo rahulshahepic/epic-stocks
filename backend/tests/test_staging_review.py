@@ -304,3 +304,18 @@ def test_local_ci_browser_can_pair_only_pr_fixture(stage, db_session, monkeypatc
         assert pair_browser(stage, token, account, pair)["account_id"] == account
         assert finish(browser, pair, "http://127.0.0.1:8000").status_code == 303
         assert browser.get("/api/me").json()["test_user_account"]["id"] == account
+
+
+def test_full_staging_admin_catalog_has_discovery_headroom(stage):
+    token = _connect_admin(stage, [TEST_SCOPE, "admin:read", "admin:write",
+                                   "admin:operate", "admin:reports:sensitive"])["access_token"]
+    tools = _rpc(stage, token, "tools/list")["tools"]
+    names = {tool["name"] for tool in tools}
+    print(f"Full staging Admin MCP tool catalog: {len(names)} tools")
+    # Keep headroom below clients that expose at most 128 tools.
+    assert len(names) == len(tools)
+    assert len(names) <= 124
+    assert {"admin_prepare_review_account", "admin_pair_review_browser",
+            "admin_manage_grant_template", "admin_manage_bonus_variant",
+            "admin_manage_loan_rate", "admin_manage_loan_refinance",
+            "admin_deployment_status", "admin_set_report_status", "admin_private_report"} <= names

@@ -516,8 +516,8 @@ def check_user_milestone(db: Session):
 def send_admin_daily_digest(today: date | None = None):
     """Send a daily system health digest to admins.
 
-    In multi-replica deployments, uses a PostgreSQL advisory lock so only one
-    replica sends the digest per firing.
+    The scheduler holds the digest lock on a dedicated connection across
+    recipient commits. A pooled session cannot retain that lock across commits.
     """
     from scaffold.auth import get_admin_emails
     from scaffold.email_sender import send_email, email_configured
@@ -531,16 +531,7 @@ def send_admin_daily_digest(today: date | None = None):
         return
 
     db = SessionLocal()
-    lock_acquired = False
     try:
-        import database as _db_module
-        from sqlalchemy import text as _text
-        if not _db_module._is_sqlite:
-            lock_acquired = db.execute(_text("SELECT pg_try_advisory_lock(333333333)")).scalar()
-            if not lock_acquired:
-                db.close()
-                return  # another replica is running this job
-
         now = datetime.now(timezone.utc)
         yesterday = now - timedelta(days=1)
 
@@ -578,6 +569,7 @@ def send_admin_daily_digest(today: date | None = None):
 </div>"""
 
         day = today or now.date()
+        failures = 0
         for admin_email in sorted(admin_emails):
             # A partial provider failure should retry only the recipients who
             # have not had a successful send recorded for this UTC day.
@@ -586,23 +578,19 @@ def send_admin_daily_digest(today: date | None = None):
             state = db.get(SystemSettings, key)
             if state and state.value >= day.isoformat():
                 continue
-            if not send_email(admin_email, subject, text, html):
-                raise RuntimeError("Admin digest email delivery failed")
+            try:
+                sent = send_email(admin_email, subject, text, html)
+            except Exception:
+                sent = False
+            if not sent:
+                failures += 1
+                continue
             if state is None:
                 db.add(SystemSettings(key=key, value=day.isoformat()))
             else:
                 state.value = day.isoformat()
             db.commit()
-    except Exception:
-        logger.exception("Error sending admin daily digest")
-        raise
+        if failures:
+            raise RuntimeError(f"Admin digest email delivery failed for {failures} recipient(s)")
     finally:
-        # Explicitly release the advisory lock so it doesn't persist on pooled connections
-        if lock_acquired:
-            try:
-                from sqlalchemy import text as _text
-                db.execute(_text("SELECT pg_advisory_unlock(333333333)"))
-                db.commit()
-            except Exception:
-                pass
         db.close()

@@ -216,3 +216,117 @@ def test_last_notified_at_column_exists(client, db_session):
     db_session.commit()
     db_session.refresh(user)
     assert user.last_notified_at is not None
+
+
+@pytest.mark.parametrize("provider", ["smtp", "resend", "false"])
+def test_digest_attempts_every_admin_and_retries_only_failures(client, db_session, monkeypatch, provider):
+    from datetime import timedelta
+    import hashlib
+    import smtplib
+    import httpx
+    import scheduled_jobs as jobs
+    from scaffold.models import SystemSettings
+
+    now = datetime(2026, 10, 17, 8, tzinfo=timezone.utc)
+    addresses = [f"{name}@example.com" for name in "abcd"]
+    monkeypatch.setenv("ADMIN_EMAIL", ";".join(addresses))
+    monkeypatch.setattr(jobs, "_JOBS", tuple(job for job in jobs._JOBS if job[0] == "admin_digest"))
+    attempts = []
+
+    def deliver(address):
+        attempts.append(address)
+        return address in addresses[::2] or attempts.count(address) > 1
+
+    if provider == "smtp":
+        monkeypatch.setenv("EMAIL_PROVIDER", "smtp")
+        monkeypatch.setenv("SMTP_HOST", "smtp.example.com")
+        monkeypatch.setenv("SMTP_FROM", "test@example.com")
+        smtp = MagicMock()
+        monkeypatch.setattr(smtplib, "SMTP", smtp)
+
+        def sendmail(sender, recipients, message):
+            if not deliver(recipients[0]):
+                raise smtplib.SMTPRecipientsRefused({recipients[0]: (450, b"unavailable")})
+            return {}
+
+        smtp.return_value.__enter__.return_value.sendmail.side_effect = sendmail
+    elif provider == "resend":
+        monkeypatch.setenv("EMAIL_PROVIDER", "resend")
+        monkeypatch.setenv("RESEND_API_KEY", "test")
+        monkeypatch.setenv("RESEND_FROM", "test@example.com")
+
+        def post(url, *, json, **kwargs):
+            status = 200 if deliver(json["to"][0]) else 503
+            return httpx.Response(status, request=httpx.Request("POST", url))
+
+        monkeypatch.setattr(httpx, "post", post)
+    else:
+        monkeypatch.setattr("scaffold.email_sender.email_configured", lambda: True)
+        monkeypatch.setattr("scaffold.email_sender.send_email", lambda address, *_: deliver(address))
+
+    def completed(key):
+        db_session.expire_all()
+        marker = db_session.get(SystemSettings, f"scheduled:admin_digest:{key}last_completed")
+        return marker.value if marker else None
+
+    assert jobs.run_due(now)["admin_digest"] == "failed"
+    assert attempts == addresses
+    assert completed("") is None
+    for address in addresses:
+        recipient = hashlib.sha256(address.encode()).hexdigest()
+        expected = "2026-10-17" if address in addresses[::2] else None
+        assert completed(f"recipient:{recipient}:") == expected
+    assert jobs.run_due(now + timedelta(minutes=15))["admin_digest"] == "completed"
+    assert completed("") == "2026-10-17"
+    assert jobs.run_due(now + timedelta(minutes=30))["admin_digest"] == "already_done_or_running"
+    assert attempts == addresses + addresses[1::2]
+    assert jobs.run_due(now + timedelta(days=1))["admin_digest"] == "completed"
+    assert attempts == addresses + addresses[1::2] + addresses
+
+
+def test_digest_scheduler_owns_lock_through_failure_and_retry(monkeypatch):
+    import database
+    import scheduled_jobs as jobs
+    from sqlalchemy import create_engine, text
+
+    url = os.getenv("TEST_POSTGRES_URL")
+    if not url:
+        pytest.skip("CI supplies TEST_POSTGRES_URL")
+    from scaffold import notifications
+    from sqlalchemy.orm import sessionmaker
+
+    engine = create_engine(url)
+    database.Base.metadata.create_all(engine)
+    sessions = sessionmaker(bind=engine)
+    monkeypatch.setattr(database, "SessionLocal", sessions)
+    monkeypatch.setattr(notifications, "SessionLocal", sessions)
+    monkeypatch.setattr(database, "engine", engine)
+    monkeypatch.setattr(database, "_is_sqlite", False)
+    monkeypatch.setenv("ADMIN_EMAIL", "a@example.com;b@example.com")
+    monkeypatch.setattr("scaffold.email_sender.email_configured", lambda: True)
+    name, _, lock_id, action = next(job for job in jobs._JOBS if job[0] == "admin_digest")
+    day = date(2026, 10, 17)
+    attempts = []
+    try:
+        with engine.connect() as other:
+            def deliver(address, *_):
+                attempts.append(address)
+                assert not jobs._run_once(name, day, lock_id, action)
+                return len(attempts) != 2
+
+            monkeypatch.setattr("scaffold.email_sender.send_email", deliver)
+            lock = text("SELECT pg_try_advisory_xact_lock(:key)")
+            assert other.scalar(lock, {"key": lock_id})
+            assert not jobs._run_once(name, day, lock_id, action)
+            assert not attempts
+            other.rollback()
+            # Metrics aggregation uses this unrelated lock. It must not suppress the digest.
+            assert other.scalar(lock, {"key": 333333333})
+            with pytest.raises(RuntimeError, match="delivery failed for 1"):
+                jobs._run_once(name, day, lock_id, action)
+            assert jobs._run_once(name, day, lock_id, action)
+            assert attempts == ["a@example.com", "b@example.com", "b@example.com"]
+            assert other.scalar(lock, {"key": lock_id})
+    finally:
+        database.Base.metadata.drop_all(engine)
+        engine.dispose()

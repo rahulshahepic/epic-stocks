@@ -5,6 +5,70 @@ import { loginAs, resetUserData } from './helpers'
 const tags = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']
 for (const theme of ['light', 'dark'] as const) {
   for (const size of ['mobile', 'desktop'] as const) {
+    test(`refinance a loan and move its repayment — ${theme} ${size}`, async ({ page }, info) => {
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' })
+      await loginAs(page, `refi-${theme}-${size}-${info.retry}@e2e.test`)
+      await resetUserData(page)
+      if (size === 'desktop') await page.setViewportSize({ width: 1280, height: 900 })
+      await expect(await page.request.post('/api/grants', { data: {
+        year: 2023, type: 'Purchase', shares: 1000, price: 20, exercise_date: '2023-01-01',
+        vest_start: '2023-12-31', periods: 1, dp_shares: 0, election_83b: true,
+      } })).toBeOK()
+      await expect(await page.request.post('/api/prices', { data: { effective_date: '2023-01-01', price: 20, is_estimate: false } })).toBeOK()
+      const original = await page.request.post('/api/loans', { data: {
+        grant_year: 2023, grant_type: 'Purchase', loan_type: 'Purchase', loan_year: 2023,
+        amount: 2000, interest_rate: 0, due_date: '2040-12-31', loan_number: 'OLD',
+      } })
+      await expect(original).toBeOK()
+      const { id } = await original.json()
+      const sales = async () => (await page.request.get('/api/sales')).json()
+      expect(await sales()).toMatchObject([{ loan_id: id, is_generated: true, date: '2040-12-31' }])
+
+      await page.goto('/loans')
+      await page.getByRole('button', { name: '+ Loan', exact: true }).click()
+      await page.getByLabel('Grant Year').fill('2023')
+      await page.getByLabel('Loan Type').selectOption('Purchase')
+      await page.getByLabel('Loan Year').fill('2025')
+      await page.getByLabel('Loan Number').fill('NEW')
+      await page.getByLabel('Amount', { exact: true }).fill('2100')
+      await page.getByLabel('Interest Rate (%)').fill('0')
+      await page.getByLabel('Due Date').fill('2045-12-31')
+      const selector = page.getByRole('combobox', { name: /Refinances loan/ })
+      const warning = page.getByText(/The old loan will be marked/)
+      await expect(selector).toHaveValue('')
+      await expect(selector.getByRole('option', { name: /OLD/ })).toHaveAttribute('value', String(id))
+      await page.getByLabel('Sell shares to repay this loan').focus()
+      await page.keyboard.press('Shift+Tab')
+      await expect(selector).toBeFocused()
+      await selector.press('ArrowDown')
+      await expect(warning).toBeVisible()
+      await selector.press('ArrowUp')
+      await expect(warning).toBeHidden()
+      await selector.press('ArrowDown')
+      await expect(selector).toHaveValue(String(id))
+      await page.getByLabel('Sell shares to repay this loan').check()
+      expect((await new AxeBuilder({ page }).withTags(tags).analyze()).violations).toEqual([])
+      await page.getByRole('button', { name: 'Save', exact: true }).click()
+      await expect(page.getByText('2 loans', { exact: true })).toBeVisible()
+      await page.reload()
+      const rows = page.locator(size === 'desktop' ? 'tbody tr:visible' : 'div.shadow-card:visible')
+      const old = rows.filter({ hasText: '2040' })
+      const replacement = rows.filter({ hasText: '2045' })
+      await expect(old.getByText('Refinanced', { exact: true })).toBeVisible()
+      await expect(old.getByRole('button', { name: 'Calculate repayment' })).toHaveCount(0)
+      await expect(replacement.getByRole('button', { name: 'Calculate repayment' })).toBeVisible()
+      const loans = await (await page.request.get('/api/loans')).json()
+      const saved = loans.find((loan: { loan_number: string }) => loan.loan_number === 'NEW')
+      expect(saved).toMatchObject({ refinances_loan_id: id, amount: 2100 })
+      expect(await sales()).toMatchObject([{ loan_id: saved.id, is_generated: true, date: '2045-12-31' }])
+      expect((await new AxeBuilder({ page }).withTags(tags).analyze()).violations).toEqual([])
+      await page.screenshot({ path: info.outputPath(`loan-payoff-refinanced-${theme}-${size}.png`), fullPage: true })
+      await replacement.getByRole('button', { name: 'Edit', exact: true }).click()
+      await expect(selector).toHaveValue(String(id))
+      await expect(selector.getByRole('option', { name: /OLD.*refinanced/ })).toHaveCount(1)
+      await expect(selector.getByRole('option', { name: /NEW/ })).toHaveCount(0)
+    })
+
     test(`confirm and protect a real loan payoff — ${theme} ${size}`, async ({ page }, info) => {
       await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' })
       await loginAs(page, `payoff-${theme}-${size}-${info.retry}@e2e.test`)

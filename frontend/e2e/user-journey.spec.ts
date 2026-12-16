@@ -85,7 +85,7 @@ test.describe('Sales journey', () => {
     await page.getByRole('button', { name: 'Edit sale' }).first().click()
     await expect(page.getByText('Edit Sale')).toBeVisible()
     await page.getByLabel('Shares to sell', { exact: true }).fill('250')
-    await page.getByRole('button', { name: 'Save' }).click()
+    await page.getByRole('button', { name: 'Save', exact: true }).click()
     await expect(page.getByText('1 sales')).toBeVisible()
 
     // Delete via pencil → edit form → Delete sale button

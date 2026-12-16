@@ -430,7 +430,7 @@ jobs:
             if [ "$i" -eq 60 ]; then exit 1; fi
             sleep 1
           done
-          rm -f screenshots/staging-seed-*.png screenshots/staging-connect-ai-*.png screenshots/staging-workspace-reset-*.png
+          rm -f screenshots/staging-seed-*.png screenshots/staging-connect-ai-*.png screenshots/staging-workspace-reset-*.png screenshots/staging-review-pair-*.png screenshots/staging-admin-review-consent-*.png
           cd frontend
           npx playwright test --reporter=dot,../scripts/browser-evidence.cjs --project=main e2e/staging-mcp.spec.ts --workers=1
       - name: Upload staging workspace screenshots
@@ -444,6 +444,8 @@ jobs:
             screenshots/staging-seed-*.png
             screenshots/staging-connect-ai-*.png
             screenshots/staging-workspace-reset-*.png
+            screenshots/staging-review-pair-*.png
+            screenshots/staging-admin-review-consent-*.png
             screenshots/settings-light-mobile.png
             screenshots/settings-dark-mobile.png
           if-no-files-found: error

@@ -17,11 +17,16 @@ const SCOPE_LABELS: Record<string, string> = {
   'admin:write': 'Change site settings with limited permissions',
   'admin:operate': 'Operate Site Admin and Content Admin directly',
   'admin:reports:sensitive': 'Read separately consented private support material',
+  'admin:staging:test': 'Staging test account access — fictional accounts only',
+  'admin:review': 'Legacy staging test access — reconnect',
+  'admin:review:codex': 'Legacy staging test access — reconnect',
+  'admin:review:claude': 'Legacy staging test access — reconnect',
+  'admin:review:muse': 'Legacy staging test access — reconnect',
 }
 
 // The scopes that let an assistant leave something behind, so the summary
 // above can stop promising read-only for a connection that holds one.
-const WRITING_SCOPES = ['comp:write', 'import:propose', 'equity:write', 'admin:write', 'admin:operate']
+const WRITING_SCOPES = ['comp:write', 'import:propose', 'equity:write', 'admin:write', 'admin:operate', 'admin:staging:test']
 
 function formatWhen(value: string | null): string {
   if (!value) return ''

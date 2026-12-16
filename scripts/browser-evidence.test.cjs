@@ -29,7 +29,7 @@ function setup(t, phase) {
   return { reporter, capture, attempt, dir, log, seed }
 }
 
-for (const [phase, count] of Object.entries({ normal: 79, cards: 9, staging: 15, reporting: 0 })) {
+for (const [phase, count] of Object.entries({ normal: 79, cards: 9, staging: 21, reporting: 0 })) {
   test(phase + ' validates fresh outputs and retains sanitized retry history', t => {
     const { reporter, capture, attempt, log } = setup(t, phase)
     reporter.onBegin()
@@ -85,6 +85,10 @@ test('normal run maps required skips without uploading test titles', t => {
     ['screenshots.spec.ts', 'dashboard - dark - mobile'],
     ['staging-mcp.spec.ts', 'staging fake account and MCP setup light desktop'],
     ['staging-mcp.spec.ts', 'mobile fictional workspace persists edits and confirms profile changes'],
+    ['staging-mcp.spec.ts', 'staging review browser pairing light'],
+    ['staging-mcp.spec.ts', 'staging review browser pairing dark'],
+    ['staging-mcp.spec.ts', 'staging admin review consent light mobile'],
+    ['staging-mcp.spec.ts', 'staging admin review consent dark desktop'],
     ['reporting.spec.ts', 'private report'],
     ['submission-demo.spec.ts', 'capture fictional website walkthrough'],
   ]) {
@@ -93,7 +97,7 @@ test('normal run maps required skips without uploading test titles', t => {
   attempt('case.spec.ts', 'passed')
   assert.equal(reporter.onEnd(), undefined)
   assert.deepEqual(JSON.parse(log()).attempts.map(a => a.deferredTo),
-    ['cards', 'cards', undefined, 'staging', 'staging', 'reporting', undefined, undefined])
+    ['cards', 'cards', undefined, 'staging', 'staging', 'staging', 'staging', 'staging', 'staging', 'reporting', undefined, undefined])
   assert.doesNotMatch(log(), /private report/)
 })
 
@@ -132,4 +136,22 @@ test('a later failed attempt supersedes an earlier pass for the same ID', t => {
   attempt('reporting.spec.ts', 'failed', 1)
   assert.equal(reporter.onEnd().status, 'failed')
   assert.match(JSON.parse(log()).errors.join(), /Deferred test did not pass/)
+})
+
+test('staging browser pairing requires both fresh mobile captures and deferred tests', t => {
+  const { reporter, capture, seed, log } = setup(t, 'staging')
+  const light = 'staging-review-pair-light-mobile'
+  const dark = 'staging-review-pair-dark-mobile'
+  assert.ok(Evidence.expected.staging.includes(light))
+  assert.ok(Evidence.expected.staging.includes(dark))
+  const ids = ['review-pair-light', 'review-pair-dark']
+  seed(ids)
+  capture(light) // A tracked light screenshot must not count as a new capture.
+  reporter.onBegin()
+  Evidence.expected.staging.filter(name => name !== light && name !== dark).forEach(capture)
+  reporter.onTestEnd({ location: { file: 'staging-mcp.spec.ts', line: 126 }, id: ids[0] },
+    { status: 'passed' })
+  assert.equal(reporter.onEnd().status, 'failed')
+  assert.deepEqual(JSON.parse(log()).missing.sort(), [dark + '.png', light + '.png'])
+  assert.ok(JSON.parse(log()).errors.includes('Deferred test did not pass in staging: ' + ids[1]))
 })

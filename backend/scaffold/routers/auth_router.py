@@ -232,7 +232,12 @@ def refresh(request: Request, response: Response, user: User = Depends(get_curre
     try:
         token = _token_from_request(request)
         if token:
-            existing_siat = int(_decode_token(token).get("siat", 0)) or None
+            payload = _decode_token(token)
+            # A paired review cookie has a fixed short lifetime and live grant
+            # check. Never turn it into an ordinary sliding session.
+            if "review_pair" in payload:
+                return {"ok": True}
+            existing_siat = int(payload.get("siat", 0)) or None
     except Exception:
         pass
     set_session_cookies(response, create_token(

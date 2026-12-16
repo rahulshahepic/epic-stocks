@@ -135,6 +135,21 @@ class InternalTestAccount(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    review_pr: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    __table_args__ = (UniqueConstraint("review_pr", name="uq_internal_test_review_pr"),)
+
+
+class StagingReviewPair(Base):
+    """Public correlation ID: the redemption secret stays in the browser."""
+    __tablename__ = "staging_review_pairs"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    account_id: Mapped[int] = mapped_column(Integer, ForeignKey("internal_test_accounts.id", ondelete="CASCADE"), index=True)
+    grant_id: Mapped[int] = mapped_column(Integer, ForeignKey("oauth_grants.id", ondelete="CASCADE"), index=True)
+    generation: Mapped[str] = mapped_column(String(32), nullable=False)
+    head: Mapped[str] = mapped_column(String(40), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    session_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class InternalTestLoginAudit(Base):

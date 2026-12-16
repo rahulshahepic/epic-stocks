@@ -19,7 +19,7 @@ from starlette.requests import Request
 from scaffold.financial_notice import FINANCIAL_NOTICE
 from scaffold.oauth.resource import Connector
 from scaffold.auth import get_admin_emails
-from scaffold.oauth.scopes import ADMIN_OPERATE, ADMIN_SCOPES, ADMIN_WRITE
+from scaffold.oauth.scopes import ADMIN_OPERATE, ADMIN_STAGING_TEST, ADMIN_SCOPES, ADMIN_WRITE
 
 
 @dataclass
@@ -56,6 +56,8 @@ class Tool:
     staging_only: bool = False
     financial_output: bool = False
     additional_scopes: tuple[str, ...] = ()
+    discoverable: bool = True  # Legacy names remain callable without consuming catalog slots.
+    operations: dict[str, "Tool"] | None = None  # Fixed, same-scope Admin group allowlist.
 
     def missing_scope(self, granted: list[str]) -> str | None:
         return next((scope for scope in (self.scope, *self.additional_scopes)
@@ -90,6 +92,13 @@ def granted_tool_scope(needed: str | None, granted: list[str]) -> bool:
     return needed is None or needed in granted or (needed == ADMIN_WRITE and ADMIN_OPERATE in granted)
 
 
+def available_in_environment(tool: Tool) -> bool:
+    from scaffold.synthetic_accounts import is_staging, staging_test_access_available
+    if tool.scope == ADMIN_STAGING_TEST:
+        return staging_test_access_available()
+    return not tool.staging_only or is_staging()
+
+
 def visible_to(connector: Connector) -> list[Tool]:
     """Only the tools this connection was actually granted.
 
@@ -97,11 +106,11 @@ def visible_to(connector: Connector) -> list[Tool]:
     model to promise the user something it cannot deliver.
     """
     admin = not connector.user.is_synthetic and connector.user.email.lower() in get_admin_emails()
-    from scaffold.synthetic_accounts import is_staging
     from scaffold.reviewers import identity as reviewer_identity
     return [t for t in REGISTRY.values()
-            if t.missing_scope(connector.scopes) is None
-            and (not t.staging_only or (is_staging() and not reviewer_identity(connector.user)))
+            if t.discoverable and t.missing_scope(connector.scopes) is None
+            and available_in_environment(t)
+            and (not t.staging_only or not reviewer_identity(connector.user))
             and (t.scope not in ADMIN_SCOPES or admin)]
 
 

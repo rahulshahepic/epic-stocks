@@ -1,5 +1,6 @@
 """Admin settings cross the file handoff; storage credentials never cross into the app."""
 import json
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -199,3 +200,161 @@ def test_admin_mcp_and_http_report_same_retained_archive(client, host_settings):
     status = call("admin_get_backups")["result"]
     assert status["backup"]["oldest_retained_utc"] == oldest
     assert status == client.get("/api/admin/backups").json()
+
+
+@pytest.mark.parametrize("failure", ["fsync", "replace"])
+@pytest.mark.parametrize("control", ["settings", "run", "restore-test"])
+def test_interrupted_handoff_preserves_previous_record_and_retries(
+        client, host_settings, monkeypatch, control, failure):
+    directory, snapshot = host_settings
+    admin_login(client)
+    url = "/api/admin/backups"
+    rev = client.put(f"{url}/settings", json=SETTINGS).json()["revision"]
+    observed(snapshot)
+    confirmation = {"run_id": RUN, "confirmed": True}
+    assert client.post(f"{url}/restore-test", json=confirmation).status_code == 200
+    previous = (datetime.now(timezone.utc) - timedelta(minutes=2)).isoformat()
+    backup_admin.write_json(directory / "request.json", {"requested_at_utc": previous})
+    next_run = "20261115T031700Z"
+    observed(snapshot, last_success_run=next_run)
+
+    def submit():
+        if control == "settings":
+            return client.put(f"{url}/settings", json={**SETTINGS, "retention_days": 10, "expected_revision": rev})
+        if control == "run":
+            return client.post(f"{url}/run")
+        return client.post(f"{url}/restore-test", json={**confirmation, "run_id": next_run})
+
+    def interrupt(*args):
+        raise OSError("private-host-diagnostic")
+
+    def records():
+        return {p.name: p.read_bytes() for p in directory.iterdir()}
+
+    before = records()
+    with monkeypatch.context() as patch:
+        patch.setattr(backup_admin.os, failure, interrupt)
+        response = submit()
+    assert response.status_code == 503
+    assert "private-host-diagnostic" not in response.text
+    assert records() == before
+    assert submit().status_code == 200
+    after = records()
+    assert before.keys() == after.keys()
+    filename = "request.json" if control == "run" else f"{control}.json"
+    assert [name for name in after if before[name] != after[name]] == [filename]
+    data = client.get(url).json()
+    if control == "settings":
+        assert data["settings"]["retention_days"] == 10
+        assert data["revision"] != rev
+        assert data["state"] == "pending"
+    elif control == "run":
+        assert read_json(directory / filename)["requested_at_utc"] > previous
+        assert submit().status_code == 409
+        assert records() == after
+    else:
+        assert data["restore_test"]["run_id"] == next_run
+
+
+def test_competing_admin_saves_and_requests_have_one_winner(host_settings):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    directory, _ = host_settings
+    original = backup_admin.save_settings(SETTINGS, None)["revision"]
+    gate = Barrier(2, timeout=10)
+
+    def compete(days):
+        gate.wait()
+        try:
+            backup_admin.save_settings({**SETTINGS, "retention_days": days}, original)
+            return days
+        except FileExistsError:
+            return None
+
+    def queue(_):
+        gate.wait()
+        try:
+            return backup_admin.request_run()["queued"]
+        except FileExistsError:
+            return False
+
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        results = list(workers.map(compete, [7, 14]))
+        assert results.count(None) == 1
+        winner = next(days for days in results if days is not None)
+        assert backup_admin.status()["settings"] == {**SETTINGS, "retention_days": winner}
+        assert sorted(workers.map(queue, range(2))) == [False, True]
+    assert set(read_json(directory / "request.json")) == {"requested_at_utc"}
+
+
+@pytest.mark.parametrize("invalid", ["{", "[]", '{"environment":"production"}'])
+def test_invalid_host_settings_require_repair(client, host_settings, invalid):
+    directory, snapshot = host_settings
+    admin_login(client)
+    observed(snapshot)
+    path = directory / "settings.json"
+    path.write_text(invalid)
+    url = "/api/admin/backups"
+    assert client.get(url).json()["state"] == "invalid_settings"
+    assert client.put(f"{url}/settings", json=SETTINGS).status_code == 400
+    assert client.post(f"{url}/run").status_code == 400
+    assert not (directory / "request.json").exists()
+    assert path.read_text() == invalid
+    path.unlink()
+    assert client.put(f"{url}/settings", json=SETTINGS).json()["state"] == "succeeded"
+
+
+def test_backup_operator_handoff_and_host_recovery(client, db_session, host_settings, monkeypatch):
+    from scaffold.oauth.models import AdminActionJournal
+    from scaffold.oauth.scopes import ADMIN_READ, ADMIN_OPERATE
+    from tests.test_mcp_admin import WRITE, _admin_session
+
+    directory, snapshot = host_settings
+    record = {"body": {"run_id": RUN, "confirmed": True}}
+    _, limited = _admin_session(client, WRITE)
+    for name, args in (("set_backup_settings", {"body": SETTINGS}), ("run_backup", {}),
+                       ("record_backup_restore_test", record)):
+        assert "admin:operate" in limited(f"admin_{name}", args, ok=False)
+    assert not list(directory.iterdir())
+    _, call = _admin_session(client, [ADMIN_READ, ADMIN_OPERATE])
+    saved = call("admin_set_backup_settings", {"body": SETTINGS})["result"]
+    assert saved["state"] == "unavailable"
+    assert saved["revision"] == revision(read_json(directory / "settings.json"))
+    assert "changed" in call("admin_set_backup_settings", {"body": SETTINGS}, ok=False)
+    assert "Refresh" in call("admin_record_backup_restore_test", record, ok=False)
+
+    def interrupt(*args):
+        raise OSError("private-host-diagnostic")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(backup_admin.os, "replace", interrupt)
+        error = call("admin_run_backup", ok=False)
+    assert "temporarily unavailable" in error and "private-host-diagnostic" not in error
+    assert not (directory / "request.json").exists()
+    assert call("admin_run_backup")["result"] == {"queued": True}
+    assert "already requested" in call("admin_run_backup", ok=False)
+    for state in ("running", "failed"):
+        observed(snapshot, last_result=state, last_success_run=None, last_success_utc=None)
+        assert call("admin_get_backups")["result"]["state"] == state
+        assert "Refresh" in call("admin_record_backup_restore_test", record, ok=False)
+    observed(snapshot, backup_destination_id="b" * 64)
+    assert "different destination" in call("admin_record_backup_restore_test", record, ok=False)
+    assert not (directory / "restore-test.json").exists()
+    observed(snapshot)
+    result = call("admin_record_backup_restore_test", record)["result"]
+    assert result["state"] == "succeeded"
+    assert result["restore_test"]["run_id"] == RUN
+    assert result == client.get("/api/admin/backups").json()
+    rows = db_session.query(AdminActionJournal).filter_by(via="mcp").all()
+    assert sorted(row.action for row in rows if row.outcome == "ok") == [
+        "record_backup_restore_test", "run_backup", "set_backup_settings",
+    ]
+    assert Counter(row.action for row in rows if row.outcome == "failed") == {
+        "record_backup_restore_test": 4, "run_backup": 2, "set_backup_settings": 1,
+    }
+    assert len(rows) == 10
+    for row in rows:
+        evidence = (row.after or "") + (row.detail or "")
+        assert SETTINGS["recipient"] not in evidence
+        assert "private-host-diagnostic" not in evidence

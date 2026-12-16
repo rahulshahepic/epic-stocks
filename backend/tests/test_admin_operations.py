@@ -234,3 +234,78 @@ def test_invitation_probe_is_staging_only_and_isolated(client, monkeypatch, db_s
     assert db_session.query(User).count() == before
     assert db_session.query(Invitation).count() == 0
     assert "admin:operate" in call({}, _connect_admin(client, WRITE)["access_token"])
+
+
+@pytest.mark.parametrize("noun,content_key,create,update", [
+    ("grant_template", "grant_templates",
+     {"year": 2047, "type": "Purchase", "vest_start": "2048-01-01",
+      "periods": 4, "exercise_date": "2047-12-31"}, {"periods": 5}),
+    ("bonus_variant", "bonus_schedule_variants",
+     {"grant_year": 2047, "grant_type": "Bonus", "variant_code": "fixture",
+      "periods": 3, "label": "Fictional"}, {"label": "Updated fictional"}),
+    ("loan_rate", "loan_rates_all",
+     {"loan_kind": "interest", "year": 2047, "rate": 0.04}, {"rate": 0.05}),
+    ("loan_refinance", "loan_refinances_all",
+     {"chain_kind": "purchase", "grant_year": 2047, "grant_type": "Purchase",
+      "date": "2048-01-01", "rate": 0.04, "loan_year": 2048, "due_date": "2050-01-01"},
+     {"rate": 0.05}),
+])
+def test_consolidated_content_operations(client, db_session, noun, content_key, create, update):
+    token, call = _admin_session(client, OPERATOR)
+    name = "admin_manage_content"
+    selector = f"manage_{noun}"
+
+    def manage(args, ok=True):
+        return call(name, {"operation": selector, "parameters": args}, ok=ok)
+    tools = {t["name"]: t for t in _rpc(client, token["access_token"], "tools/list")["tools"]}
+    assert name in tools
+    assert f"admin_{selector}" not in tools
+    assert selector in tools[name]["inputSchema"]["properties"]["operation"]["enum"]
+    assert tools[name]["annotations"]["destructiveHint"]
+    assert not tools[name]["annotations"]["idempotentHint"]
+    aliases = {f"admin_{action}_{noun}" for action in ("create", "update", "delete")}
+    assert not aliases & tools.keys()
+    _, limited = _admin_session(client, WRITE)
+    assert "admin:operate" in limited(name, {"operation": selector, "parameters": {"action": "create", "body": create}}, ok=False)
+    assert "admin:operate" in limited(f"admin_create_{noun}", {"body": create}, ok=False)
+    assert "action" in manage({"action": "invented"}, ok=False)
+    assert "body" in manage({"action": "create"}, ok=False)
+    assert "Unexpected argument" in manage({"action": "create", "id": 1, "body": create}, ok=False)
+    assert "Invalid values" in manage({"action": "create", "body": {}}, ok=False)
+
+    def rows():
+        result = call("admin_get_content")["result"]
+        assert result == client.get("/api/content").json()
+        return result[content_key]
+
+    row_id = manage({"action": "create", "body": create})["result"]["id"]
+    assert all(next(r for r in rows() if r["id"] == row_id)[k] == v
+               for k, v in create.items())
+    assert "id" in manage({"action": "update", "body": update}, ok=False)
+    manage({"action": "update", "id": row_id, "body": update})
+    assert all(next(r for r in rows() if r["id"] == row_id)[k] == v
+               for k, v in update.items())
+    assert "Unexpected argument" in manage({"action": "delete", "id": row_id, "body": {}}, ok=False)
+    manage({"action": "delete", "id": row_id})
+    assert all(r["id"] != row_id for r in rows())
+    # The old explicit-call names stay usable by hosts with cached schemas.
+    old_id = call(f"admin_create_{noun}", {"body": create})["result"]["id"]
+    call(f"admin_update_{noun}", {"id": old_id, "body": update})
+    call(f"admin_delete_{noun}", {"id": old_id})
+    assert all(r["id"] != old_id for r in rows())
+    for action in ("create", "update", "delete"):
+        assert db_session.query(AdminActionJournal).filter_by(
+            action=f"{action}_{noun}", via="mcp", outcome="ok").count() == 2
+
+
+def test_consolidated_content_writes_respect_maintenance(client):
+    _, call = _admin_session(client, OPERATOR)
+    call("admin_set_maintenance", {"active": True})
+    try:
+        assert "paused during maintenance" in call("admin_manage_content", {
+            "operation": "manage_loan_rate", "parameters": {
+                "action": "create", "body": {"loan_kind": "interest", "year": 2047, "rate": 0.04},
+            },
+        }, ok=False)
+    finally:
+        call("admin_set_maintenance", {"active": False})

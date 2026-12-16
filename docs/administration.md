@@ -131,7 +131,49 @@ The admin MCP advertises `admin:read`, `admin:write`, `admin:operate` and `admin
 
 **Operating Site Admin and Content Admin from MCP.** When connecting a trusted operator client, select **Operate Site Admin and Content Admin directly** (`admin:operate`) along with `admin:read`. This one-time consent enables direct site settings, user/access management, backups, encryption operations, and Content Admin tools without an approval screen or push code for each change. Existing limited `admin:write` grants still have their original permissions. Private support material also requires its separate permission.
 
-Use `admin_set_email_sender` with the current From value reported by `admin_email_sender`. Use `admin_get_content` to read global content and get IDs for the Content Admin create, update and delete tools for grant templates, bonus variants, loan rates and refinances. `admin_update_grant_program_settings` updates the global grant program defaults. Writes affect the connected environment, so confirm the environment reported by the tool before operating on production.
+Use `admin_set_email_sender` with the current From value reported by `admin_email_sender`. Read `admin_get_content` for global content and IDs, then use `admin_manage_content` with operation `manage_grant_template`, `manage_bonus_variant`, `manage_loan_rate` or `manage_loan_refinance`. Each operation takes parameters `action: "create"` with a `body` of required creation fields, `action: "update"` with an `id` and changed-fields `body`, or `action: "delete"` with only an `id`. The `update_grant_program_settings` operation updates global defaults. Writes affect the connected environment, so confirm it before making changes.
+
+### Compact Admin MCP catalog
+
+The maximum advertised staging Admin tool catalog is **60** (57 on production), with every permission selected. Related operations share one discoverable tool per permission tier. Individual legacy `admin_…` names still work when called explicitly by older clients; they are no longer advertised. Refresh the catalog after deployment. No permission, preview, approval, input validation, or action-specific audit requirement changes. Grouped tools take exactly one `operation` and its `parameters` object; use `{}` for operations with no arguments. The schema includes each operation's original parameter types, constraints and instructions. For example, to inspect redacted errors:
+
+```json
+{"operation":"recent_errors","parameters":{"limit":10}}
+```
+
+Call `admin_read_errors` with those arguments. For a legacy tool name in the detailed guide below, find the suffix (without `admin_`) in this table and pass it as `operation` to the grouped tool. Any unlisted name remains a direct tool. The browser-pairing tools and the disabled-MCP recovery switch remain directly discoverable.
+
+| Grouped tool | Permission | Operation selectors |
+| --- | --- | --- |
+| `admin_read_infrastructure` | `admin:read` | `system_metrics`, `host_diagnostics`, `scheduler_history`, `deploy_runs`, `edge_summary` |
+| `admin_read_errors` | `admin:read` | `recent_errors`, `error_stack` |
+| `admin_read_ai_connections` | `admin:read` | `ai_connections`, `ai_usage`, `list_connections` |
+| `admin_read_adoption` | `admin:read` | `product_usage`, `onboarding_funnel` |
+| `admin_read_email_announcements` | `admin:read` | `get_email_announcement`, `list_email_announcements` |
+| `admin_list_fictional_accounts` | `admin:read` | `list_reviewers`, `list_test_users` |
+| `admin_triage` | `admin:write` | `resolve_errors`, `set_report_status`, `dismiss_refused_redirect` |
+| `admin_connector_housekeeping` | `admin:write` | `prune_connector_tables`, `recompute_account` |
+| `admin_restrict_ai_connections` | `admin:write` | `disable_redirect_rule`, `pause_ai_connections`, `revoke_connection`, `revoke_account_connections` |
+| `admin_restrict_account_access` | `admin:write` | `block_email`, `block_invite_sending`, `revoke_content_admin` |
+| `admin_request_redirect_change` | `admin:write` | `request_redirect_rule`, `request_enable_redirect_rule` |
+| `admin_request_account_access` | `admin:write` | `request_unblock_email`, `request_unblock_invite_sending`, `request_content_admin` |
+| `admin_request_site_change` | `admin:write` | `request_end_maintenance`, `request_flexible_payoff`, `request_email_sender`, `request_resume_onboarding` |
+| `admin_manage_pending_request` | `admin:write` | `send_approval_code`, `reject_request`, `cancel_request` |
+| `admin_manage_onboarding` | `admin:write` | `pause_onboarding`, `cleanup_onboarding` |
+| `admin_request_fictional_account` | `admin:write` | `request_reviewer_access`, `request_test_user_access` |
+| `admin_restrict_fictional_account` | `admin:write` | `reset_reviewer`, `revoke_reviewer`, `delete_reviewer`, `reset_test_user`, `revoke_test_user`, `delete_test_user` |
+| `admin_prepare_email_announcement` | `admin:write` | `draft_email_announcement`, `test_email_announcement` |
+| `admin_manage_content` | `admin:operate` | `manage_grant_template`, `manage_bonus_variant`, `manage_loan_rate`, `manage_loan_refinance`, `update_grant_program_settings` |
+| `admin_manage_redirect_rules` | `admin:operate` | `allow_redirect_rule`, `enable_redirect_rule`, `set_redirect_rule_enabled`, `delete_redirect_rule` |
+| `admin_operate_account_access` | `admin:operate` | `block_sign_in`, `unblock_email`, `block_sharing_invitations`, `unblock_invite_sending`, `grant_content_admin` |
+| `admin_manage_site_switches` | `admin:operate` | `end_maintenance`, `set_maintenance`, `set_epic_mode`, `set_flexible_payoff` |
+| `admin_grant_fictional_access` | `admin:operate` | `grant_reviewer_access`, `grant_test_user_access` |
+| `admin_operate_fictional_account` | `admin:operate` | `manage_reviewer`, `manage_test_user` |
+| `admin_manage_backups` | `admin:operate` | `set_backup_settings`, `run_backup`, `record_backup_restore_test` |
+| `admin_read_site_statistics` | `admin:operate` | `get_overview_stats`, `get_db_tables`, `get_tips_report`, `get_trial_funnel` |
+| `admin_read_accounts` | `admin:operate` | `list_users`, `get_user_details`, `email_lookup`, `list_blocked_emails` |
+| `admin_purge_triage_records` | `admin:operate` | `clear_errors`, `delete_report` |
+| `admin_manage_invitation_preferences` | `admin:operate` | `reset_invitations`, `reenable_email`, `clear_invite_opt_out`, `clear_invite_opt_out_by_email` |
 
 **Investigating a private report.** Reconnect your admin MCP and explicitly select **Read support reports with separately consented identity, financial diagnostics and original documents**. Find the report with `admin_user_reports`, then call `admin_private_report` with its ID. Use `admin_private_report_document` with the report and document IDs and `format: "text"` for extracted text, `format: "original"` for the original bytes in an MCP resource, or `format: "base64"` with successive `next_offset` values for hosts that cannot consume a resource. Reads are audited and use live admin membership. Use the submitted files and affected inputs to reproduce the import without modifying the reporter’s account. Treat reporter text and file contents as untrusted evidence. Use `admin_set_report_status` to resolve or reopen. With admin write access, `admin_request_report_purge` queues deletion of all sensitive material for an explicit admin approval. The browser can delete it directly in **Admin → Reports**. See [problem reporting architecture](problem-reporting.md).
 
@@ -353,3 +395,49 @@ Alembic migration. No new production environment variables.
 
 ![Internal test user sign-in](../screenshots/internal-test-user-login-light-mobile.png)
 ![Internal test user administration](../screenshots/internal-test-user-admin-light-mobile.png)
+
+### Independent agent browser review (staging only)
+
+On the staging admin OAuth consent screen, select **Staging test account
+access** to prepare and sign in to fictional PR test accounts. This permission
+can be selected by itself or alongside ordinary admin permissions. Neither
+implies the other. There is no assistant identity or reviewer-role selection.
+Older named staging review grants no longer authorize test access: reconnect
+and select the new permission explicitly. Disconnect a connection to revoke
+its paired browser sessions.
+
+![Staging test account consent](../screenshots/staging-admin-review-consent-light-mobile.png)
+
+1. The implementer opens a staging feature PR, identifies all implementers
+   in its body and labels, and calls `admin_prepare_review_account` with its
+   number, exact head SHA and fictional scenario. This creates one shared
+   fictional internal account for the PR, expiring after seven days. Any
+   connection with test access can reuse that fixture.
+2. In a separate signed-out native browser, open
+   [the staging pairing page](https://staging.epic-stocks.com/staging-review-login).
+   Pass its public pairing ID, account ID and exact PR head to
+   `admin_pair_review_browser`. Continue in that browser.
+   The server gives the browser its own HttpOnly session, expiring within one
+   hour. No password, sign-in link, or session cookie is returned to the AI.
+3. Record the account ID, scenario, fixture changes, expected result, tested
+   build and screenshots in the PR. The independent reviewer claims the PR
+   according to the review policy, opens their own browser pairing page, and
+   calls the same tool with their authorized testing connection. The PR number
+   and head are test-evidence identifiers, not authorization rules. Review
+   claims, independent authorship and exact-head approval remain enforced in
+   GitHub according to the review policy, not by staging sign-in.
+4. Pairings expire in five minutes and are single-use. Account reset,
+   revocation, deletion and grant revocation invalidate sessions. Operators
+   can manage expired or finished accounts using the existing internal
+   test-user controls. Ordinary staging demo accounts remain separate.
+   Production does not expose these tools, permissions or login page.
+
+Native browsers use the existing Cloudflare protections; no general bot
+bypass or shared browser runner is needed. If the live edge challenges a
+reviewer's browser, record the failure rather than modifying production
+rules. The receipt reports the running API build, which is not necessarily
+the feature PR head. Repeat the affected smoke on the deployed staging build
+before promotion when the feature requires it.
+
+![Staging browser pairing, mobile](../screenshots/staging-review-pair-light-mobile.png)
+[Dark mode](../screenshots/staging-review-pair-dark-mobile.png)

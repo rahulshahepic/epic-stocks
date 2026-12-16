@@ -34,6 +34,16 @@ def is_staging():
     return os.getenv('DOMAIN', '').strip().lower() == 'staging.epic-stocks.com' and os.getenv('APP_ENV', '').lower() != 'production'
 
 
+def local_staging_browser_test():
+    # Only the isolated CI browser environment; never a configured deployment.
+    return (os.getenv("E2E_TEST") == "1" and os.getenv("E2E_LOCAL_STAGING") == "1"
+            and os.getenv("APP_ENV") == "staging" and not os.getenv("DOMAIN"))
+
+
+def staging_test_access_available():
+    return is_staging() or local_staging_browser_test()
+
+
 def requires_synthetic():
     # A conflicting/missing domain must never turn a staging deployment into
     # an actual-account MCP. Provisioning is stricter and may still be refused.

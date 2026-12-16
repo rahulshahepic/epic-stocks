@@ -1,7 +1,7 @@
 import { reportDateErrors } from '../../scaffold/components/ui/dateValidation.ts'
 import { useLocation } from 'react-router-dom'
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { api } from '../../api.ts'
+import { api, ConflictError } from '../../api.ts'
 import type { PriceEntry } from '../../api.ts'
 import { useApiData } from '../hooks/useApiData.ts'
 import { useConfig } from '../../scaffold/hooks/useConfig.ts'
@@ -105,8 +105,8 @@ function PricesAccount() {
 
   function openEdit(p: PriceEntry) {
     setForm({ effective_date: p.effective_date, price: p.price, is_estimate: !!p.is_estimate,
-      expected_announcement_date: p.expected_announcement_date ?? `${p.effective_date.slice(0, 4)}-03-01`,
-      announced_date: p.announced_date ?? (p.is_estimate ? '' : today), version: p.version })
+      expected_announcement_date: p.expected_announcement_date ?? (p.is_estimate ? `${p.effective_date.slice(0, 4)}-03-01` : ''),
+      announced_date: p.announced_date ?? '', version: p.version })
     setEditId(p.id)
     setError('')
     setMode('edit')
@@ -125,7 +125,9 @@ function PricesAccount() {
       setError('Only tentative prices can be added in Epic mode')
       return
     }
-    if (!form.is_estimate && !form.announced_date) {
+    const original = prices?.find(p => p.id === editId)
+    const unknownAnnouncement = original && !original.is_estimate && !original.announced_date
+    if (!form.is_estimate && !form.announced_date && !unknownAnnouncement) {
       setError('Enter the actual announcement date to confirm this price')
       return
     }
@@ -141,7 +143,7 @@ function PricesAccount() {
         }
       } else if (editId != null) {
         await api.updatePrice(editId, { ...form, expected_announcement_date: form.expected_announcement_date || null,
-          announced_date: form.is_estimate ? null : form.announced_date })
+          announced_date: form.is_estimate ? null : form.announced_date || null })
       }
       reload()
       if (addAnother) {
@@ -151,7 +153,12 @@ function PricesAccount() {
         resetForm()
       }
     } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : 'Save failed')
+      if (e instanceof ConflictError) {
+        reload()
+        setError('This price changed elsewhere. Your edit was not saved. Copy any changes you want to keep, then select Cancel to review the latest price.')
+      } else {
+        setError(e instanceof Error ? e.message : 'Save failed')
+      }
     } finally {
       setSaving(false)
     }

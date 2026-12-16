@@ -194,3 +194,58 @@ def test_the_rate_table_says_where_it_stops(client):
     assert table != "(none on record)", "test app startup must seed the company loan rates"
     assert "Covers " in table
     assert "no rate on record" in table
+
+
+def test_payment_correction_on_replacement_loan_across_maturity(account):
+    """Only the replacement accrues, and reaching maturity is not a payoff."""
+    def draw(number, year, rate, previous=None):
+        loan = body(loan_number=number, loan_year=year, amount=10000,
+                    interest_rate=rate, disbursed_on=f"{year}-01-01",
+                    due_date=f"{year}-06-30", refinances_loan_id=previous)
+        response = account.post("/api/loans?generate_payoff_sale=false", json=loan)
+        assert response.status_code == 201, response.text
+        return response.json()["id"]
+
+    old = draw("original", 2024, 0)
+    new = draw("replacement", 2025, 0.0365, old)
+    mcp = Mcp(account)
+    path = "/api/loan-payments"
+
+    def verify(paid):
+        listed = mcp.call("list_loans")
+        loans = by_id(listed)
+        prior, current = loans[old], loans[new]
+        assert prior["status"] == "refinanced"
+        assert prior["superseded_by_loan_id"] == new
+        assert prior["balance"] == prior["paid_early"] == 0
+        assert current["status"] == "outstanding"
+        assert current["paid_early"] == paid
+        assert current["balance"] == listed["total_outstanding"] == 10000 - paid
+        assert account.get(path, params={"loan_id": old}).json() == []
+        rows = account.get(path, params={"loan_id": new}).json()
+        assert [row["amount"] for row in rows] == ([paid] if paid else [])
+
+        # Principal falls immediately. The lower daily accrual starts the next day.
+        for day, days_after in [("2025-06-19", -1), ("2025-06-20", 0),
+                                ("2025-06-21", 1), ("2025-06-30", 10), ("2025-07-10", 20)]:
+            dash = account.get(f"/api/dashboard?as_of={day}&include_charts=false").json()
+            balance = 10000 if days_after < 0 else 10000 - paid
+            interest = 170 + days_after - max(0, days_after - 1) * paid / 10000
+            assert dash["outstanding_loan_balance"] == balance
+            assert dash["accrued_unbooked_interest"] == pytest.approx(interest)
+            assert dash["net_equity"] == pytest.approx(dash["total_stock_value"] - balance - interest)
+
+    verify(0)
+    created = account.post(path, json={"loan_id": new, "date": "2025-06-20", "amount": 2000})
+    assert created.status_code == 201
+    payment = created.json()
+    url = f"{path}/{payment['id']}"
+    verify(2000)
+    edit = {"amount": 5000, "version": payment["version"]}
+    assert account.put(url, json={**edit, "amount": -1}).status_code == 422
+    verify(2000)
+    assert account.put(url, json=edit).status_code == 200
+    assert account.put(url, json={**edit, "amount": 3000}).status_code == 409
+    verify(5000)
+    assert account.delete(url).status_code == 204
+    verify(0)

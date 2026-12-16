@@ -2,6 +2,25 @@ import { expect, test } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
 import { loginAs } from './helpers'
 
+/** Focus alone does not prove a control can be seen: the element's
+ * centre must lie in the viewport and be the topmost hit at that
+ * point (not covered by fixed chrome or an overlay). */
+async function expectUnobscured(page: import('@playwright/test').Page, locator: import('@playwright/test').Locator) {
+  const box = await locator.boundingBox()
+  expect(box).not.toBeNull()
+  const viewport = page.viewportSize()
+  expect(viewport).not.toBeNull()
+  expect(box!.x).toBeGreaterThanOrEqual(0)
+  expect(box!.y).toBeGreaterThanOrEqual(0)
+  expect(box!.x + box!.width).toBeLessThanOrEqual(viewport!.width)
+  expect(box!.y + box!.height).toBeLessThanOrEqual(viewport!.height)
+  const hit = await locator.evaluate((el, b) => {
+    const top = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2)
+    return !!top && (top === el || el.contains(top) || top.contains(el))
+  }, box!)
+  expect(hit).toBe(true)
+}
+
 for (const theme of ['light', 'dark'] as const) {
   test(`admin manages a fictional reviewer through confirmation — ${theme}`, async ({ page }, info) => {
     await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' })
@@ -57,6 +76,7 @@ for (const theme of ['light', 'dark'] as const) {
       // button, and the issued-credential capture shows the status
       // panel with the password masked — never its contents.
       await expect(row.getByRole('button', { name: 'Rotate / extend' })).toBeFocused()
+      await expectUnobscured(page, row.getByRole('button', { name: 'Rotate / extend' }))
       expect((await new AxeBuilder({ page }).include('section:has(select[aria-label="Reviewer platform"])').withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()).violations).toEqual([])
       await panel.getByLabel('Password').evaluate(el => el.setAttribute('type', 'password'))
       await panel.screenshot({ path: info.outputPath(`reviewer-rotate-result-${theme}-mobile.png`), style: '.sticky,[aria-label="Mobile navigation"]{visibility:hidden!important}' })
@@ -68,6 +88,7 @@ for (const theme of ['light', 'dark'] as const) {
         await page.keyboard.press('Shift+Tab')
       }
       await expect(panel.getByRole('button', { name: 'Hide credential' })).toBeFocused()
+      await expectUnobscured(page, panel.getByRole('button', { name: 'Hide credential' }))
       await page.keyboard.press('Enter')
       await expect(panel.getByLabel('Password')).toHaveCount(0)
       await row.getByRole('button', { name: 'reset', exact: true }).click()
@@ -151,6 +172,7 @@ for (const theme of ['light', 'dark'] as const) {
       // to the row's button, masked-credential capture, and the Hide
       // control reached and used by keyboard.
       await expect(row.getByRole('button', { name: 'Rotate / extend' })).toBeFocused()
+      await expectUnobscured(page, row.getByRole('button', { name: 'Rotate / extend' }))
       expect((await new AxeBuilder({ page }).include('section:has(input[aria-label="Test user purpose label"])').withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()).violations).toEqual([])
       await passwordInput.evaluate(el => el.setAttribute('type', 'password'))
       await panel.screenshot({ path: info.outputPath(`test-user-rotate-result-${theme}-mobile.png`), style: '.sticky,[aria-label="Mobile navigation"]{visibility:hidden!important}' })
@@ -159,6 +181,7 @@ for (const theme of ['light', 'dark'] as const) {
         await page.keyboard.press('Shift+Tab')
       }
       await expect(panel.getByRole('button', { name: 'Hide credential' })).toBeFocused()
+      await expectUnobscured(page, panel.getByRole('button', { name: 'Hide credential' }))
       await page.keyboard.press('Enter')
       await expect(panel.getByLabel('Password')).toHaveCount(0)
     } finally {

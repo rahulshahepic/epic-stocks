@@ -182,6 +182,8 @@ test.describe('Admin workflows', () => {
       await expect(page.getByRole('button', { name: 'Block Sending' })).toBeVisible()
       await expect(page.getByText(/Sending invitations:/)).toContainText('Allowed')
       await expect(dialog.getByRole('alert')).toHaveCount(0)
+      // The recovered dialog state passes the same four-tag scan.
+      expect((await new AxeBuilder({ page }).include('[role="dialog"]').withTags(AXE_TAGS).analyze()).violations).toEqual([])
       await dialog.screenshot({ path: info.outputPath(`admin-modal-unblock-recovered-${theme}-mobile.png`) })
       await page.getByRole('button', { name: 'Close' }).click()
       // Recovery is current: no stale failure stands in the page header
@@ -238,6 +240,8 @@ test.describe('Admin workflows', () => {
       await page.getByRole('button', { name: 'unblock', exact: true }).press('Enter')
       await expect(page.getByText(/Sending blocked:/)).toContainText('No')
       await expect(lookupSection.getByRole('alert')).toHaveCount(0)
+      // The recovered lookup state passes the same four-tag scan.
+      expect((await new AxeBuilder({ page }).include('section:has(input[placeholder="Search by exact email..."])').withTags(AXE_TAGS).analyze()).violations).toEqual([])
       await lookupSection.screenshot({ path: info.outputPath(`admin-lookup-unblock-recovered-${theme}-mobile.png`) })
     })
   }
@@ -286,9 +290,127 @@ test.describe('Admin workflows', () => {
       await expect(blockedSection.getByRole('alert')).toHaveCount(0)
       // And the recovered capture shows the same section with the
       // entry gone.
+      // The recovered blocked-list state passes the same four-tag scan.
+      expect((await new AxeBuilder({ page }).include('section:has(input[placeholder="email@example.com"])').withTags(AXE_TAGS).analyze()).violations).toEqual([])
       await blockedSection.screenshot({ path: info.outputPath(`admin-blocked-unblock-recovered-${theme}-mobile.png`) })
     })
   }
+
+  for (const cfg of [
+    { theme: 'light', desktop: false },
+    { theme: 'dark', desktop: true },
+  ] as const) {
+    test(`a failed unblock on a lower row of a populated blocked list reports in that row — ${cfg.theme}${cfg.desktop ? ' desktop' : ''}`, async ({ page }, info) => {
+      await page.emulateMedia({ colorScheme: cfg.theme })
+      await loginAs(page, ADMIN_EMAIL, 'Admin User')
+      if (cfg.desktop) await page.setViewportSize({ width: 1280, height: 800 })
+      // A populated list of disposable synthetic entries; the target is
+      // the last row, several screens down.
+      const stamp = Date.now()
+      const createdIds: number[] = []
+      let target = ''
+      for (let i = 0; i < 14; i++) {
+        const email = `admin-pop${cfg.theme}-${stamp}-${i}@example.com`
+        const res = await page.request.post(`${API_BASE}/api/admin/blocked`, { data: { email, reason: 'populated list (test)' } })
+        expect(res.ok(), `block ${email} → ${res.status()}`).toBeTruthy()
+        createdIds.push((await res.json()).id)
+        target = email
+      }
+      try {
+        await navigateTo(page, 'Site Admin')
+        await page.getByRole('link', { name: /^Users & Access/ }).click()
+        const blockedSection = page.locator('section:has(input[placeholder="email@example.com"])')
+        const entry = page.locator('div.rounded-md')
+          .filter({ hasText: target })
+          .filter({ has: page.getByRole('button', { name: 'Unblock' }) }).last()
+        await entry.scrollIntoViewIfNeeded()
+        await expect(entry).toBeVisible()
+
+        let failuresLeft = 1
+        await page.route('**/api/admin/blocked/*', route => {
+          if (route.request().method() === 'DELETE' && failuresLeft > 0) {
+            failuresLeft--
+            return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ detail: 'list unavailable (test)' }) })
+          }
+          return route.continue()
+        })
+        await entry.getByRole('button', { name: 'Unblock' }).click()
+        // The failure is announced inside the failing row itself. The
+        // test performs no scrolling after the click: the alert must
+        // already be in the viewport, beside the row the admin used,
+        // with the row still present.
+        const rowAlert = entry.getByRole('alert').filter({ hasText: 'Failed to unblock email' })
+        await expect(rowAlert).toBeVisible()
+        await expectInViewport(page, rowAlert)
+        await expect(entry).toBeVisible()
+        expect((await new AxeBuilder({ page }).include('section:has(input[placeholder="email@example.com"])').withTags(AXE_TAGS).analyze()).violations).toEqual([])
+        await blockedSection.screenshot({ path: info.outputPath(`admin-blocked-populated-failed-${cfg.theme}-${cfg.desktop ? 'desktop' : 'mobile'}.png`) })
+        // The retry lands: the row is gone (server read-back drives the
+        // list) and the row alert retires with it.
+        await entry.getByRole('button', { name: 'Unblock' }).press('Enter')
+        await expect(entry).toHaveCount(0)
+        await expect(blockedSection.getByRole('alert')).toHaveCount(0)
+        expect((await new AxeBuilder({ page }).include('section:has(input[placeholder="email@example.com"])').withTags(AXE_TAGS).analyze()).violations).toEqual([])
+        await blockedSection.screenshot({ path: info.outputPath(`admin-blocked-populated-recovered-${cfg.theme}-${cfg.desktop ? 'desktop' : 'mobile'}.png`) })
+      } finally {
+        for (const id of createdIds) {
+          await page.request.delete(`${API_BASE}/api/admin/blocked/${id}`).catch(() => {})
+        }
+      }
+    })
+  }
+
+  test('a failed modal action in a populated, scrolled dialog stays visible under the sticky alert — dark', async ({ page }, info) => {
+    await page.emulateMedia({ colorScheme: 'dark' })
+    const target = `admin-modalpop-dark-${Date.now()}@e2e.test`
+    // A user with enough sent invitations that the dialog's content
+    // overflows and actually scrolls.
+    const ctx = await playwrightRequest.newContext()
+    await ctx.post(`${API_BASE}/api/auth/test-login`, { data: { email: target, name: 'Modal Populated Target' } })
+    for (let i = 0; i < 8; i++) {
+      const invite = await ctx.post(`${API_BASE}/api/sharing/invite`, { data: { email: `modalpop-${Date.now()}-${i}@example.com` } })
+      expect(invite.ok(), `invite ${i} → ${invite.status()}`).toBeTruthy()
+    }
+    await ctx.dispose()
+    await loginAs(page, ADMIN_EMAIL, 'Admin User')
+    // A shorter viewport makes the populated dialog overflow for real.
+    await page.setViewportSize({ width: 375, height: 640 })
+    await navigateTo(page, 'Site Admin')
+    await page.getByRole('link', { name: /^Users & Access/ }).click()
+    page.on('dialog', dialog => { void dialog.accept() })
+    await openUserModal(page, target)
+    await expect(page.getByText('Invitations Sent (8)')).toBeVisible()
+    const dialog = page.getByRole('dialog')
+    // The populated dialog genuinely overflows, and scrolling to the
+    // bottom leaves a real nonzero offset.
+    expect(await dialog.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true)
+    await dialog.evaluate(el => { el.scrollTop = el.scrollHeight })
+    const offset = await dialog.evaluate(el => el.scrollTop)
+    expect(offset).toBeGreaterThan(0)
+    let failuresLeft = 1
+    await page.route('**/api/admin/users/*/reset-invitations', route => {
+      if (route.request().method() === 'POST' && failuresLeft > 0) {
+        failuresLeft--
+        return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ detail: 'reset unavailable (test)' }) })
+      }
+      return route.continue()
+    })
+    await page.getByRole('button', { name: 'Reset Invitations' }).click()
+    // The sticky alert rides the top of the scrolled dialog: visible,
+    // in the viewport, unobscured, with the dialog still scrolled.
+    await expect(dialog.getByRole('alert')).toContainText('reset unavailable')
+    await expectInViewport(page, dialog.getByRole('alert'))
+    expect(await dialog.evaluate(el => el.scrollTop)).toBeGreaterThan(0)
+    expect((await new AxeBuilder({ page }).include('[role="dialog"]').withTags(AXE_TAGS).analyze()).violations).toEqual([])
+    await dialog.screenshot({ path: info.outputPath('admin-modal-populated-failed-dark-mobile.png') })
+    // The retry lands and the dialog reads the result back.
+    await page.getByRole('button', { name: 'Reset Invitations' }).press('Enter')
+    await expect(page.getByText('revoked', { exact: true }).first()).toBeVisible()
+    await expect(dialog.getByRole('alert')).toHaveCount(0)
+    expect((await new AxeBuilder({ page }).include('[role="dialog"]').withTags(AXE_TAGS).analyze()).violations).toEqual([])
+    await dialog.screenshot({ path: info.outputPath('admin-modal-populated-recovered-dark-mobile.png') })
+    await page.getByRole('button', { name: 'Close' }).click()
+  })
 
   test('a failed email lookup action shows its error and the retry lands — desktop', async ({ page }, info) => {
     // The Users & Access category lays out as a sidebar + content grid

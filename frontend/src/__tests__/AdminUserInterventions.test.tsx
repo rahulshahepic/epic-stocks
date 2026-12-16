@@ -241,6 +241,20 @@ describe('BlockedEmails action failures', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
+  it('a failed unblock reports inside the failing row, not above the list', async () => {
+    const other = { id: 6, email: 'other@example.com', reason: '', blocked_at: '2026-01-01T00:00:00Z' }
+    vi.spyOn(api, 'adminUnblock').mockRejectedValue(new Error('nope'))
+    render(<BlockedEmails blocked={[entry, other]} onChanged={vi.fn()} />)
+    const otherRow = screen.getByText('other@example.com').closest('div.rounded-md')!
+    await userEvent.click(within(otherRow as HTMLElement).getByRole('button', { name: 'Unblock' }))
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Failed to unblock email'))
+    // The alert is inside the failing row; the other row carries none,
+    // and no section-level alert stands above the list.
+    expect(otherRow.contains(screen.getByRole('alert'))).toBe(true)
+    const firstRow = screen.getByText('x@example.com').closest('div.rounded-md')!
+    expect(within(firstRow as HTMLElement).queryByRole('alert')).not.toBeInTheDocument()
+  })
+
   it('a failed block reports the error and keeps the typed address', async () => {
     vi.spyOn(api, 'adminBlockEmail').mockRejectedValue(new Error('nope'))
     render(<BlockedEmails blocked={[]} onChanged={vi.fn()} />)

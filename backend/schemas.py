@@ -119,7 +119,8 @@ def _year(v: int) -> int:
 
 
 Year = Annotated[int, AfterValidator(_year)]
-Shares = Annotated[int, _bounds("shares", low=0, low_inclusive=False, high=10_000_000)]
+MAX_SHARES = 10_000_000
+Shares = Annotated[int, _bounds("shares", low=0, low_inclusive=False, high=MAX_SHARES)]
 DownPaymentShares = Annotated[int, Field(ge=-10_000_000, le=0)]
 Periods = Annotated[int, _bounds("periods", low=0, low_inclusive=False, high=1200, high_text="1200")]
 #: A cost basis, which may be $0 for a grant that was given rather than bought.
@@ -128,6 +129,7 @@ Price = Annotated[float, _bounds("price", low=0, low_inclusive=False, high=1_000
 SharePrice = Annotated[float, _bounds("price_per_share", low=0, low_inclusive=False, high=1_000_000)]
 Money = Annotated[float, _bounds("amount", low=0, low_inclusive=False, high=100_000_000)]
 TaxPaid = Annotated[float, Field(ge=0, le=100_000_000)]
+HouseholdMagi = Annotated[float, Field(ge=0, le=100_000_000)]
 #: A loan's own rate, carried as a fraction: 0.045 is 4.5%. Every consumer
 #: multiplies by it directly (`amount * interest_rate` in the interest pool, the
 #: workbook export's "0.00%" cell format), and the Loans page divides the typed
@@ -448,6 +450,11 @@ class GrowthPriceRequest(InputModel):
 
 # Sale
 SaleOrder = Literal["fifo", "lifo", "epic_lifo"]
+NiitFilingStatus = Literal[
+    "single", "married_filing_jointly", "married_filing_separately",
+    "head_of_household", "qualifying_surviving_spouse",
+]
+NiitIncomeSource = Literal["compensation", "direct"]
 
 
 class SaleCreate(InputModel):
@@ -473,6 +480,11 @@ class SaleCreate(InputModel):
     sale_plan_id: Optional[int] = None
     # User-recorded actual tax paid (overrides estimated for past recorded sales)
     actual_tax_paid: Optional[TaxPaid] = None
+    # Household income immediately before this sale.  The proposed net gain is
+    # added by the sale engine exactly once when applying the NIIT threshold.
+    niit_filing_status: Optional[NiitFilingStatus] = None
+    niit_pre_sale_magi: Optional[HouseholdMagi] = None
+    niit_income_source: Optional[NiitIncomeSource] = None
 
 _Date = date  # alias to avoid field-name shadowing Optional[date] = None in Pydantic v2
 
@@ -495,6 +507,9 @@ class SaleUpdate(UpdateModel):
     lot_overrides: Optional[LotOverrides] = None
     sale_plan_id: Optional[int] = None
     actual_tax_paid: Optional[TaxPaid] = None
+    niit_filing_status: Optional[NiitFilingStatus] = None
+    niit_pre_sale_magi: Optional[HouseholdMagi] = None
+    niit_income_source: Optional[NiitIncomeSource] = None
 
 class SalePreview(SaleCreate):
     shares: Shares | None = None
@@ -528,6 +543,9 @@ class SaleOut(SaleCreate):
     lot_overrides: Optional[list] = None
     lot_selection_method: str | None = None
     actual_tax_paid: Optional[float] = None
+    niit_filing_status: Optional[str] = None
+    niit_pre_sale_magi: Optional[float] = None
+    niit_income_source: Optional[str] = None
     model_config = {"from_attributes": True}
 
 
@@ -628,6 +646,13 @@ class TaxBreakdown(InputModel):
     taxable_st_gain: float
     st_rate: float
     st_tax: float
+    niit_rate: float
+    niit_taxable_gain: float
+    niit_tax: float
+    niit_threshold: float | None = None
+    niit_pre_sale_magi: float | None = None
+    niit_filing_status: str | None = None
+    niit_assumption: Literal["threshold", "maximum"]
     unvested_shares: int
     unvested_proceeds: float
     unvested_rate: float

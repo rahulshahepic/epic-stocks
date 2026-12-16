@@ -40,8 +40,10 @@ for (const theme of ['light', 'dark'] as const) {
       const breakdown = page.getByRole('region', { name: 'Estimated Tax Breakdown' })
       await expect(breakdown.getByText('Long-term gain before offset').locator('..')).toHaveText(/\$400\.00/)
       await expect(breakdown.getByText('Short-term loss').locator('..')).toHaveText(/-\$300\.00/)
-      await expect(breakdown.getByText('Long-term gain after offset × 29.16%').locator('..'))
-        .toHaveText(/\$100\.00 → \$29\.16/)
+      await expect(breakdown.getByText('Long-term gain after offset × 25.36%').locator('..'))
+        .toHaveText(/\$100\.00 → \$25\.36/)
+      await expect(breakdown.getByText('NIIT (3.80%) on $100.00').locator('..'))
+        .toHaveText(/\$3\.80/)
 
       const audit = await new AxeBuilder({ page })
         .include('section[aria-label="Estimated Tax Breakdown"]')

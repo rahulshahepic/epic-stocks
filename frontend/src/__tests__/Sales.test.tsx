@@ -23,13 +23,20 @@ const MOCK_TAX = {
   lt_shares: 100,
   lt_gain: 1550.0,
   taxable_lt_gain: 1550.0,
-  lt_rate: 0.2916,
-  lt_tax: 451.98,
+  lt_rate: 0.2536,
+  lt_tax: 393.08,
   st_shares: 0,
   st_gain: 0.0,
   taxable_st_gain: 0.0,
-  st_rate: 0.4845,
+  st_rate: 0.4465,
   st_tax: 0.0,
+  niit_rate: 0.038,
+  niit_taxable_gain: 1550.0,
+  niit_tax: 58.9,
+  niit_threshold: null,
+  niit_pre_sale_magi: null,
+  niit_filing_status: null,
+  niit_assumption: 'maximum' as const,
   unvested_shares: 0,
   unvested_proceeds: 0.0,
   unvested_rate: 0.4465,
@@ -95,14 +102,15 @@ function renderSales() {
 
 describe('TaxCard', () => {
   it.each([
-    { winning: 'Long-term', losing: 'Short-term', ltGain: 400, stGain: -300, ltTax: 29.16, stTax: 0, rate: '29.16%' },
-    { winning: 'Short-term', losing: 'Long-term', ltGain: -300, stGain: 400, ltTax: 0, stTax: 48.45, rate: '48.45%' },
+    { winning: 'Long-term', losing: 'Short-term', ltGain: 400, stGain: -300, ltTax: 25.36, stTax: 0, rate: '25.36%' },
+    { winning: 'Short-term', losing: 'Long-term', ltGain: -300, stGain: 400, ltTax: 0, stTax: 44.65, rate: '44.65%' },
   ])('shows the loss offset and the taxable $winning gain', ({ winning, losing, ltGain, stGain, ltTax, stTax, rate }) => {
     render(<TaxCard breakdown={{
       ...MOCK_TAX, lots: [], gross_proceeds: 2000, cost_basis: 1900, net_gain: 100,
       lt_shares: 10, st_shares: 10, lt_gain: ltGain, st_gain: stGain,
       taxable_lt_gain: ltGain > 0 ? 100 : 0, taxable_st_gain: stGain > 0 ? 100 : 0,
-      lt_tax: ltTax, st_tax: stTax, estimated_tax: ltTax + stTax, net_proceeds: 2000 - ltTax - stTax,
+      lt_tax: ltTax, st_tax: stTax, niit_taxable_gain: 100, niit_tax: 3.8,
+      estimated_tax: ltTax + stTax + 3.8, net_proceeds: 2000 - ltTax - stTax - 3.8,
     }} />)
     expect(screen.getByText(`${winning} gain before offset`).parentElement).toHaveTextContent('$400.00')
     expect(screen.getByText(`${losing} loss`).parentElement).toHaveTextContent('-$300.00')
@@ -146,12 +154,66 @@ describe('Sales', () => {
     expect(screen.getByRole('button', { name: 'Plan sale' })).toBeInTheDocument()
   })
 
+  it('prefills saved pay and sends household NIIT assumptions with the preview', async () => {
+    mockApi()
+    vi.spyOn(api, 'getCompEntries').mockResolvedValue({ entries: [
+      { id: 'salary', type: 'salary', effective_date: '2026-01-01', amount: 120_000 },
+      { id: 'bonus', type: 'bonus', date: '2026-06-01', amount: 10_000 },
+    ] })
+    const preview = vi.spyOn(api, 'previewSale').mockResolvedValue({
+      shares_needed: 10, gross_proceeds: 1_000, estimated_tax: 200, net_proceeds: 800,
+      covers_loan: null, loan_balance: null, niit_taxable_gain: 0, niit_tax: 0,
+      niit_threshold: 200_000, niit_pre_sale_magi: 153_000,
+      niit_filing_status: 'single', niit_assumption: 'threshold',
+    })
+    renderSales()
+    await userEvent.click(await screen.findByText('+ Sale'))
+    fireEvent.change(screen.getByLabelText('Sale Date'), { target: { value: '2026-06-15' } })
+    expect(await screen.findByText('$120,000.00')).toBeVisible()
+    expect(screen.getByText('$10,000.00')).toBeVisible()
+    expect(screen.getByText(/Include investment income and gains from earlier sales/)).toBeVisible()
+    await userEvent.selectOptions(screen.getByLabelText('Federal filing status'), 'single')
+    fireEvent.change(screen.getByLabelText('Spouse income'), { target: { value: '20000' } })
+    fireEvent.change(screen.getByLabelText('Other household income'), { target: { value: '5000' } })
+    fireEvent.change(screen.getByLabelText('Pretax deductions'), { target: { value: '2000' } })
+    await userEvent.click(screen.getByRole('button', { name: '# Shares' }))
+    fireEvent.change(screen.getByLabelText('Price per Share'), { target: { value: '100' } })
+    fireEvent.change(screen.getByLabelText('Shares to sell'), { target: { value: '10' } })
+
+    await waitFor(() => expect(preview).toHaveBeenLastCalledWith(expect.objectContaining({
+      niit_filing_status: 'single',
+      niit_pre_sale_magi: 153_000,
+      niit_income_source: 'compensation',
+    })), { timeout: 2000 })
+  })
+
   it('opens edit form via pencil icon', async () => {
     mockApi()
     renderSales()
     await waitFor(() => expect(screen.getAllByRole('button', { name: 'Edit sale' })).toHaveLength(2))
     await userEvent.click(screen.getAllByRole('button', { name: 'Edit sale' })[0])
     expect(screen.getByText('Edit Sale')).toBeInTheDocument()
+  })
+
+  it('preserves the saved NIIT income source when editing its MAGI snapshot', async () => {
+    const saved = {
+      ...MOCK_SALES[0],
+      loan_id: null,
+      niit_filing_status: 'single' as const,
+      niit_pre_sale_magi: 150_000,
+      niit_income_source: 'compensation' as const,
+    }
+    mockApi({ sales: [saved] })
+    const update = vi.spyOn(api, 'updateSale').mockResolvedValue({ ...saved, version: 2 })
+    renderSales()
+    await userEvent.click((await screen.findAllByRole('button', { name: 'Edit sale' }))[0])
+    expect(screen.getByRole('button', { name: 'Enter MAGI directly' })).toHaveAttribute('aria-pressed', 'true')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+    await waitFor(() => expect(update).toHaveBeenCalledWith(saved.id, expect.objectContaining({
+      niit_pre_sale_magi: 150_000,
+      niit_income_source: 'compensation',
+    })))
   })
 
   it('edit form shows delete sale button', async () => {

@@ -121,6 +121,7 @@ def _resize_payoffs(inputs, exit_date, today):
         if shares > 0 and price > 0:
             values = {field: getattr(sale, field) for field in (
                 "id", "date", "loan_id", "notes", "is_generated", "lot_selection_method", "actual_tax_paid", "lot_overrides",
+                "niit_filing_status", "niit_pre_sale_magi", "niit_income_source",
                 *overrides.get(sale.id, rates),
             )}
             sales[sale.id] = SimpleNamespace(**values, shares=shares, price_per_share=price)

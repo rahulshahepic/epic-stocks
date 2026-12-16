@@ -674,6 +674,11 @@ def _sale_overrides(sales, ts_row) -> tuple[dict, dict, dict]:
                 for k in ("federal_income_rate", "federal_lt_cg_rate", "federal_st_cg_rate", "niit_rate",
                           "state_income_rate", "state_lt_cg_rate", "state_st_cg_rate", "lt_holding_days")
             }
+            overrides[s.id].update({
+                "niit_filing_status": s.niit_filing_status,
+                "niit_pre_sale_magi": s.niit_pre_sale_magi,
+                "niit_income_source": s.niit_income_source,
+            })
     return overrides, loan_ids, lots
 
 
@@ -1045,11 +1050,17 @@ def _get_dashboard_data(user: User, db: Session, as_of: date | None = None, *,
                     "state_lt_cg_rate": s.state_lt_cg_rate if s.state_lt_cg_rate is not None else ts_row.state_lt_cg_rate,
                     "state_st_cg_rate": s.state_st_cg_rate if s.state_st_cg_rate is not None else ts_row.state_st_cg_rate,
                     "lt_holding_days": s.lt_holding_days if s.lt_holding_days is not None else ts_row.lt_holding_days,
+                    "niit_filing_status": s.niit_filing_status,
+                    "niit_pre_sale_magi": s.niit_pre_sale_magi,
+                    "niit_income_source": s.niit_income_source,
                 } if ts_row else {
                     "federal_income_rate": 0, "federal_lt_cg_rate": 0,
                     "federal_st_cg_rate": 0, "niit_rate": 0,
                     "state_income_rate": 0, "state_lt_cg_rate": 0,
                     "state_st_cg_rate": 0, "lt_holding_days": DEFAULT_LT_HOLDING_DAYS,
+                    "niit_filing_status": s.niit_filing_status,
+                    "niit_pre_sale_magi": s.niit_pre_sale_magi,
+                    "niit_income_source": s.niit_income_source,
                 }),
         })
 

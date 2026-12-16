@@ -433,6 +433,36 @@ def test_estimate_sale_can_work_back_from_target_cash(mcp):
     assert result["net_proceeds"] >= 1000.0
 
 
+def test_estimate_sale_applies_niit_threshold_context(mcp):
+    below = mcp.call(
+        "estimate_sale", price_per_share=4.0, shares=100, sale_date="2024-01-01",
+        niit_filing_status="single", niit_pre_sale_magi=190000.0,
+    )
+    above = mcp.call(
+        "estimate_sale", price_per_share=4.0, shares=100, sale_date="2024-01-01",
+        niit_filing_status="single", niit_pre_sale_magi=210000.0,
+    )
+    assert below["niit_assumption"] == "threshold"
+    assert below["niit_tax"] == 0.0
+    assert above["niit_tax"] > 0
+    assert above["niit_threshold"] == 200000.0
+
+
+def test_estimate_sale_validates_niit_context(mcp):
+    assert "niit_filing_status" in mcp.error(
+        "estimate_sale", price_per_share=4.0, shares=10,
+        niit_filing_status="joint-ish",
+    )
+    assert "between zero" in mcp.error(
+        "estimate_sale", price_per_share=4.0, shares=10,
+        niit_pre_sale_magi=-1,
+    )
+    assert "niit_filing_status" in mcp.error(
+        "estimate_sale", price_per_share=4.0, shares=10,
+        niit_filing_status={"single": True},
+    )
+
+
 def test_estimate_sale_needs_exactly_one_of_shares_or_target(mcp):
     assert "either" in mcp.error("estimate_sale", price_per_share=4.0)
     assert "not both" in mcp.error("estimate_sale", price_per_share=4.0,

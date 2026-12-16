@@ -309,6 +309,12 @@ until those dedicated runs. The screenshot catalog is opt-in except for the
 selected card and settings tests. The submission recording is a separate
 opt-in task. Other skips fail CI, as does any skip in a dedicated run.
 
+Run the normal suite first. Its attempt log records the destination phase
+for each required skip. Each dedicated run reads that log for the same
+GitHub SHA and checks that the final attempt for every deferred Playwright
+test ID passed. An empty mapping fails the run. When changing the card
+selection, keep the workflow's grep and the reporter's filter in sync.
+
 When adding a required capture, update [the reporter](../scripts/browser-evidence.cjs),
 its [tests](../scripts/browser-evidence.test.cjs) and the matching upload paths in
 [test.yml](../.github/workflows/test.yml). Run `node --test scripts/browser-evidence.test.cjs`.

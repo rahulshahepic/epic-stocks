@@ -11,6 +11,14 @@ function setup(t, phase) {
   const reporter = new Evidence(phase, root)
   const dir = phase === 'normal' ? path.join(reporter.dir, 'case') : reporter.dir
   fs.mkdirSync(dir, { recursive: true })
+  const seed = (ids, sha = process.env.GITHUB_SHA) => {
+    const output = path.join(root, 'browser-evidence')
+    fs.mkdirSync(output, { recursive: true })
+    fs.writeFileSync(path.join(output, 'normal.json'), JSON.stringify({
+      phase: 'normal', sha, attempts: ids.map(id => ({ id, deferredTo: phase })),
+    }))
+  }
+  if (phase !== 'normal') seed(['fixture'])
   const capture = name => fs.copyFileSync(
     path.join(__dirname, '../screenshots/mcp-apps-retirement-light-desktop.png'),
     path.join(dir, name + '.png'))
@@ -18,7 +26,7 @@ function setup(t, phase) {
     { location: { file, line: 1 }, id: 'fixture', title: 'fixture' },
     { status, retry, duration: 10, error: 'sensitive', stdout: ['sensitive'] })
   const log = () => fs.readFileSync(path.join(root, 'browser-evidence', phase + '.json'), 'utf8')
-  return { reporter, capture, attempt, dir, log }
+  return { reporter, capture, attempt, dir, log, seed }
 }
 
 for (const [phase, count] of Object.entries({ normal: 79, cards: 9, staging: 15, reporting: 0 })) {
@@ -65,4 +73,63 @@ test('normal suite refuses unexpected skips even with complete captures', t => {
   attempt('staging-mcp.spec.ts', 'skipped')
   attempt('other.spec.ts', 'passed')
   assert.equal(reporter.onEnd().status, 'failed')
+})
+
+test('normal run maps required skips without uploading test titles', t => {
+  const { reporter, attempt, capture, log } = setup(t, 'normal')
+  reporter.onBegin()
+  Evidence.expected.normal.forEach(capture)
+  for (const [file, title] of [
+    ['screenshots.spec.ts', 'MCP Apps retirement card - comparison - light - desktop'],
+    ['screenshots.spec.ts', 'settings page - dark - mobile'],
+    ['screenshots.spec.ts', 'dashboard - dark - mobile'],
+    ['staging-mcp.spec.ts', 'staging fake account and MCP setup light desktop'],
+    ['staging-mcp.spec.ts', 'mobile fictional workspace persists edits and confirms profile changes'],
+    ['reporting.spec.ts', 'private report'],
+    ['submission-demo.spec.ts', 'capture fictional website walkthrough'],
+  ]) {
+    reporter.onTestEnd({ location: { file, line: 2 }, id: file, title }, { status: 'skipped' })
+  }
+  attempt('case.spec.ts', 'passed')
+  assert.equal(reporter.onEnd(), undefined)
+  assert.deepEqual(JSON.parse(log()).attempts.map(a => a.deferredTo),
+    ['cards', 'cards', undefined, 'staging', 'staging', 'reporting', undefined, undefined])
+  assert.doesNotMatch(log(), /private report/)
+})
+
+for (const phase of ['cards', 'staging', 'reporting']) {
+  test(phase + ' rejects an omitted case despite fresh screenshots and a passing sibling', t => {
+    const { reporter, attempt, capture, log, seed } = setup(t, phase)
+    seed(['fixture', 'omitted'])
+    reporter.onBegin()
+    Evidence.expected[phase].forEach(capture)
+    attempt('case.spec.ts', 'passed')
+    assert.equal(reporter.onEnd().status, 'failed')
+    assert.match(JSON.parse(log()).errors.join(), /omitted/)
+  })
+}
+
+for (const reason of ['missing', 'stale', 'empty', 'malformed']) {
+  test('reporting rejects ' + reason + ' normal evidence and retains attempts', t => {
+    const { reporter, attempt, seed, log } = setup(t, 'reporting')
+    const file = path.join(reporter.root, 'browser-evidence', 'normal.json')
+    if (reason === 'missing') fs.unlinkSync(file)
+    if (reason === 'stale') seed(['fixture'], 'old-build')
+    if (reason === 'empty') seed([])
+    if (reason === 'malformed') fs.writeFileSync(file, 'sensitive')
+    reporter.onBegin()
+    attempt('reporting.spec.ts', 'passed')
+    assert.equal(reporter.onEnd().status, 'failed')
+    assert.equal(JSON.parse(log()).attempts.length, 1)
+    assert.doesNotMatch(log(), /sensitive/)
+  })
+}
+
+test('a later failed attempt supersedes an earlier pass for the same ID', t => {
+  const { reporter, attempt, log } = setup(t, 'reporting')
+  reporter.onBegin()
+  attempt('reporting.spec.ts', 'passed')
+  attempt('reporting.spec.ts', 'failed', 1)
+  assert.equal(reporter.onEnd().status, 'failed')
+  assert.match(JSON.parse(log()).errors.join(), /Deferred test did not pass/)
 })

@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api } from '../../../api.ts'
 import type { RotationEvent } from '../../../api.ts'
 
@@ -8,11 +8,13 @@ import type { RotationEvent } from '../../../api.ts'
  * load that gates its "Loading…" screen — but every in-flight flag and the
  * rotation's own log live here.
  */
+const MAINTENANCE_ERROR = 'Failed to toggle maintenance mode'
+
 export function DangerZone({
   maintenanceActive, setMaintenanceActive,
   epicModeActive, setEpicModeActive,
   flexiblePayoffActive, setFlexiblePayoffActive,
-  onSnapshotChanged, onError,
+  onSnapshotChanged, onError, onClearError,
 }: {
   maintenanceActive: boolean | null
   setMaintenanceActive: (v: boolean) => void
@@ -22,8 +24,97 @@ export function DangerZone({
   setFlexiblePayoffActive: (v: boolean) => void
   onSnapshotChanged: (exists: boolean) => void
   onError: (message: string) => void
+  /** Clear the page error only if it is still exactly `message` at
+   *  the moment the clear is applied. The parent implements this as a
+   *  functional state update, so the comparison reads the LATEST
+   *  error: a different failure reported by another section while
+   *  this request was in flight is never erased by its success. */
+  onClearError: (message: string) => void
 }) {
   const [maintenanceLoading, setMaintenanceLoading] = useState(false)
+  const [maintenanceConfirm, setMaintenanceConfirm] = useState(false)
+  const enableButtonRef = useRef<HTMLButtonElement>(null)
+  const cancelEnableRef = useRef<HTMLButtonElement>(null)
+  const confirmEnableRef = useRef<HTMLButtonElement>(null)
+
+  // Focus is only ever restored when it would otherwise be lost:
+  // nothing focused, the page body, or a disabled control. Focus the
+  // admin deliberately placed on an enabled control is never stolen.
+  const focusWasLost = () => {
+    const active = document.activeElement
+    return active === null || active === document.body
+      || (active instanceof HTMLElement && active.hasAttribute('disabled'))
+  }
+
+  // The page refreshes the authoritative state (category changes,
+  // rotation). If maintenance turns on while the confirmation is open,
+  // the prompt is obsolete: retire it, so the toggle returns as the
+  // enabled Disable action instead of staying disabled behind a
+  // prompt that is no longer rendered.
+  useEffect(() => {
+    if (maintenanceActive) setMaintenanceConfirm(false)
+  }, [maintenanceActive])
+
+  // Enabling maintenance takes the whole site's financial data offline,
+  // so it confirms first (disabling stays one click: it is the recovery
+  // path). While the prompt is open the opener is disabled, so no
+  // repeated activation of it — pointer or keyboard — can reach the
+  // enable call; Confirm enable is the only path. Focus enters the
+  // prompt on its safe action (Cancel), never on the destructive one.
+  // Focus is restored after a close or a settle ONLY when it would
+  // otherwise be lost (focusWasLost): while a request runs, the admin
+  // may deliberately tab to another control, and that placement is
+  // never stolen back. One effect owns every transition so the rules
+  // cannot fight each other.
+  const focusTrackRef = useRef({ confirm: false, loading: false })
+  useEffect(() => {
+    const prev = focusTrackRef.current
+    focusTrackRef.current = { confirm: maintenanceConfirm, loading: maintenanceLoading }
+    if (maintenanceConfirm && !prev.confirm) {
+      // The prompt just opened: focus its safe action.
+      cancelEnableRef.current?.focus()
+    } else if (prev.loading && !maintenanceLoading) {
+      // A request just settled: hand focus back only if it was lost
+      // with the disabled controls — to Confirm enable when a failed
+      // enable left the prompt open, otherwise to the toggle.
+      if (focusWasLost()) {
+        if (maintenanceConfirm) confirmEnableRef.current?.focus()
+        else enableButtonRef.current?.focus()
+      }
+    } else if (!maintenanceConfirm && prev.confirm && !maintenanceLoading) {
+      // The prompt closed without a request (Cancel, or the
+      // authoritative-state reconciliation): return focus to the
+      // toggle when the prompt's removal dropped it.
+      if (focusWasLost()) enableButtonRef.current?.focus()
+    }
+  }, [maintenanceConfirm, maintenanceLoading])
+
+  /** The opener: opens the confirmation, or disables when on. */
+  function handleToggleClick() {
+    if (maintenanceActive) {
+      void setMaintenance(false)
+    } else if (!maintenanceConfirm) {
+      setMaintenanceConfirm(true)
+    }
+  }
+
+  async function setMaintenance(next: boolean) {
+    setMaintenanceLoading(true)
+    try {
+      const res = await api.adminSetMaintenance(next)
+      setMaintenanceConfirm(false)
+      setMaintenanceActive(res.active)
+      // A successful attempt clears this attempt's failure from the
+      // page alert — atomically, against the latest page state, so a
+      // different failure reported while this request was in flight
+      // (another toggle, another section) is never erased by it.
+      onClearError(MAINTENANCE_ERROR)
+    } catch {
+      onError(MAINTENANCE_ERROR)
+    } finally {
+      setMaintenanceLoading(false)
+    }
+  }
   const [epicModeLoading, setEpicModeLoading] = useState(false)
   const [flexiblePayoffLoading, setFlexiblePayoffLoading] = useState(false)
   const [rotationOpen, setRotationOpen] = useState(false)
@@ -46,18 +137,9 @@ export function DangerZone({
             </p>
           </div>
           <button
-            disabled={maintenanceActive === null || maintenanceLoading}
-            onClick={async () => {
-              setMaintenanceLoading(true)
-              try {
-                const res = await api.adminSetMaintenance(!maintenanceActive)
-                setMaintenanceActive(res.active)
-              } catch {
-                onError('Failed to toggle maintenance mode')
-              } finally {
-                setMaintenanceLoading(false)
-              }
-            }}
+            ref={enableButtonRef}
+            disabled={maintenanceActive === null || maintenanceLoading || maintenanceConfirm}
+            onClick={handleToggleClick}
             className={`ml-4 shrink-0 rounded-md px-3 py-1.5 text-xs font-semibold text-white transition-colors disabled:opacity-50 ${
               maintenanceActive
                 ? 'bg-green-700 hover:bg-green-800'
@@ -73,10 +155,29 @@ export function DangerZone({
                   : 'Enable Maintenance'}
           </button>
         </div>
-        {maintenanceActive && (
-          <p className="mt-1.5 text-xs text-amber-700 dark:text-amber-300">
-            Site is currently in maintenance mode. Users see a 503 page.
-          </p>
+        <p role="status" className={`mt-1.5 text-xs ${maintenanceActive ? 'text-amber-700 dark:text-amber-300' : 'text-cs-muted'}`}>
+          {maintenanceActive === null
+            ? 'Checking maintenance status…'
+            : maintenanceActive
+              ? 'Site is currently in maintenance mode. Users see a 503 page.'
+              : 'Maintenance mode is off. The site is serving normally.'}
+        </p>
+        {maintenanceConfirm && !maintenanceActive && (
+          <div role="alert" className="mt-3 rounded-md border border-cs-border p-3">
+            <p className="text-xs text-cs-text">
+              Enable maintenance mode? Financial data becomes unavailable for
+              everyone until you turn it off. Sign-in and admin stay accessible.
+            </p>
+            <button ref={confirmEnableRef} disabled={maintenanceLoading}
+              onClick={() => void setMaintenance(true)}
+              className="mt-2 min-h-11 px-3 text-xs font-semibold text-red-700 underline disabled:opacity-50 dark:text-red-300">
+              Confirm enable
+            </button>
+            <button ref={cancelEnableRef} disabled={maintenanceLoading} onClick={() => setMaintenanceConfirm(false)}
+              className="mt-2 min-h-11 px-3 text-xs underline disabled:opacity-50">
+              Cancel
+            </button>
+          </div>
         )}
       </div>
 

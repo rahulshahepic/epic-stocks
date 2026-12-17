@@ -1720,3 +1720,18 @@ def test_draft_changes_refuses_a_mismatched_expected_account(client):
     ok = client.post("/api/epic-import/changes", json={"draft": draft, "expected_account": owner_id})
     assert ok.status_code == 200
     assert ok.json()["changes"]
+
+
+def test_draft_changes_refuses_the_case_variant_account(client, make_client):
+    # A distinct account whose address differs only by case cannot
+    # derive under the owner's expected ID either.
+    register_user(client, email="owner@example.com")
+    owner_id = str(client.get("/api/me").json()["id"])
+    draft = {"grants": [{"year": 2026, "type": "Purchase", "shares": 100,
+                         "price": 2.0, "vest_start": "2027-09-30", "periods": 4,
+                         "exercise_date": "2026-11-30", "loans": []}],
+             "prices": [], "sales": []}
+    with make_client("OWNER@example.com") as other:
+        assert str(other.get("/api/me").json()["id"]) != owner_id
+        r = other.post("/api/epic-import/changes", json={"draft": draft, "expected_account": owner_id})
+        assert r.status_code == 409

@@ -53,8 +53,9 @@ export default function AuthCallback() {
 
       await clearPendingLogin()
 
+      let authenticatedAccountId: number | null = null
       try {
-        await completeLogin(pending.provider, code, pending.verifier)
+        authenticatedAccountId = await completeLogin(pending.provider, code, pending.verifier)
       } catch (e) {
         setExchangeError(e instanceof Error ? e.message : 'Authentication failed. Please try again.')
         return
@@ -97,12 +98,13 @@ export default function AuthCallback() {
         // The carryover gate decides whether this sign-in may apply the
         // stash at all. A stash bound to another account is never
         // applied here, and neither is one whose owner cannot be
-        // established: an identity lookup failure fails closed and
-        // leaves the stash untouched for its owner. A stash that
-        // already failed once is not replayed either — it waits for
-        // its owner's explicit dashboard retry.
-        let accountId: string | null = null
-        try { accountId = String((await api.getMe()).id) } catch { /* identity unestablished */ }
+        // established. The owner here is the account THIS callback's
+        // exchange authenticated — not whoever owns the shared session
+        // cookie by the time a later /api/me would run, and not an
+        // identity a failed lookup leaves to be picked up by the next
+        // sign-in. A stash that already failed once is not replayed
+        // either — it waits for its owner's explicit dashboard retry.
+        const accountId: string | null = authenticatedAccountId != null ? String(authenticatedAccountId) : null
         const gate = await carryoverGate(accountId)
         if (gate === 'apply' && accountId) {
           // The gate only returns 'apply' for an established identity:

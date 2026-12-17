@@ -233,6 +233,20 @@ def test_callback_withholds_the_token_by_default(client, stub_provider):
     assert client.cookies.get("session")
 
 
+def test_callback_returns_the_authenticated_account_id(client, stub_provider):
+    """The exchange names the account it authenticated, in both modes,
+    so a caller can bind follow-up work to that account instead of
+    re-discovering identity from the shared session cookie."""
+    resp = _callback(client)
+    assert resp.status_code == 200
+    account_id = resp.json()["account_id"]
+    assert account_id == client.get("/api/me").json()["id"]
+
+    resp = _callback(client, return_token=True)
+    assert resp.status_code == 200
+    assert resp.json()["account_id"] == account_id
+
+
 def test_callback_returns_the_token_when_asked(client, stub_provider):
     resp = _callback(client, return_token=True)
 

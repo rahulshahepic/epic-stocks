@@ -206,8 +206,13 @@ def auth_callback(body: CallbackRequest, request: Request, response: Response, d
     token = create_token(user.id, user.session_version, verified_email=identity.email)
     set_session_cookies(response, token)
     if body.return_token:
-        return {"ok": True, "access_token": token}
-    return {"ok": True}
+        return {"ok": True, "access_token": token, "account_id": user.id}
+    # The web caller gets no token, but it does get the ID of the
+    # account this exchange authenticated: a caller establishing
+    # ownership (the trial carryover) must bind to the account the
+    # callback itself authenticated, never to whoever owns the shared
+    # session cookie by the time a later /api/me happens to run.
+    return {"ok": True, "account_id": user.id}
 
 
 @router.post("/logout")

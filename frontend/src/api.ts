@@ -535,7 +535,7 @@ export const api = {
   exchangeCode: (provider: string, code: string, codeVerifier: string, redirectUri: string) =>
     // The web flow gets its credential as an HttpOnly cookie; access_token is
     // reserved for clients that cannot use cookies (a native shell).
-    post<{ ok: boolean; access_token?: string }>('/api/auth/callback', { provider, code, code_verifier: codeVerifier, redirect_uri: redirectUri }),
+    post<{ ok: boolean; access_token?: string; account_id?: number }>('/api/auth/callback', { provider, code, code_verifier: codeVerifier, redirect_uri: redirectUri }),
   refreshSession: () => post<{ ok: boolean }>('/api/auth/refresh', {}),
   logoutEverywhere: () => post<{ ok: boolean }>('/api/auth/logout-everywhere', {}),
 

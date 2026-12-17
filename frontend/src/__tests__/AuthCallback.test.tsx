@@ -159,7 +159,7 @@ describe('AuthCallback', () => {
   const RESULT = { applied: true, changes: [], position_before: {}, position_after: {} }
 
   it('adds a stashed /try import before navigating home, so signup skips the re-upload', async () => {
-    vi.spyOn(api, 'exchangeCode').mockResolvedValue({ ok: true })
+    vi.spyOn(api, 'exchangeCode').mockResolvedValue({ ok: true, account_id: 7 })
     vi.spyOn(api, 'getMe').mockResolvedValue({ id: 7, email: 'new@example.com', name: 'New', is_admin: false, is_content_admin: false })
     const draftChanges = vi.spyOn(api, 'draftChanges').mockResolvedValue(
       { changes: [ADD_GRANT, KEEP_GRANT], findings: [], blocked: false })
@@ -182,7 +182,7 @@ describe('AuthCallback', () => {
 
   it('counts the conversion once the trial data is actually saved', async () => {
     localStorage.setItem('onboarding_counts_v1', 'on')
-    vi.spyOn(api, 'exchangeCode').mockResolvedValue({ ok: true })
+    vi.spyOn(api, 'exchangeCode').mockResolvedValue({ ok: true, account_id: 7 })
     vi.spyOn(api, 'getMe').mockResolvedValue({ id: 7, email: 'new@example.com', name: 'New', is_admin: false, is_content_admin: false })
     vi.spyOn(api, 'draftChanges').mockResolvedValue({ changes: [ADD_GRANT], findings: [], blocked: false })
     vi.spyOn(api, 'previewChanges').mockResolvedValue({ ...RESULT, applied: false, confirm: 'tok' })
@@ -200,7 +200,7 @@ describe('AuthCallback', () => {
   })
 
   it('does not count a conversion when saving the trial data failed', async () => {
-    vi.spyOn(api, 'exchangeCode').mockResolvedValue({ ok: true })
+    vi.spyOn(api, 'exchangeCode').mockResolvedValue({ ok: true, account_id: 7 })
     vi.spyOn(api, 'getMe').mockResolvedValue({ id: 7, email: 'new@example.com', name: 'New', is_admin: false, is_content_admin: false })
     vi.spyOn(api, 'draftChanges').mockRejectedValue(new Error('save failed'))
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 204 }))
@@ -216,7 +216,7 @@ describe('AuthCallback', () => {
   })
 
   it('still navigates home when saving the stashed /try import fails', async () => {
-    vi.spyOn(api, 'exchangeCode').mockResolvedValue({ ok: true })
+    vi.spyOn(api, 'exchangeCode').mockResolvedValue({ ok: true, account_id: 7 })
     vi.spyOn(api, 'getMe').mockResolvedValue({ id: 7, email: 'new@example.com', name: 'New', is_admin: false, is_content_admin: false })
     vi.spyOn(api, 'draftChanges').mockRejectedValue(new Error('save failed'))
     setCallbackUrl('?code=abc123&state=st-1')
@@ -229,7 +229,7 @@ describe('AuthCallback', () => {
   })
 
   it('keeps the draft after a failed save, and a later sign-in does NOT replay it', async () => {
-    vi.spyOn(api, 'exchangeCode').mockResolvedValue({ ok: true })
+    vi.spyOn(api, 'exchangeCode').mockResolvedValue({ ok: true, account_id: 7 })
     vi.spyOn(api, 'getMe').mockResolvedValue({ id: 7, email: 'new@example.com', name: 'New', is_admin: false, is_content_admin: false })
     const draftChanges = vi.spyOn(api, 'draftChanges')
       .mockRejectedValueOnce(new Error('save failed'))
@@ -266,10 +266,12 @@ describe('AuthCallback', () => {
     expect(await platform.storage.get('trial_carryover_result')).toBe('failed')
   })
 
-  it('never applies an owner-bound draft when the identity lookup fails', async () => {
-    // Regression (independent review): the identity fetch failing must
-    // fail closed. A draft bound to owner@example.com is not evidence
-    // that the person who just signed in IS the owner.
+  it('never applies an owner-bound draft when the exchange establishes no account', async () => {
+    // Regression (independent review): an exchange that does not say
+    // which account it authenticated establishes nothing, and the
+    // callback fails closed rather than discovering identity from the
+    // shared session cookie afterwards. A draft bound to the owner is
+    // not evidence that the person who just signed in IS the owner.
     vi.spyOn(api, 'exchangeCode').mockResolvedValue({ ok: true })
     vi.spyOn(api, 'getMe').mockRejectedValue(new Error('identity unavailable'))
     const draftChanges = vi.spyOn(api, 'draftChanges')
@@ -308,7 +310,7 @@ describe('AuthCallback', () => {
   })
 
   it('binds a failed carryover to the account that attempted it', async () => {
-    vi.spyOn(api, 'exchangeCode').mockResolvedValue({ ok: true })
+    vi.spyOn(api, 'exchangeCode').mockResolvedValue({ ok: true, account_id: 7 })
     vi.spyOn(api, 'getMe').mockResolvedValue({ id: 7, email: 'owner@example.com', name: 'Owner', is_admin: false, is_content_admin: false })
     vi.spyOn(api, 'draftChanges').mockRejectedValue(new Error('save failed'))
     setCallbackUrl('?code=abc123&state=st-1')
@@ -326,7 +328,7 @@ describe('AuthCallback', () => {
   })
 
   it('never applies a carryover bound to a different account', async () => {
-    vi.spyOn(api, 'exchangeCode').mockResolvedValue({ ok: true })
+    vi.spyOn(api, 'exchangeCode').mockResolvedValue({ ok: true, account_id: 8 })
     vi.spyOn(api, 'getMe').mockResolvedValue({ id: 8, email: 'someone-else@example.com', name: 'Other', is_admin: false, is_content_admin: false })
     const draftChanges = vi.spyOn(api, 'draftChanges')
     setCallbackUrl('?code=abc123&state=st-1')
@@ -350,7 +352,7 @@ describe('AuthCallback', () => {
     // The draft is bound to this account AND stamped failed: the
     // callback must not apply it, however available the endpoints are.
     // Only the owner's explicit dashboard retry may run it.
-    vi.spyOn(api, 'exchangeCode').mockResolvedValue({ ok: true })
+    vi.spyOn(api, 'exchangeCode').mockResolvedValue({ ok: true, account_id: 7 })
     vi.spyOn(api, 'getMe').mockResolvedValue({ id: 7, email: 'owner@example.com', name: 'Owner', is_admin: false, is_content_admin: false })
     const ADD = { kind: 'grant' as const, action: 'create' as const, values: { year: 2022 } }
     const RES = { applied: true, changes: [], position_before: {}, position_after: {} }
@@ -374,7 +376,7 @@ describe('AuthCallback', () => {
     expect(await platform.storage.get('trial_carryover_result')).toBe('failed')
   })
 
-  it('never applies an UNBOUND draft when the identity lookup fails', async () => {
+  it('never applies an UNBOUND draft when the exchange establishes no account', async () => {
     // Regression (third review): the gate used to return 'apply' for a
     // fresh unbound draft even with no established identity, so the
     // callback wrote it and left an unbound failure behind for any
@@ -402,13 +404,65 @@ describe('AuthCallback', () => {
     expect(await platform.storage.get('trial_carryover_result')).toBeNull()
   })
 
+  it('binds the carryover to the account the exchange authenticated, not the session’s later owner', async () => {
+    // Regression (ninth review): the exchange authenticated the owner,
+    // then the shared session cookie changed hands before any later
+    // identity lookup could run. The callback must bind and save for
+    // the account the exchange authenticated; the later session owner
+    // gets nothing and is never bound.
+    vi.spyOn(api, 'exchangeCode').mockResolvedValue({ ok: true, account_id: 7 })
+    vi.spyOn(api, 'getMe').mockResolvedValue({ id: 8, email: 'someone-else@example.com', name: 'Other', is_admin: false, is_content_admin: false })
+    const draftChanges = vi.spyOn(api, 'draftChanges').mockResolvedValue(
+      { changes: [ADD_GRANT, KEEP_GRANT], findings: [], blocked: false })
+    const preview = vi.spyOn(api, 'previewChanges').mockResolvedValue({ ...RESULT, applied: false, confirm: 'tok' })
+    const apply = vi.spyOn(api, 'applyChanges').mockResolvedValue(RESULT)
+    setCallbackUrl('?code=abc123&state=st-1')
+    await seedPendingLogin('st-1')
+    const draft = { grants: [{ year: 2022, type: 'Bonus', shares: 100 }], prices: [] }
+    await platform.storage.set('trial_draft', JSON.stringify(draft))
+    await platform.storage.set('trial_saved_at', String(Date.now()))
+
+    renderCallback()
+
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/', { replace: true }))
+    expect(draftChanges).toHaveBeenCalledWith(draft, '7')
+    expect(preview).toHaveBeenCalledWith([ADD_GRANT], '7')
+    expect(apply).toHaveBeenCalledWith([ADD_GRANT], 'tok', undefined, true, '7')
+    expect(await platform.storage.get('trial_draft')).toBeNull()
+  })
+
+  it('binds and saves from the exchange alone when /api/me is unavailable', async () => {
+    // Regression (ninth review): the owner's exchange succeeded but
+    // the identity lookup failed, and the unbound stash used to stay
+    // unstamped for a later, unrelated sign-in to pick up. The
+    // exchange's own account now binds it immediately.
+    vi.spyOn(api, 'exchangeCode').mockResolvedValue({ ok: true, account_id: 7 })
+    vi.spyOn(api, 'getMe').mockRejectedValue(new Error('identity unavailable'))
+    const draftChanges = vi.spyOn(api, 'draftChanges').mockResolvedValue(
+      { changes: [ADD_GRANT, KEEP_GRANT], findings: [], blocked: false })
+    vi.spyOn(api, 'previewChanges').mockResolvedValue({ ...RESULT, applied: false, confirm: 'tok' })
+    const apply = vi.spyOn(api, 'applyChanges').mockResolvedValue(RESULT)
+    setCallbackUrl('?code=abc123&state=st-1')
+    await seedPendingLogin('st-1')
+    const draft = { grants: [{ year: 2022, type: 'Bonus', shares: 100 }], prices: [] }
+    await platform.storage.set('trial_draft', JSON.stringify(draft))
+    await platform.storage.set('trial_saved_at', String(Date.now()))
+
+    renderCallback()
+
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/', { replace: true }))
+    expect(draftChanges).toHaveBeenCalledWith(draft, '7')
+    expect(apply).toHaveBeenCalledWith([ADD_GRANT], 'tok', undefined, true, '7')
+    expect(await platform.storage.get('trial_draft')).toBeNull()
+  })
+
   it('a 401 mid-apply stamps the attempt, and a later sign-in does NOT replay it', async () => {
     // Regression (third review): a 401 during the signed-in save
     // expires the session hint, so failure-stamping that depended on
     // the session looking alive never happened and the next callback
     // replayed the write. The attempted stamp is now written before
     // the first network call, inside saveTrialDraft itself.
-    vi.spyOn(api, 'exchangeCode').mockResolvedValue({ ok: true })
+    vi.spyOn(api, 'exchangeCode').mockResolvedValue({ ok: true, account_id: 7 })
     vi.spyOn(api, 'getMe').mockResolvedValue({ id: 7, email: 'owner@example.com', name: 'Owner', is_admin: false, is_content_admin: false })
     vi.spyOn(api, 'draftChanges').mockResolvedValue({ changes: [ADD_GRANT], findings: [], blocked: false })
     vi.spyOn(api, 'previewChanges').mockResolvedValue({ ...RESULT, applied: false, confirm: 'tok' })

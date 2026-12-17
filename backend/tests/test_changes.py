@@ -202,6 +202,9 @@ def test_expected_account_is_enforced_by_preview_and_apply(client, make_client):
         assert str(other.get("/api/me").json()["id"]) != owner_id
         r = other.post("/api/changes/preview", json={"changes": changes, "expected_account": owner_id})
         assert r.status_code == 409
+        r = other.post("/api/changes/apply", json={"changes": changes, "confirm": preview["confirm"], "expected_account": owner_id})
+        assert r.status_code == 409
+        assert other.get("/api/grants").json() == []
     done = client.post("/api/changes/apply", json={"changes": changes, "confirm": preview["confirm"], "expected_account": owner_id}).json()
     assert done["applied"] is True
     assert len(client.get("/api/grants").json()) == 1

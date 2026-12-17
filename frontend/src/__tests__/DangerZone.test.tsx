@@ -1,7 +1,7 @@
 import { render, screen, waitFor } from '@testing-library/react'
 import { useState } from 'react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from '../api.ts'
 import { DangerZone } from '../scaffold/pages/admin/DangerZone.tsx'
 
@@ -263,6 +263,12 @@ describe('DangerZone races and focus ownership', () => {
 })
 
 describe('DangerZone master-key rotation', () => {
+  // jsdom has no Element.scrollTo; the component scrolls its
+  // rotation log on every streamed event. Stub it the way
+  // AiConnectionsDeepLink stubs scrollIntoView, or the deferred
+  // scroll throws as an unhandled error after the test.
+  beforeEach(() => { Element.prototype.scrollTo = vi.fn() })
+
   function mockRotationStatus() {
     return vi.spyOn(api, 'adminRotationStatus').mockResolvedValue({
       maintenance_active: false, snapshot_exists: false,

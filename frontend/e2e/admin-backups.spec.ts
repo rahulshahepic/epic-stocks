@@ -36,3 +36,86 @@ test('Admin can configure backups on a phone and sees cleanup and restore status
   await expect(panel.getByText(/Keep 45 days/)).toBeVisible()
   expect(saved).toBe(true)
 })
+
+async function openBackups(page: import('@playwright/test').Page) {
+  await loginAs(page, 'admin@e2e.test')
+  await navigateTo(page, 'Site Admin')
+  await page.getByRole('link', { name: /^Maintenance & Backups/ }).click()
+  return page.locator('section').filter({ has: page.getByRole('heading', { name: 'Backups', exact: true }) })
+}
+
+for (const [state, label] of [
+  ['failed', 'The last backup attempt failed'],
+  ['overdue', 'Backup overdue — no successful upload in 26 hours'],
+  ['invalid_settings', 'Backup settings need repair'],
+  ['disabled', 'Backups are turned off'],
+  ['unconfigured', 'Backup setup is incomplete'],
+] as const) {
+  test(`the backups panel renders the ${state} state`, async ({ page }) => {
+    await page.route('**/api/admin/backups**', route => route.fulfill({
+      json: {
+        ...backupStatus, state,
+        settings: state === 'disabled' ? { ...backupStatus.settings, enabled: false } : backupStatus.settings,
+      },
+    }))
+    const panel = await openBackups(page)
+    await expect(panel.getByText(label)).toBeVisible()
+    await panel.evaluate(element => { element.id = 'admin-backup-panel' })
+    const audit = await new AxeBuilder({ page }).include('#admin-backup-panel')
+      .withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()
+    expect(audit.violations).toEqual([])
+  })
+}
+
+test('a duplicate Back up now request surfaces the host refusal', async ({ page }) => {
+  let runCalls = 0
+  await page.route('**/api/admin/backups**', route => {
+    const req = route.request()
+    if (req.method() === 'POST' && new URL(req.url()).pathname === '/api/admin/backups/run') {
+      runCalls += 1
+      if (runCalls > 1) {
+        return route.fulfill({
+          status: 409,
+          json: { detail: 'A backup was already requested. Wait a minute before trying again.' },
+        })
+      }
+      return route.fulfill({ json: { queued: true } })
+    }
+    return route.fulfill({ json: backupStatus })
+  })
+  const panel = await openBackups(page)
+  await expect(panel.getByText('Last backup uploaded successfully')).toBeVisible()
+  await panel.getByRole('button', { name: 'Back up now' }).click()
+  await expect(panel.getByText('Backup requested. Refresh to see the host result; a request is not a completed backup.')).toBeVisible()
+  expect(runCalls).toBe(1)
+  await panel.getByRole('button', { name: 'Back up now' }).click()
+  await expect(panel.getByRole('alert').filter({ hasText: 'already requested' })).toContainText('A backup was already requested. Wait a minute before trying again.')
+  expect(runCalls).toBe(2)
+})
+
+test('recording a test restore requires the exact confirmation and reads back', async ({ page }) => {
+  let recorded: unknown = null
+  let restoreTest: unknown = null
+  await page.route('**/api/admin/backups**', route => {
+    const req = route.request()
+    if (req.method() === 'POST' && new URL(req.url()).pathname === '/api/admin/backups/restore-test') {
+      recorded = req.postDataJSON()
+      restoreTest = { run_id: '20261114T031700Z', tested_at_utc: '2026-11-15T10:00:00Z' }
+      return route.fulfill({ json: { ...backupStatus, restore_test: restoreTest } })
+    }
+    return route.fulfill({ json: { ...backupStatus, restore_test: restoreTest } })
+  })
+  const panel = await openBackups(page)
+  await expect(panel.getByText(/No successful test restore recorded/)).toBeVisible()
+  await panel.getByText('Record a successful test restore').click()
+  const record = panel.getByRole('button', { name: 'Record test restore' })
+  await expect(record).toBeDisabled()
+  await panel.getByRole('checkbox', {
+    name: 'I successfully decrypted and restored backup 20261114T031700Z into a separate test database.',
+  }).check()
+  await expect(record).toBeEnabled()
+  await record.click()
+  expect(recorded).toEqual({ run_id: '20261114T031700Z', confirmed: true })
+  await expect(panel.getByText(/Successful test restore recorded by an admin on/)).toBeVisible()
+  await expect(panel.getByText('Test restore recorded as an admin confirmation.')).toBeVisible()
+})

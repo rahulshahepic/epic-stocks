@@ -167,3 +167,38 @@ it('a double click on Preview issues one request while the first is in flight', 
   release(allPreview)
   expect(await screen.findByRole('heading', { name: 'Email preview' })).toBeInTheDocument()
 })
+
+it('a double activation of Approve in flight issues one approval', async () => {
+  vi.spyOn(api, 'adminEmailAnnouncements').mockResolvedValue([])
+  vi.spyOn(api, 'adminPreviewEmailAnnouncement').mockResolvedValue(preview)
+  let resolveApprove: (row: EmailAnnouncement) => void = () => {}
+  const approve = vi.spyOn(api, 'adminApproveEmailAnnouncement').mockImplementation(
+    () => new Promise(resolve => { resolveApprove = resolve }))
+  const user = userEvent.setup()
+  render(<EmailAnnouncements />)
+  await compose(user, preview.subject, preview.body)
+  const button = await screen.findByRole('button', { name: 'Approve and send to 1' })
+  await user.click(button)
+  // The fieldset disables while the approval is in flight, so the
+  // second activation cannot reach the API.
+  expect(button).toBeDisabled()
+  resolveApprove({ ...preview, status: 'pending', counts: { ...preview.counts, pending: 1 } })
+  expect(await screen.findByRole('heading', { name: 'Delivery status' })).toBeInTheDocument()
+  expect(approve).toHaveBeenCalledTimes(1)
+})
+
+it('a failed test send is announced and the preview stays approvable', async () => {
+  vi.spyOn(api, 'adminEmailAnnouncements').mockResolvedValue([])
+  vi.spyOn(api, 'adminPreviewEmailAnnouncement').mockResolvedValue(preview)
+  vi.spyOn(api, 'adminTestEmailAnnouncement').mockRejectedValue(
+    new Error('The email provider did not confirm acceptance of the test'))
+  const approve = vi.spyOn(api, 'adminApproveEmailAnnouncement')
+  const user = userEvent.setup()
+  render(<EmailAnnouncements />)
+  await compose(user, preview.subject, preview.body)
+  await user.click(await screen.findByRole('button', { name: 'Send me a test' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('The email provider did not confirm acceptance of the test')
+  expect(screen.getByRole('heading', { name: 'Email preview' })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Approve and send to 1' })).toBeEnabled()
+  expect(approve).not.toHaveBeenCalled()
+})

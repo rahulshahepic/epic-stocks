@@ -590,11 +590,18 @@ test.describe('Admin workflows', () => {
     await navigateTo(page, 'Site Admin')
     await page.getByRole('link', { name: /^Users & Access/ }).click()
 
-    await page.route('**/api/admin/test-notify', route => route.fulfill({
-      status: 200, contentType: 'application/json',
-      body: JSON.stringify({ push_sent: 1, push_failed: 0, email_sent: false,
-        email_skipped_reason: 'notifications disabled' }),
-    }))
+    // The request payload is captured so the test asserts what was
+    // actually sent for the selected user, not only the canned
+    // response it fulfils.
+    let sentPayload: { user_id?: number, title?: string, body?: string } | null = null
+    await page.route('**/api/admin/test-notify', route => {
+      sentPayload = route.request().postDataJSON() as { user_id?: number, title?: string, body?: string }
+      return route.fulfill({
+        status: 200, contentType: 'application/json',
+        body: JSON.stringify({ push_sent: 1, push_failed: 0, email_sent: false,
+          email_skipped_reason: 'notifications disabled' }),
+      })
+    })
     await openUserModal(page, target)
     await page.getByRole('button', { name: 'Send Notification' }).click()
     const dialog = page.getByRole('dialog', { name: /Notify/ })
@@ -604,5 +611,13 @@ test.describe('Admin workflows', () => {
     await dialog.getByRole('button', { name: 'Send' }).click()
     await expect(dialog).toContainText('Push: 1 sent')
     await expect(dialog).toContainText('Email: not sent — notifications disabled')
+    // The payload names the selected user and carries the typed
+    // title and body.
+    const usersRes = await page.request.get(`${API_BASE}/api/admin/users?q=${encodeURIComponent(target)}`)
+    expect(usersRes.ok()).toBeTruthy()
+    const users = (await usersRes.json() as { users: Array<{ id: number, email: string }> }).users
+    const targetId = users.find(u => u.email === target)?.id
+    expect(targetId).toBeDefined()
+    expect(sentPayload).toEqual({ user_id: targetId, title: 'Audit hello', body: 'A fictional test notification.' })
   })
 })

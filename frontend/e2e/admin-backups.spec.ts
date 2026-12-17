@@ -62,7 +62,7 @@ for (const [state, label] of [
     await expect(panel.getByText(label)).toBeVisible()
     await panel.evaluate(element => { element.id = 'admin-backup-panel' })
     const audit = await new AxeBuilder({ page }).include('#admin-backup-panel')
-      .withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()
+      .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
     expect(audit.violations).toEqual([])
   })
 }
@@ -115,7 +115,7 @@ test('recording a test restore requires the exact confirmation and reads back', 
   }).check()
   await expect(record).toBeEnabled()
   await record.click()
-  expect(recorded).toEqual({ run_id: '20261114T031700Z', confirmed: true })
   await expect(panel.getByText(/Successful test restore recorded by an admin on/)).toBeVisible()
   await expect(panel.getByText('Test restore recorded as an admin confirmation.')).toBeVisible()
+  expect(recorded).toEqual({ run_id: '20261114T031700Z', confirmed: true })
 })

@@ -51,6 +51,7 @@ test('announcement preview, test and approval stay bound to one draft', async ({
   try {
     let state = draft()
     let testCalls = 0
+    let detailGets = 0
     const approveBodies: unknown[] = []
     const createBodies: unknown[] = []
     await page.route('**/api/admin/email-announcements**', async route => {
@@ -74,6 +75,15 @@ test('announcement preview, test and approval stay bound to one draft', async ({
         return route.fulfill({ json: state })
       }
       if (req.method() === 'GET' && path === '/api/admin/email-announcements/5') {
+        // Each read-back advances the delivery, so a reopen or a
+        // refresh that rendered stale state — or never called —
+        // cannot pass: pending → accepted → complete.
+        detailGets += 1
+        if (detailGets === 1) {
+          state = draft({ status: 'pending', approved_at: '2026-12-01T12:05:00Z', counts: { ...COUNTS, accepted: 1 } })
+        } else {
+          state = draft({ status: 'complete', approved_at: '2026-12-01T12:05:00Z', counts: { ...COUNTS, accepted: 1 } })
+        }
         return route.fulfill({ json: state })
       }
       return route.fulfill({ status: 404, json: { detail: 'unstubbed' } })
@@ -102,13 +112,26 @@ test('announcement preview, test and approval stay bound to one draft', async ({
     await expect(page.getByRole('status')).toContainText('Email queued for the next scheduled run.')
     expect(approveBodies).toEqual([{ retry: false, expected_round: 0 }])
     await expect(page.getByRole('heading', { name: 'Delivery status' })).toBeVisible()
-    await expect(page.locator('dt', { hasText: 'Queued' })).toBeVisible()
+    // The counts are values, not just labels: one queued, none accepted yet.
+    const counts = page.locator('dl')
+    await expect(counts.locator('div', { has: page.locator('dt', { hasText: 'Queued' }) }).locator('dd')).toHaveText('1')
+    await expect(counts.locator('div', { has: page.locator('dt', { hasText: 'Accepted by provider' }) }).locator('dd')).toHaveText('0')
     await axeSection(page, 'Delivery status')
 
-    // Reopening from history reads the same draft back, and Refresh
-    // status is offered on the reopened state.
+    // Reopening from history performs the detail read for THIS
+    // draft and renders the advanced snapshot it returns.
     await page.getByRole('button', { name: /Importer feedback/ }).click()
-    await expect(page.getByRole('button', { name: 'Refresh status' })).toBeVisible()
+    await expect(counts.locator('div', { has: page.locator('dt', { hasText: 'Accepted by provider' }) }).locator('dd')).toHaveText('1')
+    await expect(counts.locator('div', { has: page.locator('dt', { hasText: 'Queued' }) }).locator('dd')).toHaveText('0')
+    expect(detailGets).toBe(1)
+    // Refresh status actually re-reads: a second GET lands the
+    // completed snapshot, and none of this re-approves anything.
+    await page.getByRole('button', { name: 'Refresh status' }).click()
+    await expect.poll(() => detailGets).toBe(2)
+    // The completed snapshot is what renders now: history labels
+    // the same draft Finished, and nothing re-approved along the way.
+    await expect(page.getByRole('button', { name: /Importer feedback Finished/ })).toBeVisible()
+    expect(approveBodies).toHaveLength(1)
   } finally {
     await context.close()
   }
@@ -319,11 +342,11 @@ test('saving the sender reads back after reload and becomes the announcement Fro
     await panel.getByLabel('Display name (optional)').fill('New Name')
     await panel.getByRole('textbox', { name: 'From address' }).fill('new@example.com')
     await panel.getByRole('button', { name: 'Save sender' }).click()
+    await expect(panel.getByRole('status')).toContainText('Saved New Name <new@example.com>.')
     expect(putBodies).toEqual([{
       display_name: 'New Name', email_address: 'new@example.com',
       expected_from: 'Old Name <old@example.com>',
     }])
-    await expect(panel.getByRole('status')).toContainText('Saved New Name <new@example.com>.')
 
     await page.reload()
     const reloaded = senderPanel(page)

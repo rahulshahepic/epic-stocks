@@ -349,7 +349,7 @@ Delivery rechecks consent and skips users who changed addresses, opted out, were
 
 ![Email announcement preview on mobile](../screenshots/admin-email-announcement-light-mobile.png)
 
-Approving the preview queues the send for the next scheduled run; the same section becomes the **Delivery status**, with the queued notice and the per-state counts:
+Approving the preview queues the send for the next scheduled run (the page confirms with an “Email queued for the next scheduled run.” notice); the same section becomes the **Delivery status** with the per-state counts:
 
 ![A queued announcement's delivery status on mobile](../screenshots/admin-email-announcement-queued-light-mobile.png)
 

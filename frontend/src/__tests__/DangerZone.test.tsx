@@ -266,8 +266,11 @@ describe('DangerZone master-key rotation', () => {
   // jsdom has no Element.scrollTo; the component scrolls its
   // rotation log on every streamed event. Stub it the way
   // AiConnectionsDeepLink stubs scrollIntoView, or the deferred
-  // scroll throws as an unhandled error after the test.
+  // scroll throws as an unhandled error after the test. The stub
+  // is restored after each test so nothing leaks between files.
+  const originalScrollTo = Element.prototype.scrollTo
   beforeEach(() => { Element.prototype.scrollTo = vi.fn() })
+  afterEach(() => { Element.prototype.scrollTo = originalScrollTo })
 
   function mockRotationStatus() {
     return vi.spyOn(api, 'adminRotationStatus').mockResolvedValue({

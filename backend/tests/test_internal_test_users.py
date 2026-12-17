@@ -246,3 +246,41 @@ def test_test_user_change_set_on_own_data(client, db_session):
     with synthetic_key(db_session, user_id):
         grants = db_session.scalars(select(Grant).where(Grant.user_id == user_id)).all()
     assert grants, 'writes landed on the test user alone'
+
+
+def test_manage_http_preview_confirm_and_rejections(client, db_session, monkeypatch):
+    """The browser manage endpoint at the HTTP layer: a preview
+    issues the confirm token without applying, a wrong token and an
+    unknown action are 400s, and the issued token applies once."""
+    monkeypatch.setenv('ADMIN_EMAIL', 'owner@example.invalid')
+    register_user(client, 'owner@example.invalid')
+    created = client.post('/api/admin/test-users/access',
+                          json={'label': 'HTTP manage', 'scenario': 'empty', 'days': 7})
+    assert created.status_code == 200, created.text
+    test_user_id = created.json()['id']
+
+    preview = client.post(f'/api/admin/test-users/{test_user_id}/manage', json={'action': 'reset'})
+    assert preview.status_code == 200, preview.text
+    body = preview.json()
+    assert body['applied'] is False and body['confirm']
+
+    stale = client.post(f'/api/admin/test-users/{test_user_id}/manage',
+                        json={'action': 'reset', 'confirm': 'not-the-token'})
+    assert stale.status_code == 400
+    assert 'Stale confirmation' in stale.json()['detail']
+
+    # An unknown action never reaches the handler: the request
+    # schema's action pattern rejects it with 422.
+    unknown = client.post(f'/api/admin/test-users/{test_user_id}/manage',
+                          json={'action': 'explode'})
+    assert unknown.status_code == 422
+
+    applied = client.post(f'/api/admin/test-users/{test_user_id}/manage',
+                          json={'action': 'reset', 'confirm': body['confirm']})
+    assert applied.status_code == 200, applied.text
+    assert applied.json()['applied'] is True
+
+    # The spent token does not apply twice.
+    replay = client.post(f'/api/admin/test-users/{test_user_id}/manage',
+                         json={'action': 'reset', 'confirm': body['confirm']})
+    assert replay.status_code == 400

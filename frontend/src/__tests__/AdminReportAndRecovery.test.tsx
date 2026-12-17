@@ -56,6 +56,19 @@ describe('admin reports and recovery', () => {
     await waitFor(() => expect(onCleared).toHaveBeenCalledWith([]))
   })
 
+  it('keeps the traceback behind expansion on a populated row; the uid is admin-surface data shown collapsed', () => {
+    // The privacy boundary on this admin-only surface: the traceback
+    // (which can carry internals) renders only after the operator
+    // expands the row, while the row's user id is triage data the
+    // collapsed row shows deliberately. Guide captures omit both.
+    const populated: ErrorLogEntry = { ...error, user_id: 42 }
+    render(<ErrorLogSection errorLogs={[populated]} onCleared={vi.fn()} />)
+    expect(screen.getByText('uid:42')).toBeInTheDocument()
+    expect(screen.queryByText('Fictional trace')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /Fictional error/ }))
+    expect(screen.getByText('Fictional trace')).toBeVisible()
+  })
+
   it('exposes trace expansion with a real named button and expansion state', () => {
     render(<ErrorLogSection errorLogs={[error]} onCleared={vi.fn()} />)
     const toggle = screen.getByRole('button', { name: /Fictional error/ })

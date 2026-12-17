@@ -196,6 +196,9 @@ The import lists every change on one screen — grants and loans to add, figures
 | ![Import changes](../screenshots/import-changes-light-mobile.png) | ![Import checked](../screenshots/import-changes-checked-light-mobile.png) |
 
 - **A misread statement blocks.** A statement that does not match its own totals stops the import — something was misread. Differences between the two files and unusual loan rates are shown but do not block, because Epic's paperwork can disagree with itself.
+- **A refused save writes nothing, and the retry starts from a fresh check.** If the save is refused — because the account changed after you checked, or the write itself failed — none of the proposed changes are written — your existing rows stay exactly as they were — and the import returns to the review with its error showing. Check again and save; the fresh check is what makes the retry safe to repeat, and nothing is ever written twice.
+
+![Import confirmation refused, ready to check again](../screenshots/import-retry-light-mobile.png)
 - **There is no automatic check on share counts.** The CSV's `Shares Granted` is the only source for them, so you are the check: read the list before saving.
 
 #### Saving your trial preview

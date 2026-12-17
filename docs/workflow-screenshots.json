@@ -56,6 +56,12 @@
       "demo-sale-light-mobile.png"
     ]
   },
+  "epic-import.spec.ts": {
+    "capture_kind": "feature spec capture; verify assertions separately",
+    "pngs": [
+      "import-retry-light-mobile.png"
+    ]
+  },
   "epic-mode.spec.ts": {
     "capture_kind": "feature spec capture; verify assertions separately",
     "pngs": [
@@ -186,8 +192,10 @@
       "admin-dark-mobile.png",
       "admin-edge-dark-mobile.png",
       "admin-edge-light-mobile.png",
+      "admin-edge-unavailable-light-mobile.png",
       "admin-email-announcement-light-mobile.png",
       "admin-email-sender-light-mobile.png",
+      "admin-error-log-expanded-dark-mobile.png",
       "admin-error-log-expanded-light-mobile.png",
       "admin-health-light-mobile.png",
       "admin-light-mobile.png",

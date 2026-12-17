@@ -321,3 +321,50 @@ def test_preview_rows_carry_the_split_the_timeline_used(client):
         assert sum(v["shares"] for v in g["vesting"]) == g["shares"]
         for v in g["vesting"]:
             assert vested[(g["year"], g["type"], v["date"])] == v["shares"]
+
+
+def test_funnel_days_window_and_clamps(client, db_session):
+    """The funnel's days window excludes older daily rows, and the
+    parameter clamps to 1..365 at both ends. The seed places rows on
+    both sides of each boundary so every assertion fails if the
+    clamp is removed: yesterday distinguishes the low clamp (an
+    unclamped days=0 would see only today), and the 400-day row
+    distinguishes the high clamp (an unclamped days=9999 would
+    include it), with the exact 365-day boundary row included at
+    days=365 and excluded at days=364."""
+    from datetime import datetime, timedelta, timezone
+    from scaffold.models import TrialDailyStat
+    today = datetime.now(timezone.utc).date()
+    db_session.add_all([
+        TrialDailyStat(day=today, previews=3, save_clicked=1, signups_from_trial=1),
+        TrialDailyStat(day=today - timedelta(days=1), previews=5, save_clicked=0,
+                       signups_from_trial=0),
+        TrialDailyStat(day=today - timedelta(days=40), previews=7, save_clicked=2,
+                       signups_from_trial=2),
+        TrialDailyStat(day=today - timedelta(days=365), previews=13, save_clicked=0,
+                       signups_from_trial=0),
+        TrialDailyStat(day=today - timedelta(days=400), previews=11, save_clicked=0,
+                       signups_from_trial=0),
+    ])
+    db_session.commit()
+
+    with patch.dict(os.environ, {"ADMIN_EMAIL": ADMIN_EMAIL}):
+        client.post("/api/auth/test-login", json={"email": ADMIN_EMAIL})
+
+        def previews(**params):
+            return client.get("/api/admin/trial-funnel", params=params).json()["previews"]
+
+        # Default 30-day window: today and yesterday only.
+        assert previews() == 8
+        # A 60-day window adds the 40-day row.
+        assert previews(days=60) == 15
+        # days=0 clamps up to 1: the window reaches yesterday (8),
+        # where an unclamped 0 would return only today (3).
+        assert previews(days=0) == 8
+        # The boundary row is out at 364 days and in at exactly 365.
+        assert previews(days=364) == 15
+        assert previews(days=365) == 28
+        # days beyond a year clamps down to 365: the boundary row is
+        # in and the 400-day row stays out (28), where an unclamped
+        # window would return all five rows (39).
+        assert previews(days=9999) == 28

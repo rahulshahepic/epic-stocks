@@ -823,3 +823,153 @@ def test_edge_summary_is_admin_only_and_matches_connector_source(client, monkeyp
         assert body["window_start_utc"] and body["window_end_utc"]
         assert "private" not in resp.text
     sources._cache.clear()
+
+
+# ============================================================
+# PACKAGE 11: DEPLOYMENT RUNNING/PENDING, MAINTENANCE DELETE,
+# ERROR RESOLVE, TIPS REPORT, ONBOARDING ACTION
+# ============================================================
+
+class _FrozenDateTime(datetime):
+    FROZEN = datetime(2026, 6, 15, 12, 0, tzinfo=timezone.utc)
+
+    @classmethod
+    def now(cls, tz=None):
+        return cls.FROZEN if tz is None else cls.FROZEN.astimezone(tz)
+
+
+def test_deployment_status_running_and_pending(client, db_session, monkeypatch):
+    """The two deployment states the health tests never produced:
+    a check in flight reads running; a fresh check with a job past
+    due and not completed today reads pending."""
+    import scaffold.routers.admin as admin_module
+    monkeypatch.setattr(admin_module, "datetime", _FrozenDateTime)
+    now = _FrozenDateTime.FROZEN
+    with _admin_env():
+        _register_admin(client)
+
+        def seed(started, finished, results, completed_day):
+            db_session.query(SystemSettings).delete()
+            db_session.add_all([
+                SystemSettings(key="scheduled:runner:last_started_at", value=started.isoformat()),
+                SystemSettings(key="scheduled:runner:last_finished_at", value=finished.isoformat()),
+                SystemSettings(key="scheduled:runner:last_results", value=json.dumps(results)),
+                *[SystemSettings(key=f"scheduled:{name}:last_completed", value=completed_day)
+                  for name in ("maintenance", "notifications", "admin_digest")],
+            ])
+            db_session.commit()
+
+        done = {"maintenance": "completed", "notifications": "completed", "admin_digest": "completed"}
+        # Started five minutes ago, last finish ten minutes ago: a
+        # check is in flight.
+        seed(now - timedelta(minutes=5), now - timedelta(minutes=10), done, now.date().isoformat())
+        assert client.get("/api/admin/deployment-status").json()["state"] == "running"
+
+        # Fresh check, every job completed yesterday, and the frozen
+        # clock (12:00 UTC) is past every due time (03:00/07:00).
+        seed(now - timedelta(minutes=30), now - timedelta(minutes=1), done,
+             (now - timedelta(days=1)).date().isoformat())
+        body = client.get("/api/admin/deployment-status").json()
+        assert body["state"] == "pending"
+        assert all(job["last_completed_day"] != now.date().isoformat() for job in body["jobs"])
+
+
+def test_delete_user_blocked_during_maintenance(client, db_session):
+    """User deletion refuses with 503 while maintenance is active,
+    and the same delete succeeds once maintenance lifts."""
+    from scaffold.maintenance import set_maintenance
+    from scaffold.models import User
+    with _admin_env():
+        register_user(client, "victim-maint@test.com")
+        victim_id = db_session.query(User).filter_by(email="victim-maint@test.com").one().id
+        _register_admin(client)
+
+        set_maintenance(db_session, True)
+        try:
+            response = client.delete(f"/api/admin/users/{victim_id}")
+            assert response.status_code == 503
+            assert db_session.query(User).filter_by(id=victim_id).count() == 1
+        finally:
+            set_maintenance(db_session, False)
+
+        assert client.delete(f"/api/admin/users/{victim_id}").status_code == 204
+        assert db_session.query(User).filter_by(id=victim_id).count() == 0
+
+
+def test_error_resolve_and_reopen_roundtrip(client, db_session):
+    """PATCH one error resolved with a note, read the triage fields
+    back on the list, then reopen it and read those cleared."""
+    from scaffold.models import ErrorLog
+    with _admin_env():
+        _register_admin(client)
+        row = ErrorLog(method="GET", path="/api/boom", error_type="RuntimeError",
+                       error_message="kaboom", traceback="tb", user_id=None)
+        db_session.add(row)
+        db_session.commit()
+
+        assert client.patch(f"/api/admin/errors/{row.id}",
+                            json={"resolved": True, "note": "fixed in staging"}).status_code == 204
+        listed = client.get("/api/admin/errors").json()
+        entry = next(e for e in listed if e["id"] == row.id)
+        assert entry["resolved_at"] is not None
+        assert entry["resolved_by"] == ADMIN_EMAIL
+        assert entry["resolved_note"] == "fixed in staging"
+        # The row and its traceback survive triage.
+        assert entry["traceback"] == "tb"
+
+        assert client.patch(f"/api/admin/errors/{row.id}",
+                            json={"resolved": False, "note": None}).status_code == 204
+        entry = next(e for e in client.get("/api/admin/errors").json() if e["id"] == row.id)
+        assert entry["resolved_at"] is None
+        assert entry["resolved_note"] is None
+
+
+def test_tips_report_empty_is_zeros(client):
+    with _admin_env():
+        _register_admin(client)
+        body = client.get("/api/admin/tips-report").json()
+        assert body == {"unique_users_accepted": 0, "total_estimated_savings": 0.0, "by_type": []}
+
+
+def test_tips_report_aggregates_unique_users_and_savings(client, db_session):
+    """Per-type counts dedupe users, savings are summed and rounded,
+    and the headline totals span types."""
+    from scaffold.models import TipAcceptance, User
+    with _admin_env():
+        register_user(client, "tips-a@test.com")
+        register_user(client, "tips-b@test.com")
+        _register_admin(client)
+        ids = {u.email: u.id for u in db_session.query(User).filter(
+            User.email.in_(["tips-a@test.com", "tips-b@test.com"]))}
+        db_session.add_all([
+            TipAcceptance(user_id=ids["tips-a@test.com"], tip_type="refinance", savings_estimate=100.10),
+            TipAcceptance(user_id=ids["tips-b@test.com"], tip_type="refinance", savings_estimate=25.20),
+            TipAcceptance(user_id=ids["tips-a@test.com"], tip_type="extra_payment", savings_estimate=50.0),
+        ])
+        db_session.commit()
+
+        body = client.get("/api/admin/tips-report").json()
+        assert body["unique_users_accepted"] == 2
+        assert body["total_estimated_savings"] == 175.30
+        by_type = {row["type"]: row for row in body["by_type"]}
+        assert by_type["refinance"] == {"type": "refinance", "unique_users": 2, "total_savings": 125.30}
+        assert by_type["extra_payment"] == {"type": "extra_payment", "unique_users": 1, "total_savings": 50.0}
+
+
+def test_onboarding_action_http_requires_known_action_and_confirm(client):
+    """The browser onboarding-action endpoint rejects unknown actions
+    and unconfirmed calls with 422, and applies a confirmed pause."""
+    with _admin_env():
+        _register_admin(client)
+        assert client.post("/api/admin/onboarding-action",
+                           json={"action": "explode", "confirm": True}).status_code == 422
+        assert client.post("/api/admin/onboarding-action",
+                           json={"action": "pause", "confirm": False}).status_code == 422
+        assert client.post("/api/admin/onboarding-action",
+                           json={"action": "pause"}).status_code == 422
+        response = client.post("/api/admin/onboarding-action",
+                               json={"action": "pause", "confirm": True})
+        assert response.status_code == 200
+        assert "result" in response.json()
+        assert client.post("/api/admin/onboarding-action",
+                           json={"action": "resume", "confirm": True}).status_code == 200

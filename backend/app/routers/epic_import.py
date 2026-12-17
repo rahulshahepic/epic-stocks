@@ -318,6 +318,9 @@ def _analyze(
 
 class DraftChangesRequest(BaseModel):
     draft: dict
+    # See ChangeSet.expected_account: the operation itself re-checks
+    # the intended account when the caller established one.
+    expected_account: str | None = None
 
 
 @router.post("/changes")
@@ -325,6 +328,11 @@ def changes_for_draft(body: DraftChangesRequest, user: User = Depends(get_curren
                       db: Session = Depends(get_db)):
     """The edits a draft implies for this account — for a draft kept from an
     earlier step, such as a preview made before signing in."""
+    if (body.expected_account is not None
+            and body.expected_account.lower() != user.email.lower()):
+        raise HTTPException(
+            status_code=409,
+            detail="This draft was prepared for a different account; nothing was derived.")
     sk, _ = _skeleton(db)
     draft, findings = draft_from_payload(body.draft, sk, allow_empty_grants=True)
     return {"changes": draft_changes(draft, user.id, db),

@@ -173,10 +173,10 @@ describe('AuthCallback', () => {
     renderCallback()
 
     await waitFor(() => expect(navigate).toHaveBeenCalledWith('/', { replace: true }))
-    expect(draftChanges).toHaveBeenCalledWith(draft)
+    expect(draftChanges).toHaveBeenCalledWith(draft, 'new@example.com')
     // Only additions: an account that already had data keeps every row it had.
-    expect(preview).toHaveBeenCalledWith([ADD_GRANT])
-    expect(apply).toHaveBeenCalledWith([ADD_GRANT], 'tok', undefined, true)
+    expect(preview).toHaveBeenCalledWith([ADD_GRANT], 'new@example.com')
+    expect(apply).toHaveBeenCalledWith([ADD_GRANT], 'tok', undefined, true, 'new@example.com')
     expect(await platform.storage.get('trial_draft')).toBeNull()
   })
 

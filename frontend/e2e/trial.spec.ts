@@ -339,6 +339,11 @@ test.describe('Signed-in trial carryover', () => {
     const status = page.getByRole('status').filter({ hasText: 'New records from your preview were saved.' })
     await expect(status).toBeVisible({ timeout: 15_000 })
     await expect(status).toBeFocused()
+    // The partial outcome status passes the axe gate like the others.
+    await status.evaluate(el => el.setAttribute('id', 'carryover-partial-under-test'))
+    const scan = await new AxeBuilder({ page }).include('#carryover-partial-under-test').withTags(AXE_TAGS).analyze()
+    expect(scan.violations).toEqual([])
+    await status.screenshot({ path: info.outputPath('dashboard-recovery-partial.png') })
     expect(await grantCount(page)).toBe(8)
     const prices = await page.request.get(`${API_BASE}/api/prices`)
     expect((await prices.json() as unknown[]).length).toBe(3)
@@ -480,8 +485,13 @@ test.describe('Carryover accessibility', () => {
         await alert.screenshot({ path: info.outputPath(`dashboard-recovery-retry-failed-${theme}.png`) })
         // The retry lands: the outcome status replaces the controls and
         // takes focus, and the success state passes the axe gate too.
+        // This activation is by keyboard: focus the button and press
+        // Enter, as a keyboard user would.
         await page.unroute('**/api/changes/apply')
-        await page.getByRole('button', { name: 'Retry saving my preview' }).click()
+        const retryButton = page.getByRole('button', { name: 'Retry saving my preview' })
+        await retryButton.focus()
+        await expect(retryButton).toBeFocused()
+        await page.keyboard.press('Enter')
         const status = page.getByRole('status').filter({ hasText: 'Your import is saved' })
         await expect(status).toBeVisible({ timeout: 15_000 })
         await expect(status).toBeFocused()
@@ -489,6 +499,111 @@ test.describe('Carryover accessibility', () => {
         results = await new AxeBuilder({ page }).include('#carryover-outcome-under-test').withTags(AXE_TAGS).analyze()
         expect(results.violations).toEqual([])
         await status.screenshot({ path: info.outputPath(`dashboard-recovery-retry-saved-${theme}.png`) })
+      } finally {
+        await context.close()
+      }
+    })
+  }
+
+  for (const theme of ['light', 'dark'] as const) {
+    test(`the matched outcome is axe-clean and focused — ${theme}`, async ({ browser }, info) => {
+      const context = await browser.newContext({ serviceWorkers: 'block', colorScheme: theme, viewport: { width: 375, height: 812 } })
+      const page = await context.newPage()
+      try {
+        const email = `carry-a11y-matched-${theme}-${info.retry}-${Date.now()}@e2e.test`
+        await loginAs(page, email, 'Carry A11y Matched')
+        // Save the whole fixture draft through the API first: the
+        // retained carryover below then matches the account exactly,
+        // and its retry must report 'matched' and write nothing.
+        const analyze = await page.request.post(`${API_BASE}/api/trial/analyze`, {
+          multipart: {
+            share_csv: { name: 'epic_share_summary.csv', mimeType: 'text/csv', buffer: readFileSync(CSV_PATH) },
+            statement_pdf: { name: 'epic_loan_statement.pdf', mimeType: 'application/pdf', buffer: readFileSync(PDF_PATH) },
+          },
+        })
+        expect(analyze.ok()).toBeTruthy()
+        const { draft } = await analyze.json() as { draft: Record<string, unknown> }
+        const derived = await page.request.post(`${API_BASE}/api/epic-import/changes`, { data: { draft } })
+        const { changes } = await derived.json() as { changes: unknown[] }
+        const previewed = await page.request.post(`${API_BASE}/api/changes/preview`, { data: { changes } })
+        const { confirm } = await previewed.json() as { confirm: string }
+        const applied = await page.request.post(`${API_BASE}/api/changes/apply`, { data: { changes, confirm } })
+        expect(applied.ok()).toBeTruthy()
+        await page.evaluate(({ d, bound }) => {
+          sessionStorage.setItem('trial_draft', JSON.stringify(d))
+          sessionStorage.setItem('trial_saved_at', String(Date.now()))
+          sessionStorage.setItem('trial_carryover_account', bound)
+          sessionStorage.setItem('trial_carryover_failed', '1')
+        }, { d: draft, bound: email })
+        await page.goto('/')
+        await page.getByRole('button', { name: 'Retry saving my preview' }).click()
+        const status = page.getByRole('status').filter({ hasText: 'already matches your saved records' })
+        await expect(status).toBeVisible({ timeout: 15_000 })
+        await expect(status).toBeFocused()
+        await status.evaluate(el => el.setAttribute('id', 'carryover-matched-under-test'))
+        const results = await new AxeBuilder({ page }).include('#carryover-matched-under-test').withTags(AXE_TAGS).analyze()
+        expect(results.violations).toEqual([])
+        await status.screenshot({ path: info.outputPath(`dashboard-recovery-matched-${theme}.png`) })
+        const grants = await page.request.get(`${API_BASE}/api/grants`)
+        expect((await grants.json() as unknown[]).length).toBe(8)
+      } finally {
+        await context.close()
+      }
+    })
+
+    test(`the review-only outcome is axe-clean, writes nothing, and its Import link works — ${theme}`, async ({ browser }, info) => {
+      const context = await browser.newContext({ serviceWorkers: 'block', colorScheme: theme, viewport: { width: 375, height: 812 } })
+      const page = await context.newPage()
+      try {
+        const email = `carry-a11y-review-${theme}-${info.retry}-${Date.now()}@e2e.test`
+        await loginAs(page, email, 'Carry A11y Review')
+        // Save the whole draft, then move one price in the account:
+        // the retained draft now implies only a correction, so its
+        // retry is the review-only outcome — nothing is written, the
+        // account's value is preserved, and the status offers the
+        // Import page for the correction.
+        const analyze = await page.request.post(`${API_BASE}/api/trial/analyze`, {
+          multipart: {
+            share_csv: { name: 'epic_share_summary.csv', mimeType: 'text/csv', buffer: readFileSync(CSV_PATH) },
+            statement_pdf: { name: 'epic_loan_statement.pdf', mimeType: 'application/pdf', buffer: readFileSync(PDF_PATH) },
+          },
+        })
+        expect(analyze.ok()).toBeTruthy()
+        const { draft } = await analyze.json() as { draft: Record<string, unknown> }
+        const derived = await page.request.post(`${API_BASE}/api/epic-import/changes`, { data: { draft } })
+        const { changes } = await derived.json() as { changes: unknown[] }
+        const previewed = await page.request.post(`${API_BASE}/api/changes/preview`, { data: { changes } })
+        const { confirm } = await previewed.json() as { confirm: string }
+        expect((await page.request.post(`${API_BASE}/api/changes/apply`, { data: { changes, confirm } })).ok()).toBeTruthy()
+        const pricesResp = await page.request.get(`${API_BASE}/api/prices`)
+        const prices = await pricesResp.json() as Array<{ id: number, effective_date: string, price: number }>
+        expect(prices.length).toBe(3)
+        const moved = await page.request.put(`${API_BASE}/api/prices/${prices[0].id}`, {
+          data: { effective_date: prices[0].effective_date, price: prices[0].price + 7 },
+        })
+        expect(moved.ok()).toBeTruthy()
+        await page.evaluate(({ d, bound }) => {
+          sessionStorage.setItem('trial_draft', JSON.stringify(d))
+          sessionStorage.setItem('trial_saved_at', String(Date.now()))
+          sessionStorage.setItem('trial_carryover_account', bound)
+          sessionStorage.setItem('trial_carryover_failed', '1')
+        }, { d: draft, bound: email })
+        await page.goto('/')
+        await page.getByRole('button', { name: 'Retry saving my preview' }).click()
+        const status = page.getByRole('status').filter({ hasText: 'corrections that were not saved automatically' })
+        await expect(status).toBeVisible({ timeout: 15_000 })
+        await expect(status).toBeFocused()
+        await status.evaluate(el => el.setAttribute('id', 'carryover-review-under-test'))
+        const results = await new AxeBuilder({ page }).include('#carryover-review-under-test').withTags(AXE_TAGS).analyze()
+        expect(results.violations).toEqual([])
+        await status.screenshot({ path: info.outputPath(`dashboard-recovery-review-${theme}.png`) })
+        // Nothing was written: the account keeps its own moved price.
+        const after = await (await page.request.get(`${API_BASE}/api/prices`)).json() as Array<{ effective_date: string, price: number }>
+        expect(after.length).toBe(3)
+        expect(after.find(p => p.effective_date === prices[0].effective_date)?.price).toBe(prices[0].price + 7)
+        // The status's Import link is the offered next step and works.
+        await status.getByRole('link', { name: /Import/i }).click()
+        await expect(page).toHaveURL(/\/import$/)
       } finally {
         await context.close()
       }

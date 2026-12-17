@@ -123,7 +123,7 @@ function CarryoverRecovery({ onRecovered, onDiscarded }: { onRecovered: (outcome
       if (!draft) { onDiscarded(); return }
       // Report the save's real outcome — saved, partial, review-only or
       // already-matched — never a blanket 'saved'.
-      const outcome = await saveTrialDraft(draft)
+      const outcome = await saveTrialDraft(draft, me.email)
       onRecovered(outcome)
     } catch {
       setError('That still didn’t save. You can discard the preview, or import the files from the Import page instead.')
@@ -132,6 +132,18 @@ function CarryoverRecovery({ onRecovered, onDiscarded }: { onRecovered: (outcome
   }
   async function discard() {
     setBusy(true)
+    // Discarding is the owner's act too: the session may have changed
+    // accounts since this dashboard rendered, and one account must
+    // not throw away another's only copy. Verify at click time, the
+    // same standard as the retry; a mismatch or an unverifiable
+    // identity leaves the stash exactly as it is.
+    const me = await api.getMe().catch(() => null)
+    const pending = await pendingCarryoverAccount()
+    if (pending && (!me || pending !== me.email)) {
+      setError('We couldn’t verify that this preview belongs to the signed-in account, so it wasn’t discarded. It’s still on this device for its account.')
+      setBusy(false)
+      return
+    }
     await discardTrialPreview()
     onDiscarded()
   }

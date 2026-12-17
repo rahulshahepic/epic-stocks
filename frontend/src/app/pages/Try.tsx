@@ -548,15 +548,14 @@ export default function Try() {
         await stashTrialPayload(result.draft)
         await bindCarryoverAccount(me.email)
         attemptBound = true
-        await saveTrialDraft(result.draft)
+        await saveTrialDraft(result.draft, me.email)
         navigate('/')
       } else {
         await stashTrialPayload(result.draft)
-        // A restored preview keeps the binding it arrived with: the
-        // signed-out detour to the login page must not strip the
-        // owner's claim and leave the draft unbound for whoever
-        // signs in next. (A fresh preview has no binding to keep —
-        // stashTrialPayload has already cleared any stale one.)
+        // The detour must not strip the owner's claim: stashTrialPayload
+        // preserves the binding and stamps when the payload is the same
+        // draft, fresh or restored, and the line below re-asserts the
+        // binding for a restored preview regardless.
         if (restoredRef.current && priorBinding) await bindCarryoverAccount(priorBinding)
         await platform.storage.set('trial_preview', JSON.stringify(result))
         navigate('/login')

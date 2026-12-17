@@ -1702,3 +1702,18 @@ def test_draft_retains_recoverable_sales_and_reports_invalid_prices(skeleton, dr
     assert [(s.shares, s.price_per_share) for s in draft.sales] == [(3, None), (4, None), (5, 15)]
     warnings = {f.subject for f in findings if f.code == "R1" and f.severity == "warning"}
     assert warnings == {f"prices[{i}]" for i in range(3)} | {f"sales[{i}]" for i in range(5)}
+
+
+def test_draft_changes_refuses_a_mismatched_expected_account(client):
+    """Deriving a draft's changes for the wrong account is refused by
+    the endpoint itself; the owning account derives normally."""
+    register_user(client, email="owner@example.com")
+    draft = {"grants": [{"year": 2026, "type": "Purchase", "shares": 100,
+                         "price": 2.0, "vest_start": "2027-09-30", "periods": 4,
+                         "exercise_date": "2026-11-30", "loans": []}],
+             "prices": [], "sales": []}
+    r = client.post("/api/epic-import/changes", json={"draft": draft, "expected_account": "other@example.com"})
+    assert r.status_code == 409
+    ok = client.post("/api/epic-import/changes", json={"draft": draft, "expected_account": "owner@example.com"})
+    assert ok.status_code == 200
+    assert ok.json()["changes"]

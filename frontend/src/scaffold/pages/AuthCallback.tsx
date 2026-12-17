@@ -112,7 +112,7 @@ export default function AuthCallback() {
           // could pick up.
           await bindCarryoverAccount(accountEmail)
           try {
-            await saveTrialDraft(trialDraft)
+            await saveTrialDraft(trialDraft, accountEmail)
           } catch {
             publicUsage('preview_save_failed')
             void measurementEvent('carryover_failed')

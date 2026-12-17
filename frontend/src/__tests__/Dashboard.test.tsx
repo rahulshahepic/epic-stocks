@@ -674,6 +674,26 @@ describe('Dashboard — trial carryover recovery', () => {
     expect(sessionStorage.getItem('trial_carryover_account')).toBeNull()
   })
 
+  it('discard refuses when the session changed accounts after the dashboard rendered', async () => {
+    // The recovery is offered to the owner, but the discard click
+    // re-verifies: a session swapped to another account in a second
+    // tab must not throw away the owner's only copy.
+    mockEmptyAccount()
+    const original = vi.mocked(globalThis.fetch).getMockImplementation()!
+    vi.mocked(globalThis.fetch).mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : (input as Request).url
+      if (url.includes('/api/me')) return new Response(JSON.stringify({ id: 9, email: 'someone-else@example.com', name: 'Other', is_admin: false, is_content_admin: false }), { status: 200 })
+      return original(input, init)
+    })
+    seedStash('owner@example.com')
+    renderDashboard()
+    await userEvent.click(await screen.findByRole('button', { name: 'Discard the preview' }))
+    expect(await screen.findByText(/wasn’t discarded/)).toBeVisible()
+    expect(sessionStorage.getItem('trial_draft')).toBe(JSON.stringify(DRAFT))
+    expect(sessionStorage.getItem('trial_carryover_account')).toBe('owner@example.com')
+    expect(screen.getByRole('button', { name: 'Discard the preview' })).toBeVisible()
+  })
+
   it('retry saves the retained preview and clears the stash', async () => {
     mockEmptyAccount()
     seedStash('owner@example.com')

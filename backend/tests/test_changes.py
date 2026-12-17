@@ -174,3 +174,22 @@ def test_stale_confirmation_version_cannot_be_consumed_twice(db_session, client)
     db_session.commit()
     with pytest.raises(ChangeError, match="already used"):
         consume_confirmation(StaleAccount(), db_session)
+
+
+def test_expected_account_is_enforced_by_preview_and_apply(client):
+    """The carryover's intended account is checked by the operations
+    themselves, not by a caller's earlier identity lookup: a request
+    naming a different expected account is refused before anything is
+    derived or written, and the matching account goes through."""
+    register_user(client, email="owner@example.com")
+    changes = _new_grant_with_loan()
+    r = client.post("/api/changes/preview", json={"changes": changes, "expected_account": "other@example.com"})
+    assert r.status_code == 409
+    preview = client.post("/api/changes/preview", json={"changes": changes, "expected_account": "owner@example.com"}).json()
+    assert preview["confirm"]
+    r = client.post("/api/changes/apply", json={"changes": changes, "confirm": preview["confirm"], "expected_account": "other@example.com"})
+    assert r.status_code == 409
+    assert client.get("/api/grants").json() == []
+    done = client.post("/api/changes/apply", json={"changes": changes, "confirm": preview["confirm"], "expected_account": "OWNER@example.com"}).json()
+    assert done["applied"] is True
+    assert len(client.get("/api/grants").json()) == 1

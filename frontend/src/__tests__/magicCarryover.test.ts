@@ -30,7 +30,7 @@ it('starting over clears a pending draft so another sign-in cannot import it', a
 it('does not claim records were saved when only corrections were skipped', async () => {
   vi.spyOn(api, 'draftChanges').mockResolvedValue({blocked: false, findings: [], changes: [{kind: 'price', action: 'update', id: 1, version: 1, values: {price: 20}}]})
   const apply = vi.spyOn(api, 'applyChanges')
-  await saveTrialDraft({grants: []})
+  await saveTrialDraft({grants: []}, 'owner@example.com')
   expect(apply).not.toHaveBeenCalled()
   expect(await platform.storage.get('trial_carryover_result')).toBe('review')
 })
@@ -43,7 +43,7 @@ it('keeps the stash until the save succeeds, then clears it', async () => {
   expect(await takeStashedTrialPayload()).toEqual({grants: []})
   expect(await platform.storage.get('trial_draft')).not.toBeNull()
   vi.spyOn(api, 'draftChanges').mockResolvedValue({blocked: false, findings: [], changes: []})
-  await saveTrialDraft({grants: []})
+  await saveTrialDraft({grants: []}, 'owner@example.com')
   expect(await platform.storage.get('trial_draft')).toBeNull()
   expect(await platform.storage.get('trial_preview')).toBeNull()
   expect(await takeStashedTrialPayload()).toBeNull()
@@ -55,4 +55,42 @@ it('a corrupt stash is discarded with a failure marker, never silently', async (
   expect(await takeStashedTrialPayload()).toBeNull()
   expect(await platform.storage.get('trial_draft')).toBeNull()
   expect(await platform.storage.get('trial_carryover_failed')).toBe('1')
+})
+
+it('re-stashing the same draft preserves its owner and stamps; a different draft resets them', async () => {
+  const { bindCarryoverAccount, markCarryoverAttempted, markCarryoverFailed,
+    pendingCarryoverAccount, carryoverWasAttempted, carryoverHasFailed } = await import('../app/trialImport.ts')
+  const draft = { grants: [{ year: 2020 }] }
+  await stashTrialPayload(draft)
+  await bindCarryoverAccount('a@example.com')
+  await markCarryoverAttempted()
+  await markCarryoverFailed()
+  // The signed-out detour re-keeps the still-open preview: same draft,
+  // so the binding and both stamps survive.
+  await stashTrialPayload(draft)
+  expect(await pendingCarryoverAccount()).toBe('a@example.com')
+  expect(await carryoverWasAttempted()).toBe(true)
+  expect(await carryoverHasFailed()).toBe(true)
+  // A genuinely new draft supersedes: stamps and binding clear.
+  await stashTrialPayload({ grants: [{ year: 2021 }] })
+  expect(await pendingCarryoverAccount()).toBeNull()
+  expect(await carryoverWasAttempted()).toBe(false)
+  expect(await carryoverHasFailed()).toBe(false)
+})
+
+it('saveTrialDraft carries the intended account into every operation', async () => {
+  const draftChanges = vi.spyOn(api, 'draftChanges').mockResolvedValue({
+    blocked: false, findings: [],
+    changes: [{ kind: 'price', action: 'create', values: { effective_date: '2026-01-01', price: 3 } }],
+  })
+  const previewChanges = vi.spyOn(api, 'previewChanges').mockResolvedValue({
+    applied: false, changes: [], confirm: 'tok', position_before: {}, position_after: {},
+  } as never)
+  const applyChanges = vi.spyOn(api, 'applyChanges').mockResolvedValue({
+    applied: true, changes: [], position_before: {}, position_after: {},
+  } as never)
+  await saveTrialDraft({ grants: [] }, 'owner@example.com')
+  expect(draftChanges).toHaveBeenCalledWith({ grants: [] }, 'owner@example.com')
+  expect(previewChanges).toHaveBeenCalledWith(expect.anything(), 'owner@example.com')
+  expect(applyChanges).toHaveBeenCalledWith(expect.anything(), 'tok', undefined, expect.anything(), 'owner@example.com')
 })

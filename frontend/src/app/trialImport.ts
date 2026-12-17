@@ -162,16 +162,24 @@ export async function carryoverGate(accountEmail: string | null): Promise<'apply
 /** Stashed before redirecting to sign-in so signup can save it without a re-upload. */
 export async function stashTrialPayload(draft: Record<string, unknown>): Promise<void> {
   const raw = JSON.stringify(draft)
+  const sameDraft = (await platform.storage.get(STORAGE_KEY)) === raw
   await platform.storage.set(STORAGE_KEY, raw)
   if (await platform.storage.get(STORAGE_KEY) !== raw) throw new Error('Could not keep your preview on this device. Sign in first, then import your files from your account.')
   await platform.storage.set('trial_saved_at', String(Date.now()))
   await platform.storage.remove('trial_preview_expired')
-  // A fresh stash supersedes whatever came before it: any binding or
-  // failure stamp left by an earlier draft must not attach to this one.
-  await platform.storage.remove(PENDING_ACCOUNT_KEY)
-  await platform.storage.remove(FAILED_KEY)
-  await platform.storage.remove(ATTEMPTED_KEY)
-  await platform.storage.remove('trial_carryover_result')
+  // Re-stashing the SAME draft is not a new draft. The signed-out
+  // detour re-keeps the still-open preview on its way to the sign-in
+  // page, fresh or restored: its owner binding and attempted/failed
+  // stamps describe THIS draft and must survive, or a later sign-in
+  // could pick it up as an unbound, never-attempted draft and apply
+  // it to the wrong account. Only a genuinely different draft
+  // supersedes what came before.
+  if (!sameDraft) {
+    await platform.storage.remove(PENDING_ACCOUNT_KEY)
+    await platform.storage.remove(FAILED_KEY)
+    await platform.storage.remove(ATTEMPTED_KEY)
+    await platform.storage.remove('trial_carryover_result')
+  }
 }
 
 export async function hasTrialPayload(): Promise<boolean> {
@@ -221,21 +229,27 @@ export type TrialSaveOutcome = 'saved' | 'partial' | 'review' | 'matched'
  * save. Resolves with the real outcome — new records saved, a mix saved
  * ('partial'), corrections only ('review'), or everything already
  * present ('matched') — so callers report what actually happened. */
-export async function saveTrialDraft(draft: Record<string, unknown>): Promise<TrialSaveOutcome> {
+export async function saveTrialDraft(draft: Record<string, unknown>, expectedAccount: string): Promise<TrialSaveOutcome> {
   // Stamp the attempt BEFORE the first write of any kind: if this
   // save is interrupted — a 401 expiring the session, a dropped
   // request, a closed tab — the stamp survives and no later sign-in
   // may replay the draft automatically.
   await markCarryoverAttempted()
   await claimMeasurement()
-  const { changes, blocked } = await api.draftChanges(draft)
+  // The intended account travels with every operation, and each one
+  // re-checks it server-side against the account actually making the
+  // request: the session cookie is shared across tabs, so if another
+  // tab swapped the session after the caller established the identity,
+  // the first operation after the swap refuses and nothing is derived
+  // or written for the wrong account.
+  const { changes, blocked } = await api.draftChanges(draft, expectedAccount)
   if (blocked) throw new Error('Your preview needs review. Import the files again to resolve the findings.')
   const additions = changes.filter(c => c.action === 'create')
   if (additions.length) {
-    const preview = await api.previewChanges(additions)
+    const preview = await api.previewChanges(additions, expectedAccount)
     if (!preview.confirm) throw new Error('Your preview could not be confirmed. Import the files again to review it.')
     const token = await measurementToken()
-    await api.applyChanges(additions, preview.confirm, token, productMeasurementAllowed())
+    await api.applyChanges(additions, preview.confirm, token, productMeasurementAllowed(), expectedAccount)
     pingConverted()
   }
   const outcome: TrialSaveOutcome = additions.length ? (changes.some(c => c.action !== 'create') ? 'partial' : 'saved') : changes.length ? 'review' : 'matched'

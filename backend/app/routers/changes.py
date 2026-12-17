@@ -15,8 +15,22 @@ router = APIRouter(prefix="/api/changes", tags=["changes"])
 class ChangeSet(InputModel):
     changes: list[dict]
     confirm: str | None = None
+    # The account this change set was prepared for, when the caller
+    # established one (the trial carryover). The session cookie is
+    # shared across tabs, so a caller's earlier identity check cannot
+    # bind the write itself; the operation re-checks the intended
+    # account against the account actually making this request.
+    expected_account: str | None = None
     onboarding_token: str | None = Field(default=None, max_length=48)
     from_trial: bool = False
+
+
+def _require_expected_account(body: ChangeSet, user: User):
+    if (body.expected_account is not None
+            and body.expected_account.lower() != user.email.lower()):
+        raise HTTPException(
+            status_code=409,
+            detail={"message": "This change set was prepared for a different account; nothing was saved.", "index": None})
 
 
 def _run(body: ChangeSet, user: User, db: Session, confirm):
@@ -29,12 +43,14 @@ def _run(body: ChangeSet, user: User, db: Session, confirm):
 @router.post("/preview")
 def preview(body: ChangeSet, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     """What the change set would do, without saving it."""
+    _require_expected_account(body, user)
     return _run(body, user, db, None)
 
 
 @router.post("/apply")
 def apply(body: ChangeSet, request: Request, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     """Save the change set previewed with this `confirm` token, all or nothing."""
+    _require_expected_account(body, user)
     if not body.confirm:
         raise HTTPException(status_code=422, detail={"message": "Preview first and send its confirm token", "index": None})
     result = _run(body, user, db, body.confirm)

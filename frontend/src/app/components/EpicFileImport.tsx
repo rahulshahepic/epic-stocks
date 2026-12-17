@@ -202,7 +202,7 @@ export default function EpicFileImport({ allowAssistant = false, onApplied }: { 
             message={error}
             source={failedInputs ? "import" : "manual"}
             {...failedInputs}
-            className="whitespace-pre-wrap text-xs text-red-600 dark:text-red-400"
+            className="whitespace-pre-wrap text-xs text-red-700 dark:text-red-400"
           />
         </div>
       )}

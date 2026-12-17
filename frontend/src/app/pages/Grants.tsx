@@ -3,7 +3,7 @@ import { DisclosureButton, DisclosureSummary } from '../../scaffold/components/u
 import { RecordListControls } from '../components/RecordListControls.tsx'
 import { useRecordList } from '../hooks/useRecordList.ts'
 import EquityTerms from '../components/EquityTerms.tsx'
-import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useIsMobile } from '../hooks/useIsMobile.ts'
 import { api, ConflictError } from '../../api.ts'
 import type { GrantEntry, LoanEntry, LoanPaymentEntry, PriceEntry, SaleEntry, TaxSettings, SaleEstimate } from '../../api.ts'
@@ -116,11 +116,21 @@ export default function Grants() {
   const [sellDate, setSellDate] = useState('')
   const [sellPrice, setSellPrice] = useState('')
   const [sellTargetCash, setSellTargetCash] = useState('')
-  const [sellEstimate, setSellEstimate] = useState<SaleEstimate | null>(null)
-  const [sellEstimateLoading, setSellEstimateLoading] = useState(false)
+  const [sellQuote, setSellQuote] = useState<{ key: string; estimate?: SaleEstimate; error?: string } | null>(null)
+  const [sellQuoteAttempt, setSellQuoteAttempt] = useState(0)
+  const quoteRates = useMemo(() => ratesFromDefaults(taxSettings), [taxSettings])
+  const quotePrice = Number(sellPrice)
+  const quoteCash = Number(sellTargetCash)
+  const sellQuoteKey = sellModal && sellDate && Number.isFinite(quotePrice) && quotePrice > 0 &&
+    Number.isFinite(quoteCash) && quoteCash > 0
+    ? JSON.stringify([sellModal, sellDate, sellPrice, sellTargetCash, sellQuoteAttempt, quoteRates, taxSettings?.lot_selection_method, taxSettings?.loan_payoff_method]) : null
+  const currentQuote = sellQuoteKey && sellQuote?.key === sellQuoteKey ? sellQuote : null
+  const sellEstimate = currentQuote?.estimate ?? null
+  const sellEstimateLoading = !!sellQuoteKey && !currentQuote
   const [sellSubmitting, setSellSubmitting] = useState(false)
   const [sellError, setSellError] = useState('')
-  const estimateTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const sellDialogRef = useRef<HTMLDivElement>(null)
+  const sellOpenerRef = useRef<HTMLButtonElement>(null)
 
   useDataSync('grants', reload)
   useDataSync('sales', reloadSales)
@@ -210,6 +220,7 @@ export default function Grants() {
   }
 
   async function handleSave(addAnother: boolean) {
+    if (saving) return
     setSaving(true)
     setError('')
     try {
@@ -229,6 +240,10 @@ export default function Grants() {
             loan_number: loanNumber || undefined,
             payoff_sale: { enabled: payoffSaleChecked, ...saleRates },
           })
+          broadcastChange('loans')
+          broadcastChange('sales')
+          reloadLoans()
+          reloadSales()
         } else if (ZERO_BASIS_TYPES.has(form.type)) {
           // Cost basis is $0 by definition, so these vest as ordinary income.
           await api.createGrant({
@@ -359,7 +374,8 @@ export default function Grants() {
     }
   }
 
-  function openSellModal(g: GrantEntry) {
+  function openSellModal(g: GrantEntry, opener: HTMLButtonElement) {
+    sellOpenerRef.current = opener
     const loan = loans?.find(l => l.grant_year === g.year && l.grant_type === g.type && l.loan_type === 'Purchase' && !refinancedLoanIds.has(l.id))
     setSellModal({ grantYear: g.year, grantType: g.type, loanId: loan?.id })
     setSellDate(today)
@@ -368,14 +384,13 @@ export default function Grants() {
       .filter(p => p.loan_id === loan.id && p.date <= today)
       .reduce((sum, p) => sum + p.amount, 0) : 0
     setSellTargetCash(loan ? String(Math.max(0, loan.amount - paid)) : '')
-    setSellEstimate(null)
+    setSellQuote(null)
     setSellError('')
   }
 
   function closeSellModal() {
-    if (estimateTimerRef.current) clearTimeout(estimateTimerRef.current)
     setSellModal(null)
-    setSellEstimate(null)
+    setSellQuote(null)
     setSellError('')
   }
 
@@ -388,33 +403,41 @@ export default function Grants() {
   }, [sellDate]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    if (!sellModal) return
-    const price = parseFloat(sellPrice)
-    const cash = parseFloat(sellTargetCash)
-    if (!price || !cash) { setSellEstimate(null); return }
-    if (estimateTimerRef.current) clearTimeout(estimateTimerRef.current)
-    estimateTimerRef.current = setTimeout(async () => {
-      setSellEstimateLoading(true)
+    if (!sellModal || !sellQuoteKey) return
+    let active = true
+    const timer = setTimeout(async () => {
       try {
-        const est = await api.estimateSale({
-          price_per_share: price,
-          target_net_cash: cash,
-          sale_date: sellDate || undefined,
-          loan_id: sellModal.loanId,
-          grant_year: sellModal.grantYear,
-          grant_type: sellModal.grantType,
+        const estimate = await api.previewSale({
+          ...quoteRates,
+          price_per_share: quotePrice,
+          target_net_cash: quoteCash,
+          date: sellDate,
+          loan_id: sellModal.loanId ?? null,
         })
-        setSellEstimate(est)
+        if (active) setSellQuote({ key: sellQuoteKey, estimate })
       } catch {
-        setSellEstimate(null)
-      } finally {
-        setSellEstimateLoading(false)
+        if (active) setSellQuote({ key: sellQuoteKey, error: 'Could not estimate the sale. Try again.' })
       }
     }, 300)
-  }, [sellPrice, sellTargetCash, sellModal, sellDate])
+    return () => { active = false; clearTimeout(timer) }
+  }, [sellModal, sellQuoteKey, quotePrice, quoteCash, sellDate, quoteRates])
+
+  useEffect(() => {
+    if (!sellModal) return
+    const opener = sellOpenerRef.current
+    sellDialogRef.current?.focus()
+    return () => { if (opener?.isConnected) opener.focus() }
+  }, [sellModal])
+
+  function changeSaleInput(setter: (value: string) => void, value: string) {
+    setSellQuote(null)
+    setSellError('')
+    setter(value)
+  }
 
   async function handleSell() {
-    if (!sellModal || !sellEstimate) return
+    if (!sellModal || !sellEstimate || sellSubmitting || sellEstimate.covers_loan === false) return
+    sellDialogRef.current?.focus()
     setSellSubmitting(true)
     setSellError('')
     try {
@@ -424,10 +447,10 @@ export default function Grants() {
         price_per_share: parseFloat(sellPrice),
         notes: `Sale — ${sellModal.grantType} ${sellModal.grantYear}`,
         loan_id: sellModal.loanId ?? null,
-        ...ratesFromDefaults(taxSettings),
+        ...quoteRates,
       })
       broadcastChange('sales')
-      reload()
+      // A sale changes the sale ledger, not the grant rows. Keep the opener mounted.
       reloadSales()
       closeSellModal()
     } catch (e: unknown) {
@@ -677,7 +700,7 @@ export default function Grants() {
                   )}
                 </div>
                 {readOnly ? null : epicMode ? (
-                  <button onClick={() => openSellModal(g)} className="rounded-lg px-2 text-emerald-700 hover:text-emerald-800 dark:text-emerald-300">Record a sale</button>
+                  <button onClick={e => openSellModal(g, e.currentTarget)} className="rounded-lg px-2 text-emerald-700 hover:text-emerald-800 dark:text-emerald-300">Record a sale</button>
                 ) : (
                   <button onClick={() => openEdit(g)} className="text-cs-brand hover:text-cs-brand-hover dark:hover:text-rose-300">Edit</button>
                 )}
@@ -708,7 +731,7 @@ export default function Grants() {
                     <div><span className="text-cs-text-2">Loan #</span> <span className="ml-1 font-medium text-cs-text-2">{loan.loan_number ?? '\u2014'}</span></div>
                   </div>
                   {linkedSale ? (
-                    <p className="mt-2 text-[10px] text-green-700 dark:text-green-300">
+                    <p className="mt-2 text-[10px] text-green-900 dark:text-green-300">
                       {'\u2713'} Payoff sale {fmtFullDate(linkedSale.date)} &middot; {fmtNum(linkedSale.shares)} shares @ {fmtPrice(linkedSale.price_per_share)}
                     </p>
                   ) : (
@@ -771,7 +794,7 @@ export default function Grants() {
                       </td>
                       <td className="px-3 py-2 text-right">
                         {readOnly ? null : epicMode ? (
-                          <button onClick={() => openSellModal(g)} className="rounded-lg px-2 text-emerald-700 hover:text-emerald-800 dark:text-emerald-300 dark:hover:text-emerald-300">Record a sale</button>
+                          <button onClick={e => openSellModal(g, e.currentTarget)} className="rounded-lg px-2 text-emerald-700 hover:text-emerald-800 dark:text-emerald-300 dark:hover:text-emerald-300">Record a sale</button>
                         ) : (
                           <button onClick={() => openEdit(g)} className="text-cs-brand hover:text-cs-brand-hover dark:hover:text-rose-300">Edit</button>
                         )}
@@ -788,7 +811,7 @@ export default function Grants() {
                               <div><span className="text-cs-text-2">Loan #</span> <span className="ml-1 font-medium text-cs-text-2">{loan.loan_number ?? '\u2014'}</span></div>
                             </div>
                             {linkedSale ? (
-                              <p className="mt-2 text-[10px] text-green-700 dark:text-green-300">
+                              <p className="mt-2 text-[10px] text-green-900 dark:text-green-300">
                                 {'\u2713'} Repayment sale {fmtFullDate(linkedSale.date)} &middot; {fmtNum(linkedSale.shares)} shares @ {fmtPrice(linkedSale.price_per_share)}
                               </p>
                             ) : (
@@ -816,54 +839,77 @@ export default function Grants() {
       {/* Sell Shares Modal */}
       {sellModal && (
         <ModalPortal><div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4">
-          <div className="w-full max-w-sm max-h-[90vh] overflow-y-auto rounded-lg bg-cs-surface p-5 shadow-xl ">
+          <div ref={sellDialogRef} role="dialog" aria-modal="true" aria-labelledby="grant-sale-title" tabIndex={-1}
+            className="w-full max-w-sm max-h-[90vh] overflow-y-auto rounded-lg bg-cs-surface p-5 shadow-xl"
+            onKeyDown={event => {
+              if (event.key === 'Escape' && !sellSubmitting) { event.stopPropagation(); closeSellModal(); return }
+              if (event.key !== 'Tab') return
+              const controls = event.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled)')
+              const first = controls[0], last = controls[controls.length - 1]
+              if (!first) { event.preventDefault(); return }
+              if (event.shiftKey && (document.activeElement === first || document.activeElement === event.currentTarget)) {
+                event.preventDefault(); last.focus()
+              } else if (!event.shiftKey && document.activeElement === last) {
+                event.preventDefault(); first.focus()
+              }
+            }}>
             <div className="mb-4 flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-cs-text">
+              <h3 id="grant-sale-title" className="text-sm font-semibold text-cs-text">
                 Record a sale — {sellModal.grantType} {sellModal.grantYear}
               </h3>
-              <button onClick={closeSellModal} aria-label="Close dialog" className="text-cs-text-2 hover:text-cs-text-2 ">✕</button>
+              <button onClick={closeSellModal} disabled={sellSubmitting} aria-label="Close dialog" className="text-cs-text-2 hover:text-cs-text-2 ">✕</button>
             </div>
 
             <div className="space-y-3">
-              <Field label="Sale Date" type="date" value={sellDate} onChange={setSellDate} />
+              <Field label="Sale Date" type="date" value={sellDate} disabled={sellSubmitting} onChange={v => changeSaleInput(setSellDate, v)} />
               <Field label="Target Net Cash ($)" type="number" step="0.01" placeholder="e.g. 50000"
-                value={sellTargetCash} onChange={setSellTargetCash} />
+                value={sellTargetCash} disabled={sellSubmitting} onChange={v => changeSaleInput(setSellTargetCash, v)} />
               <Field label="Price per Share ($)" type="number" step="0.01" placeholder="e.g. 125.00"
-                value={sellPrice} onChange={setSellPrice} />
+                value={sellPrice} disabled={sellSubmitting} onChange={v => changeSaleInput(setSellPrice, v)} />
 
-              {sellEstimateLoading && (
-                <p className="text-center text-xs text-cs-text-2">Estimating...</p>
-              )}
+              <p className="text-xs text-cs-text-2">Shares are selected using your saved sale settings.</p>
+              <div role="status">
+                {sellEstimateLoading && (
+                  <p className="text-center text-xs text-cs-text-2">Estimating...</p>
+                )}
 
-              {sellEstimate && !sellEstimateLoading && (
-                <div className="rounded-md bg-cs-raised p-3 text-xs ">
-                  <div className="grid grid-cols-2 gap-y-1.5">
-                    <span className="text-cs-muted">Shares needed</span>
-                    <span className="text-right font-medium text-cs-text">{fmtNum(sellEstimate.shares_needed)}</span>
-                    <span className="text-cs-muted">Gross proceeds</span>
-                    <span className="text-right font-medium text-cs-text">{fmtPrice(sellEstimate.gross_proceeds)}</span>
-                    <span className="text-cs-muted">Est. tax</span>
-                    <span className="text-right font-medium text-red-600 dark:text-red-400">{fmtPrice(sellEstimate.estimated_tax)}</span>
-                    <span className="text-cs-muted">Net proceeds</span>
-                    <span className="text-right font-medium text-emerald-700 dark:text-emerald-300">{fmtPrice(sellEstimate.net_proceeds)}</span>
-                    {sellEstimate.loan_balance != null && (
-                      <>
-                        <span className="text-cs-muted">Loan balance</span>
-                        <span className="text-right font-medium text-cs-text">{fmtPrice(sellEstimate.loan_balance)}</span>
-                        <span className="text-cs-muted">Covers loan</span>
-                        <span className={`text-right font-medium ${sellEstimate.covers_loan ? 'text-emerald-700 dark:text-emerald-300' : 'text-red-600 dark:text-red-400'}`}>
-                          {sellEstimate.covers_loan ? 'Yes' : 'No'}
-                        </span>
-                      </>
-                    )}
+                {sellEstimate && !sellEstimateLoading && (
+                  <div className="rounded-md bg-cs-raised p-3 text-xs">
+                    <div className="grid grid-cols-2 gap-y-1.5">
+                      <span className="text-cs-muted">Shares needed</span>
+                      <span className="text-right font-medium text-cs-text">{fmtNum(sellEstimate.shares_needed)}</span>
+                      <span className="text-cs-muted">Gross proceeds</span>
+                      <span className="text-right font-medium text-cs-text">{fmtPrice(sellEstimate.gross_proceeds)}</span>
+                      <span className="text-cs-muted">Est. tax</span>
+                      <span className="text-right font-medium text-red-800 dark:text-red-300">{fmtPrice(sellEstimate.estimated_tax)}</span>
+                      <span className="text-cs-muted">Net proceeds</span>
+                      <span className="text-right font-medium text-emerald-900 dark:text-emerald-300">{fmtPrice(sellEstimate.net_proceeds)}</span>
+                      {sellEstimate.loan_balance != null && (
+                        <>
+                          <span className="text-cs-muted">Loan balance</span>
+                          <span className="text-right font-medium text-cs-text">{fmtPrice(sellEstimate.loan_balance)}</span>
+                          <span className="text-cs-muted">Covers loan</span>
+                          <span className={`text-right font-medium ${sellEstimate.covers_loan ? 'text-emerald-900 dark:text-emerald-300' : 'text-red-800 dark:text-red-300'}`}>
+                            {sellEstimate.covers_loan ? 'Yes' : 'No'}
+                          </span>
+                        </>
+                      )}
+                    </div>
                   </div>
+                )}
+
+              </div>
+
+              {currentQuote?.error && (
+                <div>
+                  <p role="alert" className="text-xs text-red-700 dark:text-red-300">{currentQuote.error}</p>
+                  <button type="button" onClick={() => { sellDialogRef.current?.focus(); setSellQuoteAttempt(n => n + 1) }} className="min-h-11 text-xs text-cs-brand">Retry estimate</button>
                 </div>
               )}
-
-              {sellError && <p className="text-xs text-red-500">{sellError}</p>}
+              {sellError && <p role="alert" className="text-xs text-red-700 dark:text-red-300">{sellError}</p>}
 
               <div className="flex justify-end gap-2 pt-1">
-                <button onClick={closeSellModal} className="rounded-md bg-cs-raised px-3 py-1.5 text-xs font-medium text-cs-text-2 hover:bg-stone-200 dark:hover:bg-stone-700">
+                <button onClick={closeSellModal} disabled={sellSubmitting} className="rounded-md bg-cs-raised px-3 py-1.5 text-xs font-medium text-cs-text-2 hover:bg-stone-200 dark:hover:bg-stone-700">
                   Cancel
                 </button>
                 <button

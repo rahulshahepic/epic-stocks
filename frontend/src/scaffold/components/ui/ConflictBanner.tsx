@@ -13,7 +13,7 @@ export function ConflictBanner({ onReload, onDiscard }: {
         This record was changed on another device. Reload to see the latest version, or discard your changes.
       </p>
       <div className="mt-2 flex gap-2">
-        <button onClick={onReload} className="rounded-md bg-yellow-600 px-2 py-1 text-xs font-medium text-white hover:bg-yellow-700">
+        <button onClick={onReload} className="rounded-md bg-yellow-800 px-2 py-1 text-xs font-medium text-white hover:bg-yellow-900">
           Reload latest
         </button>
         <button onClick={onDiscard} className="rounded-md bg-gray-200 px-2 py-1 text-xs font-medium text-cs-text-2 hover:bg-gray-300 dark:hover:bg-gray-600">

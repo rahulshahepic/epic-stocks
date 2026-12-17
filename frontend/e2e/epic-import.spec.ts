@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test'
+import { test, expect, request as playwrightRequest, type Page } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
 import { loginAs, navigateTo } from './helpers'
 import path from 'path'
@@ -465,6 +465,16 @@ test.describe('Epic file import (browser)', () => {
     await expect(page.getByText('Import stopped before saving any changes.')).toBeVisible()
     expect(await persisted(page)).toEqual(EMPTY)
 
+    // An uploaded file that is neither JSON nor a workbook is
+    // refused the same way, in place: the blocked review and the
+    // picked files stay, and nothing is written.
+    const junkPath = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'epic-junkreply-')), 'reply.json')
+    fs.writeFileSync(junkPath, 'this is not a draft')
+    await page.getByLabel(/Upload the reply as a file/).setInputFiles(junkPath)
+    await expect(page.getByText(/neither JSON nor a workbook/i).first()).toBeVisible({ timeout: 15_000 })
+    await expect(page.getByText('Import stopped before saving any changes.')).toBeVisible()
+    expect(await persisted(page)).toEqual(EMPTY)
+
     // The same corrected reply uploaded as a file is checked the
     // same way: the block clears and the full change set saves.
     const draftPath = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'epic-draft-')), 'reply.json')
@@ -472,6 +482,56 @@ test.describe('Epic file import (browser)', () => {
     await page.getByLabel(/Upload the reply as a file/).setInputFiles(draftPath)
     await expect(page.getByText('Import stopped before saving any changes.')).toBeHidden({ timeout: 20_000 })
     await expect(page.getByText(/8 new grants/)).toBeVisible()
+    await reachConfirm(page)
+    await page.getByRole('button', { name: `Save ${EXPECTED.changes} changes` }).click()
+    await expectPersisted(page, FULL)
+    await expectGeneratedSales(page, ALL_LOAN_NUMBERS)
+  })
+
+  test("the app's own workbook repairs a blocked import through the file picker", async ({ page }, info) => {
+    // Harvest the app's own export workbook from a source account
+    // imported from the same fixtures: it is the workbook form of
+    // the corrected reply.
+    const source = await playwrightRequest.newContext({ baseURL: API })
+    await source.post('/api/auth/test-login', {
+      data: { email: `epic-xlsx-src-${info.retry}-${Date.now()}@e2e.test`, name: 'Epic XLSX Source' },
+    })
+    const srcAnalyze = await source.post('/api/epic-import/analyze', {
+      multipart: {
+        share_csv: { name: 'epic_share_summary.csv', mimeType: 'text/csv', buffer: fs.readFileSync(CSV) },
+        statement_pdf: { name: 'epic_loan_statement.pdf', mimeType: 'application/pdf', buffer: fs.readFileSync(PDF) },
+      },
+    })
+    expect(srcAnalyze.ok(), `source analyze → ${srcAnalyze.status()}`).toBeTruthy()
+    const srcChanges = (await srcAnalyze.json()).changes
+    const srcPreview = await (await source.post('/api/changes/preview', { data: { changes: srcChanges } })).json()
+    const srcApplied = await source.post('/api/changes/apply', { data: { changes: srcChanges, confirm: srcPreview.confirm } })
+    expect(srcApplied.ok(), `source apply → ${srcApplied.status()}`).toBeTruthy()
+    const exportRes = await source.get('/api/export/excel')
+    expect(exportRes.ok(), `source export → ${exportRes.status()}`).toBeTruthy()
+    const workbookPath = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'epic-xlsx-')), 'Vesting.xlsx')
+    fs.writeFileSync(workbookPath, await exportRes.body())
+    await source.dispose()
+
+    await loginAs(page, `epic-xlsx-${info.retry}-${Date.now()}@e2e.test`, 'Epic XLSX Repair')
+    const renamed = fs.readFileSync(CSV, 'utf8').replace('Cost Basis of Shares', 'Total Cost Basis')
+    const renamedPath = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'epic-xlsx-renamed-')), 'shares.csv')
+    fs.writeFileSync(renamedPath, renamed)
+    await page.goto('/')
+    await expect(page.getByRole('heading', { name: 'Get your stock in' })).toBeVisible()
+    await page.getByLabel(/Data for Stock Workbook/).setInputFiles(renamedPath)
+    await page.getByLabel('Stock Loan Statement (.pdf)', { exact: true }).setInputFiles(PDF)
+    await page.getByRole('button', { name: 'Read my files', exact: true }).click()
+    await expect(page.getByText('Import stopped before saving any changes.')).toBeVisible({ timeout: 20_000 })
+    expect(await persisted(page)).toEqual(EMPTY)
+
+    // Uploading the workbook through the repair picker clears the
+    // block with the full actionable change set, and the save lands
+    // it with the generated sales.
+    await page.getByLabel(/Upload the reply as a file/).setInputFiles(workbookPath)
+    await expect(page.getByText('Import stopped before saving any changes.')).toBeHidden({ timeout: 20_000 })
+    await expect(page.getByText(/8 new grants/)).toBeVisible()
+    expect(await persisted(page)).toEqual(EMPTY)
     await reachConfirm(page)
     await page.getByRole('button', { name: `Save ${EXPECTED.changes} changes` }).click()
     await expectPersisted(page, FULL)

@@ -16,7 +16,7 @@ export function ConflictBanner({ onReload, onDiscard }: {
         <button onClick={onReload} className="rounded-md bg-yellow-800 px-2 py-1 text-xs font-medium text-white hover:bg-yellow-900">
           Reload latest
         </button>
-        <button onClick={onDiscard} className="rounded-md bg-gray-200 px-2 py-1 text-xs font-medium text-cs-text-2 hover:bg-gray-300 dark:hover:bg-gray-600">
+        <button onClick={onDiscard} className="rounded-md bg-gray-200 px-2 py-1 text-xs font-medium text-cs-text-2 hover:bg-gray-300 dark:bg-gray-700 dark:text-white dark:hover:bg-gray-600">
           Discard my changes
         </button>
       </div>

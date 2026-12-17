@@ -43,7 +43,7 @@ for (const theme of ['light', 'dark'] as const) for (const size of ['mobile', 'd
     await fill('Loan Amount', '400')
     await fill('Due Date', '2040-12-31')
     await audit()
-    await page.getByRole('heading', { name: 'New Purchase Grant' }).locator('xpath=../..').screenshot({ path: info.outputPath(`grant-create-${theme}-${size}.png`), style: 'header,[aria-label="Mobile navigation"]{visibility:hidden!important}' })
+    await page.getByRole('heading', { name: 'New Purchase Grant' }).locator('xpath=../..').screenshot({ path: info.outputPath(`grant-create-${theme}-${size}.png`), style: '.sticky.top-0,[aria-label="Mobile navigation"]{opacity:0!important}' })
     await save()
     await button('+ Bonus').press('Enter')
     await basics('2023', '100', 3)
@@ -107,7 +107,7 @@ for (const theme of ['light', 'dark'] as const) for (const size of ['mobile', 'd
     await expect(page.getByRole('alert')).toContainText('Fictional edit rejection')
     expect(await read()).toEqual(start)
     await audit()
-    await page.getByRole('heading', { name: 'Edit Grant' }).locator('xpath=../..').screenshot({ path: info.outputPath(`grant-edit-retry-${theme}-${size}.png`), style: 'header,[aria-label="Mobile navigation"]{visibility:hidden!important}' })
+    await page.getByRole('heading', { name: 'Edit Grant' }).locator('xpath=../..').screenshot({ path: info.outputPath(`grant-edit-retry-${theme}-${size}.png`), style: '.sticky.top-0,[aria-label="Mobile navigation"]{opacity:0!important}' })
     await save()
     const edited = (await read()).find((g: { id: number }) => g.id === original.id)
     expect(edited).toEqual(expect.objectContaining({ shares: 110, vesting: [

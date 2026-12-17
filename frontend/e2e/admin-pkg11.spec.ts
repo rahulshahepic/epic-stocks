@@ -223,33 +223,45 @@ test.describe('Admin package 11 remainders', () => {
       const res = await page.request.get(`${API_BASE}/api/admin/test-users?probe=${Date.now()}`)
       return (await res.json() as Array<{ id: number }>).map(row => row.id)
     }
-    // A bystander account this test does NOT own the teardown of:
-    // it must survive the protected cleanup untouched.
-    const bystanderId = await provision(`Pkg11 Bystander ${Date.now()}`)
-    let sentinelId: number | undefined
-    let ownedId: number | undefined
-    const cleanup = async () => {
-      const ids = [ownedId, sentinelId].filter((value): value is number => value !== undefined)
-      if (ids.length > 0) await deleteOwnedFixtures(page.request, API_BASE, 'test-users', ids)
+    // The bystander witnesses the INNER cleanup's selectivity: it
+    // is not in the inner deletion set, so it must survive the inner
+    // teardown. But this test provisioned it, so an OUTER teardown
+    // owns it and deletes it by exact id even when the inner
+    // provisioning, cleanup, readback or assertions fail.
+    let bystanderId: number | undefined
+    const outerCleanup = async () => {
+      if (bystanderId) await deleteOwnedFixture(page.request, API_BASE, 'test-users', bystanderId)
     }
-    let caught: unknown
-    try {
-      await withOwnedFixture(cleanup, async () => {
-        sentinelId = await provision(`Pkg11 Sentinel ${Date.now()}`)
-        ownedId = await provision(`Pkg11 Owned ${Date.now()}`)
-        throw new Error('forced failure after provisioning')
-      })
-    } catch (error) {
-      caught = error
-    }
-    // The original failure is preserved; both protected fixtures
-    // are gone; the bystander is intact.
-    expect(String(caught)).toContain('forced failure after provisioning')
-    const ids = await readIds()
-    expect(ids).not.toContain(ownedId)
-    expect(ids).not.toContain(sentinelId)
-    expect(ids).toContain(bystanderId)
-    await deleteOwnedFixture(page.request, API_BASE, 'test-users', bystanderId)
+    await withOwnedFixture(outerCleanup, async () => {
+      bystanderId = await provision(`Pkg11 Bystander ${Date.now()}`)
+      let sentinelId: number | undefined
+      let ownedId: number | undefined
+      const innerCleanup = async () => {
+        const ids = [ownedId, sentinelId].filter((value): value is number => value !== undefined)
+        if (ids.length > 0) await deleteOwnedFixtures(page.request, API_BASE, 'test-users', ids)
+      }
+      let caught: unknown
+      try {
+        await withOwnedFixture(innerCleanup, async () => {
+          sentinelId = await provision(`Pkg11 Sentinel ${Date.now()}`)
+          ownedId = await provision(`Pkg11 Owned ${Date.now()}`)
+          throw new Error('forced failure after provisioning')
+        })
+      } catch (error) {
+        caught = error
+      }
+      // The caught error must be EXACTLY the injected failure: the
+      // inner cleanup succeeded, so nothing was aggregated into it.
+      // An unexpected or aggregate error fails this equality with
+      // its full text visible instead of being accepted as the
+      // deliberate failure.
+      expect(caught).toBeInstanceOf(Error)
+      expect((caught as Error).message).toBe('forced failure after provisioning')
+      const ids = await readIds()
+      expect(ids).not.toContain(ownedId)
+      expect(ids).not.toContain(sentinelId)
+      expect(ids).toContain(bystanderId)
+    })
   })
 
   test('synthetic-account contention: a busy save retried through the helper lands and reads back', async ({ page, browser }, info) => {

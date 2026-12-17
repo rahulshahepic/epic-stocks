@@ -261,6 +261,49 @@ test('a second-provision failure still tears down the first fixture and preserve
   expect(store.map(row => row.id)).toEqual([8])
 })
 
+test('an outer teardown removes its bystander when the second provision fails', async () => {
+  const { request, store } = stubRequest([{ id: 5 }, { id: 7 }, { id: 9 }])
+  let caught: unknown
+  try {
+    await withOwnedFixture(
+      () => deleteOwnedFixture(request, 'http://fixture', 'test-users', 5),
+      async () => {
+        await withOwnedFixture(
+          () => deleteOwnedFixtures(request, 'http://fixture', 'test-users', [7]),
+          async () => { throw new Error('second provision failed') },
+        )
+      },
+    )
+  } catch (error) {
+    caught = error
+  }
+  expect(String(caught)).toContain('second provision failed')
+  // Bystander (5, outer) and first fixture (7, inner) are both gone;
+  // the unrelated row (9) is untouched.
+  expect(store.map(row => row.id)).toEqual([9])
+})
+
+test('an outer teardown removes its bystander when a later readback fails', async () => {
+  const { request, store } = stubRequest([{ id: 5 }, { id: 7 }, { id: 9 }])
+  let caught: unknown
+  try {
+    await withOwnedFixture(
+      () => deleteOwnedFixture(request, 'http://fixture', 'test-users', 5),
+      async () => {
+        await withOwnedFixture(
+          () => deleteOwnedFixtures(request, 'http://fixture', 'test-users', [7]),
+          async () => { /* inner body ok */ },
+        )
+        throw new Error('final readback failed')
+      },
+    )
+  } catch (error) {
+    caught = error
+  }
+  expect(String(caught)).toContain('final readback failed')
+  expect(store.map(row => row.id)).toEqual([9])
+})
+
 test('the tab walk reaches a target past the former 20-press cap, with the count recorded', async ({ page }) => {
   const fillers = Array.from({ length: 30 }, (_, i) => `<button>Filler ${i}</button>`).join('')
   await page.setContent(`<button id="target">Target</button>${fillers}<button id="anchor">Anchor</button>`)

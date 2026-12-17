@@ -143,6 +143,41 @@ describe('Admin', () => {
     expect(screen.getByRole('button', { name: 'Refresh deployment status' })).toBeInTheDocument()
   })
 
+  it.each([
+    ['healthy', 'Jobs current'],
+    ['running', 'Job run in progress'],
+    ['pending', 'Jobs due; waiting for completion'],
+    ['stale', 'No recent job check'],
+  ] as const)('renders the %s deployment state with its label', async (state, label) => {
+    mockFetch({
+      '/api/admin/stats': STATS,
+      '/api/admin/users': USERS_RESPONSE,
+      '/api/admin/blocked': [],
+      '/api/admin/deployment-status': { ...DEPLOYMENT_STATUS, state },
+    })
+    renderPage('#health')
+    expect(await screen.findByText(label)).toHaveAttribute('role', 'status')
+  })
+
+  it('announces when the deployment status cannot be loaded', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : (input as Request).url
+      if (url.includes('/api/admin/deployment-status')) throw new Error('network down')
+      if (url.includes('/api/admin/stats')) return Response.json(STATS)
+      if (url.includes('/api/admin/users')) return Response.json(USERS_RESPONSE)
+      if (url.includes('/api/admin/metrics')) return Response.json([])
+      if (url.includes('/api/admin/email-sender')) return Response.json({
+        environment: 'staging', provider: 'resend', configured: false,
+        source: 'unset', from: '', display_name: '', email_address: '',
+      })
+      if (url.includes('/api/admin/edge-summary')) return Response.json(EDGE_UNCONFIGURED)
+      void init
+      return Response.json([])
+    })
+    renderPage('#health')
+    expect(await screen.findByRole('alert')).toHaveTextContent('Deployment status is unavailable. Try Refresh.')
+  })
+
   it('shows Cloudflare firewall counts for this hostname', async () => {
     mockFetch({
       '/api/admin/stats': STATS, '/api/admin/users': USERS_RESPONSE, '/api/admin/blocked': [],

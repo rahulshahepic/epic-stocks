@@ -472,6 +472,65 @@ test.describe('Screenshots', () => {
     })
   })
 
+  test('dashboard preview saved - light - mobile', async ({ browser }) => {
+    // The genuine journey, not a seeded outcome: build the preview
+    // signed out, stash it, complete sign-in (only the external
+    // identity leg is stubbed, as in trial.spec), and capture the
+    // populated dashboard the save actually produced.
+    const context = await browser.newContext({ serviceWorkers: 'block' })
+    const page = await context.newPage()
+    try {
+      await page.setViewportSize(MOBILE)
+      await page.emulateMedia({ colorScheme: 'light' })
+      const email = `capture-journey-${Date.now()}@e2e.test`
+      await page.goto('/try')
+      await page.locator('#trial-csv').setInputFiles(TRIAL_CSV)
+      await page.locator('#trial-pdf').setInputFiles(TRIAL_PDF)
+      await page.getByRole('button', { name: 'See my numbers' }).click()
+      await page.getByRole('button', { name: 'Save & sign up' }).click()
+      await expect(page).toHaveURL(/\/login$/)
+      await page.route('**/api/auth/providers', route => route.fulfill({
+        status: 200, contentType: 'application/json',
+        body: JSON.stringify([{ name: 'fixture', label: 'Fixture' }]),
+      }))
+      await page.route('**/api/auth/login?*', route => {
+        const state = new URL(route.request().url()).searchParams.get('state')
+        return route.fulfill({
+          status: 200, contentType: 'application/json',
+          body: JSON.stringify({ authorization_url: `/auth/callback?code=fixture&state=${state}` }),
+        })
+      })
+      await page.route('**/api/auth/callback', async route => {
+        const login = await context.request.post(`${BASE}/api/auth/test-login`, {
+          data: { email, name: 'Journey Capture' },
+        })
+        expect(login.ok()).toBe(true)
+        const me = await context.request.get(`${BASE}/api/me`)
+        const { id } = await me.json() as { id: number }
+        await route.fulfill({
+          status: 200, contentType: 'application/json',
+          body: JSON.stringify({ ok: true, account_id: id }),
+        })
+      })
+      await page.reload()
+      await page.getByRole('button', { name: 'Sign in with Fixture' }).click()
+      await expect(page).toHaveURL(/\/$/)
+      const status = page.locator('[data-carryover-status]')
+      await expect(status).toContainText('Your import is saved.')
+      // The dashboard behind the status is the saved data itself.
+      await expect(page.getByRole('heading', { name: 'Your stock at a glance' })).toBeVisible({ timeout: 20_000 })
+      const grants = await page.request.get(`${BASE}/api/grants`)
+      expect(await grants.json()).toHaveLength(8)
+      await page.evaluate(() => window.scrollTo(0, 0))
+      await page.screenshot({
+        path: `${OUT}/dashboard-preview-saved-light-mobile.png`,
+        style: 'header.sticky, [aria-label="Mobile navigation"] { visibility: hidden !important; }',
+      })
+    } finally {
+      await context.close()
+    }
+  })
+
   // An estimated Jan 1 price change as the next event, viewed the day before.
   for (const [viewport, size] of [[MOBILE, 'mobile'], [DESKTOP, 'desktop']] as const) {
     test(`dashboard estimated price - light - ${size}`, async ({ page }) => {
@@ -525,6 +584,43 @@ test.describe('Screenshots', () => {
       await expect(preview.getByText('1 recipient', { exact: true })).toBeVisible()
       await preview.screenshot({
         path: `${OUT}/admin-email-announcement-light-mobile.png`,
+        style: 'header.sticky, [aria-label="Mobile navigation"] { visibility: hidden !important; }',
+      })
+    } finally {
+      await page.request.put(`${BASE}/api/notifications/email?enabled=false`, { data: {} })
+    }
+  })
+
+  test('admin email announcement queued - light - mobile', async ({ page }) => {
+    await authedPage(page, MOBILE, 'light')
+    const pref = await page.request.put(`${BASE}/api/notifications/email?enabled=true`, { data: {} })
+    expect(pref.ok()).toBe(true)
+    try {
+      let created: Record<string, unknown> | null = null
+      await page.route('**/api/admin/email-announcements', async route => {
+        if (route.request().method() !== 'POST') return route.continue()
+        const response = await page.request.post(`${BASE}/api/admin/email-announcements`, {
+          data: route.request().postDataJSON(),
+        })
+        expect(response.ok()).toBe(true)
+        created = { ...(await response.json()), from: 'Epic Stocks <noreply@example.com>', delivery_problem: null }
+        return route.fulfill({ json: created })
+      })
+      await page.route('**/api/admin/email-announcements/*/approve', route => route.fulfill({
+        json: {
+          ...created, status: 'pending', approved_at: '2026-12-01T12:05:00Z',
+          counts: { pending: 1, sending: 0, accepted: 0, skipped: 0, failed: 0, uncertain: 0 },
+        },
+      }))
+      await page.goto('/admin#email')
+      await page.getByLabel('Subject').fill('Help me improve the Epic Stocks importer')
+      await page.getByLabel('Message').fill('If an import got stuck or a result looked wrong, please tell me where you got stuck.')
+      await page.getByRole('button', { name: 'Preview email' }).click()
+      await page.getByRole('button', { name: 'Approve and send to 1' }).click()
+      const status = page.getByRole('heading', { name: 'Delivery status', exact: true }).locator('..')
+      await expect(page.getByRole('status')).toContainText('Email queued for the next scheduled run.')
+      await status.screenshot({
+        path: `${OUT}/admin-email-announcement-queued-light-mobile.png`,
         style: 'header.sticky, [aria-label="Mobile navigation"] { visibility: hidden !important; }',
       })
     } finally {
@@ -688,6 +784,29 @@ test.describe('Screenshots', () => {
     })
   }
 
+  test('admin backups status readback - light - mobile', async ({ page }) => {
+    let settings = structuredClone(backupStatus.settings)
+    let saved = false
+    await page.route('**/api/admin/backups**', async route => {
+      if (route.request().method() === 'PUT') {
+        const body = route.request().postDataJSON()
+        settings = { enabled: body.enabled, account_id: body.account_id, bucket: body.bucket, recipient: body.recipient, retention_days: body.retention_days }
+        saved = true
+      }
+      await route.fulfill({ json: { ...backupStatus, settings, state: saved ? 'pending' : 'succeeded' } })
+    })
+    await authedPage(page, MOBILE, 'light')
+    await page.goto('/admin#maintenance')
+    const panel = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Backups', exact: true }) })
+    await panel.getByRole('button', { name: 'Configure backups' }).click()
+    await panel.getByLabel('Retention in days').fill('45')
+    await panel.getByRole('button', { name: 'Save backup settings' }).click()
+    await expect(panel.getByText('Settings saved; waiting for the host')).toBeVisible()
+    await panel.scrollIntoViewIfNeeded()
+    await panel.screenshot({ path: `${OUT}/admin-backups-status-readback-light-mobile.png`,
+      style: '.sticky.top-0, nav[aria-label="Mobile navigation"] { visibility: hidden !important; }' })
+  })
+
   test('admin maintenance confirmation - light - mobile', async ({ page }) => {
     await authedPage(page, MOBILE, 'light')
     await page.goto('/admin#maintenance')
@@ -702,6 +821,27 @@ test.describe('Screenshots', () => {
     // The capture only opens the prompt; it never confirms.
     await zone.getByRole('button', { name: 'Cancel' }).click()
     await expect(zone.getByRole('alert')).toHaveCount(0)
+  })
+
+  test('admin master key rotation confirmation - light - mobile', async ({ page }) => {
+    await authedPage(page, MOBILE, 'light')
+    let rotatePosts = 0
+    page.on('request', request => {
+      if (request.method() === 'POST' && request.url().includes('/api/admin/rotate-key')) rotatePosts++
+    })
+    await page.goto('/admin#maintenance')
+    const zone = page.locator('section', {
+      has: page.getByRole('button', { name: /Maintenance/ }),
+    }).filter({ hasText: 'Danger Zone' })
+    await zone.getByRole('button', { name: 'Rotate Encryption Master Key' }).click()
+    await zone.getByRole('button', { name: 'Rotate Master Key' }).click()
+    await expect(zone.getByText('Are you sure?')).toBeVisible()
+    await zone.scrollIntoViewIfNeeded()
+    await zone.screenshot({ path: `${OUT}/admin-master-key-rotation-confirm-light-mobile.png`,
+      style: '.sticky.top-0, nav[aria-label="Mobile navigation"] { visibility: hidden !important; }' })
+    // The capture never confirms: cancel and prove no rotation ran.
+    await zone.getByRole('button', { name: 'Cancel' }).click()
+    expect(rotatePosts).toBe(0)
   })
 
   for (const theme of ['light', 'dark'] as const) {

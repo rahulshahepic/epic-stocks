@@ -429,3 +429,79 @@ test('confirming the key rotation runs it to a terminal state, exactly one reque
     await cleanupAll([ensureRotationRestored, ensureMaintenanceOff])
   }
 })
+
+test('the key rotation confirmation is keyboard operable and cancelling sends nothing', async ({ browser }) => {
+  const context = await browser.newContext({ serviceWorkers: 'block' })
+  const page = await context.newPage()
+  try {
+    await loginAs(page, ADMIN_EMAIL, 'Admin User')
+    await page.goto('/admin#maintenance')
+    const zone = page.locator('section', {
+      has: page.getByRole('button', { name: /Maintenance/ }),
+    }).filter({ hasText: 'Danger Zone' })
+    await expect(zone.getByRole('button', { name: 'Enable Maintenance' })).toBeVisible({ timeout: 30_000 })
+    let rotatePosts = 0
+    page.on('request', request => {
+      if (request.method() === 'POST' && request.url().includes('/api/admin/rotate-key')) rotatePosts++
+    })
+    // Keyboard only from here: open the rotation section, open the
+    // confirmation, and cancel it. (Focus entry/restoration is not
+    // asserted: unlike maintenance, the rotation prompt implements
+    // no focus management — recorded on #955.)
+    const toggle = zone.getByRole('button', { name: 'Rotate Encryption Master Key' })
+    await toggle.focus()
+    await page.keyboard.press('Enter')
+    const start = zone.getByRole('button', { name: 'Rotate Master Key' })
+    await start.focus()
+    await page.keyboard.press('Enter')
+    await expect(zone.getByText('Are you sure?')).toBeVisible()
+    const cancel = zone.getByRole('button', { name: 'Cancel' })
+    await cancel.focus()
+    await expect(cancel).toBeFocused()
+    await page.keyboard.press('Enter')
+    await expect(zone.getByText('Are you sure?')).toHaveCount(0)
+    await expect(start).toBeVisible()
+    expect(rotatePosts).toBe(0)
+  } finally {
+    await context.close()
+  }
+})
+
+test('a failed rotation rolls back in the browser and Try Again can succeed', async ({ browser }) => {
+  const context = await browser.newContext({ serviceWorkers: 'block' })
+  const page = await context.newPage()
+  try {
+    await loginAs(page, ADMIN_EMAIL, 'Admin User')
+    let attempt = 0
+    await page.route('**/api/admin/rotate-key', route => {
+      attempt += 1
+      const events = attempt === 1
+        ? [{ step: 'snapshot', msg: 'Snapshot written' }, { step: 'error', msg: 'A user key could not be re-wrapped' }]
+        : [{ step: 'snapshot', msg: 'Snapshot written' }, { step: 'rotating', msg: 'Re-wrapping user keys' },
+          { step: 'persist', msg: 'New key saved' }, { step: 'done', msg: 'New master key is live' }]
+      return route.fulfill({
+        status: 200, contentType: 'text/event-stream',
+        body: events.map(e => `data: ${JSON.stringify(e)}\n\n`).join(''),
+      })
+    })
+    await page.goto('/admin#maintenance')
+    const zone = page.locator('section', {
+      has: page.getByRole('button', { name: /Maintenance/ }),
+    }).filter({ hasText: 'Danger Zone' })
+    await expect(zone.getByRole('button', { name: 'Enable Maintenance' })).toBeVisible({ timeout: 30_000 })
+    await zone.getByRole('button', { name: 'Rotate Encryption Master Key' }).click()
+    await zone.getByRole('button', { name: 'Rotate Master Key' }).click()
+    await zone.getByRole('button', { name: 'Yes, Rotate' }).click()
+    await expect(zone.getByText('Rotation failed — all changes were rolled back, no data was modified.')).toBeVisible()
+    expect(attempt).toBe(1)
+    await zone.getByRole('button', { name: 'Try Again' }).click()
+    await expect(zone.getByRole('button', { name: 'Rotate Master Key' })).toBeVisible()
+    await zone.getByRole('button', { name: 'Rotate Master Key' }).click()
+    await zone.getByRole('button', { name: 'Yes, Rotate' }).click()
+    await expect(zone.getByText('Rotation complete. New key is live — no deploy needed.')).toBeVisible()
+    await expect(zone.getByText(/Re-wrapping user keys/)).toBeVisible()
+    expect(attempt).toBe(2)
+  } finally {
+    await context.close()
+  }
+})

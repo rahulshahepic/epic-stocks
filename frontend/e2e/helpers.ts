@@ -69,3 +69,28 @@ export async function navigateTo(page: Page, label: string) {
 export async function resetUserData(page: Page) {
   await page.request.post(`${API_BASE}/api/me/reset`)
 }
+
+/**
+ * Focus alone does not prove a control can be seen: the focused
+ * element's centre must lie in the viewport and be the topmost hit
+ * at that point (not covered by fixed chrome or an overlay). The
+ * verdict is sampled coherently: ONE in-page evaluation reads the
+ * current rectangle, the viewport, the active focus and the
+ * hit-test against that same rectangle, so a sample can never mix
+ * a stale position with a fresh hit. Only the target itself or one
+ * of its descendants may be topmost — an ancestor on top means
+ * something else occupies the point. The poll repeats the coherent
+ * sample until it holds or the bounded wait expires; a transient
+ * unsettled frame cannot clear it, and a persistently covered or
+ * out-of-viewport control never does.
+ */
+export async function expectUnobscured(page: Page, locator: import('@playwright/test').Locator, timeoutMs = 5000) {
+  await expect.poll(async () => locator.evaluate(el => {
+    if (document.activeElement !== el) return false
+    const r = el.getBoundingClientRect()
+    if (r.width === 0 || r.height === 0) return false
+    if (r.left < 0 || r.top < 0 || r.right > window.innerWidth || r.bottom > window.innerHeight) return false
+    const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
+    return !!top && (top === el || el.contains(top))
+  }), { timeout: timeoutMs }).toBe(true)
+}

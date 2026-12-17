@@ -1,25 +1,6 @@
 import { expect, test } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
-import { loginAs } from './helpers'
-
-/** Focus alone does not prove a control can be seen: the element's
- * centre must lie in the viewport and be the topmost hit at that
- * point (not covered by fixed chrome or an overlay). */
-async function expectUnobscured(page: import('@playwright/test').Page, locator: import('@playwright/test').Locator) {
-  const box = await locator.boundingBox()
-  expect(box).not.toBeNull()
-  const viewport = page.viewportSize()
-  expect(viewport).not.toBeNull()
-  expect(box!.x).toBeGreaterThanOrEqual(0)
-  expect(box!.y).toBeGreaterThanOrEqual(0)
-  expect(box!.x + box!.width).toBeLessThanOrEqual(viewport!.width)
-  expect(box!.y + box!.height).toBeLessThanOrEqual(viewport!.height)
-  const hit = await locator.evaluate((el, b) => {
-    const top = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2)
-    return !!top && (top === el || el.contains(top) || top.contains(el))
-  }, box!)
-  expect(hit).toBe(true)
-}
+import { expectUnobscured, loginAs } from './helpers'
 
 for (const theme of ['light', 'dark'] as const) {
   test(`admin manages a fictional reviewer through confirmation — ${theme}`, async ({ page }, info) => {

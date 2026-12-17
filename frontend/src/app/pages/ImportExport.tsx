@@ -251,6 +251,12 @@ export default function ImportExport() {
     setRestoreError('')
     setStatus('uploading')
     setError('')
+    // The importing account is established BEFORE the upload, so the
+    // cleanup below acts on the account that set this write in motion
+    // — never a lookup made after the fact, which a session switch in
+    // another tab could misattribute to a different account.
+    let importerEmail: string | null = null
+    try { importerEmail = (await apiFetch<{ email: string }>('/api/me', {}, '')).email } catch { /* identity unestablished */ }
     try {
       const form = new FormData()
       form.append('file', file)
@@ -264,8 +270,7 @@ export default function ImportExport() {
       // A landed manual import supersedes a retained trial preview
       // of the importing account only; another account's bound
       // preview is its only copy and survives.
-      const importer = await apiFetch<{ email: string }>('/api/me', {}, '').catch(() => null)
-      void discardTrialPreviewForImporter(importer?.email ?? null)
+      void discardTrialPreviewForImporter(importerEmail)
       setFailedImport(null)
       void loadBackups()
     } catch (e: unknown) {

@@ -365,6 +365,34 @@ test.describe('Signed-in trial carryover', () => {
     expect(await page.evaluate(() => sessionStorage.getItem('trial_draft'))).toBeNull()
     expect(await page.evaluate(() => sessionStorage.getItem('trial_carryover_account'))).toBeNull()
   })
+
+  test("a different account's manual import leaves the owner's retained preview untouched; the owner's own import clears it", async ({ page }) => {
+    await loginAs(page, 'switch-a@e2e.test', 'Switch A')
+    await page.evaluate(() => {
+      sessionStorage.setItem('trial_draft', JSON.stringify({ grants: [{ year: 2022, type: 'Bonus', shares: 100 }], prices: [] }))
+      sessionStorage.setItem('trial_saved_at', String(Date.now()))
+      sessionStorage.setItem('trial_carryover_account', 'switch-a@e2e.test')
+      sessionStorage.setItem('trial_carryover_attempted', '1')
+    })
+    // B signs in on the same browser and lands a manual import. The
+    // cleanup is bound to the account that performed the write, so
+    // A's retained preview — A's only copy — survives intact.
+    await loginAs(page, 'switch-b@e2e.test', 'Switch B')
+    await page.goto('/import')
+    await page.locator('#import-file').setInputFiles(XLSX_PATH)
+    await page.getByRole('button', { name: 'Import', exact: true }).click()
+    await expect(page.getByText(/^Imported /)).toBeVisible({ timeout: 20_000 })
+    expect(await page.evaluate(() => sessionStorage.getItem('trial_draft'))).not.toBeNull()
+    expect(await page.evaluate(() => sessionStorage.getItem('trial_carryover_account'))).toBe('switch-a@e2e.test')
+    // A's own landed import still supersedes it.
+    await loginAs(page, 'switch-a@e2e.test', 'Switch A')
+    await page.goto('/import')
+    await page.locator('#import-file').setInputFiles(XLSX_PATH)
+    await page.getByRole('button', { name: 'Import', exact: true }).click()
+    await expect(page.getByText(/^Imported /)).toBeVisible({ timeout: 20_000 })
+    expect(await page.evaluate(() => sessionStorage.getItem('trial_draft'))).toBeNull()
+    expect(await page.evaluate(() => sessionStorage.getItem('trial_carryover_account'))).toBeNull()
+  })
 })
 
 test.describe('Carryover accessibility', () => {

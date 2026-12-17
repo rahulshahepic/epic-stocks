@@ -7,7 +7,7 @@ import MeasurementChoice from '../../scaffold/components/MeasurementChoice.tsx'
 import { resetMeasurement, measurementEvent } from '../../scaffold/onboarding.ts'
 import { publicUsage } from '../productUsage.ts'
 import type { PriceEntry } from '../../api.ts'
-import { trialAnalyze, stashTrialPayload, pingSaveIntent, type TrialAnalyzeResponse } from '../trialImport.ts'
+import { trialAnalyze, stashTrialPayload, pingSaveIntent, mintTrialLineage, readTrialLineage, type TrialAnalyzeResponse } from '../trialImport.ts'
 import type { TimelineEvent } from '../../api.ts'
 import FindingList, { ImportBlockerFeedback, ReportFindingsButton } from '../components/FindingList.tsx'
 import { ReportableError, ReportProblemLink } from '../../scaffold/components/ReportProblem.tsx'
@@ -448,6 +448,7 @@ export default function Try() {
   const [pricedAt, setPricedAt] = useState<number | null>(null)
   const countedLoad = useRef(false)
   const restoredRef = useRef(false)
+  const lineageRef = useRef<string | null>(null)
   useEffect(() => {
     if (countedLoad.current) return
     countedLoad.current = true
@@ -469,7 +470,7 @@ export default function Try() {
       }
       const raw = await platform.storage.get('trial_preview')
       if (!raw || !active) return
-      try { const cached = JSON.parse(raw) as TrialAnalyzeResponse; if (cached.draft && cached.timeline) { restoredRef.current = true; setResult(cached); setStage('preview') } } catch { /* damaged local draft */ }
+      try { const cached = JSON.parse(raw) as TrialAnalyzeResponse; if (cached.draft && cached.timeline) { restoredRef.current = true; lineageRef.current = await readTrialLineage(); setResult(cached); setStage('preview') } } catch { /* damaged local draft */ }
     })()
     return () => { active = false }
   }, [])
@@ -481,6 +482,7 @@ export default function Try() {
     try {
       const r = await trialAnalyze(csv, pdf, currentPrice)
       restoredRef.current = false
+      lineageRef.current = mintTrialLineage()
       setResult(r)
       setTab('dashboard')
       setAsOf(today)
@@ -510,6 +512,7 @@ export default function Try() {
 
   async function startOver() {
     restoredRef.current = false
+    lineageRef.current = null
     await discardTrialPreview()
     void resetMeasurement()
     setCsv(null)
@@ -545,13 +548,13 @@ export default function Try() {
         // Keep the durable copy until the save lands: stash first, and
         // saveTrialDraft clears the stash only on success, so a failed
         // save leaves this exact draft recoverable instead of losing it.
-        await stashTrialPayload(result.draft)
+        await stashTrialPayload(result.draft, lineageRef.current ?? undefined)
         await bindCarryoverAccount(me.email)
         attemptBound = true
         await saveTrialDraft(result.draft, me.email)
         navigate('/')
       } else {
-        await stashTrialPayload(result.draft)
+        await stashTrialPayload(result.draft, lineageRef.current ?? undefined)
         // The detour must not strip the owner's claim: stashTrialPayload
         // preserves the binding and stamps when the payload is the same
         // draft, fresh or restored, and the line below re-asserts the

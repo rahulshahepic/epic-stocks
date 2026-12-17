@@ -95,34 +95,61 @@ it('saveTrialDraft carries the intended account into every operation', async () 
   expect(applyChanges).toHaveBeenCalledWith(expect.anything(), 'tok', undefined, expect.anything(), 'owner@example.com')
 })
 
-it('repricing the same position preserves its owner and stamps; a different position resets them', async () => {
-  const { bindCarryoverAccount, markCarryoverAttempted, markCarryoverFailed,
+it('the preview lineage, not its content, decides whether owner and stamps survive a re-stash', async () => {
+  const { bindCarryoverAccount, markCarryoverAttempted, markCarryoverFailed, mintTrialLineage,
     pendingCarryoverAccount, carryoverWasAttempted, carryoverHasFailed } = await import('../app/trialImport.ts')
-  const draft = {
-    grants: [{ year: 2020, type: 'Purchase', shares: 1000, price: 10 }],
-    loans: [{ loan_number: '100001', grant_year: 2020, grant_type: 'Purchase', loan_type: 'Purchase', loan_year: 2020, amount: 5000 }],
+  // The real wizard shape: loans nested inside their grant, vesting
+  // rows on the grant, sales alongside.
+  const draftA = {
+    grants: [{
+      year: 2020, type: 'Purchase', shares: 1000, price: 10,
+      vest_start: '2021-09-30', periods: 4, exercise_date: '2020-12-31',
+      dp_shares: 0, election_83b: false,
+      loans: [{ loan_number: '100001', grant_year: 2020, grant_type: 'Purchase', loan_type: 'Purchase', loan_year: 2020, amount: 5000, interest_rate: 0.01, due_date: '2029-07-15' }],
+      vesting: [{ date: '2021-09-30', shares: 250 }],
+    }],
     prices: [{ effective_date: '2020-01-01', price: 10 }],
+    sales: [],
   }
-  await stashTrialPayload(draft)
+  const lineage = mintTrialLineage()
+  await stashTrialPayload(draftA, lineage)
   await bindCarryoverAccount('a@example.com')
   await markCarryoverAttempted()
   await markCarryoverFailed()
-  // The current-price control re-derives the same files server-side:
-  // a price is appended and the grant's pre-filled basis follows it.
-  // The position is unchanged, so the owner and both stamps survive.
+  // Repricing the same preview re-derives it server-side and appends
+  // a price; the payload changes but the lineage does not, so the
+  // owner and both stamps survive.
   await stashTrialPayload({
-    ...draft,
-    grants: [{ year: 2020, type: 'Purchase', shares: 1000, price: 12 }],
-    prices: [...draft.prices, { effective_date: '2026-01-01', price: 12 }],
-  })
+    ...draftA,
+    prices: [...draftA.prices, { effective_date: '2026-01-01', price: 12 }],
+  }, lineage)
   expect(await pendingCarryoverAccount()).toBe('a@example.com')
   expect(await carryoverWasAttempted()).toBe(true)
   expect(await carryoverHasFailed()).toBe(true)
-  // A different position (different shares) is a new draft: it resets.
-  await stashTrialPayload({ ...draft, grants: [{ year: 2020, type: 'Purchase', shares: 2000, price: 10 }] })
+  // A genuinely different preview that merely shares grant year, type
+  // and share count — different schedule, exercise date, nested loan
+  // and an added sale — arrives under a NEW lineage and resets
+  // everything, so it can never ride the first owner's recovery.
+  const draftB = {
+    grants: [{
+      year: 2020, type: 'Purchase', shares: 1000, price: 10,
+      vest_start: '2022-09-30', periods: 5, exercise_date: '2021-06-30',
+      dp_shares: 100, election_83b: true,
+      loans: [{ loan_number: '200002', grant_year: 2020, grant_type: 'Purchase', loan_type: 'Tax', loan_year: 2021, amount: 9000, interest_rate: 0.03, due_date: '2030-07-15' }],
+      vesting: [{ date: '2022-09-30', shares: 200 }],
+    }],
+    prices: [{ effective_date: '2020-01-01', price: 10 }],
+    sales: [{ shares: 100, date: '2023-05-01', price_per_share: 11 }],
+  }
+  await stashTrialPayload(draftB, mintTrialLineage())
   expect(await pendingCarryoverAccount()).toBeNull()
   expect(await carryoverWasAttempted()).toBe(false)
   expect(await carryoverHasFailed()).toBe(false)
+  // And a re-stash with no lineage at all never inherits state.
+  await stashTrialPayload(draftA, lineage)
+  await bindCarryoverAccount('a@example.com')
+  await stashTrialPayload(draftB)
+  expect(await pendingCarryoverAccount()).toBeNull()
 })
 
 it('manual-import cleanup is scoped to the importing account', async () => {

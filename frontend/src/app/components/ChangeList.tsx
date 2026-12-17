@@ -90,17 +90,24 @@ export default function ChangeList({ changes, extra = NO_EXTRA, onApplied, onBus
     onBusyChange?.(true)
     setBusy(true); setError('')
     try {
+      // The importing account is established BEFORE the write and
+      // bound into it: the server refuses the apply (409) if the
+      // session no longer belongs to that account when the write
+      // lands, so the identity the cleanup below acts on is the
+      // account the server verified as the writer — never a lookup
+      // made after the fact, which a tab switch could misattribute.
+      let importerEmail: string | null = null
+      try { importerEmail = (await api.getMe()).email } catch { /* identity unestablished */ }
       await measurementEvent('save_intent')
       await claimMeasurement()
       const token = await measurementToken()
-      const result = token ? await api.applyChanges(chosen, preview.confirm, token) : await api.applyChanges(chosen, preview.confirm)
+      const result = await api.applyChanges(chosen, preview.confirm, token, false, importerEmail ?? undefined)
       // A landed manual import supersedes a retained trial preview
       // of the IMPORTING account only: the person has handled their
       // files, so their own stash must not replay stale additions on
       // a later sign-in — but a preview bound to a different account
       // is that account's only copy and survives.
-      const importer = await api.getMe().catch(() => null)
-      void discardTrialPreviewForImporter(importer?.email ?? null)
+      void discardTrialPreviewForImporter(importerEmail)
       setDone({ source: changes, result })
       onApplied?.(result)
     } catch (e) {

@@ -1,5 +1,5 @@
 import { accountUsage } from '../productUsage.ts'
-import { discardTrialPreview, discardTrialPreviewForImporter, hasTrialPayload, pendingCarryoverAccount, saveTrialDraft, takeStashedTrialPayload, type TrialSaveOutcome } from '../trialImport.ts'
+import { discardTrialPreview, hasTrialPayload, pendingCarryoverAccount, saveTrialDraft, takeStashedTrialPayload, type TrialSaveOutcome } from '../trialImport.ts'
 import { DisclosureSummary } from '../../scaffold/components/ui/Disclosure.tsx'
 import { DateInput } from '../../scaffold/components/ui/DateInput.tsx'
 import ExitDateComparison from '../components/ExitDateComparison.tsx'
@@ -508,7 +508,7 @@ export default function Dashboard() {
       {carryover === 'saved' && <p ref={statusRef} tabIndex={-1} role="status" data-carryover-status className="mb-4 rounded-xl border border-cs-border p-4 text-sm text-cs-text">Your import is saved.</p>}
       {carryover === 'partial' && <p ref={statusRef} tabIndex={-1} role="status" data-carryover-status className="mb-4 rounded-xl border border-cs-border p-4 text-sm text-cs-text">New records from your preview were saved. Existing records were preserved; re-import to review any corrections.</p>}
       {carryover === 'review' && <p ref={statusRef} tabIndex={-1} role="status" data-carryover-status className="mb-4 rounded-xl border border-cs-border p-4 text-sm text-cs-text">Your existing records were preserved. Your preview contains corrections that were not saved automatically. <Link to="/import" className="underline">Review those changes in Import</Link>.</p>}
-      {carryover === 'matched' && <p ref={statusRef} tabIndex={-1} role="status" data-carryover-status className="mb-4 rounded-xl border border-cs-border p-4 text-sm text-cs-text">Your preview already matches your saved records.</p>}<GetStarted onImported={() => { void discardTrialPreviewForImporter(me?.email ?? null); setCarryoverRecoverable(false); setImportSaved(true); reloadEvents(); reloadPrices(); reloadLoans(); reloadDash(); reloadCharts(); reloadTaxSettings() }} /><div className="mt-4">{recordLinks}</div></>
+      {carryover === 'matched' && <p ref={statusRef} tabIndex={-1} role="status" data-carryover-status className="mb-4 rounded-xl border border-cs-border p-4 text-sm text-cs-text">Your preview already matches your saved records.</p>}<GetStarted onImported={() => { setCarryoverRecoverable(false); setImportSaved(true); reloadEvents(); reloadPrices(); reloadLoans(); reloadDash(); reloadCharts(); reloadTaxSettings() }} /><div className="mt-4">{recordLinks}</div></>
   }
 
   if (isEmpty && readOnly) {

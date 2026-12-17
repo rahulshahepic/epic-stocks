@@ -86,7 +86,7 @@ export function pingConverted(): void {
 const STORAGE_KEY = 'trial_draft'
 
 export async function discardTrialPreview(): Promise<void> {
-  await Promise.all(['trial_draft', 'trial_saved_at', 'trial_preview', 'trial_preview_expired', 'trial_carryover_account', 'trial_carryover_failed', 'trial_carryover_attempted'].map(key => platform.storage.remove(key)))
+  await Promise.all(['trial_draft', 'trial_saved_at', 'trial_preview', 'trial_preview_expired', 'trial_carryover_account', 'trial_carryover_failed', 'trial_carryover_attempted', 'trial_carryover_lineage'].map(key => platform.storage.remove(key)))
 }
 
 /**
@@ -175,56 +175,52 @@ export async function carryoverGate(accountEmail: string | null): Promise<'apply
 }
 
 /**
- * The identity of the position a draft describes, independent of its
- * prices. Repricing a still-open preview (the current-price control)
- * re-derives the draft server-side and appends a price, which changes
- * the serialized payload without changing whose position it is: the
- * grants and loans are the same rows from the same files. Ownership
- * and retry state therefore follow this family fingerprint — the
- * identity fields of the grants and loans — never the raw bytes, so
- * an edit made through the preview's own controls cannot wash out
- * the binding. Price fields are excluded precisely because they are
- * the mutable part. A draft with no grants and no loans has no family
- * and falls back to exact serialized equality.
+ * A preview's lineage: a random identity minted when a fresh analysis
+ * produces the preview and kept across edits made through the
+ * preview's own controls. Repricing re-derives the draft server-side
+ * and appends a price, which changes the serialized payload without
+ * changing which preview it is; the lineage is what says so. Content
+ * comparison cannot: two genuinely different uploads can share grant
+ * years, types and share counts while differing in schedules, nested
+ * loans and sales, and only an explicit identity carried by the
+ * preview itself separates "the same preview, edited" from "a
+ * different preview". The lineage is stored alongside the stash so a
+ * restored preview resumes its own.
  */
-function draftFamily(draft: Record<string, unknown>): string | null {
-  const rows = (value: unknown, fields: string[]): string[] => {
-    if (!Array.isArray(value)) return []
-    return value.map(row => {
-      const record = (row ?? {}) as Record<string, unknown>
-      return fields.map(f => String(record[f] ?? '')).join('|')
-    }).sort()
-  }
-  const grants = rows(draft.grants, ['year', 'type', 'shares'])
-  const loans = rows(draft.loans, ['loan_number', 'grant_year', 'grant_type', 'loan_type', 'loan_year', 'amount'])
-  if (!grants.length && !loans.length) return null
-  return JSON.stringify({ grants, loans })
+const LINEAGE_KEY = 'trial_carryover_lineage'
+
+export function mintTrialLineage(): string {
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
+}
+
+export async function readTrialLineage(): Promise<string | null> {
+  return platform.storage.get(LINEAGE_KEY)
 }
 
 /** Stashed before redirecting to sign-in so signup can save it without a re-upload. */
-export async function stashTrialPayload(draft: Record<string, unknown>): Promise<void> {
+export async function stashTrialPayload(draft: Record<string, unknown>, lineage?: string): Promise<void> {
   const raw = JSON.stringify(draft)
   const existingRaw = await platform.storage.get(STORAGE_KEY)
   let sameDraft = existingRaw === raw
-  if (!sameDraft && existingRaw) {
-    try {
-      const family = draftFamily(draft)
-      sameDraft = family !== null && family === draftFamily(JSON.parse(existingRaw) as Record<string, unknown>)
-    } catch { sameDraft = false }
+  if (!sameDraft && lineage) {
+    sameDraft = (await platform.storage.get(LINEAGE_KEY)) === lineage
   }
   await platform.storage.set(STORAGE_KEY, raw)
+  if (lineage) await platform.storage.set(LINEAGE_KEY, lineage)
+  else if (!sameDraft) await platform.storage.remove(LINEAGE_KEY)
   if (await platform.storage.get(STORAGE_KEY) !== raw) throw new Error('Could not keep your preview on this device. Sign in first, then import your files from your account.')
   await platform.storage.set('trial_saved_at', String(Date.now()))
   await platform.storage.remove('trial_preview_expired')
   // Re-stashing the SAME draft is not a new draft, and neither is
-  // re-stashing an edit of it made through the preview's own controls
-  // (repricing appends a price to the same position). The signed-out
-  // detour re-keeps the still-open preview on its way to the sign-in
-  // page, fresh or restored: its owner binding and attempted/failed
-  // stamps describe THIS position and must survive, or a later
-  // sign-in could pick it up as an unbound, never-attempted draft and
-  // apply it to the wrong account. Only a genuinely different draft
-  // supersedes what came before.
+  // re-stashing an edit of it made through the preview's own controls:
+  // the lineage the preview carries decides, never the content. The
+  // signed-out detour re-keeps the still-open preview on its way to
+  // the sign-in page, fresh or restored: its owner binding and
+  // attempted/failed stamps describe THIS preview and must survive,
+  // or a later sign-in could pick it up as an unbound, never-attempted
+  // draft and apply it to the wrong account. Only a genuinely
+  // different preview — a different lineage — supersedes what came
+  // before.
   if (!sameDraft) {
     await platform.storage.remove(PENDING_ACCOUNT_KEY)
     await platform.storage.remove(FAILED_KEY)

@@ -111,7 +111,7 @@ def test_callback_recovers_without_partial_session(client, db_session, provider,
     if failure == (200, {"id_token": "invalid"}):
         assert calls.count("/keys") == 2
     retry = client.post("/api/auth/callback", json={**CALLBACK, "code": "fresh"})
-    assert retry.json() == {"ok": True} and retry.cookies
+    assert retry.json() == {"ok": True, "account_id": db_session.query(User).one().id} and retry.cookies
     assert db_session.query(User).one().email == "test@example.com"
     assert calls.count("/token") == 2
 
@@ -122,7 +122,7 @@ def test_rotated_signer_refreshes_keys_once_and_reuses_new_set(client, provider,
     faults["/keys"] = (200, {"keys": [old.as_dict(private=False)]})
     for code in ("first", "second"):
         response = client.post("/api/auth/callback", json={**CALLBACK, "code": code})
-        assert response.json() == {"ok": True} and response.cookies
+        assert response.json() == {"ok": True, "account_id": db_session.query(User).one().id} and response.cookies
     assert calls == ["/config", "/token", "/keys", "/keys", "/token"]
     assert db_session.query(User).count() == 1
 
@@ -184,7 +184,7 @@ def test_callback_rejects_invalid_identity_before_user_write(
     else:
         assert db_session.query(User).count() == 0
     retry = client.post("/api/auth/callback", json={**CALLBACK, "code": "retry"})
-    assert retry.json() == {"ok": True} and retry.cookies
+    assert retry.json() == {"ok": True, "account_id": db_session.query(User).one().id} and retry.cookies
     assert db_session.query(User).one().email == "test@example.com"
 
 

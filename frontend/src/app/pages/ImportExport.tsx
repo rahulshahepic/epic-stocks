@@ -6,6 +6,7 @@ import EpicFileImport from '../components/EpicFileImport.tsx'
 import ChatImportIntro from '../components/ChatImportIntro.tsx'
 import { apiFetch, apiFetchBlob } from '../../api.ts'
 import { platform } from '../../platform/index.ts'
+import { discardTrialPreviewForImporter } from '../trialImport.ts'
 import { Card } from '../../scaffold/components/ui/Card.tsx'
 import { useConfig } from '../../scaffold/hooks/useConfig.ts'
 
@@ -250,9 +251,22 @@ export default function ImportExport() {
     setRestoreError('')
     setStatus('uploading')
     setError('')
+    // The importing account is established BEFORE the upload and
+    // bound into it: the server refuses the import (409) if the
+    // session no longer belongs to that account when the upload
+    // lands, so the write can never land in the wrong account and
+    // the cleanup below acts on the account the server verified as
+    // the writer — never a lookup made after the fact, which a
+    // session switch in another tab could misattribute.
+    let importerId: string | null = null
+    try { importerId = String((await apiFetch<{ id: number }>('/api/me', {}, '')).id) } catch { /* identity unestablished */ }
     try {
       const form = new FormData()
       form.append('file', file)
+      // The expected account travels in the multipart body, never
+      // the URL: request targets land in server access logs, and an
+      // account identity must not.
+      if (importerId) form.append('expected_account', importerId)
       const data = await apiFetch<ImportResult>(
         `/api/import/excel?generate_payoff_sales=${genPayoffSales}`,
         { method: 'POST', body: form },
@@ -260,6 +274,10 @@ export default function ImportExport() {
       )
       setResult(data)
       setStatus('success')
+      // A landed manual import supersedes a retained trial preview
+      // of the importing account only; another account's bound
+      // preview is its only copy and survives.
+      void discardTrialPreviewForImporter(importerId)
       setFailedImport(null)
       void loadBackups()
     } catch (e: unknown) {

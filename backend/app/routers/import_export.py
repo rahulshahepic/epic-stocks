@@ -5,7 +5,7 @@ import logging
 import tempfile
 from datetime import datetime, date, timezone
 from openpyxl.comments import Comment
-from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File
+from fastapi import APIRouter, Depends, Form, HTTPException, Query, UploadFile, File
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
@@ -213,11 +213,25 @@ def _unique_loan_numbers(loans: list[Loan]) -> dict[str, int]:
 def import_excel(
     file: UploadFile = File(...),
     generate_payoff_sales: bool = Query(default=False),
+    expected_account: str | None = Form(default=None),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     from scaffold.rate_limit import check_rate_db
     check_rate_db(user.id, "import_excel", max_calls=5, window_secs=300, db=db)
+
+    # An import prepared for one account must never land in another:
+    # when the client names the account ID it established before the
+    # upload (a multipart form field, never the URL — request targets
+    # land in access logs, account identities must not), refuse a
+    # mismatch before any backup, deletion or write. The binding is
+    # the immutable account ID: an email can change on login, and
+    # case-variant addresses can be distinct accounts.
+    if (expected_account is not None
+            and expected_account != str(user.id)):
+        raise HTTPException(
+            status_code=409,
+            detail="This import was prepared for a different account; nothing was imported.")
 
     if not file.filename or not file.filename.lower().endswith((".xlsx", ".xls")):
         raise HTTPException(status_code=400, detail="File must be an Excel (.xlsx) file")

@@ -630,3 +630,235 @@ it('offers eligibility information instead of directly applying a deduction tip'
   expect(screen.queryByRole('button', {name: 'Apply'})).not.toBeInTheDocument()
   expect(screen.getByText(/You may be able to deduct/)).toBeInTheDocument()
 })
+
+describe('Dashboard — trial carryover recovery', () => {
+  const DRAFT = { grants: [{ year: 2022, type: 'Bonus', shares: 100 }], prices: [] }
+
+  function mockEmptyAccount() {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : (input as Request).url
+      const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 })
+      if (url.includes('/api/me')) return json({ id: 7, email: 'owner@example.com', name: 'Owner', is_admin: false, is_content_admin: false })
+      if (url.includes('/api/epic-import/changes')) return json({ changes: [{ kind: 'grant', action: 'create', values: { year: 2022 } }], findings: [], blocked: false })
+      if (url.includes('/api/changes/preview')) return json({ applied: false, confirm: 'tok', changes: [], position_before: {}, position_after: {} })
+      if (url.includes('/api/changes/apply')) return json({ applied: true, changes: [], position_before: {}, position_after: {} })
+      if (url.includes('/api/dashboard')) return json(snapshotFor(''))
+      if (url.includes('/api/events')) return json([])
+      if (url.includes('/api/prices')) return json([])
+      if (url.includes('/api/loans')) return json([])
+      if (url.includes('/api/grants')) return json([])
+      if (url.includes('/api/sales')) return json([])
+      if (url.includes('/api/tax-settings')) return json(MOCK_TAX_SETTINGS)
+      if (url.includes('/api/tips')) return json([])
+      return new Response('Not found', { status: 404 })
+    })
+  }
+
+  function seedStash(account: string) {
+    sessionStorage.setItem('trial_draft', JSON.stringify(DRAFT))
+    sessionStorage.setItem('trial_saved_at', String(Date.now()))
+    sessionStorage.setItem('trial_carryover_account', account)
+  }
+
+  beforeEach(() => { sessionStorage.clear() })
+
+  it('offers retry and discard for a retained failed preview, and discard clears it', async () => {
+    mockEmptyAccount()
+    seedStash('7')
+    renderDashboard()
+    const discard = await screen.findByRole('button', { name: 'Discard the preview' })
+    expect(screen.getByRole('button', { name: 'Retry saving my preview' })).toBeVisible()
+    await userEvent.click(discard)
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Discard the preview' })).toBeNull())
+    expect(sessionStorage.getItem('trial_draft')).toBeNull()
+    expect(sessionStorage.getItem('trial_carryover_account')).toBeNull()
+  })
+
+  it('discard refuses when the session changed accounts after the dashboard rendered', async () => {
+    // The recovery is offered to the owner, but the discard click
+    // re-verifies: a session swapped to another account in a second
+    // tab must not throw away the owner's only copy.
+    mockEmptyAccount()
+    const original = vi.mocked(globalThis.fetch).getMockImplementation()!
+    vi.mocked(globalThis.fetch).mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : (input as Request).url
+      if (url.includes('/api/me')) return new Response(JSON.stringify({ id: 9, email: 'someone-else@example.com', name: 'Other', is_admin: false, is_content_admin: false }), { status: 200 })
+      return original(input, init)
+    })
+    seedStash('7')
+    renderDashboard()
+    await userEvent.click(await screen.findByRole('button', { name: 'Discard the preview' }))
+    expect(await screen.findByText(/wasn’t discarded/)).toBeVisible()
+    expect(sessionStorage.getItem('trial_draft')).toBe(JSON.stringify(DRAFT))
+    expect(sessionStorage.getItem('trial_carryover_account')).toBe('7')
+    expect(screen.getByRole('button', { name: 'Discard the preview' })).toBeVisible()
+  })
+
+  it('retry saves the retained preview and clears the stash', async () => {
+    mockEmptyAccount()
+    seedStash('7')
+    renderDashboard()
+    await userEvent.click(await screen.findByRole('button', { name: 'Retry saving my preview' }))
+    await waitFor(() => expect(sessionStorage.getItem('trial_draft')).toBeNull())
+    expect(sessionStorage.getItem('trial_carryover_account')).toBeNull()
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Retry saving my preview' })).toBeNull())
+  })
+
+  it('shows no recovery for a preview bound to an unverifiable account', async () => {
+    mockEmptyAccount()
+    seedStash('unknown')
+    sessionStorage.setItem('trial_carryover_failed', '1')
+    renderDashboard()
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Retry saving my preview' })).toBeNull())
+    expect(screen.queryByRole('button', { name: 'Discard the preview' })).toBeNull()
+    expect(sessionStorage.getItem('trial_draft')).toBe(JSON.stringify(DRAFT))
+  })
+
+  it('a failed retry keeps the controls and the draft, with the error in the notice', async () => {
+    mockEmptyAccount()
+    // The apply endpoint fails: the retry must surface that, keep the
+    // recovery on screen and leave the stash for another attempt.
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : (input as Request).url
+      const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
+      if (url.includes('/api/me')) return json({ id: 7, email: 'owner@example.com', name: 'Owner', is_admin: false, is_content_admin: false })
+      if (url.includes('/api/epic-import/changes')) return json({ changes: [{ kind: 'grant', action: 'create', values: { year: 2022 } }], findings: [], blocked: false })
+      if (url.includes('/api/changes/preview')) return json({ applied: false, confirm: 'tok', changes: [], position_before: {}, position_after: {} })
+      if (url.includes('/api/changes/apply')) return json({ detail: 'apply unavailable (test)' }, 500)
+      if (url.includes('/api/dashboard')) return json(snapshotFor(''))
+      if (url.includes('/api/events')) return json([])
+      if (url.includes('/api/prices')) return json([])
+      if (url.includes('/api/loans')) return json([])
+      if (url.includes('/api/grants')) return json([])
+      if (url.includes('/api/sales')) return json([])
+      if (url.includes('/api/tax-settings')) return json(MOCK_TAX_SETTINGS)
+      if (url.includes('/api/tips')) return json([])
+      return new Response('Not found', { status: 404 })
+    })
+    seedStash('7')
+    sessionStorage.setItem('trial_carryover_failed', '1')
+    renderDashboard()
+    await userEvent.click(await screen.findByRole('button', { name: 'Retry saving my preview' }))
+    expect(await screen.findByText(/That still didn’t save/)).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Retry saving my preview' })).toBeVisible()
+    expect(sessionStorage.getItem('trial_draft')).toBe(JSON.stringify(DRAFT))
+  })
+
+  it('retry reports an already-matched outcome instead of claiming a save, and focus lands on it', async () => {
+    // The draft's rows are already in the account (an earlier apply
+    // landed but its response was lost): the re-derived change list is
+    // empty, so the honest outcome is 'matched', not 'saved'.
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : (input as Request).url
+      const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 })
+      if (url.includes('/api/me')) return json({ id: 7, email: 'owner@example.com', name: 'Owner', is_admin: false, is_content_admin: false })
+      if (url.includes('/api/epic-import/changes')) return json({ changes: [], findings: [], blocked: false })
+      if (url.includes('/api/dashboard')) return json(snapshotFor(''))
+      if (url.includes('/api/events')) return json([])
+      if (url.includes('/api/prices')) return json([])
+      if (url.includes('/api/loans')) return json([])
+      if (url.includes('/api/grants')) return json([])
+      if (url.includes('/api/sales')) return json([])
+      if (url.includes('/api/tax-settings')) return json(MOCK_TAX_SETTINGS)
+      if (url.includes('/api/tips')) return json([])
+      return new Response('Not found', { status: 404 })
+    })
+    seedStash('7')
+    sessionStorage.setItem('trial_carryover_failed', '1')
+    renderDashboard()
+    await userEvent.click(await screen.findByRole('button', { name: 'Retry saving my preview' }))
+    const status = await screen.findByText('Your preview already matches your saved records.')
+    expect(status).toHaveFocus()
+    expect(sessionStorage.getItem('trial_draft')).toBeNull()
+    expect(sessionStorage.getItem('trial_carryover_failed')).toBeNull()
+  })
+
+  it('retry reports a corrections-only outcome as review, not saved', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : (input as Request).url
+      const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 })
+      if (url.includes('/api/me')) return json({ id: 7, email: 'owner@example.com', name: 'Owner', is_admin: false, is_content_admin: false })
+      if (url.includes('/api/epic-import/changes')) return json({ changes: [{ kind: 'grant', action: 'update', values: { year: 2022 } }], findings: [], blocked: false })
+      if (url.includes('/api/dashboard')) return json(snapshotFor(''))
+      if (url.includes('/api/events')) return json([])
+      if (url.includes('/api/prices')) return json([])
+      if (url.includes('/api/loans')) return json([])
+      if (url.includes('/api/grants')) return json([])
+      if (url.includes('/api/sales')) return json([])
+      if (url.includes('/api/tax-settings')) return json(MOCK_TAX_SETTINGS)
+      if (url.includes('/api/tips')) return json([])
+      return new Response('Not found', { status: 404 })
+    })
+    seedStash('7')
+    sessionStorage.setItem('trial_carryover_failed', '1')
+    renderDashboard()
+    await userEvent.click(await screen.findByRole('button', { name: 'Retry saving my preview' }))
+    const status = await screen.findByText(/corrections that were not saved automatically/)
+    expect(status).toBeVisible()
+    expect(screen.queryByText('Your import is saved.')).toBeNull()
+  })
+
+  it('shows no recovery for a FAILED preview with no account binding', async () => {
+    // Regression (third review): an unbound failed draft cannot be
+    // attributed to the signed-in account. Offering it here would
+    // hand one account's preview to whoever happens to be signed in.
+    mockEmptyAccount()
+    sessionStorage.setItem('trial_draft', JSON.stringify(DRAFT))
+    sessionStorage.setItem('trial_saved_at', String(Date.now()))
+    sessionStorage.setItem('trial_carryover_failed', '1')
+    renderDashboard()
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Retry saving my preview' })).toBeNull())
+    expect(screen.queryByRole('button', { name: 'Discard the preview' })).toBeNull()
+    expect(sessionStorage.getItem('trial_draft')).toBe(JSON.stringify(DRAFT))
+  })
+
+  it('a session switch before the retry click submits nothing and keeps the draft', async () => {
+    // Regression (third review): the dashboard rendered for the owner,
+    // then the shared browser's session changed accounts in another
+    // tab. The retry must re-verify identity at click time and refuse.
+    let switched = false
+    const calls: string[] = []
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : (input as Request).url
+      calls.push(url)
+      const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 })
+      if (url.includes('/api/me')) {
+        const email = switched ? 'someone-else@example.com' : 'owner@example.com'
+        return json({ id: switched ? 9 : 7, email, name: 'Owner', is_admin: false, is_content_admin: false })
+      }
+      if (url.includes('/api/epic-import/changes')) return json({ changes: [{ kind: 'grant', action: 'create', values: { year: 2022 } }], findings: [], blocked: false })
+      if (url.includes('/api/changes/preview')) return json({ applied: false, confirm: 'tok', changes: [], position_before: {}, position_after: {} })
+      if (url.includes('/api/changes/apply')) return json({ applied: true, changes: [], position_before: {}, position_after: {} })
+      if (url.includes('/api/dashboard')) return json(snapshotFor(''))
+      if (url.includes('/api/events')) return json([])
+      if (url.includes('/api/prices')) return json([])
+      if (url.includes('/api/loans')) return json([])
+      if (url.includes('/api/grants')) return json([])
+      if (url.includes('/api/sales')) return json([])
+      if (url.includes('/api/tax-settings')) return json(MOCK_TAX_SETTINGS)
+      if (url.includes('/api/tips')) return json([])
+      return new Response('Not found', { status: 404 })
+    })
+    seedStash('7')
+    renderDashboard()
+    const retry = await screen.findByRole('button', { name: 'Retry saving my preview' })
+    switched = true
+    await userEvent.click(retry)
+    expect(await screen.findByText(/couldn’t verify that this preview belongs/i)).toBeVisible()
+    expect(calls.some(u => u.includes('/api/epic-import/changes'))).toBe(false)
+    expect(calls.some(u => u.includes('/api/changes/apply'))).toBe(false)
+    expect(sessionStorage.getItem('trial_draft')).toBe(JSON.stringify(DRAFT))
+    expect(sessionStorage.getItem('trial_carryover_account')).toBe('7')
+    expect(screen.getByRole('button', { name: 'Retry saving my preview' })).toBeVisible()
+  })
+
+  it('shows no recovery for a preview bound to another account', async () => {
+    mockEmptyAccount()
+    seedStash('someone-else@example.com')
+    renderDashboard()
+    // The dashboard settles (GetStarted renders) with no recovery offer.
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Retry saving my preview' })).toBeNull())
+    expect(screen.queryByRole('button', { name: 'Discard the preview' })).toBeNull()
+    expect(sessionStorage.getItem('trial_draft')).toBe(JSON.stringify(DRAFT))
+  })
+})

@@ -7,7 +7,7 @@ import MeasurementChoice from '../../scaffold/components/MeasurementChoice.tsx'
 import { resetMeasurement, measurementEvent } from '../../scaffold/onboarding.ts'
 import { publicUsage } from '../productUsage.ts'
 import type { PriceEntry } from '../../api.ts'
-import { trialAnalyze, stashTrialPayload, pingSaveIntent, type TrialAnalyzeResponse } from '../trialImport.ts'
+import { trialAnalyze, stashTrialPayload, pingSaveIntent, mintTrialLineage, readTrialLineage, type TrialAnalyzeResponse } from '../trialImport.ts'
 import type { TimelineEvent } from '../../api.ts'
 import FindingList, { ImportBlockerFeedback, ReportFindingsButton } from '../components/FindingList.tsx'
 import { ReportableError, ReportProblemLink } from '../../scaffold/components/ReportProblem.tsx'
@@ -29,8 +29,8 @@ import { useConfig } from '../../scaffold/hooks/useConfig.ts'
 import { vestedBy } from '../vesting.ts'
 import { lastTimelineDate } from './Dashboard.math.ts'
 import { platform } from '../../platform/index.ts'
-import { discardTrialPreview, hasTrialPayload, saveTrialDraft } from '../trialImport.ts'
-import { isLoggedIn } from '../../api.ts'
+import { bindCarryoverAccount, discardTrialPreview, hasTrialPayload, markCarryoverFailed, pendingCarryoverAccount, saveTrialDraft } from '../trialImport.ts'
+import { api, isLoggedIn } from '../../api.ts'
 
 type Stage = 'upload' | 'analyzing' | 'preview'
 type Tab = 'dashboard' | 'events'
@@ -447,6 +447,8 @@ export default function Try() {
   const [repricing, setRepricing] = useState(false)
   const [pricedAt, setPricedAt] = useState<number | null>(null)
   const countedLoad = useRef(false)
+  const restoredRef = useRef(false)
+  const lineageRef = useRef<string | null>(null)
   useEffect(() => {
     if (countedLoad.current) return
     countedLoad.current = true
@@ -456,9 +458,19 @@ export default function Try() {
     let active = true
     void (async () => {
       if (!await hasTrialPayload()) return
+      // A stash bound to an account is that account's private work: it
+      // is restored here only for the same established account. Bound
+      // to someone else — or bound while the current account cannot be
+      // established — it stays untouched and unrestored.
+      const pending = await pendingCarryoverAccount()
+      if (pending) {
+        let accountId: string | null = null
+        try { accountId = String((await api.getMe()).id) } catch { /* identity unestablished */ }
+        if (!accountId || accountId !== pending) return
+      }
       const raw = await platform.storage.get('trial_preview')
       if (!raw || !active) return
-      try { const cached = JSON.parse(raw) as TrialAnalyzeResponse; if (cached.draft && cached.timeline) { setResult(cached); setStage('preview') } } catch { /* damaged local draft */ }
+      try { const cached = JSON.parse(raw) as TrialAnalyzeResponse; if (cached.draft && cached.timeline) { restoredRef.current = true; lineageRef.current = await readTrialLineage(); setResult(cached); setStage('preview') } } catch { /* damaged local draft */ }
     })()
     return () => { active = false }
   }, [])
@@ -469,6 +481,8 @@ export default function Try() {
     setError('')
     try {
       const r = await trialAnalyze(csv, pdf, currentPrice)
+      restoredRef.current = false
+      lineageRef.current = mintTrialLineage()
       setResult(r)
       setTab('dashboard')
       setAsOf(today)
@@ -497,6 +511,8 @@ export default function Try() {
   }
 
   async function startOver() {
+    restoredRef.current = false
+    lineageRef.current = null
     await discardTrialPreview()
     void resetMeasurement()
     setCsv(null)
@@ -512,15 +528,38 @@ export default function Try() {
     publicUsage('preview_save_clicked')
     setSaving(true)
     setError('')
+    let attemptBound = false
     try {
       await measurementEvent('save_intent', result.measurementSequence)
       pingSaveIntent()
+      // The binding a restored preview already carries is its owner's
+      // claim on it. Read it before anything is stashed or written: a
+      // session that changed accounts in another tab must not be able
+      // to rebind or submit the previous owner's draft.
+      const priorBinding = await pendingCarryoverAccount()
       if (isLoggedIn()) {
-        await discardTrialPreview()
-        await saveTrialDraft(result.draft)
+        // Establish the account and bind this attempt to it BEFORE any
+        // write. If the account cannot be established, the save is not
+        // attempted at all — an unverified identity never gets a write.
+        const me = await api.getMe().catch(() => { throw new Error('We could not verify your account just now. Your preview is still here; try saving again in a moment.') })
+        if (priorBinding && priorBinding !== String(me.id)) {
+          throw new Error('This preview belongs to a different account. It is still saved on this device for that account; sign in with it to save the preview.')
+        }
+        // Keep the durable copy until the save lands: stash first, and
+        // saveTrialDraft clears the stash only on success, so a failed
+        // save leaves this exact draft recoverable instead of losing it.
+        await stashTrialPayload(result.draft, lineageRef.current ?? undefined)
+        await bindCarryoverAccount(String(me.id))
+        attemptBound = true
+        await saveTrialDraft(result.draft, String(me.id))
         navigate('/')
       } else {
-        await stashTrialPayload(result.draft)
+        await stashTrialPayload(result.draft, lineageRef.current ?? undefined)
+        // The detour must not strip the owner's claim: stashTrialPayload
+        // preserves the binding and stamps when the payload is the same
+        // draft, fresh or restored, and the line below re-asserts the
+        // binding for a restored preview regardless.
+        if (restoredRef.current && priorBinding) await bindCarryoverAccount(priorBinding)
         await platform.storage.set('trial_preview', JSON.stringify(result))
         navigate('/login')
       }
@@ -529,6 +568,16 @@ export default function Try() {
       publicUsage('preview_save_failed')
       setFailedWorkflow('Save the pre-sign-in import preview')
       setError(e instanceof Error ? e.message : 'Could not save your preview. Your preview is still here; retry or import from your account.')
+      if (attemptBound) {
+        // The attempt was bound to this account before the write; stamp
+        // it failed so it is never replayed silently. This does not
+        // depend on the session still looking alive here: a 401 will
+        // already have expired the hint, and the failure is a fact
+        // about the attempt, not about the current session. The
+        // dashboard offers its owner the explicit retry/discard choice.
+        await markCarryoverFailed()
+        await platform.storage.set('trial_carryover_result', 'failed')
+      }
     }
   }
 

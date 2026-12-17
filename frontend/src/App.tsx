@@ -25,6 +25,7 @@ import Prices from './app/pages/Prices.tsx'
 import ImportExport from './app/pages/ImportExport.tsx'
 import ImportDiagnostics from './app/pages/ImportDiagnostics.tsx'
 import Settings from './scaffold/pages/Settings.tsx'
+import { signInUrlFor } from './signInUrl.ts'
 import ConnectAi from './scaffold/pages/ConnectAi.tsx'
 import Admin from './scaffold/pages/Admin.tsx'
 import Content from './app/pages/Content.tsx'
@@ -35,15 +36,7 @@ import Retirement from './app/pages/Retirement.tsx'
 function RequireAuth({ children }: { children: React.ReactNode }) {
   useSessionRefresh()
   const location = useLocation()
-  const intent = ['/connect-ai', '/import', '/retirement', '/comp-calculator'].includes(location.pathname) ? `?intent=${encodeURIComponent(location.pathname)}` : ''
-  const annualSummary = location.hash === '#annual-summary' && ['/', '/events'].includes(location.pathname)
-  const adminPage = ['/admin', '/content'].includes(location.pathname)
-  const next = adminPage
-    ? location.pathname + location.search + location.hash
-    : location.pathname === '/planning'
-      ? location.pathname + location.search
-      : annualSummary ? '/events#annual-summary' : undefined
-  const signIn = next ? `/login?next=${encodeURIComponent(next)}` : `/login${intent}`
+  const signIn = signInUrlFor(location.pathname, location.search, location.hash)
   return isLoggedIn() ? <>{children}</> : <Navigate to={signIn} replace />
 }
 

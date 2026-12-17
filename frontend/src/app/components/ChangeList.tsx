@@ -1,3 +1,4 @@
+import { discardTrialPreviewForImporter } from '../trialImport.ts'
 import { claimMeasurement, measurementEvent, measurementToken } from '../../scaffold/onboarding.ts'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
@@ -76,7 +77,15 @@ export default function ChangeList({ changes, extra = NO_EXTRA, onApplied, onBus
   async function check() {
     onBusyChange?.(true)
     setBusy(true); setError('')
-    try { setChecked({ selection: chosen, result: await api.previewChanges(chosen) }) }
+    try {
+      // The preview is bound to the account that asked for it, the
+      // same server-verified binding the apply carries: a session
+      // switch before the preview lands refuses it (409) instead of
+      // issuing a confirmation token under the wrong account.
+      let previewerId: string | null = null
+      try { previewerId = String((await api.getMe()).id) } catch { /* identity unestablished */ }
+      setChecked({ selection: chosen, result: await api.previewChanges(chosen, previewerId ?? undefined) })
+    }
     catch (e) {
       setError(e instanceof Error ? e.message : 'These changes could not be checked')
       setFailedWorkflow(`Preview selected changes (${chosen.length})\n${JSON.stringify(chosen).slice(0, 8_000)}`)
@@ -89,10 +98,24 @@ export default function ChangeList({ changes, extra = NO_EXTRA, onApplied, onBus
     onBusyChange?.(true)
     setBusy(true); setError('')
     try {
+      // The importing account is established BEFORE the write and
+      // bound into it: the server refuses the apply (409) if the
+      // session no longer belongs to that account when the write
+      // lands, so the identity the cleanup below acts on is the
+      // account the server verified as the writer — never a lookup
+      // made after the fact, which a tab switch could misattribute.
+      let importerId: string | null = null
+      try { importerId = String((await api.getMe()).id) } catch { /* identity unestablished */ }
       await measurementEvent('save_intent')
       await claimMeasurement()
       const token = await measurementToken()
-      const result = token ? await api.applyChanges(chosen, preview.confirm, token) : await api.applyChanges(chosen, preview.confirm)
+      const result = await api.applyChanges(chosen, preview.confirm, token, false, importerId ?? undefined)
+      // A landed manual import supersedes a retained trial preview
+      // of the IMPORTING account only: the person has handled their
+      // files, so their own stash must not replay stale additions on
+      // a later sign-in — but a preview bound to a different account
+      // is that account's only copy and survives.
+      void discardTrialPreviewForImporter(importerId)
       setDone({ source: changes, result })
       onApplied?.(result)
     } catch (e) {

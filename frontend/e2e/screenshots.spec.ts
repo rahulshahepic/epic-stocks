@@ -472,6 +472,65 @@ test.describe('Screenshots', () => {
     })
   })
 
+  test('dashboard preview saved - light - mobile', async ({ browser }) => {
+    // The genuine journey, not a seeded outcome: build the preview
+    // signed out, stash it, complete sign-in (only the external
+    // identity leg is stubbed, as in trial.spec), and capture the
+    // populated dashboard the save actually produced.
+    const context = await browser.newContext({ serviceWorkers: 'block' })
+    const page = await context.newPage()
+    try {
+      await page.setViewportSize(MOBILE)
+      await page.emulateMedia({ colorScheme: 'light' })
+      const email = `capture-journey-${Date.now()}@e2e.test`
+      await page.goto('/try')
+      await page.locator('#trial-csv').setInputFiles(TRIAL_CSV)
+      await page.locator('#trial-pdf').setInputFiles(TRIAL_PDF)
+      await page.getByRole('button', { name: 'See my numbers' }).click()
+      await page.getByRole('button', { name: 'Save & sign up' }).click()
+      await expect(page).toHaveURL(/\/login$/)
+      await page.route('**/api/auth/providers', route => route.fulfill({
+        status: 200, contentType: 'application/json',
+        body: JSON.stringify([{ name: 'fixture', label: 'Fixture' }]),
+      }))
+      await page.route('**/api/auth/login?*', route => {
+        const state = new URL(route.request().url()).searchParams.get('state')
+        return route.fulfill({
+          status: 200, contentType: 'application/json',
+          body: JSON.stringify({ authorization_url: `/auth/callback?code=fixture&state=${state}` }),
+        })
+      })
+      await page.route('**/api/auth/callback', async route => {
+        const login = await context.request.post(`${BASE}/api/auth/test-login`, {
+          data: { email, name: 'Journey Capture' },
+        })
+        expect(login.ok()).toBe(true)
+        const me = await context.request.get(`${BASE}/api/me`)
+        const { id } = await me.json() as { id: number }
+        await route.fulfill({
+          status: 200, contentType: 'application/json',
+          body: JSON.stringify({ ok: true, account_id: id }),
+        })
+      })
+      await page.reload()
+      await page.getByRole('button', { name: 'Sign in with Fixture' }).click()
+      await expect(page).toHaveURL(/\/$/)
+      const status = page.locator('[data-carryover-status]')
+      await expect(status).toContainText('Your import is saved.')
+      // The dashboard behind the status is the saved data itself.
+      await expect(page.getByRole('heading', { name: 'Your stock at a glance' })).toBeVisible({ timeout: 20_000 })
+      const grants = await page.request.get(`${BASE}/api/grants`)
+      expect(await grants.json()).toHaveLength(8)
+      await page.evaluate(() => window.scrollTo(0, 0))
+      await page.screenshot({
+        path: `${OUT}/dashboard-preview-saved-light-mobile.png`,
+        style: 'header.sticky, [aria-label="Mobile navigation"] { visibility: hidden !important; }',
+      })
+    } finally {
+      await context.close()
+    }
+  })
+
   // An estimated Jan 1 price change as the next event, viewed the day before.
   for (const [viewport, size] of [[MOBILE, 'mobile'], [DESKTOP, 'desktop']] as const) {
     test(`dashboard estimated price - light - ${size}`, async ({ page }) => {

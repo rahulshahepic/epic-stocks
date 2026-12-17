@@ -124,6 +124,113 @@ test.describe('No-account trial — sign-in carryover edges', () => {
   })
 })
 
+test.describe('No-account trial — the signed-out journey completing', () => {
+  test('a signed-out preview is saved into the new account at sign-in', async ({ browser }) => {
+    // Service workers blocked so the callback stub cannot be bypassed.
+    const context = await browser.newContext({ serviceWorkers: 'block' })
+    const page = await context.newPage()
+    try {
+      const email = `journey-${Date.now()}@e2e.test`
+      // Build the preview signed out and stash it from the Save button.
+      await page.goto('/try')
+      await page.locator('#trial-csv').setInputFiles(CSV_PATH)
+      await page.locator('#trial-pdf').setInputFiles(PDF_PATH)
+      await page.getByRole('button', { name: 'See my numbers' }).click()
+      await expect(page.getByRole('button', { name: 'Save & sign up' })).toBeVisible({ timeout: 20_000 })
+      await page.getByRole('button', { name: 'Save & sign up' }).click()
+      await expect(page).toHaveURL(/\/login$/)
+      await expect(page.getByRole('heading', { name: 'Sign in to save your numbers' })).toBeVisible()
+
+      // Replace only the external identity leg, exactly as the
+      // invitation flow does — but the fulfilled exchange carries the
+      // account_id the real endpoint returns (rework 9/10), which is
+      // what lets the callback bind and save the unbound stash. The
+      // session itself is a real test-login session on this context.
+      await page.route('**/api/auth/providers', route => route.fulfill({
+        status: 200, contentType: 'application/json',
+        body: JSON.stringify([{ name: 'fixture', label: 'Fixture' }]),
+      }))
+      await page.route('**/api/auth/login?*', route => {
+        const state = new URL(route.request().url()).searchParams.get('state')
+        return route.fulfill({
+          status: 200, contentType: 'application/json',
+          body: JSON.stringify({ authorization_url: `/auth/callback?code=fixture&state=${state}` }),
+        })
+      })
+      await page.route('**/api/auth/callback', async route => {
+        const login = await context.request.post(`${API_BASE}/api/auth/test-login`, {
+          data: { email, name: 'Journey User' },
+        })
+        expect(login.ok()).toBeTruthy()
+        const me = await context.request.get(`${API_BASE}/api/me`)
+        const { id } = await me.json() as { id: number }
+        await route.fulfill({
+          status: 200, contentType: 'application/json',
+          body: JSON.stringify({ ok: true, account_id: id }),
+        })
+      })
+      await page.reload()
+      await expect(page.getByRole('heading', { name: 'Sign in to save your numbers' })).toBeVisible()
+      await page.getByRole('button', { name: 'Sign in with Fixture' }).click()
+
+      // The callback bound the stash to the exchanged account and
+      // saved it: the dashboard announces the saved outcome, the
+      // records are in the account, and the stash is consumed.
+      await expect(page).toHaveURL(/\/$/)
+      await expect(page.getByText('Your import is saved.')).toBeVisible({ timeout: 20_000 })
+      // The whole synthetic scenario landed — not just a banner:
+      // 8 grants, all 9 loans and 3 prices from the fixture pair,
+      // with representative values, plus the payoff sales the loans
+      // generate. Dropping any group fails here.
+      async function persisted() {
+        const grants = (await (await page.request.get(`${API_BASE}/api/grants`)).json()) as
+          { year: number; type: string; shares: number }[]
+        const loans = (await (await page.request.get(`${API_BASE}/api/loans`)).json()) as
+          { id: number; number?: string; loan_number?: string; amount: number }[]
+        const prices = (await (await page.request.get(`${API_BASE}/api/prices`)).json()) as
+          { effective_date: string; price: number }[]
+        const sales = (await (await page.request.get(`${API_BASE}/api/sales`)).json()) as
+          { is_generated: boolean; loan_id: number | null; shares: number }[]
+        const loanNumber = new Map(loans.map(l => [l.id, String(l.number ?? l.loan_number)]))
+        return {
+          grants: grants.map(g => [g.year, g.type, g.shares]).sort(),
+          loans: loans.map(l => [String(l.number ?? l.loan_number), l.amount]).sort(),
+          prices: prices.map(pr => [pr.effective_date, pr.price]).sort(),
+          sales: sales.filter(x => x.is_generated)
+            .map(x => [loanNumber.get(x.loan_id ?? -1), x.shares]).sort(),
+        }
+      }
+      const landed = await persisted()
+      expect(landed.grants).toEqual([
+        [2020, 'Catch-Up', 20000], [2020, 'Purchase', 100000], [2021, 'Bonus', 8000],
+        [2021, 'Purchase', 200000], [2022, 'Bonus', 5000], [2022, 'Purchase', 300000],
+        [2023, 'Bonus', 6000], [2023, 'Free', 40000],
+      ])
+      expect(landed.loans).toEqual([
+        ['100001', 500000], ['100002', 5000], ['100003', 30000], ['100004', 10000],
+        ['100005', 1200000], ['100006', 18000], ['100007', 2000000], ['100008', 7000],
+        ['100009', 25000],
+      ])
+      expect(landed.prices).toEqual([
+        ['2020-01-01', 10], ['2021-01-01', 12], ['2022-01-01', 15],
+      ])
+      expect(landed.sales).toEqual([
+        ['100001', 41007], ['100002', 370], ['100003', 2334], ['100004', 667],
+        ['100005', 96702], ['100006', 1275], ['100007', 172935], ['100008', 627],
+        ['100009', 2397],
+      ])
+      expect(await page.evaluate(() => sessionStorage.getItem('trial_draft'))).toBeNull()
+      // A revisit does not replay the carryover: the stash is
+      // consumed and every group is unchanged.
+      await page.reload()
+      await expect(page.getByRole('navigation', { name: 'Mobile navigation' })).toBeVisible({ timeout: 15_000 })
+      expect(await persisted()).toEqual(landed)
+    } finally {
+      await context.close()
+    }
+  })
+})
+
 test.describe('Signed-in trial carryover', () => {
   async function preview(page: import('@playwright/test').Page) {
     await page.goto('/try')

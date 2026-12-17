@@ -381,6 +381,9 @@ jobs:
             frontend/test-results/**/loan-payoff-*.png
             frontend/test-results/**/admin-report-retry-*.png
             frontend/test-results/**/loan-entry-*.png
+            frontend/test-results/**/grant-sale-*.png
+            frontend/test-results/**/grant-create-*.png
+            frontend/test-results/**/grant-edit-retry-*.png
             frontend/test-results/**/account-delete-retry-*.png
             frontend/test-results/**/content-rate-retry-*.png
             frontend/test-results/**/growth-retry-*.png

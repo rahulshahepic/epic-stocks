@@ -321,3 +321,28 @@ def test_preview_rows_carry_the_split_the_timeline_used(client):
         assert sum(v["shares"] for v in g["vesting"]) == g["shares"]
         for v in g["vesting"]:
             assert vested[(g["year"], g["type"], v["date"])] == v["shares"]
+
+
+def test_funnel_days_window_and_clamps(client, db_session):
+    """The funnel's days window excludes older daily rows, and the
+    parameter clamps to 1..365 at both ends."""
+    from datetime import date, datetime, timedelta, timezone
+    from scaffold.models import TrialDailyStat
+    today = datetime.now(timezone.utc).date()
+    db_session.add_all([
+        TrialDailyStat(day=today, previews=3, save_clicked=1, signups_from_trial=1),
+        TrialDailyStat(day=today - timedelta(days=40), previews=7, save_clicked=2,
+                       signups_from_trial=2),
+    ])
+    db_session.commit()
+
+    with patch.dict(os.environ, {"ADMIN_EMAIL": ADMIN_EMAIL}):
+        client.post("/api/auth/test-login", json={"email": ADMIN_EMAIL})
+        # Default 30-day window: the 40-day-old row is out.
+        assert client.get("/api/admin/trial-funnel").json()["previews"] == 3
+        # A 60-day window includes it.
+        assert client.get("/api/admin/trial-funnel", params={"days": 60}).json()["previews"] == 10
+        # days=0 clamps up to 1: still only today's row.
+        assert client.get("/api/admin/trial-funnel", params={"days": 0}).json()["previews"] == 3
+        # days beyond a year clamps down to 365: the old row is in.
+        assert client.get("/api/admin/trial-funnel", params={"days": 9999}).json()["previews"] == 10

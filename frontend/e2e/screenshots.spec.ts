@@ -619,6 +619,37 @@ test.describe('Screenshots', () => {
     await shoot(page, 'admin-error-log-expanded-light-mobile', { fullPage: true })
   })
 
+  test('admin error log expanded - dark - mobile', async ({ page }) => {
+    await authedPage(page, MOBILE, 'dark')
+    // Same controlled fictional response as the light capture.
+    await page.route('**/api/admin/errors?*', route => route.fulfill({ json: [
+      { id: 901, method: 'POST', path: '/api/import/excel', error_type: 'ValueError', error_message: 'Workbook date 2026-13-40 is not a real date', traceback: 'Traceback (most recent call last):\n  File "import_export.py", line 412, in import_excel\nValueError: Workbook date 2026-13-40 is not a real date', timestamp: '2026-12-15T14:03:00Z', user_id: null },
+      { id: 900, method: 'GET', path: '/api/grants', error_type: 'TimeoutError', error_message: 'Price service did not answer in time', traceback: 'Traceback (most recent call last):\nTimeoutError: Price service did not answer in time', timestamp: '2026-12-15T11:47:00Z', user_id: null },
+    ] }))
+    await page.goto('/admin#support')
+    const errorRow = page.getByRole('button', { name: /Workbook date 2026-13-40/ })
+    await expect(errorRow).toBeVisible()
+    await errorRow.click()
+    await expect(page.getByText('import_export.py', { exact: false }).first()).toBeVisible()
+    await expect(errorRow).toHaveAttribute('aria-expanded', 'true')
+    await shoot(page, 'admin-error-log-expanded-dark-mobile', { fullPage: true })
+  })
+
+  test('admin cloudflare edge unavailable - light - mobile', async ({ page }) => {
+    await page.route('**/api/admin/edge-summary', route => route.fulfill({ json: {
+      environment: 'staging', state: 'unavailable', reason: 'not_configured', collected_at_utc: null,
+      window_start_utc: null, window_end_utc: null, records: [],
+      record_limit_reached: false, cache_age_seconds: null,
+    } }))
+    await authedPage(page, MOBILE, 'light')
+    await page.goto('/admin#health')
+    const panel = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Cloudflare edge', exact: true }) })
+    await expect(panel.getByText(/not configured/i).first()).toBeVisible()
+    await panel.scrollIntoViewIfNeeded()
+    await panel.screenshot({ path: `${OUT}/admin-edge-unavailable-light-mobile.png`,
+      style: '.sticky.top-0, nav[aria-label="Mobile navigation"] { visibility: hidden !important; }' })
+  })
+
   test('admin health - light - mobile', async ({ page }) => {
     await authedPage(page, MOBILE, 'light')
     await page.goto('/admin#health')

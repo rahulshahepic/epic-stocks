@@ -56,4 +56,41 @@ test.describe('Content admin role', () => {
 
     await editorCtx.close()
   })
+
+  test('revoking the role removes the editor\'s access in their own session', async ({ page, browser }) => {
+    const editorEmail = `content-revoked-${Date.now()}@e2e.test`
+    await createUser(editorEmail, 'Soon Revoked')
+
+    await loginAs(page, ADMIN_EMAIL, 'Admin User')
+    await navigateTo(page, 'Site Admin')
+    await page.getByRole('link', { name: /^Users & Access/ }).click()
+    await page.getByPlaceholder('Search by email or name...').fill(editorEmail)
+    await expect(page.getByText(editorEmail).first()).toBeVisible()
+    await page.getByText(editorEmail).first().click()
+    await page.getByRole('button', { name: 'Make Content Admin' }).click()
+    await expect(page.getByRole('button', { name: 'Revoke Content Admin' })).toBeVisible()
+    await page.getByRole('button', { name: 'Close' }).click()
+
+    // The editor's own session sees the granted surface.
+    const editorCtx = await browser.newContext()
+    const editorPage = await editorCtx.newPage()
+    await loginAs(editorPage, editorEmail, 'Soon Revoked')
+    await navigateTo(editorPage, 'Content Admin')
+    await expect(editorPage.getByRole('heading', { name: 'Content Admin', exact: true })).toBeVisible()
+
+    // The admin revokes; on the editor's next load the surface is
+    // gone — the nav entry disappears and the route itself refuses.
+    await page.getByPlaceholder('Search by email or name...').fill(editorEmail)
+    await page.getByText(editorEmail).first().click()
+    await page.getByRole('button', { name: 'Revoke Content Admin' }).click()
+    await expect(page.getByRole('button', { name: 'Make Content Admin' })).toBeVisible()
+    await page.getByRole('button', { name: 'Close' }).click()
+
+    await editorPage.reload()
+    await expect(editorPage.getByRole('link', { name: 'Content Admin', exact: true })).not.toBeVisible()
+    await editorPage.goto('/content')
+    await expect(editorPage.getByRole('heading', { name: 'Content Admin', exact: true })).not.toBeVisible()
+
+    await editorCtx.close()
+  })
 })

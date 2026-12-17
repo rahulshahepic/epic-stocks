@@ -551,4 +551,58 @@ test.describe('Admin workflows', () => {
     await page.waitForLoadState('networkidle')
     await expect(page.getByPlaceholder('Search by email or name...')).not.toBeVisible()
   })
+  test('a content admin grant that fails keeps the prior state and announces it', async ({ page }) => {
+    const target = `admin-grantfail-${Date.now()}@e2e.test`
+    await createUser(target, 'Grant Target')
+    await loginAs(page, ADMIN_EMAIL, 'Admin User')
+    await navigateTo(page, 'Site Admin')
+    await page.getByRole('link', { name: /^Users & Access/ }).click()
+
+    await page.route('**/api/admin/users/*/content-admin', route => {
+      if (route.request().method() === 'POST') {
+        return route.fulfill({ status: 503, contentType: 'application/json',
+          body: JSON.stringify({ detail: 'grant unavailable' }) })
+      }
+      return route.continue()
+    })
+    await openUserModal(page, target)
+    await page.getByRole('button', { name: 'Make Content Admin' }).click()
+    // The failure is announced inside the dialog the operator is
+    // using, and the button still offers the grant: nothing was
+    // applied behind the error.
+    const dialog = page.getByRole('dialog')
+    await expect(dialog.getByRole('alert')).toContainText('grant unavailable')
+    await expect(page.getByRole('button', { name: 'Make Content Admin' })).toBeVisible()
+    await page.getByRole('button', { name: 'Close' }).click()
+
+    // With the stub lifted, the same grant succeeds and reads back.
+    await page.unroute('**/api/admin/users/*/content-admin')
+    await openUserModal(page, target)
+    await page.getByRole('button', { name: 'Make Content Admin' }).click()
+    await expect(page.getByRole('button', { name: 'Revoke Content Admin' })).toBeVisible()
+    await page.getByRole('button', { name: 'Close' }).click()
+  })
+
+  test('a test notification from the user modal reports its delivery counts', async ({ page }) => {
+    const target = `admin-notify-${Date.now()}@e2e.test`
+    await createUser(target, 'Notify Target')
+    await loginAs(page, ADMIN_EMAIL, 'Admin User')
+    await navigateTo(page, 'Site Admin')
+    await page.getByRole('link', { name: /^Users & Access/ }).click()
+
+    await page.route('**/api/admin/test-notify', route => route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify({ push_sent: 1, push_failed: 0, email_sent: false,
+        email_skipped_reason: 'notifications disabled' }),
+    }))
+    await openUserModal(page, target)
+    await page.getByRole('button', { name: 'Send Notification' }).click()
+    const dialog = page.getByRole('dialog', { name: /Notify/ })
+    await expect(dialog).toBeVisible()
+    await dialog.getByLabel('Title').fill('Audit hello')
+    await dialog.getByLabel('Body').fill('A fictional test notification.')
+    await dialog.getByRole('button', { name: 'Send' }).click()
+    await expect(dialog).toContainText('Push: 1 sent')
+    await expect(dialog).toContainText('Email: not sent — notifications disabled')
+  })
 })

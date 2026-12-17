@@ -34,7 +34,19 @@ An equity **grant** is a promise from your employer to give you company shares u
 | **Bonus / RSU grant** | Shares awarded as bonus compensation on a vesting schedule. The first bonus was issued pre-tax with $0 cost basis, so FMV at each vest is taxed as ordinary income. Later bonus grants were issued post-tax at FMV — effectively a purchase funded by your bonus — so the cost basis equals the grant-time price and vesting only lifts the sale restriction. A three-year bonus from 2021 on vests 34%, 33%, then the rest, each part rounded down, as the agreements word it. |
 | **Developer Bonus Shares** | A developer-specific bonus offered to people who started in 2020 and 2021. $0 cost basis, so FMV at each vest is taxed as ordinary income. Vests 20% a year over five years; both cohorts share a first vest date of 30 September 2022. |
 
+For a purchase, use **+ Purchase** and enter the shares, exercise date and vesting interval. You can include Catch-Up shares and create an optional purchase loan with its planned payoff sale at the same time. After saving, expand **Loan and sale details** on the purchase grant to inspect the linked records.
+
+![Fictional purchase grant with Catch-Up shares, loan and planned payoff](../screenshots/grant-create-light-mobile.png)
+
+Use **Edit** to adjust the share total or individual vesting dates and share counts. The rows must sum to the grant's share count and have distinct dates. If saving fails, your edits remain available for retry; a concurrent edit must be reconciled using **Reload latest** or **Discard my changes**.
+
+![Fictional edited grant schedule with the entered values retained after a rejected save](../screenshots/grant-edit-retry-light-mobile.png)
+
 If a grant has an attached loan, deletion is rejected. Remove or reassign the loan first; the grant remains available for editing while you resolve the dependency.
+
+In Epic-provided read-only grant mode, use **Record a sale** on the grant to estimate shares needed for a cash target. For a regular sale, the estimate follows your saved account-wide lot order, not just the grant you opened it from; a loan-linked sale uses the saved payoff rules. Changing the date, price or target invalidates the previous estimate; Save is unavailable until the new estimate succeeds. If estimation fails, select **Retry estimate**. Review the new shares, proceeds and estimated tax before saving.
+
+![Fictional grant sale estimate for a $60 cash target at $10 per share](../screenshots/grant-sale-preview-light-mobile.png)
 
 ### Vesting
 

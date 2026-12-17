@@ -153,7 +153,7 @@ export default function ChangeList({ changes, extra = NO_EXTRA, onApplied, onBus
       {error && (
         <div className="rounded-md bg-red-50 p-3 dark:bg-red-900/30">
           <ReportableError message={error} source="import" documents={reportInputs?.documents}
-            workflow={[reportInputs?.workflow, failedWorkflow].filter(Boolean).join('\n')} className="whitespace-pre-wrap text-xs text-red-600 dark:text-red-400" />
+            workflow={[reportInputs?.workflow, failedWorkflow].filter(Boolean).join('\n')} className="whitespace-pre-wrap text-xs text-red-700 dark:text-red-400" />
         </div>
       )}
 

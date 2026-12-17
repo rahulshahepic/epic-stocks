@@ -88,9 +88,13 @@ Click any user in the list to open a detail card:
 | **Clear invitation opt-out** | Removes an email from the invitation opt-out list. Works for non-users who opted out without an account. |
 | **Block / unblock email** | Prevents an email address from logging in or creating an account. |
 | **Make / Revoke Content Admin** | Promotes or revokes the persistent content-admin role for a user. |
-| **Enable / disable maintenance** | Toggles app-managed downtime. Financial API routes return 503; auth and admin remain accessible. Use before planned ops that affect financial data. |
+| **Enable / disable maintenance** | Toggles app-managed downtime. Enabling asks for confirmation first, since financial API routes return 503 for everyone while it is on; auth and admin remain accessible. Disabling is one click, so recovery is never gated. Use before planned ops that affect financial data. |
 | **Rotate encryption key** | Generates a new master key, re-wraps all per-user keys, smoke-tests, and persists to the database. Propagates to all replicas automatically within seconds — no deploy or env var change needed. On PostgreSQL, rotation includes accounts created while the recovery snapshot was saved. New key creation may briefly wait for rotation to finish. The new master key and all wrapped user keys commit together. A failed check rolls back the changes. Check rotation status before retrying. An existing recovery snapshot blocks a new rotation. |
 | **Restore from snapshot** | Appears when an interrupted rotation left a snapshot in the database. Recovers from a crash without SSH access. |
+
+Enabling maintenance always asks first, and the toggle stays disabled while the prompt is open, so only the explicit **Confirm enable** can take the site down; focus starts on **Cancel**. Disabling never asks.
+
+![The maintenance confirmation prompt on a phone](../screenshots/admin-maintenance-confirm-light-mobile.png)
 
 ### Backups (admin)
 
@@ -289,6 +293,8 @@ When adding a rule, a pasted URL is an **exact** callback and a bare hostname is
 Either export works as a baseline. The `Vesting.xlsx` is the full dataset. The dashboard holdings report is a formatted position statement rather than a dataset — it carries no loan numbers, no vesting schedule, and one share price instead of a history — so the report says once what it could not compare instead of listing those as differences on every row.
 
 The importer runs against the Eureka files alone, and the result is diffed field by field against the export. Every difference is listed with the id of the rule that produced the value, so the report reads as "rule `G3` reads the cost basis wrong" rather than "the import is wrong". Download it as Markdown and hand it back as a bug report. Every id is explained in [`backend/app/epic_import/RULES.md`](../backend/app/epic_import/RULES.md) — what it reads, what it produces, when it fires and whether it blocks.
+
+![A completed import diagnostics comparison: the derived grant, loan and price counts, a field-by-field difference table where every row names its rule id, and the findings the files themselves raised](../screenshots/import-diagnostics-light-mobile.png)
 
 The page is read-only — it never touches the database, and it only ever reads the three files in the request, which is what makes it safe to run against a production export. It compares against the uploaded export, not against any stored user data, so it exposes no financial data the uploader did not already provide.
 

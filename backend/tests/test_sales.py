@@ -1435,3 +1435,25 @@ def test_lifo_multi_sale_lot_tracking():
         "high-basis Lot 2 available instead of low-basis Lot 1."
     )
     assert abs(sale2_tax - 7290.0) < 10, f"Sale 2 tax wrong: {sale2_tax}"
+
+
+def test_post_sale_preview_reports_dated_loan_balance_without_writing(client):
+    register_user(client)
+    loan_id = _create_loan(client, {**LOAN_DATA, "amount": 400, "interest_rate": 0, "due_date": "2040-12-31"})
+    for day, amount in [("2024-01-01", 100), ("2035-01-01", 50)]:
+        response = client.post("/api/loan-payments", json={"loan_id": loan_id, "date": day, "amount": amount})
+        assert response.status_code == 201, response.text
+    original = client.get("/api/sales").json()
+    data = {"date": "2030-01-01", "price_per_share": 10, "shares": 1, "loan_id": loan_id}
+    preview = client.post("/api/sales/estimate", json=data)
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["loan_balance"] == 300
+    assert preview.json()["covers_loan"] is False
+    enough = client.post("/api/sales/estimate", json={**data, "shares": 100})
+    assert enough.status_code == 200, enough.text
+    assert enough.json()["covers_loan"] is True
+    ordinary = client.post("/api/sales/estimate", json={**data, "loan_id": None})
+    assert ordinary.status_code == 200, ordinary.text
+    assert ordinary.json()["loan_balance"] is None
+    assert ordinary.json()["covers_loan"] is None
+    assert client.get("/api/sales").json() == original

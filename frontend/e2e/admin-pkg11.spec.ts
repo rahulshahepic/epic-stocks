@@ -56,10 +56,21 @@ test.describe('Admin package 11 remainders', () => {
     const meBefore = await userPage.request.get(`${API_BASE}/api/me`)
     expect(meBefore.ok()).toBeTruthy()
     expect((await meBefore.json()).email).toBe(testEmail)
-    const priceRes = await userPage.request.post(`${API_BASE}/api/prices`, {
+    // The test account is synthetic: its writes take an exclusive
+    // per-account lock, and this page's own dashboard reads holding the
+    // shared lock earn a retryable 409 (SyntheticAccountBusy,
+    // Retry-After: 1) instead of a saved price. Retry on 409 for a
+    // bounded window; any other failure status is real.
+    let priceRes = await userPage.request.post(`${API_BASE}/api/prices`, {
       data: { effective_date: modDate, price: 1000 },
     })
-    expect(priceRes.ok(), `price save → ${priceRes.status()}`).toBeTruthy()
+    for (const deadline = Date.now() + 15_000; priceRes.status() === 409 && Date.now() < deadline;) {
+      await userPage.waitForTimeout(500)
+      priceRes = await userPage.request.post(`${API_BASE}/api/prices`, {
+        data: { effective_date: modDate, price: 1000 },
+      })
+    }
+    expect(priceRes.ok(), `price save → ${priceRes.status()}: ${await priceRes.text()}`).toBeTruthy()
     // Whether the modification row is present, or null while a
     // readback is not a price list at all (the reset can briefly
     // invalidate the session) — polls treat null as "not yet".

@@ -83,7 +83,9 @@ for (const theme of ['light', 'dark'] as const) {
       // panel and hides the sticky chrome: the credential panel sits
       // before the list in tab order, so Shift+Tab back from the
       // restored focus reaches Hide credential.
-      for (let i = 0; i < 20; i++) {
+      // The walk length grows with the number of pre-existing rows
+      // on a shared server; allow a generous cap instead of 20.
+      for (let i = 0; i < 80; i++) {
         if (await panel.getByRole('button', { name: 'Hide credential' }).evaluate(el => el === document.activeElement)) break
         await page.keyboard.press('Shift+Tab')
       }
@@ -182,7 +184,9 @@ for (const theme of ['light', 'dark'] as const) {
       // Keyboard journey in the unmodified layout first (see the
       // reviewer test above): Shift+Tab from the restored focus
       // reaches Hide credential before any styled screenshot.
-      for (let i = 0; i < 20; i++) {
+      // The walk length grows with the number of pre-existing rows
+      // on a shared server; allow a generous cap instead of 20.
+      for (let i = 0; i < 80; i++) {
         if (await panel.getByRole('button', { name: 'Hide credential' }).evaluate(el => el === document.activeElement)) break
         await page.keyboard.press('Shift+Tab')
       }

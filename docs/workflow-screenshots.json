@@ -56,6 +56,12 @@
       "demo-sale-light-mobile.png"
     ]
   },
+  "epic-import.spec.ts": {
+    "capture_kind": "feature spec capture; verify assertions separately",
+    "pngs": [
+      "import-retry-light-mobile.png"
+    ]
+  },
   "epic-mode.spec.ts": {
     "capture_kind": "feature spec capture; verify assertions separately",
     "pngs": [

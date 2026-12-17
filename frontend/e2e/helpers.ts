@@ -69,3 +69,63 @@ export async function navigateTo(page: Page, label: string) {
 export async function resetUserData(page: Page) {
   await page.request.post(`${API_BASE}/api/me/reset`)
 }
+
+/** The outcome of one POST attempt, reduced to what the
+ * synthetic-account busy contract distinguishes on. */
+export interface PostOutcome {
+  status: number
+  retryAfter: string | null
+  body: string
+}
+
+/**
+ * POST, retrying ONLY the synthetic-account busy response: HTTP 409
+ * carrying a Retry-After header AND a busy detail (the advisory-lock
+ * guard in backend/scaffold/synthetic_accounts.py answers lock
+ * contention that way; a duplicate-date 409 from the price route has
+ * neither marker and must fail on the first attempt). The wait honors
+ * the server's Retry-After, clamped to [250ms, 5s], and the whole
+ * retry is bounded by timeoutMs. Returns the final outcome and the
+ * number of attempts made, so tests can prove which branch ran.
+ */
+export async function postRetryingBusy(
+  post: () => Promise<PostOutcome>,
+  opts: { timeoutMs?: number; sleep?: (ms: number) => Promise<void> } = {},
+): Promise<{ outcome: PostOutcome; attempts: number }> {
+  const timeoutMs = opts.timeoutMs ?? 15_000
+  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)))
+  const deadline = Date.now() + timeoutMs
+  let attempts = 0
+  for (;;) {
+    const outcome = await post()
+    attempts++
+    const busy = outcome.status === 409
+      && outcome.retryAfter !== null
+      && /busy/i.test(outcome.body)
+    if (!busy || Date.now() >= deadline) return { outcome, attempts }
+    const serverDelayMs = Number(outcome.retryAfter) * 1000
+    const waitMs = Math.min(5000, Math.max(250, Number.isFinite(serverDelayMs) ? serverDelayMs : 1000))
+    await sleep(waitMs)
+  }
+}
+
+/**
+ * Walk Shift+Tab until the locator holds focus, returning how many
+ * presses it took. The walk length on the admin panels grows with
+ * the number of pre-existing rows, so callers record the count
+ * instead of assuming it; maxPresses bounds the walk and the
+ * caller's own toBeFocused assertion remains the gate.
+ */
+export async function shiftTabUntilFocused(
+  page: Page,
+  locator: import('@playwright/test').Locator,
+  maxPresses = 80,
+): Promise<number> {
+  let presses = 0
+  while (presses < maxPresses) {
+    if (await locator.evaluate(el => el === document.activeElement)) break
+    await page.keyboard.press('Shift+Tab')
+    presses++
+  }
+  return presses
+}

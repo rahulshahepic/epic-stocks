@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
-import { loginAs } from './helpers'
+import { loginAs, shiftTabUntilFocused } from './helpers'
 
 /** Focus alone does not prove a control can be seen: the element's
  * centre must lie in the viewport and be the topmost hit at that
@@ -83,12 +83,9 @@ for (const theme of ['light', 'dark'] as const) {
       // panel and hides the sticky chrome: the credential panel sits
       // before the list in tab order, so Shift+Tab back from the
       // restored focus reaches Hide credential.
-      // The walk length grows with the number of pre-existing rows
-      // on a shared server; allow a generous cap instead of 20.
-      for (let i = 0; i < 80; i++) {
-        if (await panel.getByRole('button', { name: 'Hide credential' }).evaluate(el => el === document.activeElement)) break
-        await page.keyboard.press('Shift+Tab')
-      }
+      const priorRows = await panel.getByRole('listitem').count()
+      const walkPresses = await shiftTabUntilFocused(page, panel.getByRole('button', { name: 'Hide credential' }))
+      info.annotations.push({ type: 'tab-walk', description: `presses=${walkPresses} priorRows=${priorRows}` })
       await expect(panel.getByRole('button', { name: 'Hide credential' })).toBeFocused()
       await expectUnobscured(page, panel.getByRole('button', { name: 'Hide credential' }))
       // Masked result evidence is captured separately, after the
@@ -120,10 +117,21 @@ for (const theme of ['light', 'dark'] as const) {
     } finally {
       // Best-effort cleanup even if a test assertion fails, using the same
       // preview/confirmation API (no account outside this fixture is touched).
-      const remaining = await read()
-      if (remaining) {
-        const preview = await page.request.post(`/api/admin/reviewers/${remaining.id}/manage`, { data: { action: 'delete' } })
-        if (preview.ok()) await page.request.post(`/api/admin/reviewers/${remaining.id}/manage`, { data: { action: 'delete', confirm: (await preview.json()).confirm } })
+      try {
+        const remaining = await read()
+        if (remaining) {
+          const preview = await page.request.post(`/api/admin/reviewers/${remaining.id}/manage`, { data: { action: 'delete' } })
+          if (preview.ok()) await page.request.post(`/api/admin/reviewers/${remaining.id}/manage`, { data: { action: 'delete', confirm: (await preview.json()).confirm } })
+          // Removal is verified, not assumed: the owned row must read
+          // back absent, so a failed cleanup fails the test instead of
+          // silently accumulating fixtures on the shared server.
+          await expect.poll(async () => await read(), { timeout: 15_000 }).toBeUndefined()
+        }
+      } catch (cleanupError) {
+        // A torn-down context (e.g. after a load timeout) makes
+        // cleanup impossible; record it as an annotation rather than
+        // masking the test's own result with a protocol error.
+        info.annotations.push({ type: 'fixture-cleanup-failed', description: String(cleanupError).slice(0, 200) })
       }
     }
   })
@@ -184,12 +192,9 @@ for (const theme of ['light', 'dark'] as const) {
       // Keyboard journey in the unmodified layout first (see the
       // reviewer test above): Shift+Tab from the restored focus
       // reaches Hide credential before any styled screenshot.
-      // The walk length grows with the number of pre-existing rows
-      // on a shared server; allow a generous cap instead of 20.
-      for (let i = 0; i < 80; i++) {
-        if (await panel.getByRole('button', { name: 'Hide credential' }).evaluate(el => el === document.activeElement)) break
-        await page.keyboard.press('Shift+Tab')
-      }
+      const priorRows = await panel.getByRole('listitem').count()
+      const walkPresses = await shiftTabUntilFocused(page, panel.getByRole('button', { name: 'Hide credential' }))
+      info.annotations.push({ type: 'tab-walk', description: `presses=${walkPresses} priorRows=${priorRows}` })
       await expect(panel.getByRole('button', { name: 'Hide credential' })).toBeFocused()
       await expectUnobscured(page, panel.getByRole('button', { name: 'Hide credential' }))
       await passwordInput.evaluate(el => el.setAttribute('type', 'password'))
@@ -198,10 +203,21 @@ for (const theme of ['light', 'dark'] as const) {
       await page.keyboard.press('Enter')
       await expect(panel.getByLabel('Password')).toHaveCount(0)
     } finally {
-      const remaining = await read()
-      if (remaining) {
-        const preview = await page.request.post(`/api/admin/test-users/${remaining.id}/manage`, { data: { action: 'delete' } })
-        if (preview.ok()) await page.request.post(`/api/admin/test-users/${remaining.id}/manage`, { data: { action: 'delete', confirm: (await preview.json()).confirm } })
+      try {
+        const remaining = await read()
+        if (remaining) {
+          const preview = await page.request.post(`/api/admin/test-users/${remaining.id}/manage`, { data: { action: 'delete' } })
+          if (preview.ok()) await page.request.post(`/api/admin/test-users/${remaining.id}/manage`, { data: { action: 'delete', confirm: (await preview.json()).confirm } })
+          // Removal is verified, not assumed: the owned row must read
+          // back absent, so a failed cleanup fails the test instead of
+          // silently accumulating fixtures on the shared server.
+          await expect.poll(async () => await read(), { timeout: 15_000 }).toBeUndefined()
+        }
+      } catch (cleanupError) {
+        // A torn-down context (e.g. after a load timeout) makes
+        // cleanup impossible; record it as an annotation rather than
+        // masking the test's own result with a protocol error.
+        info.annotations.push({ type: 'fixture-cleanup-failed', description: String(cleanupError).slice(0, 200) })
       }
     }
   })

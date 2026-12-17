@@ -353,6 +353,10 @@ describe('Invitation requests', () => {
 
   it('binds the decision to the displayed account and handles stale requests', async () => {
     mockFetch({ '/api/sharing/sent': [request], '/api/sharing/received': [] })
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation(callback => {
+      callback(0)
+      return 1
+    })
     const approve = vi.spyOn(api, 'approveInvitation')
       .mockRejectedValueOnce(new Error('Account changed'))
       .mockResolvedValueOnce({ ...request, status: 'accepted' })
@@ -360,9 +364,14 @@ describe('Invitation requests', () => {
     const button = await screen.findByRole('button', { name: 'Approve access for ' + email })
     expect(screen.getByText(request.invitee_email)).toBeVisible()
     await userEvent.click(button)
-    expect(await screen.findByRole('alert')).toHaveTextContent('Account changed')
+    const failure = await screen.findByRole('alert')
+    expect(failure).toHaveTextContent('Account changed')
+    expect(failure).toHaveFocus()
     expect(approve).toHaveBeenCalledWith(7, 11, email)
     await userEvent.click(button)
+    const success = await screen.findByRole('status')
+    expect(success).toHaveTextContent(`Access approved for ${email}.`)
+    expect(success).toHaveFocus()
     expect(await screen.findByText('accepted')).toBeVisible()
     expect(screen.queryByRole('button', { name: /Approve access/ })).toBeNull()
   })

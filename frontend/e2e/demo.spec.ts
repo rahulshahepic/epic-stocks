@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test'
+import { loginAs } from './helpers'
 import AxeBuilder from '@axe-core/playwright'
 
 for (const theme of ['light', 'dark'] as const) {
@@ -143,4 +144,86 @@ test('early career can quote every vested share', async ({ page }) => {
   await page.getByLabel('Shares to sell').fill(String(vested))
   await page.getByRole('button', { name: 'Estimate sale' }).click()
   await expect(page.getByLabel('Sale estimate')).toBeVisible()
+})
+
+const API_BASE = process.env.E2E_API_URL ?? process.env.E2E_BASE_URL ?? 'http://localhost:5173'
+
+test('demo exits by the brand link to an own account with nothing carried over', async ({ page }) => {
+  const email = `demo-exit-${Date.now()}@e2e.test`
+  await page.goto('/demo')
+  await expect(page.getByText('Loading fictional profile…')).toHaveCount(0)
+  await page.getByRole('button', { name: /Early career/ }).click()
+  await expect(page.getByText('Estimated cash if leaving', { exact: false })).toBeVisible()
+  // The brand link is the demo's sign-in door.
+  await page.getByRole('link', { name: 'Epic Stocks Unofficial' }).click()
+  await expect(page).toHaveURL(/\/login$/)
+  // Complete the sign-in (harness door); the sign-in page's
+  // authenticated branch sends the browser home on its own.
+  const login = await page.request.post(`${API_BASE}/api/auth/test-login`, {
+    data: { email, name: 'Demo Exit' },
+  })
+  expect(login.ok()).toBeTruthy()
+  await page.reload()
+  await expect(page).toHaveURL(/\/$/)
+  // The account is brand new and untouched by the demo session:
+  // every persisted group is empty — grants, prices, loans and
+  // sales — and no saved-outcome banner leaked from the demo.
+  for (const group of ['grants', 'prices', 'loans', 'sales']) {
+    const rows = await page.request.get(`${API_BASE}/api/${group}`)
+    expect(await rows.json(), group).toEqual([])
+  }
+  const me = await page.request.get(`${API_BASE}/api/me`)
+  expect((await me.json() as { email: string }).email).toBe(email)
+  await expect(page.getByText('Your import is saved.')).toHaveCount(0)
+})
+
+test('a signed-in user can look at the demo and come back to their own numbers', async ({ page }) => {
+  const email = `demo-return-${Date.now()}@e2e.test`
+  await loginAs(page, email, 'Demo Return')
+  const grant = await page.request.post(`${API_BASE}/api/grants`, {
+    data: {
+      year: 2024, type: 'Purchase', shares: 1000, price: 10,
+      exercise_date: '2024-12-31', vest_start: '2025-09-30', periods: 5,
+    },
+  })
+  expect(grant.ok(), `grant → ${grant.status()}`).toBeTruthy()
+  const price = await page.request.post(`${API_BASE}/api/prices`, {
+    data: { effective_date: '2024-01-01', price: 10 },
+  })
+  expect(price.ok(), `price → ${price.status()}`).toBeTruthy()
+  // Snapshot every persisted group and the account identity before
+  // the demo visit, so the return leg proves nothing moved.
+  async function snapshot() {
+    const groups: Record<string, unknown> = {}
+    for (const group of ['grants', 'prices', 'loans', 'sales']) {
+      const rows = await page.request.get(`${API_BASE}/api/${group}`)
+      groups[group] = (await rows.json() as Record<string, unknown>[]).map(row => {
+        const { id, version, ...rest } = row
+        void id; void version
+        return rest
+      })
+    }
+    const me = await page.request.get(`${API_BASE}/api/me`)
+    groups.account = (await me.json() as { id: number }).id
+    return groups
+  }
+  const before = await snapshot()
+  expect(before.grants as unknown[]).toHaveLength(1)
+  expect(before.prices as unknown[]).toHaveLength(1)
+  // The demo route is public: a signed-in user can open it, explore,
+  // and leave by the brand link — which lands back on their own
+  // dashboard through the sign-in page's authenticated branch.
+  await page.goto('/demo')
+  await expect(page.getByText('Loading fictional profile…')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Sale what-if' }).click()
+  await page.getByLabel('Shares to sell').fill('100')
+  await page.getByRole('button', { name: 'Estimate sale' }).click()
+  await expect(page.getByLabel('Sale estimate')).toBeVisible()
+  await page.getByRole('link', { name: 'Epic Stocks Unofficial' }).click()
+  await expect(page).toHaveURL(/\/$/)
+  await expect(page.getByRole('heading', { name: 'Your stock at a glance' })).toBeVisible({ timeout: 15_000 })
+  // The returned account is the original one, with every group —
+  // the seeded grant's values included — exactly as it was: the
+  // demo session wrote nothing into it.
+  expect(await snapshot()).toEqual(before)
 })

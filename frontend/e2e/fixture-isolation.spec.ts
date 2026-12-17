@@ -1,18 +1,30 @@
 import { expect, test } from '@playwright/test'
-import { postRetryingBusy, shiftTabUntilFocused, type PostOutcome } from './helpers'
+import {
+  deleteOwnedFixture,
+  postRetryingBusy,
+  shiftTabUntilFocused,
+  withOwnedFixture,
+  type FixtureRequest,
+  type PostOutcome,
+} from './helpers'
 
 /**
  * Deterministic evidence for the #955 fixture-isolation fixes. The
  * busy-retry cases run against route stubs on an inert page (no app
- * backend), so the exact branch taken — busy retried, non-busy not
- * retried — is proven by attempt and request counts rather than
- * inferred from a green cluster. The tab-walk cases pin the walk
- * helper past the former 20-press cap with an exact press count.
+ * backend) or a fake clock, so the exact branch taken — busy
+ * retried, non-busy not retried, budget never crossed — is proven
+ * by attempt and request counts rather than inferred from a green
+ * cluster. The fixture-ownership cases run the real cleanup helpers
+ * against an in-memory stub store, including the failure branches
+ * (preview/confirm failure, surviving row) that must gate a test.
+ * The tab-walk cases pin the walk helper past the former 20-press
+ * cap with an exact press count.
  */
 
 const BUSY_SINGULAR = JSON.stringify({ detail: 'Synthetic account is busy; retry this request shortly.' })
 const BUSY_PLURAL = JSON.stringify({ detail: 'Synthetic accounts are busy; retry this request shortly.' })
 const DUPLICATE = JSON.stringify({ detail: 'A price already exists for that date' })
+const UNRELATED_BUSY = JSON.stringify({ detail: 'Unrelated store busy' })
 
 /** A post function backed by a fetch from the inert page, so route
  * stubs see (and count) every attempt. */
@@ -21,58 +33,45 @@ const pagePost = (page: import('@playwright/test').Page) => async (): Promise<Po
   return { status: res.status, retryAfter: res.headers.get('retry-after'), body: await res.text() }
 })
 
+const busyThenCreated = (page: import('@playwright/test').Page, busyBody: string, counter: { hits: number }) =>
+  page.route('**/api/prices', route => {
+    counter.hits++
+    if (counter.hits === 1) {
+      return route.fulfill({
+        status: 409,
+        contentType: 'application/json',
+        headers: { 'Retry-After': '0', 'Access-Control-Allow-Origin': '*', 'Access-Control-Expose-Headers': 'Retry-After' },
+        body: busyBody,
+      })
+    }
+    return route.fulfill({
+      status: 201,
+      contentType: 'application/json',
+      headers: { 'Access-Control-Allow-Origin': '*' },
+      body: JSON.stringify({ id: 1 }),
+    })
+  })
+
 test.beforeEach(async ({ page }) => {
   await page.goto('about:blank')
 })
 
-test('the busy 409 (singular detail, Retry-After) is retried and the retry succeeds', async ({ page }) => {
-  let hits = 0
-  await page.route('**/api/prices', route => {
-    hits++
-    if (hits === 1) {
-      return route.fulfill({
-        status: 409,
-        contentType: 'application/json',
-        headers: { 'Retry-After': '0', 'Access-Control-Allow-Origin': '*', 'Access-Control-Expose-Headers': 'Retry-After' },
-        body: BUSY_SINGULAR,
-      })
-    }
-    return route.fulfill({
-      status: 201,
-      contentType: 'application/json',
-      headers: { 'Access-Control-Allow-Origin': '*' },
-      body: JSON.stringify({ id: 1 }),
-    })
-  })
+test('the busy 409 (exact singular detail, Retry-After) is retried and the retry succeeds', async ({ page }) => {
+  const counter = { hits: 0 }
+  await busyThenCreated(page, BUSY_SINGULAR, counter)
   const { outcome, attempts } = await postRetryingBusy(pagePost(page))
   expect(outcome.status).toBe(201)
   expect(attempts).toBe(2)
-  expect(hits).toBe(2)
+  expect(counter.hits).toBe(2)
 })
 
-test('the busy 409 (plural detail) is retried the same way', async ({ page }) => {
-  let hits = 0
-  await page.route('**/api/prices', route => {
-    hits++
-    if (hits === 1) {
-      return route.fulfill({
-        status: 409,
-        contentType: 'application/json',
-        headers: { 'Retry-After': '0', 'Access-Control-Allow-Origin': '*', 'Access-Control-Expose-Headers': 'Retry-After' },
-        body: BUSY_PLURAL,
-      })
-    }
-    return route.fulfill({
-      status: 201,
-      contentType: 'application/json',
-      headers: { 'Access-Control-Allow-Origin': '*' },
-      body: JSON.stringify({ id: 1 }),
-    })
-  })
+test('the busy 409 (exact plural detail) is retried the same way', async ({ page }) => {
+  const counter = { hits: 0 }
+  await busyThenCreated(page, BUSY_PLURAL, counter)
   const { outcome, attempts } = await postRetryingBusy(pagePost(page))
   expect(outcome.status).toBe(201)
   expect(attempts).toBe(2)
-  expect(hits).toBe(2)
+  expect(counter.hits).toBe(2)
 })
 
 test('a duplicate-date 409 (no Retry-After, no busy detail) is NOT retried', async ({ page }) => {
@@ -92,7 +91,24 @@ test('a duplicate-date 409 (no Retry-After, no busy detail) is NOT retried', asy
   expect(hits).toBe(1)
 })
 
-test('a busy 409 without the Retry-After header is NOT retried', async ({ page }) => {
+test('a 409 whose detail merely mentions "busy" is NOT retried', async ({ page }) => {
+  let hits = 0
+  await page.route('**/api/prices', route => {
+    hits++
+    return route.fulfill({
+      status: 409,
+      contentType: 'application/json',
+      headers: { 'Retry-After': '0', 'Access-Control-Allow-Origin': '*', 'Access-Control-Expose-Headers': 'Retry-After' },
+      body: UNRELATED_BUSY,
+    })
+  })
+  const { outcome, attempts } = await postRetryingBusy(pagePost(page))
+  expect(outcome.status).toBe(409)
+  expect(attempts).toBe(1)
+  expect(hits).toBe(1)
+})
+
+test('the exact busy detail without the Retry-After header is NOT retried', async ({ page }) => {
   let hits = 0
   await page.route('**/api/prices', route => {
     hits++
@@ -107,6 +123,104 @@ test('a busy 409 without the Retry-After header is NOT retried', async ({ page }
   expect(outcome.status).toBe(409)
   expect(attempts).toBe(1)
   expect(hits).toBe(1)
+})
+
+test('a perpetual busy exhausts the budget without crossing it (fake clock)', async () => {
+  let t = 0
+  const times: number[] = []
+  const { attempts } = await postRetryingBusy(
+    async () => {
+      times.push(t)
+      return { status: 409, retryAfter: '1', body: BUSY_SINGULAR }
+    },
+    { timeoutMs: 1500, now: () => t, sleep: async (ms: number) => { t += ms } },
+  )
+  // Attempts at t=0 and t=1000 only: the second wait is bounded by
+  // the 500ms remaining, and no third attempt starts at the deadline.
+  expect(times).toEqual([0, 1000])
+  expect(attempts).toBe(2)
+  expect(t).toBe(1500)
+})
+
+/** An in-memory admin fixture store behind the FixtureRequest
+ * surface, with fault switches for the failure branches. */
+function stubRequest(
+  rows: Array<{ id: number }>,
+  faults: { previewStatus?: number; confirmStatus?: number; survive?: boolean } = {},
+) {
+  const store = rows.map(row => ({ ...row }))
+  const respond = (status: number, body: unknown) => ({
+    ok: () => status >= 200 && status < 300,
+    status: () => status,
+    json: async () => body,
+    text: async () => JSON.stringify(body),
+  })
+  const request: FixtureRequest = {
+    get: async () => respond(200, store.map(row => ({ ...row }))),
+    post: async (url: string, opts: { data: unknown }) => {
+      const data = opts.data as { action: string; confirm?: string }
+      if (!data.confirm) {
+        if (faults.previewStatus) return respond(faults.previewStatus, { detail: 'preview refused' })
+        return respond(200, { confirm: 'token-1' })
+      }
+      if (faults.confirmStatus) return respond(faults.confirmStatus, { detail: 'confirm refused' })
+      if (!faults.survive) {
+        const id = Number(url.match(/\/(\d+)\/manage/)![1])
+        const index = store.findIndex(row => row.id === id)
+        if (index >= 0) store.splice(index, 1)
+      }
+      return respond(200, { ok: true })
+    },
+  }
+  return { request, store }
+}
+
+test('deleteOwnedFixture removes exactly the owned row and leaves the others intact', async () => {
+  const { request, store } = stubRequest([{ id: 1 }, { id: 2 }, { id: 3 }])
+  await deleteOwnedFixture(request, 'http://fixture', 'test-users', 2)
+  expect(store.map(row => row.id)).toEqual([1, 3])
+})
+
+test('deleteOwnedFixture is a no-op when the owned row is already absent', async () => {
+  const { request, store } = stubRequest([{ id: 1 }])
+  await deleteOwnedFixture(request, 'http://fixture', 'test-users', 99)
+  expect(store.map(row => row.id)).toEqual([1])
+})
+
+test('deleteOwnedFixture throws when the preview is refused', async () => {
+  const { request } = stubRequest([{ id: 2 }], { previewStatus: 500 })
+  await expect(deleteOwnedFixture(request, 'http://fixture', 'test-users', 2)).rejects.toThrow('preview failed (500)')
+})
+
+test('deleteOwnedFixture throws when the confirm is refused', async () => {
+  const { request } = stubRequest([{ id: 2 }], { confirmStatus: 400 })
+  await expect(deleteOwnedFixture(request, 'http://fixture', 'test-users', 2)).rejects.toThrow('confirm failed (400)')
+})
+
+test('deleteOwnedFixture throws when the row survives its delete', async () => {
+  const { request } = stubRequest([{ id: 2 }], { survive: true })
+  await expect(deleteOwnedFixture(request, 'http://fixture', 'test-users', 2)).rejects.toThrow('still present')
+})
+
+test('withOwnedFixture fails a passing body when cleanup fails', async () => {
+  await expect(withOwnedFixture(
+    async () => { throw new Error('cleanup boom') },
+    async () => 'done',
+  )).rejects.toThrow('cleanup boom')
+})
+
+test('withOwnedFixture preserves the body failure when cleanup succeeds', async () => {
+  await expect(withOwnedFixture(
+    async () => { /* cleanup ok */ },
+    async () => { throw new Error('body boom') },
+  )).rejects.toThrow('body boom')
+})
+
+test('withOwnedFixture names both failures when body and cleanup both fail', async () => {
+  await expect(withOwnedFixture(
+    async () => { throw new Error('cleanup boom') },
+    async () => { throw new Error('body boom') },
+  )).rejects.toThrow(/cleanup boom.*body boom/)
 })
 
 test('the tab walk reaches a target past the former 20-press cap, with the count recorded', async ({ page }) => {

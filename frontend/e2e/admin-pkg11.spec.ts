@@ -6,7 +6,7 @@
  */
 import AxeBuilder from '@axe-core/playwright'
 import { test, expect } from '@playwright/test'
-import { loginAs, navigateTo, postRetryingBusy, type PostOutcome } from './helpers'
+import { deleteOwnedFixture, isSyntheticBusy, loginAs, navigateTo, postRetryingBusy, withOwnedFixture, type PostOutcome } from './helpers'
 
 const AXE_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']
 
@@ -40,7 +40,16 @@ test.describe('Admin package 11 remainders', () => {
     expect(created.ok()).toBeTruthy()
     const { id, login, password } = await created.json() as { id: number, login: string, password: string }
     let userCtx: import('@playwright/test').BrowserContext | undefined
-    try {
+    // Protected teardown: the fixture's own session is disposed
+    // first, then the owned account — by the exact id captured from
+    // the provisioning response — is deleted with verified absence.
+    // A cleanup failure fails this test; a body failure is preserved
+    // alongside it (withOwnedFixture).
+    const cleanup = async () => {
+      await userCtx?.close().catch(() => { /* already closed */ })
+      await deleteOwnedFixture(page.request, API_BASE, 'test-users', id)
+    }
+    await withOwnedFixture(cleanup, async () => {
       const testEmail = `${login}@test-users.example.invalid`
 
       // The fictional account itself signs in through its own login
@@ -164,44 +173,21 @@ test.describe('Admin package 11 remainders', () => {
       expect(rowsAfterDelete.find(r => r.id === id)).toBeUndefined()
 
       await userCtx!.close()
-    } finally {
-      // Isolation: the fixture's own session closes first, then the
-      // owned account — and only that account, by its exact id — is
-      // deleted through the same preview/confirm manage API and its
-      // absence verified, even when an assertion above failed. The
-      // in-test delete makes this a no-op on the happy path.
-      await userCtx?.close().catch(() => { /* already closed */ })
-      try {
-        if (id) {
-          const listOwned = async () => {
-            const res = await page.request.get(`${API_BASE}/api/admin/test-users?probe=${Date.now()}`)
-            const rows = await res.json() as Array<{ id: number }>
-            return rows.find(r => r.id === id)
-          }
-          if (await listOwned()) {
-            const preview = await page.request.post(`${API_BASE}/api/admin/test-users/${id}/manage`, { data: { action: 'delete' } })
-            if (preview.ok()) {
-              await page.request.post(`${API_BASE}/api/admin/test-users/${id}/manage`, {
-                data: { action: 'delete', confirm: (await preview.json()).confirm },
-              })
-            }
-            await expect.poll(async () => (await listOwned()) === undefined, { timeout: 15_000 }).toBe(true)
-          }
-        }
-      } catch (cleanupError) {
-        // A torn-down context (e.g. after a load timeout) makes
-        // cleanup impossible; record it rather than masking the
-        // test's own result with a protocol error.
-        test.info().annotations.push({ type: 'fixture-cleanup-failed', description: String(cleanupError).slice(0, 200) })
-      }
-    }
+    })
   })
 
   test('the test-user reset confirmation is axe-clean in the dark theme', async ({ browser }) => {
     const context = await browser.newContext({ serviceWorkers: 'block', colorScheme: 'dark' })
     const page = await context.newPage()
     let darkId: number | undefined
-    try {
+    const cleanup = async () => {
+      try {
+        if (darkId) await deleteOwnedFixture(page.request, API_BASE, 'test-users', darkId)
+      } finally {
+        await context.close()
+      }
+    }
+    await withOwnedFixture(cleanup, async () => {
       await loginAs(page, ADMIN_EMAIL, 'Admin User')
       const created = await page.request.post(`${API_BASE}/api/admin/test-users/access`, {
         data: { label: `Pkg11 Dark ${Date.now()}`, scenario: 'empty', days: 7 },
@@ -221,32 +207,103 @@ test.describe('Admin package 11 remainders', () => {
       await scanSection(page)
       await page.getByRole('button', { name: 'Cancel' }).click()
       await expect(page.getByText(`Confirm reset of ${login}?`)).not.toBeVisible()
-    } finally {
-      // Isolation: delete only this test's own account, by its exact
-      // id, through the preview/confirm manage API, and verify its
-      // absence — the shared list must not accumulate fixtures.
-      try {
-        if (darkId) {
-          const listOwned = async () => {
-            const res = await page.request.get(`${API_BASE}/api/admin/test-users?probe=${Date.now()}`)
-            const rows = await res.json() as Array<{ id: number }>
-            return rows.find(r => r.id === darkId)
-          }
-          if (await listOwned()) {
-            const preview = await page.request.post(`${API_BASE}/api/admin/test-users/${darkId}/manage`, { data: { action: 'delete' } })
-            if (preview.ok()) {
-              await page.request.post(`${API_BASE}/api/admin/test-users/${darkId}/manage`, {
-                data: { action: 'delete', confirm: (await preview.json()).confirm },
-              })
-            }
-            await expect.poll(async () => (await listOwned()) === undefined, { timeout: 15_000 }).toBe(true)
-          }
-        }
-      } catch (cleanupError) {
-        test.info().annotations.push({ type: 'fixture-cleanup-failed', description: String(cleanupError).slice(0, 200) })
-      }
-      await context.close()
+    })
+  })
+
+  test('a failure after provisioning still removes only the owned fixture', async ({ page }) => {
+    await loginAs(page, ADMIN_EMAIL, 'Admin User')
+    const provision = async (label: string) => {
+      const res = await page.request.post(`${API_BASE}/api/admin/test-users/access`, {
+        data: { label, scenario: 'empty', days: 7 },
+      })
+      expect(res.ok()).toBeTruthy()
+      return (await res.json() as { id: number }).id
     }
+    const sentinelId = await provision(`Pkg11 Sentinel ${Date.now()}`)
+    const ownedId = await provision(`Pkg11 Owned ${Date.now()}`)
+    const readIds = async () => {
+      const res = await page.request.get(`${API_BASE}/api/admin/test-users?probe=${Date.now()}`)
+      return (await res.json() as Array<{ id: number }>).map(row => row.id)
+    }
+    let caught: unknown
+    try {
+      await withOwnedFixture(
+        () => deleteOwnedFixture(page.request, API_BASE, 'test-users', ownedId),
+        async () => { throw new Error('forced failure after provisioning') },
+      )
+    } catch (error) {
+      caught = error
+    }
+    // The original failure is preserved, the owned fixture is gone,
+    // and the other account is left intact.
+    expect(String(caught)).toContain('forced failure after provisioning')
+    const ids = await readIds()
+    expect(ids).not.toContain(ownedId)
+    expect(ids).toContain(sentinelId)
+    await deleteOwnedFixture(page.request, API_BASE, 'test-users', sentinelId)
+  })
+
+  test('synthetic-account contention: a busy save retried through the helper lands and reads back', async ({ page, browser }, info) => {
+    await loginAs(page, ADMIN_EMAIL, 'Admin User')
+    const created = await page.request.post(`${API_BASE}/api/admin/test-users/access`, {
+      data: { label: `Pkg11 Busy ${Date.now()}`, scenario: 'empty', days: 7 },
+    })
+    expect(created.ok()).toBeTruthy()
+    const { id, login, password } = await created.json() as { id: number, login: string, password: string }
+    let userCtx: import('@playwright/test').BrowserContext | undefined
+    const cleanup = async () => {
+      await userCtx?.close().catch(() => { /* already closed */ })
+      await deleteOwnedFixture(page.request, API_BASE, 'test-users', id)
+    }
+    await withOwnedFixture(cleanup, async () => {
+      userCtx = await browser.newContext({ serviceWorkers: 'block' })
+      // Form sign-in through the API surface of the context: fetch
+      // the login form for its CSRF token, then submit it.
+      const loginPage = await userCtx.request.get(`${API_BASE}/test-user-login`)
+      const csrf = /name="csrf"\s+value="([^"]+)"/.exec(await loginPage.text())?.[1]
+      expect(csrf).toBeTruthy()
+      const loginRes = await userCtx.request.post(`${API_BASE}/test-user-login`, {
+        form: { login, password, csrf: csrf! },
+      })
+      expect(loginRes.ok()).toBeTruthy()
+
+      const toOutcome = async (res: import('@playwright/test').APIResponse): Promise<PostOutcome> => ({
+        status: res.status(),
+        retryAfter: res.headers()['retry-after'] ?? null,
+        body: await res.text(),
+      })
+      // Contention rounds: seven plain saves and one helper-retried
+      // save race for the same account's exclusive lock. A round
+      // with no observed busy response proves nothing, so rounds
+      // repeat with fresh dates until contention is actually
+      // observed (bounded); the retried save must land in the round
+      // that observed it, and its row must read back.
+      let busyObserved = false
+      let retriedDate = ''
+      let retriedAttempts = 0
+      for (let round = 0; round < 5 && !busyObserved; round++) {
+        const base = new Date(Date.UTC(2044, round, 10))
+        const dates = Array.from({ length: 8 }, (_, i) =>
+          new Date(base.getTime() + i * 86_400_000).toISOString().slice(0, 10))
+        const plain = dates.slice(0, 7).map(date =>
+          userCtx!.request.post(`${API_BASE}/api/prices`, { data: { effective_date: date, price: 1000 } }).then(toOutcome))
+        const retriedPromise = postRetryingBusy(() =>
+          userCtx!.request.post(`${API_BASE}/api/prices`, { data: { effective_date: dates[7], price: 1000 } }).then(toOutcome))
+        const plainOutcomes = await Promise.all(plain)
+        const retried = await retriedPromise
+        busyObserved = plainOutcomes.some(isSyntheticBusy)
+        if (busyObserved) {
+          expect(retried.outcome.status).toBe(201)
+          retriedDate = dates[7]
+          retriedAttempts = retried.attempts
+        }
+      }
+      expect(busyObserved, 'no synthetic-account busy response observed in 5 contention rounds').toBe(true)
+      info.annotations.push({ type: 'busy-contention', description: `retried save attempts=${retriedAttempts} for ${retriedDate}` })
+      const prices = await userCtx.request.get(`${API_BASE}/api/prices`)
+      const rows = await prices.json() as Array<{ effective_date: string }>
+      expect(rows.some(row => row.effective_date === retriedDate)).toBe(true)
+    })
   })
 
   test('the system health window toggle refetches metrics for the new window', async ({ page }) => {

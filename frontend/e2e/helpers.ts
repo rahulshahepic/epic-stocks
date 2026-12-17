@@ -78,35 +78,139 @@ export interface PostOutcome {
   body: string
 }
 
+/** The exact busy details the synthetic-account lock answers with
+ * (backend/scaffold/synthetic_accounts.py, via the 409 handler in
+ * backend/main.py). Anything else — including a 409 whose detail
+ * merely contains the word "busy" — is a different response and
+ * must not be retried as lock contention. */
+export const SYNTHETIC_BUSY_DETAILS = [
+  'Synthetic account is busy; retry this request shortly.',
+  'Synthetic accounts are busy; retry this request shortly.',
+]
+
+export function isSyntheticBusy(outcome: PostOutcome): boolean {
+  if (outcome.status !== 409 || outcome.retryAfter === null) return false
+  try {
+    const detail = (JSON.parse(outcome.body) as { detail?: unknown }).detail
+    return typeof detail === 'string' && SYNTHETIC_BUSY_DETAILS.includes(detail)
+  } catch {
+    return false
+  }
+}
+
 /**
- * POST, retrying ONLY the synthetic-account busy response: HTTP 409
- * carrying a Retry-After header AND a busy detail (the advisory-lock
- * guard in backend/scaffold/synthetic_accounts.py answers lock
- * contention that way; a duplicate-date 409 from the price route has
- * neither marker and must fail on the first attempt). The wait honors
- * the server's Retry-After, clamped to [250ms, 5s], and the whole
- * retry is bounded by timeoutMs. Returns the final outcome and the
- * number of attempts made, so tests can prove which branch ran.
+ * POST, retrying ONLY the synthetic-account busy response (HTTP 409
+ * with a Retry-After header and one of the exact busy details
+ * above). The wait honors the server's Retry-After, clamped to
+ * [250ms, 5s], and is bounded by the REMAINING budget: no wait may
+ * cross the deadline and no further attempt starts once the budget
+ * is exhausted. Returns the final outcome and the attempt count so
+ * tests can prove which branch ran.
  */
 export async function postRetryingBusy(
   post: () => Promise<PostOutcome>,
-  opts: { timeoutMs?: number; sleep?: (ms: number) => Promise<void> } = {},
+  opts: {
+    timeoutMs?: number
+    sleep?: (ms: number) => Promise<void>
+    now?: () => number
+  } = {},
 ): Promise<{ outcome: PostOutcome; attempts: number }> {
   const timeoutMs = opts.timeoutMs ?? 15_000
   const sleep = opts.sleep ?? ((ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)))
-  const deadline = Date.now() + timeoutMs
+  const now = opts.now ?? Date.now
+  const deadline = now() + timeoutMs
   let attempts = 0
   for (;;) {
     const outcome = await post()
     attempts++
-    const busy = outcome.status === 409
-      && outcome.retryAfter !== null
-      && /busy/i.test(outcome.body)
-    if (!busy || Date.now() >= deadline) return { outcome, attempts }
+    if (!isSyntheticBusy(outcome)) return { outcome, attempts }
+    const remaining = deadline - now()
+    if (remaining <= 0) return { outcome, attempts }
     const serverDelayMs = Number(outcome.retryAfter) * 1000
-    const waitMs = Math.min(5000, Math.max(250, Number.isFinite(serverDelayMs) ? serverDelayMs : 1000))
+    const wanted = Number.isFinite(serverDelayMs) ? serverDelayMs : 1000
+    const waitMs = Math.min(5000, Math.max(250, wanted), remaining)
     await sleep(waitMs)
+    if (now() >= deadline) return { outcome, attempts }
   }
+}
+
+/** The request surface the fixture-ownership helpers need;
+ * Playwright's APIRequestContext satisfies it, and deterministic
+ * stubs can too. */
+export interface FixtureRequest {
+  get: (url: string) => Promise<{
+    ok: () => boolean
+    status: () => number
+    json: () => Promise<unknown>
+    text: () => Promise<string>
+  }>
+  post: (url: string, opts: { data: unknown }) => Promise<{
+    ok: () => boolean
+    status: () => number
+    json: () => Promise<unknown>
+    text: () => Promise<string>
+  }>
+}
+
+/**
+ * Delete exactly one owned synthetic fixture (an internal test user
+ * or a directory reviewer) through the preview/confirm manage API,
+ * and VERIFY its absence by readback. Every failure — a non-OK list
+ * read, preview or confirm, or the row surviving the delete — is
+ * thrown, so an unverified cleanup fails the test that owns the
+ * fixture instead of silently accumulating rows on the shared
+ * server. A fixture that is already absent is a no-op.
+ */
+export async function deleteOwnedFixture(
+  request: FixtureRequest,
+  apiBase: string,
+  kind: 'test-users' | 'reviewers',
+  id: number,
+): Promise<void> {
+  const readRows = async (): Promise<Array<{ id: number }>> => {
+    const res = await request.get(`${apiBase}/api/admin/${kind}?probe=${Date.now()}`)
+    if (!res.ok()) throw new Error(`fixture list read failed (${res.status()}) while deleting ${kind}/${id}`)
+    return await res.json() as Array<{ id: number }>
+  }
+  if (!(await readRows()).some(row => row.id === id)) return
+  const preview = await request.post(`${apiBase}/api/admin/${kind}/${id}/manage`, { data: { action: 'delete' } })
+  if (!preview.ok()) throw new Error(`fixture delete preview failed (${preview.status()}) for ${kind}/${id}: ${await preview.text()}`)
+  const confirm = (await preview.json() as { confirm: string }).confirm
+  const done = await request.post(`${apiBase}/api/admin/${kind}/${id}/manage`, { data: { action: 'delete', confirm } })
+  if (!done.ok()) throw new Error(`fixture delete confirm failed (${done.status()}) for ${kind}/${id}: ${await done.text()}`)
+  const deadline = Date.now() + 15_000
+  for (;;) {
+    if (!(await readRows()).some(row => row.id === id)) return
+    if (Date.now() >= deadline) throw new Error(`fixture ${kind}/${id} still present after its delete`)
+    await new Promise(resolve => setTimeout(resolve, 250))
+  }
+}
+
+/**
+ * Run a test body under protected fixture teardown: the cleanup
+ * ALWAYS runs, a cleanup failure fails the test even when the body
+ * passed, and when both fail the thrown error names both, so the
+ * original failure evidence is preserved alongside the cleanup
+ * failure instead of being masked by it.
+ */
+export async function withOwnedFixture<T>(cleanup: () => Promise<void>, body: () => Promise<T>): Promise<T> {
+  let bodyError: unknown
+  let result: T | undefined
+  try {
+    result = await body()
+  } catch (error) {
+    bodyError = error
+  }
+  try {
+    await cleanup()
+  } catch (cleanupError) {
+    if (bodyError !== undefined) {
+      throw new Error(`fixture cleanup failed (${String(cleanupError)}) after the test body had already failed (${String(bodyError)})`)
+    }
+    throw cleanupError
+  }
+  if (bodyError !== undefined) throw bodyError
+  return result as T
 }
 
 /**

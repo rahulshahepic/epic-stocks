@@ -17,7 +17,7 @@ function renderZone(maintenanceActive: boolean | null = false) {
     setFlexiblePayoffActive: vi.fn(),
     onSnapshotChanged: vi.fn(),
     onError: vi.fn(),
-    error: '',
+    onClearError: vi.fn(),
   }
   render(<DangerZone {...props} />)
   return props
@@ -139,7 +139,8 @@ function StatefulZone({ startActive = false }: { startActive?: boolean }) {
         maintenanceActive={active} setMaintenanceActive={setActive}
         epicModeActive={false} setEpicModeActive={() => {}}
         flexiblePayoffActive={false} setFlexiblePayoffActive={() => {}}
-        onSnapshotChanged={() => {}} onError={setError} error={error}
+        onSnapshotChanged={() => {}} onError={setError}
+        onClearError={(message: string) => setError(prev => (prev === message ? '' : prev))}
       />
     </>
   )
@@ -198,5 +199,65 @@ describe('DangerZone against the page contract', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Disable Maintenance' })).toBeInTheDocument())
     expect(screen.getByText('An unrelated failure')).toBeInTheDocument()
     expect(screen.queryByText('Failed to toggle maintenance mode')).not.toBeInTheDocument()
+  })
+})
+
+describe('DangerZone races and focus ownership', () => {
+  function deferred<T>() {
+    let resolve!: (v: T) => void, reject!: (e: unknown) => void
+    const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej })
+    return { promise, resolve, reject }
+  }
+
+  it('a success does not erase an unrelated failure reported while the retry was in flight', async () => {
+    // Regression (fourth review): the clear must be evaluated against
+    // the page error as it stands when the request RESOLVES, not the
+    // value captured when the retry was clicked.
+    const attempt = deferred<{ active: boolean }>()
+    vi.spyOn(api, 'adminSetMaintenance')
+      .mockRejectedValueOnce(new Error('boom'))
+      .mockReturnValueOnce(attempt.promise)
+    render(<StatefulZone />)
+    await userEvent.click(screen.getByRole('button', { name: 'Enable Maintenance' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Confirm enable' }))
+    expect(await screen.findByText('Failed to toggle maintenance mode')).toBeInTheDocument()
+    // Start the retry; it stays in flight.
+    await userEvent.click(screen.getByRole('button', { name: 'Confirm enable' }))
+    // Another section reports its own failure mid-flight.
+    await userEvent.click(screen.getByRole('button', { name: 'Simulate unrelated error' }))
+    expect(screen.getByText('An unrelated failure')).toBeInTheDocument()
+    attempt.resolve({ active: true })
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Disable Maintenance' })).toBeInTheDocument())
+    expect(screen.getByText('An unrelated failure')).toBeInTheDocument()
+  })
+
+  it('a delayed success does not steal focus the admin moved to another control', async () => {
+    const attempt = deferred<{ active: boolean }>()
+    vi.spyOn(api, 'adminSetMaintenance').mockReturnValueOnce(attempt.promise)
+    render(<StatefulZone />)
+    await userEvent.click(screen.getByRole('button', { name: 'Enable Maintenance' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Confirm enable' }))
+    // The request is in flight; the admin tabs away to the Epic Mode
+    // toggle and parks there deliberately.
+    const epic = screen.getByRole('button', { name: 'Enable Epic Mode' })
+    for (let i = 0; i < 12 && document.activeElement !== epic; i++) await userEvent.tab()
+    expect(epic).toHaveFocus()
+    attempt.resolve({ active: true })
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Disable Maintenance' })).toBeInTheDocument())
+    expect(epic).toHaveFocus()
+  })
+
+  it('a delayed failure does not steal focus the admin moved to another control', async () => {
+    const attempt = deferred<{ active: boolean }>()
+    vi.spyOn(api, 'adminSetMaintenance').mockReturnValueOnce(attempt.promise)
+    render(<StatefulZone />)
+    await userEvent.click(screen.getByRole('button', { name: 'Enable Maintenance' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Confirm enable' }))
+    const epic = screen.getByRole('button', { name: 'Enable Epic Mode' })
+    for (let i = 0; i < 12 && document.activeElement !== epic; i++) await userEvent.tab()
+    expect(epic).toHaveFocus()
+    attempt.reject(new Error('boom'))
+    expect(await screen.findByText('Failed to toggle maintenance mode')).toBeInTheDocument()
+    expect(epic).toHaveFocus()
   })
 })

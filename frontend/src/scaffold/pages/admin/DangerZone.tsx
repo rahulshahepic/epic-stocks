@@ -14,7 +14,7 @@ export function DangerZone({
   maintenanceActive, setMaintenanceActive,
   epicModeActive, setEpicModeActive,
   flexiblePayoffActive, setFlexiblePayoffActive,
-  onSnapshotChanged, onError, error,
+  onSnapshotChanged, onError, onClearError,
 }: {
   maintenanceActive: boolean | null
   setMaintenanceActive: (v: boolean) => void
@@ -24,17 +24,27 @@ export function DangerZone({
   setFlexiblePayoffActive: (v: boolean) => void
   onSnapshotChanged: (exists: boolean) => void
   onError: (message: string) => void
-  /** The page's current error text, so a successful retry can clear
-   *  exactly the failure it reported — and never an unrelated one. */
-  error: string
+  /** Clear the page error only if it is still exactly `message` at
+   *  the moment the clear is applied. The parent implements this as a
+   *  functional state update, so the comparison reads the LATEST
+   *  error: a different failure reported by another section while
+   *  this request was in flight is never erased by its success. */
+  onClearError: (message: string) => void
 }) {
   const [maintenanceLoading, setMaintenanceLoading] = useState(false)
   const [maintenanceConfirm, setMaintenanceConfirm] = useState(false)
   const enableButtonRef = useRef<HTMLButtonElement>(null)
   const cancelEnableRef = useRef<HTMLButtonElement>(null)
   const confirmEnableRef = useRef<HTMLButtonElement>(null)
-  const confirmSeenRef = useRef(false)
-  const maintenanceWasLoadingRef = useRef(false)
+
+  // Focus is only ever restored when it would otherwise be lost:
+  // nothing focused, the page body, or a disabled control. Focus the
+  // admin deliberately placed on an enabled control is never stolen.
+  const focusWasLost = () => {
+    const active = document.activeElement
+    return active === null || active === document.body
+      || (active instanceof HTMLElement && active.hasAttribute('disabled'))
+  }
 
   // The page refreshes the authoritative state (category changes,
   // rotation). If maintenance turns on while the confirmation is open,
@@ -50,41 +60,34 @@ export function DangerZone({
   // path). While the prompt is open the opener is disabled, so no
   // repeated activation of it — pointer or keyboard — can reach the
   // enable call; Confirm enable is the only path. Focus enters the
-  // prompt on its safe action (Cancel), never on the destructive one,
-  // and returns to the toggle when the prompt closes, once the toggle
-  // is enabled again.
+  // prompt on its safe action (Cancel), never on the destructive one.
+  // Focus is restored after a close or a settle ONLY when it would
+  // otherwise be lost (focusWasLost): while a request runs, the admin
+  // may deliberately tab to another control, and that placement is
+  // never stolen back. One effect owns every transition so the rules
+  // cannot fight each other.
+  const focusTrackRef = useRef({ confirm: false, loading: false })
   useEffect(() => {
-    if (maintenanceConfirm) {
-      confirmSeenRef.current = true
+    const prev = focusTrackRef.current
+    focusTrackRef.current = { confirm: maintenanceConfirm, loading: maintenanceLoading }
+    if (maintenanceConfirm && !prev.confirm) {
+      // The prompt just opened: focus its safe action.
       cancelEnableRef.current?.focus()
-    } else if (confirmSeenRef.current && !maintenanceLoading) {
-      confirmSeenRef.current = false
-      enableButtonRef.current?.focus()
+    } else if (prev.loading && !maintenanceLoading) {
+      // A request just settled: hand focus back only if it was lost
+      // with the disabled controls — to Confirm enable when a failed
+      // enable left the prompt open, otherwise to the toggle.
+      if (focusWasLost()) {
+        if (maintenanceConfirm) confirmEnableRef.current?.focus()
+        else enableButtonRef.current?.focus()
+      }
+    } else if (!maintenanceConfirm && prev.confirm && !maintenanceLoading) {
+      // The prompt closed without a request (Cancel, or the
+      // authoritative-state reconciliation): return focus to the
+      // toggle when the prompt's removal dropped it.
+      if (focusWasLost()) enableButtonRef.current?.focus()
     }
   }, [maintenanceConfirm, maintenanceLoading])
-
-  // While a maintenance request runs, the toggle and the prompt's
-  // buttons are disabled, and a disabled control drops focus to the
-  // page body. When the request settles, give the focus back: to
-  // Confirm enable when a failed enable left the prompt open, and to
-  // the toggle when the prompt is closed and nothing else took focus.
-  useEffect(() => {
-    if (maintenanceLoading) {
-      maintenanceWasLoadingRef.current = true
-      return
-    }
-    if (!maintenanceWasLoadingRef.current) return
-    maintenanceWasLoadingRef.current = false
-    const active = document.activeElement
-    if (maintenanceConfirm) {
-      // The prompt's controls were disabled for the whole request, so
-      // focus could not have moved deliberately; the admin just
-      // activated Confirm enable, and it gets the focus back.
-      confirmEnableRef.current?.focus()
-    } else if (active === null || active === document.body) {
-      enableButtonRef.current?.focus()
-    }
-  }, [maintenanceLoading, maintenanceConfirm])
 
   /** The opener: opens the confirmation, or disables when on. */
   function handleToggleClick() {
@@ -102,9 +105,10 @@ export function DangerZone({
       setMaintenanceConfirm(false)
       setMaintenanceActive(res.active)
       // A successful attempt clears this attempt's failure from the
-      // page alert — but only that exact failure. If another section
-      // has since reported something else, it stays.
-      if (error === MAINTENANCE_ERROR) onError('')
+      // page alert — atomically, against the latest page state, so a
+      // different failure reported while this request was in flight
+      // (another toggle, another section) is never erased by it.
+      onClearError(MAINTENANCE_ERROR)
     } catch {
       onError(MAINTENANCE_ERROR)
     } finally {

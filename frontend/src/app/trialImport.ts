@@ -89,6 +89,21 @@ export async function discardTrialPreview(): Promise<void> {
   await Promise.all(['trial_draft', 'trial_saved_at', 'trial_preview', 'trial_preview_expired', 'trial_carryover_account', 'trial_carryover_failed', 'trial_carryover_attempted'].map(key => platform.storage.remove(key)))
 }
 
+/**
+ * The cleanup a landed manual import performs — scoped to the
+ * importing account. A manual import supersedes the retained preview
+ * only when the preview is the importer's own (bound to them) or
+ * unbound; a preview bound to a DIFFERENT account is that account's
+ * only copy and survives untouched, and when the importer's identity
+ * cannot be established the stash is left exactly as it is.
+ */
+export async function discardTrialPreviewForImporter(accountEmail: string | null): Promise<void> {
+  const pending = await pendingCarryoverAccount()
+  if (pending && pending !== accountEmail) return
+  if (!pending && !accountEmail) return
+  await discardTrialPreview()
+}
+
 const PENDING_ACCOUNT_KEY = 'trial_carryover_account'
 const FAILED_KEY = 'trial_carryover_failed'
 const ATTEMPTED_KEY = 'trial_carryover_attempted'
@@ -159,20 +174,56 @@ export async function carryoverGate(accountEmail: string | null): Promise<'apply
   return 'apply'
 }
 
+/**
+ * The identity of the position a draft describes, independent of its
+ * prices. Repricing a still-open preview (the current-price control)
+ * re-derives the draft server-side and appends a price, which changes
+ * the serialized payload without changing whose position it is: the
+ * grants and loans are the same rows from the same files. Ownership
+ * and retry state therefore follow this family fingerprint — the
+ * identity fields of the grants and loans — never the raw bytes, so
+ * an edit made through the preview's own controls cannot wash out
+ * the binding. Price fields are excluded precisely because they are
+ * the mutable part. A draft with no grants and no loans has no family
+ * and falls back to exact serialized equality.
+ */
+function draftFamily(draft: Record<string, unknown>): string | null {
+  const rows = (value: unknown, fields: string[]): string[] => {
+    if (!Array.isArray(value)) return []
+    return value.map(row => {
+      const record = (row ?? {}) as Record<string, unknown>
+      return fields.map(f => String(record[f] ?? '')).join('|')
+    }).sort()
+  }
+  const grants = rows(draft.grants, ['year', 'type', 'shares'])
+  const loans = rows(draft.loans, ['loan_number', 'grant_year', 'grant_type', 'loan_type', 'loan_year', 'amount'])
+  if (!grants.length && !loans.length) return null
+  return JSON.stringify({ grants, loans })
+}
+
 /** Stashed before redirecting to sign-in so signup can save it without a re-upload. */
 export async function stashTrialPayload(draft: Record<string, unknown>): Promise<void> {
   const raw = JSON.stringify(draft)
-  const sameDraft = (await platform.storage.get(STORAGE_KEY)) === raw
+  const existingRaw = await platform.storage.get(STORAGE_KEY)
+  let sameDraft = existingRaw === raw
+  if (!sameDraft && existingRaw) {
+    try {
+      const family = draftFamily(draft)
+      sameDraft = family !== null && family === draftFamily(JSON.parse(existingRaw) as Record<string, unknown>)
+    } catch { sameDraft = false }
+  }
   await platform.storage.set(STORAGE_KEY, raw)
   if (await platform.storage.get(STORAGE_KEY) !== raw) throw new Error('Could not keep your preview on this device. Sign in first, then import your files from your account.')
   await platform.storage.set('trial_saved_at', String(Date.now()))
   await platform.storage.remove('trial_preview_expired')
-  // Re-stashing the SAME draft is not a new draft. The signed-out
+  // Re-stashing the SAME draft is not a new draft, and neither is
+  // re-stashing an edit of it made through the preview's own controls
+  // (repricing appends a price to the same position). The signed-out
   // detour re-keeps the still-open preview on its way to the sign-in
   // page, fresh or restored: its owner binding and attempted/failed
-  // stamps describe THIS draft and must survive, or a later sign-in
-  // could pick it up as an unbound, never-attempted draft and apply
-  // it to the wrong account. Only a genuinely different draft
+  // stamps describe THIS position and must survive, or a later
+  // sign-in could pick it up as an unbound, never-attempted draft and
+  // apply it to the wrong account. Only a genuinely different draft
   // supersedes what came before.
   if (!sameDraft) {
     await platform.storage.remove(PENDING_ACCOUNT_KEY)

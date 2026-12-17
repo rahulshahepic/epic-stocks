@@ -1,4 +1,4 @@
-import { discardTrialPreview } from '../trialImport.ts'
+import { discardTrialPreviewForImporter } from '../trialImport.ts'
 import { claimMeasurement, measurementEvent, measurementToken } from '../../scaffold/onboarding.ts'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
@@ -94,10 +94,13 @@ export default function ChangeList({ changes, extra = NO_EXTRA, onApplied, onBus
       await claimMeasurement()
       const token = await measurementToken()
       const result = token ? await api.applyChanges(chosen, preview.confirm, token) : await api.applyChanges(chosen, preview.confirm)
-      // A landed manual import supersedes any retained trial preview:
-      // the person has handled their files, so the stash must not
-      // replay stale additions on a later sign-in.
-      void discardTrialPreview()
+      // A landed manual import supersedes a retained trial preview
+      // of the IMPORTING account only: the person has handled their
+      // files, so their own stash must not replay stale additions on
+      // a later sign-in — but a preview bound to a different account
+      // is that account's only copy and survives.
+      const importer = await api.getMe().catch(() => null)
+      void discardTrialPreviewForImporter(importer?.email ?? null)
       setDone({ source: changes, result })
       onApplied?.(result)
     } catch (e) {

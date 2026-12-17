@@ -94,3 +94,54 @@ it('saveTrialDraft carries the intended account into every operation', async () 
   expect(previewChanges).toHaveBeenCalledWith(expect.anything(), 'owner@example.com')
   expect(applyChanges).toHaveBeenCalledWith(expect.anything(), 'tok', undefined, expect.anything(), 'owner@example.com')
 })
+
+it('repricing the same position preserves its owner and stamps; a different position resets them', async () => {
+  const { bindCarryoverAccount, markCarryoverAttempted, markCarryoverFailed,
+    pendingCarryoverAccount, carryoverWasAttempted, carryoverHasFailed } = await import('../app/trialImport.ts')
+  const draft = {
+    grants: [{ year: 2020, type: 'Purchase', shares: 1000, price: 10 }],
+    loans: [{ loan_number: '100001', grant_year: 2020, grant_type: 'Purchase', loan_type: 'Purchase', loan_year: 2020, amount: 5000 }],
+    prices: [{ effective_date: '2020-01-01', price: 10 }],
+  }
+  await stashTrialPayload(draft)
+  await bindCarryoverAccount('a@example.com')
+  await markCarryoverAttempted()
+  await markCarryoverFailed()
+  // The current-price control re-derives the same files server-side:
+  // a price is appended and the grant's pre-filled basis follows it.
+  // The position is unchanged, so the owner and both stamps survive.
+  await stashTrialPayload({
+    ...draft,
+    grants: [{ year: 2020, type: 'Purchase', shares: 1000, price: 12 }],
+    prices: [...draft.prices, { effective_date: '2026-01-01', price: 12 }],
+  })
+  expect(await pendingCarryoverAccount()).toBe('a@example.com')
+  expect(await carryoverWasAttempted()).toBe(true)
+  expect(await carryoverHasFailed()).toBe(true)
+  // A different position (different shares) is a new draft: it resets.
+  await stashTrialPayload({ ...draft, grants: [{ year: 2020, type: 'Purchase', shares: 2000, price: 10 }] })
+  expect(await pendingCarryoverAccount()).toBeNull()
+  expect(await carryoverWasAttempted()).toBe(false)
+  expect(await carryoverHasFailed()).toBe(false)
+})
+
+it('manual-import cleanup is scoped to the importing account', async () => {
+  const { bindCarryoverAccount, discardTrialPreviewForImporter, pendingCarryoverAccount } = await import('../app/trialImport.ts')
+  const draft = { grants: [{ year: 2020, type: 'Purchase', shares: 1000 }] }
+  // Bound to A: B's manual import leaves A's only copy untouched.
+  await stashTrialPayload(draft)
+  await bindCarryoverAccount('a@example.com')
+  await discardTrialPreviewForImporter('b@example.com')
+  expect(await hasTrialPayload()).toBe(true)
+  expect(await pendingCarryoverAccount()).toBe('a@example.com')
+  // An unverifiable importer leaves it untouched too.
+  await discardTrialPreviewForImporter(null)
+  expect(await hasTrialPayload()).toBe(true)
+  // A's own manual import still clears it.
+  await discardTrialPreviewForImporter('a@example.com')
+  expect(await hasTrialPayload()).toBe(false)
+  // Unbound: the profile's manual import supersedes the stash.
+  await stashTrialPayload(draft)
+  await discardTrialPreviewForImporter('b@example.com')
+  expect(await hasTrialPayload()).toBe(false)
+})

@@ -65,6 +65,7 @@ Failed report updates, deletions and error-log clears show an error without remo
 ![Recovering from a fictional report and error-log request failure](../screenshots/admin-report-retry-light.png)
 
 ![An expanded error log entry with its traceback](../screenshots/admin-error-log-expanded-light-mobile.png)
+![An expanded error log entry with its traceback in dark mode](../screenshots/admin-error-log-expanded-dark-mobile.png)
 
 - **Build version** — a 7-character commit SHA at the bottom of the Admin page confirms exactly which build is running
 
@@ -117,6 +118,7 @@ Admin → **Cloudflare edge** shows sampled firewall action counts (blocked, cha
 
 ![Cloudflare edge firewall counts on a phone](../screenshots/admin-edge-light-mobile.png)
 ![Cloudflare edge firewall counts in dark mode](../screenshots/admin-edge-dark-mobile.png)
+![The Cloudflare edge panel when the summary is not configured](../screenshots/admin-edge-unavailable-light-mobile.png)
 
 ### AI Connections (admin)
 

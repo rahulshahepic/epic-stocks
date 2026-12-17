@@ -55,7 +55,7 @@ function mockApi(...responses: unknown[]) {
     if (url.includes('/api/content')) return new Response('{}', { status: 500 })
     // ChangeList establishes the importing account before applying;
     // that identity read is not part of the queued import sequence.
-    if (url.includes('/api/me')) return new Response(JSON.stringify({ email: 'importer@e2e.test' }), { status: 200 })
+    if (url.includes('/api/me')) return new Response(JSON.stringify({ id: 7, email: 'importer@e2e.test' }), { status: 200 })
     calls.push({ url, body: (init?.body as FormData) ?? null })
     const body = responses[Math.min(i, responses.length - 1)]
     i += 1
@@ -292,7 +292,7 @@ describe('EpicFileImport — current share price', () => {
     let finish!: (response: Response) => void
     // The identity read that now precedes the preview answers at
     // once; the held-open request is the preview itself.
-    vi.mocked(fetch).mockImplementationOnce(async () => new Response(JSON.stringify({ email: 'importer@e2e.test' }), { status: 200 }))
+    vi.mocked(fetch).mockImplementationOnce(async () => new Response(JSON.stringify({ id: 7, email: 'importer@e2e.test' }), { status: 200 }))
     vi.mocked(fetch).mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
     await userEvent.click(await screen.findByRole('button', {name: 'Review and save'}))
     expect(screen.getByLabelText('Current share price')).toBeDisabled()

@@ -455,11 +455,12 @@ test.describe('Screenshots', () => {
 
   test('dashboard preview recovery - light - mobile', async ({ page }) => {
     await authedPage(page, MOBILE, 'light')
-    await page.evaluate((email) => {
+    const bound = String(((await (await page.request.get('/api/me')).json()) as { id: number }).id)
+    await page.evaluate((bound) => {
       sessionStorage.setItem('trial_draft', JSON.stringify({ grants: [{ year: 2022, type: 'Bonus', shares: 100 }], prices: [] }))
       sessionStorage.setItem('trial_saved_at', String(Date.now()))
-      sessionStorage.setItem('trial_carryover_account', email)
-    }, EMAIL)
+      sessionStorage.setItem('trial_carryover_account', bound)
+    }, bound)
     await page.goto(BASE)
     const alert = page.getByRole('alert').filter({ has: page.getByRole('button', { name: 'Retry saving my preview' }) })
     await expect(alert).toBeVisible()

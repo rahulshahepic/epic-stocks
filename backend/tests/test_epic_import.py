@@ -1708,12 +1708,15 @@ def test_draft_changes_refuses_a_mismatched_expected_account(client):
     """Deriving a draft's changes for the wrong account is refused by
     the endpoint itself; the owning account derives normally."""
     register_user(client, email="owner@example.com")
+    owner_id = str(client.get("/api/me").json()["id"])
     draft = {"grants": [{"year": 2026, "type": "Purchase", "shares": 100,
                          "price": 2.0, "vest_start": "2027-09-30", "periods": 4,
                          "exercise_date": "2026-11-30", "loans": []}],
              "prices": [], "sales": []}
-    r = client.post("/api/epic-import/changes", json={"draft": draft, "expected_account": "other@example.com"})
+    r = client.post("/api/epic-import/changes", json={"draft": draft, "expected_account": "999999"})
     assert r.status_code == 409
-    ok = client.post("/api/epic-import/changes", json={"draft": draft, "expected_account": "owner@example.com"})
+    r = client.post("/api/epic-import/changes", json={"draft": draft, "expected_account": "OWNER@example.com"})
+    assert r.status_code == 409
+    ok = client.post("/api/epic-import/changes", json={"draft": draft, "expected_account": owner_id})
     assert ok.status_code == 200
     assert ok.json()["changes"]

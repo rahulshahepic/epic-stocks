@@ -319,7 +319,7 @@ def _analyze(
 class DraftChangesRequest(BaseModel):
     draft: dict
     # See ChangeSet.expected_account: the operation itself re-checks
-    # the intended account when the caller established one.
+    # the intended account ID when the caller established one.
     expected_account: str | None = None
 
 
@@ -329,7 +329,7 @@ def changes_for_draft(body: DraftChangesRequest, user: User = Depends(get_curren
     """The edits a draft implies for this account — for a draft kept from an
     earlier step, such as a preview made before signing in."""
     if (body.expected_account is not None
-            and body.expected_account.lower() != user.email.lower()):
+            and body.expected_account != str(user.id)):
         raise HTTPException(
             status_code=409,
             detail="This draft was prepared for a different account; nothing was derived.")

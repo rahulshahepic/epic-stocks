@@ -101,18 +101,18 @@ export default function AuthCallback() {
         // leaves the stash untouched for its owner. A stash that
         // already failed once is not replayed either — it waits for
         // its owner's explicit dashboard retry.
-        let accountEmail: string | null = null
-        try { accountEmail = (await api.getMe()).email } catch { /* identity unestablished */ }
-        const gate = await carryoverGate(accountEmail)
-        if (gate === 'apply' && accountEmail) {
+        let accountId: string | null = null
+        try { accountId = String((await api.getMe()).id) } catch { /* identity unestablished */ }
+        const gate = await carryoverGate(accountId)
+        if (gate === 'apply' && accountId) {
           // The gate only returns 'apply' for an established identity:
           // bind the attempt to this account before any write, so an
           // ambiguous result is always attributable to its owner, and
           // a failed attempt is never an unbound draft other accounts
           // could pick up.
-          await bindCarryoverAccount(accountEmail)
+          await bindCarryoverAccount(accountId)
           try {
-            await saveTrialDraft(trialDraft, accountEmail)
+            await saveTrialDraft(trialDraft, accountId)
           } catch {
             publicUsage('preview_save_failed')
             void measurementEvent('carryover_failed')

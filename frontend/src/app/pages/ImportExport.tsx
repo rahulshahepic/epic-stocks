@@ -258,13 +258,17 @@ export default function ImportExport() {
     // the cleanup below acts on the account the server verified as
     // the writer — never a lookup made after the fact, which a
     // session switch in another tab could misattribute.
-    let importerEmail: string | null = null
-    try { importerEmail = (await apiFetch<{ email: string }>('/api/me', {}, '')).email } catch { /* identity unestablished */ }
+    let importerId: string | null = null
+    try { importerId = String((await apiFetch<{ id: number }>('/api/me', {}, '')).id) } catch { /* identity unestablished */ }
     try {
       const form = new FormData()
       form.append('file', file)
+      // The expected account travels in the multipart body, never
+      // the URL: request targets land in server access logs, and an
+      // account identity must not.
+      if (importerId) form.append('expected_account', importerId)
       const data = await apiFetch<ImportResult>(
-        `/api/import/excel?generate_payoff_sales=${genPayoffSales}${importerEmail ? `&expected_account=${encodeURIComponent(importerEmail)}` : ''}`,
+        `/api/import/excel?generate_payoff_sales=${genPayoffSales}`,
         { method: 'POST', body: form },
         'Import failed',
       )
@@ -273,7 +277,7 @@ export default function ImportExport() {
       // A landed manual import supersedes a retained trial preview
       // of the importing account only; another account's bound
       // preview is its only copy and survives.
-      void discardTrialPreviewForImporter(importerEmail)
+      void discardTrialPreviewForImporter(importerId)
       setFailedImport(null)
       void loadBackups()
     } catch (e: unknown) {

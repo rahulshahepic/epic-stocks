@@ -114,7 +114,7 @@ function CarryoverRecovery({ onRecovered, onDiscarded }: { onRecovered: (outcome
       // an unverifiable one — submits nothing and keeps the draft.
       const me = await api.getMe().catch(() => null)
       const pending = await pendingCarryoverAccount()
-      if (!me || pending !== me.email) {
+      if (!me || pending !== String(me.id)) {
         setError('We couldn’t verify that this preview belongs to the signed-in account, so nothing was saved. It’s still on this device for its account.')
         setBusy(false)
         return
@@ -123,7 +123,7 @@ function CarryoverRecovery({ onRecovered, onDiscarded }: { onRecovered: (outcome
       if (!draft) { onDiscarded(); return }
       // Report the save's real outcome — saved, partial, review-only or
       // already-matched — never a blanket 'saved'.
-      const outcome = await saveTrialDraft(draft, me.email)
+      const outcome = await saveTrialDraft(draft, String(me.id))
       onRecovered(outcome)
     } catch {
       setError('That still didn’t save. You can discard the preview, or import the files from the Import page instead.')
@@ -139,7 +139,7 @@ function CarryoverRecovery({ onRecovered, onDiscarded }: { onRecovered: (outcome
     // identity leaves the stash exactly as it is.
     const me = await api.getMe().catch(() => null)
     const pending = await pendingCarryoverAccount()
-    if (pending && (!me || pending !== me.email)) {
+    if (pending && (!me || pending !== String(me.id))) {
       setError('We couldn’t verify that this preview belongs to the signed-in account, so it wasn’t discarded. It’s still on this device for its account.')
       setBusy(false)
       return
@@ -196,21 +196,21 @@ export default function Dashboard() {
   // is bound to. A failed draft with no binding is never offered here:
   // it cannot be attributed to this account, and offering it would
   // hand one account's preview to whoever happens to be signed in.
-  const myEmail = me?.email
+  const myAccountId = me?.id != null ? String(me.id) : null
   useEffect(() => {
-    if (vid || !myEmail) return
+    if (vid || !myAccountId) return
     let active = true
     void (async () => {
       const pending = await pendingCarryoverAccount()
       const present = await hasTrialPayload()
       if (!active || !present) return
-      if (pending === myEmail) {
+      if (pending === myAccountId) {
         setCarryover(prev => prev || 'failed')
         setCarryoverRecoverable(true)
       }
     })()
     return () => { active = false }
-  }, [vid, myEmail])
+  }, [vid, myAccountId])
 
   // When the recovery controls are replaced by the outcome status,
   // focus moves to that status so keyboard and screen-reader users

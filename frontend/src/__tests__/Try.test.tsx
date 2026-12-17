@@ -144,7 +144,7 @@ describe('Try — restored preview ownership', () => {
   }
 
   it('does not restore a preview bound to a different account', async () => {
-    seedRestored('owner@example.com')
+    seedRestored('8')
     mockIdentity('someone-else@example.com')
     renderTry()
     // The upload stage settles with no sign of the owner's preview.
@@ -154,7 +154,7 @@ describe('Try — restored preview ownership', () => {
   })
 
   it('does not restore a bound preview when identity cannot be established', async () => {
-    seedRestored('owner@example.com')
+    seedRestored('7')
     mockIdentity(null)
     renderTry()
     expect(await screen.findByRole('button', { name: 'See my numbers' })).toBeVisible()
@@ -162,7 +162,7 @@ describe('Try — restored preview ownership', () => {
   })
 
   it('restores a preview bound to the signed-in account itself', async () => {
-    seedRestored('owner@example.com')
+    seedRestored('7')
     mockIdentity('owner@example.com')
     renderTry()
     expect(await screen.findByRole('button', { name: 'Save & sign up' })).toBeVisible()
@@ -174,7 +174,7 @@ describe('Try — restored preview ownership', () => {
     // to a different account in another tab. Saving from the original
     // tab must not submit the owner's draft to the new account, nor
     // rebind it.
-    seedRestored('owner@example.com')
+    seedRestored('7')
     let switched = false
     const calls: string[] = []
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
@@ -183,7 +183,7 @@ describe('Try — restored preview ownership', () => {
       if (url.includes('/api/config')) return new Response(JSON.stringify({}), { status: 200 })
       if (url.includes('/api/me')) {
         const email = switched ? 'someone-else@example.com' : 'owner@example.com'
-        return new Response(JSON.stringify({ id: 7, email, name: 'Owner', is_admin: false, is_content_admin: false }), { status: 200 })
+        return new Response(JSON.stringify({ id: switched ? 8 : 7, email, name: 'Owner', is_admin: false, is_content_admin: false }), { status: 200 })
       }
       if (url.includes('/api/onboarding/')) return new Response(JSON.stringify({ token: null }), { status: 200 })
       if (url.includes('/api/product-usage/')) return new Response(null, { status: 204 })
@@ -200,7 +200,7 @@ describe('Try — restored preview ownership', () => {
     expect(await screen.findByText(/belongs to a different account/i)).toBeVisible()
     expect(calls.some(u => u.includes('/api/epic-import/changes'))).toBe(false)
     expect(calls.some(u => u.includes('/api/changes/apply'))).toBe(false)
-    expect(sessionStorage.getItem('trial_carryover_account')).toBe('owner@example.com')
+    expect(sessionStorage.getItem('trial_carryover_account')).toBe('7')
     expect(sessionStorage.getItem('trial_draft')).toBe(JSON.stringify(CLEAN.draft))
   })
 
@@ -226,7 +226,7 @@ describe('Try — restored preview ownership', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Save & sign up' }))
     await waitFor(() => expect(sessionStorage.getItem('trial_carryover_failed')).toBe('1'))
     expect(sessionStorage.getItem('trial_carryover_attempted')).toBe('1')
-    expect(sessionStorage.getItem('trial_carryover_account')).toBe('owner@example.com')
+    expect(sessionStorage.getItem('trial_carryover_account')).toBe('7')
     expect(sessionStorage.getItem('trial_draft')).toBe(JSON.stringify(CLEAN.draft))
   })
 
@@ -234,12 +234,12 @@ describe('Try — restored preview ownership', () => {
     // Regression (third review): the signed-out branch stashed the
     // draft, and stashing cleared the binding — leaving the owner's
     // draft unbound for whoever signed in next.
-    seedRestored('owner@example.com')
+    seedRestored('7')
     mockIdentity('owner@example.com')
     renderTry()
     await userEvent.click(await screen.findByRole('button', { name: 'Save & sign up' }))
     await waitFor(() => expect(sessionStorage.getItem('trial_preview')).not.toBeNull())
-    expect(sessionStorage.getItem('trial_carryover_account')).toBe('owner@example.com')
+    expect(sessionStorage.getItem('trial_carryover_account')).toBe('7')
     expect(sessionStorage.getItem('trial_draft')).toBe(JSON.stringify(CLEAN.draft))
   })
 
@@ -267,7 +267,7 @@ describe('Try — restored preview ownership', () => {
     renderTry()
     await upload()
     await userEvent.click(await screen.findByRole('button', { name: 'Save & sign up' }))
-    await waitFor(() => expect(sessionStorage.getItem('trial_carryover_account')).toBe('a@example.com'))
+    await waitFor(() => expect(sessionStorage.getItem('trial_carryover_account')).toBe('7'))
     expect(sessionStorage.getItem('trial_carryover_attempted')).toBe('1')
     expect(sessionStorage.getItem('trial_carryover_failed')).toBe('1')
     expect(applyCalls).toBe(1)
@@ -276,7 +276,7 @@ describe('Try — restored preview ownership', () => {
     document.cookie = 'auth_hint=; Max-Age=0; path=/'
     await userEvent.click(screen.getByRole('button', { name: 'Save & sign up' }))
     await waitFor(() => expect(sessionStorage.getItem('trial_preview')).not.toBeNull())
-    expect(sessionStorage.getItem('trial_carryover_account')).toBe('a@example.com')
+    expect(sessionStorage.getItem('trial_carryover_account')).toBe('7')
     expect(sessionStorage.getItem('trial_carryover_attempted')).toBe('1')
     expect(sessionStorage.getItem('trial_carryover_failed')).toBe('1')
     expect(sessionStorage.getItem('trial_draft')).toBe(JSON.stringify(CLEAN.draft))

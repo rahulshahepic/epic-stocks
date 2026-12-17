@@ -464,9 +464,9 @@ export default function Try() {
       // established — it stays untouched and unrestored.
       const pending = await pendingCarryoverAccount()
       if (pending) {
-        let email: string | null = null
-        try { email = (await api.getMe()).email } catch { /* identity unestablished */ }
-        if (!email || email !== pending) return
+        let accountId: string | null = null
+        try { accountId = String((await api.getMe()).id) } catch { /* identity unestablished */ }
+        if (!accountId || accountId !== pending) return
       }
       const raw = await platform.storage.get('trial_preview')
       if (!raw || !active) return
@@ -542,16 +542,16 @@ export default function Try() {
         // write. If the account cannot be established, the save is not
         // attempted at all — an unverified identity never gets a write.
         const me = await api.getMe().catch(() => { throw new Error('We could not verify your account just now. Your preview is still here; try saving again in a moment.') })
-        if (priorBinding && priorBinding !== me.email) {
+        if (priorBinding && priorBinding !== String(me.id)) {
           throw new Error('This preview belongs to a different account. It is still saved on this device for that account; sign in with it to save the preview.')
         }
         // Keep the durable copy until the save lands: stash first, and
         // saveTrialDraft clears the stash only on success, so a failed
         // save leaves this exact draft recoverable instead of losing it.
         await stashTrialPayload(result.draft, lineageRef.current ?? undefined)
-        await bindCarryoverAccount(me.email)
+        await bindCarryoverAccount(String(me.id))
         attemptBound = true
-        await saveTrialDraft(result.draft, me.email)
+        await saveTrialDraft(result.draft, String(me.id))
         navigate('/')
       } else {
         await stashTrialPayload(result.draft, lineageRef.current ?? undefined)

@@ -664,7 +664,7 @@ describe('Dashboard — trial carryover recovery', () => {
 
   it('offers retry and discard for a retained failed preview, and discard clears it', async () => {
     mockEmptyAccount()
-    seedStash('owner@example.com')
+    seedStash('7')
     renderDashboard()
     const discard = await screen.findByRole('button', { name: 'Discard the preview' })
     expect(screen.getByRole('button', { name: 'Retry saving my preview' })).toBeVisible()
@@ -685,18 +685,18 @@ describe('Dashboard — trial carryover recovery', () => {
       if (url.includes('/api/me')) return new Response(JSON.stringify({ id: 9, email: 'someone-else@example.com', name: 'Other', is_admin: false, is_content_admin: false }), { status: 200 })
       return original(input, init)
     })
-    seedStash('owner@example.com')
+    seedStash('7')
     renderDashboard()
     await userEvent.click(await screen.findByRole('button', { name: 'Discard the preview' }))
     expect(await screen.findByText(/wasn’t discarded/)).toBeVisible()
     expect(sessionStorage.getItem('trial_draft')).toBe(JSON.stringify(DRAFT))
-    expect(sessionStorage.getItem('trial_carryover_account')).toBe('owner@example.com')
+    expect(sessionStorage.getItem('trial_carryover_account')).toBe('7')
     expect(screen.getByRole('button', { name: 'Discard the preview' })).toBeVisible()
   })
 
   it('retry saves the retained preview and clears the stash', async () => {
     mockEmptyAccount()
-    seedStash('owner@example.com')
+    seedStash('7')
     renderDashboard()
     await userEvent.click(await screen.findByRole('button', { name: 'Retry saving my preview' }))
     await waitFor(() => expect(sessionStorage.getItem('trial_draft')).toBeNull())
@@ -735,7 +735,7 @@ describe('Dashboard — trial carryover recovery', () => {
       if (url.includes('/api/tips')) return json([])
       return new Response('Not found', { status: 404 })
     })
-    seedStash('owner@example.com')
+    seedStash('7')
     sessionStorage.setItem('trial_carryover_failed', '1')
     renderDashboard()
     await userEvent.click(await screen.findByRole('button', { name: 'Retry saving my preview' }))
@@ -763,7 +763,7 @@ describe('Dashboard — trial carryover recovery', () => {
       if (url.includes('/api/tips')) return json([])
       return new Response('Not found', { status: 404 })
     })
-    seedStash('owner@example.com')
+    seedStash('7')
     sessionStorage.setItem('trial_carryover_failed', '1')
     renderDashboard()
     await userEvent.click(await screen.findByRole('button', { name: 'Retry saving my preview' }))
@@ -789,7 +789,7 @@ describe('Dashboard — trial carryover recovery', () => {
       if (url.includes('/api/tips')) return json([])
       return new Response('Not found', { status: 404 })
     })
-    seedStash('owner@example.com')
+    seedStash('7')
     sessionStorage.setItem('trial_carryover_failed', '1')
     renderDashboard()
     await userEvent.click(await screen.findByRole('button', { name: 'Retry saving my preview' }))
@@ -824,7 +824,7 @@ describe('Dashboard — trial carryover recovery', () => {
       const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 })
       if (url.includes('/api/me')) {
         const email = switched ? 'someone-else@example.com' : 'owner@example.com'
-        return json({ id: 7, email, name: 'Owner', is_admin: false, is_content_admin: false })
+        return json({ id: switched ? 9 : 7, email, name: 'Owner', is_admin: false, is_content_admin: false })
       }
       if (url.includes('/api/epic-import/changes')) return json({ changes: [{ kind: 'grant', action: 'create', values: { year: 2022 } }], findings: [], blocked: false })
       if (url.includes('/api/changes/preview')) return json({ applied: false, confirm: 'tok', changes: [], position_before: {}, position_after: {} })
@@ -839,7 +839,7 @@ describe('Dashboard — trial carryover recovery', () => {
       if (url.includes('/api/tips')) return json([])
       return new Response('Not found', { status: 404 })
     })
-    seedStash('owner@example.com')
+    seedStash('7')
     renderDashboard()
     const retry = await screen.findByRole('button', { name: 'Retry saving my preview' })
     switched = true
@@ -848,7 +848,7 @@ describe('Dashboard — trial carryover recovery', () => {
     expect(calls.some(u => u.includes('/api/epic-import/changes'))).toBe(false)
     expect(calls.some(u => u.includes('/api/changes/apply'))).toBe(false)
     expect(sessionStorage.getItem('trial_draft')).toBe(JSON.stringify(DRAFT))
-    expect(sessionStorage.getItem('trial_carryover_account')).toBe('owner@example.com')
+    expect(sessionStorage.getItem('trial_carryover_account')).toBe('7')
     expect(screen.getByRole('button', { name: 'Retry saving my preview' })).toBeVisible()
   })
 

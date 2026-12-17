@@ -15,11 +15,14 @@ router = APIRouter(prefix="/api/changes", tags=["changes"])
 class ChangeSet(InputModel):
     changes: list[dict]
     confirm: str | None = None
-    # The account this change set was prepared for, when the caller
-    # established one (the trial carryover). The session cookie is
-    # shared across tabs, so a caller's earlier identity check cannot
-    # bind the write itself; the operation re-checks the intended
-    # account against the account actually making this request.
+    # The immutable account ID this change set was prepared for, when
+    # the caller established one (the trial carryover). The session
+    # cookie is shared across tabs, so a caller's earlier identity
+    # check cannot bind the write itself; the operation re-checks the
+    # intended account against the account actually making this
+    # request. An email is not an identity here: addresses can change
+    # on login and case-variant addresses can be distinct accounts,
+    # so the binding is the account ID from /api/me, never an email.
     expected_account: str | None = None
     onboarding_token: str | None = Field(default=None, max_length=48)
     from_trial: bool = False
@@ -27,7 +30,7 @@ class ChangeSet(InputModel):
 
 def _require_expected_account(body: ChangeSet, user: User):
     if (body.expected_account is not None
-            and body.expected_account.lower() != user.email.lower()):
+            and body.expected_account != str(user.id)):
         raise HTTPException(
             status_code=409,
             detail={"message": "This change set was prepared for a different account; nothing was saved.", "index": None})

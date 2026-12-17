@@ -173,10 +173,10 @@ describe('AuthCallback', () => {
     renderCallback()
 
     await waitFor(() => expect(navigate).toHaveBeenCalledWith('/', { replace: true }))
-    expect(draftChanges).toHaveBeenCalledWith(draft, 'new@example.com')
+    expect(draftChanges).toHaveBeenCalledWith(draft, '7')
     // Only additions: an account that already had data keeps every row it had.
-    expect(preview).toHaveBeenCalledWith([ADD_GRANT], 'new@example.com')
-    expect(apply).toHaveBeenCalledWith([ADD_GRANT], 'tok', undefined, true, 'new@example.com')
+    expect(preview).toHaveBeenCalledWith([ADD_GRANT], '7')
+    expect(apply).toHaveBeenCalledWith([ADD_GRANT], 'tok', undefined, true, '7')
     expect(await platform.storage.get('trial_draft')).toBeNull()
   })
 
@@ -281,14 +281,14 @@ describe('AuthCallback', () => {
     const draft = { grants: [{ year: 2022, type: 'Bonus', shares: 100 }], prices: [] }
     await platform.storage.set('trial_draft', JSON.stringify(draft))
     await platform.storage.set('trial_saved_at', String(Date.now()))
-    await platform.storage.set('trial_carryover_account', 'owner@example.com')
+    await platform.storage.set('trial_carryover_account', '7')
 
     renderCallback()
     await waitFor(() => expect(navigate).toHaveBeenCalledWith('/', { replace: true }))
     expect(draftChanges).not.toHaveBeenCalled()
     expect(apply).not.toHaveBeenCalled()
     expect(await platform.storage.get('trial_draft')).toBe(JSON.stringify(draft))
-    expect(await platform.storage.get('trial_carryover_account')).toBe('owner@example.com')
+    expect(await platform.storage.get('trial_carryover_account')).toBe('7')
     expect(await platform.storage.get('trial_carryover_result')).toBeNull()
   })
 
@@ -298,7 +298,7 @@ describe('AuthCallback', () => {
     await seedPendingLogin('st-1')
     await platform.storage.set('trial_draft', JSON.stringify({ grants: [] }))
     await platform.storage.set('trial_saved_at', String(Date.now() - 31 * 60000))
-    await platform.storage.set('trial_carryover_account', 'owner@example.com')
+    await platform.storage.set('trial_carryover_account', '7')
     await platform.storage.set('trial_carryover_failed', '1')
     renderCallback()
     await waitFor(() => expect(navigate).toHaveBeenCalledWith('/', { replace: true }))
@@ -319,7 +319,7 @@ describe('AuthCallback', () => {
 
     renderCallback()
     await waitFor(() => expect(navigate).toHaveBeenCalledWith('/', { replace: true }))
-    expect(await platform.storage.get('trial_carryover_account')).toBe('owner@example.com')
+    expect(await platform.storage.get('trial_carryover_account')).toBe('7')
     expect(await platform.storage.get('trial_carryover_failed')).toBe('1')
     expect(await platform.storage.get('trial_draft')).toBe(JSON.stringify(draft))
     expect(await platform.storage.get('trial_carryover_result')).toBe('failed')
@@ -334,7 +334,7 @@ describe('AuthCallback', () => {
     const draft = { grants: [{ year: 2022, type: 'Bonus', shares: 100 }], prices: [] }
     await platform.storage.set('trial_draft', JSON.stringify(draft))
     await platform.storage.set('trial_saved_at', String(Date.now()))
-    await platform.storage.set('trial_carryover_account', 'owner@example.com')
+    await platform.storage.set('trial_carryover_account', '7')
 
     renderCallback()
     await waitFor(() => expect(navigate).toHaveBeenCalledWith('/', { replace: true }))
@@ -342,7 +342,7 @@ describe('AuthCallback', () => {
     // The owner's recovery copy is untouched, and no failure is recorded
     // against this account.
     expect(await platform.storage.get('trial_draft')).toBe(JSON.stringify(draft))
-    expect(await platform.storage.get('trial_carryover_account')).toBe('owner@example.com')
+    expect(await platform.storage.get('trial_carryover_account')).toBe('7')
     expect(await platform.storage.get('trial_carryover_result')).toBeNull()
   })
 
@@ -362,7 +362,7 @@ describe('AuthCallback', () => {
     const draft = { grants: [{ year: 2022, type: 'Bonus', shares: 100 }], prices: [] }
     await platform.storage.set('trial_draft', JSON.stringify(draft))
     await platform.storage.set('trial_saved_at', String(Date.now()))
-    await platform.storage.set('trial_carryover_account', 'owner@example.com')
+    await platform.storage.set('trial_carryover_account', '7')
     await platform.storage.set('trial_carryover_failed', '1')
 
     renderCallback()
@@ -370,7 +370,7 @@ describe('AuthCallback', () => {
     expect(draftChanges).not.toHaveBeenCalled()
     expect(apply).not.toHaveBeenCalled()
     expect(await platform.storage.get('trial_draft')).toBe(JSON.stringify(draft))
-    expect(await platform.storage.get('trial_carryover_account')).toBe('owner@example.com')
+    expect(await platform.storage.get('trial_carryover_account')).toBe('7')
     expect(await platform.storage.get('trial_carryover_result')).toBe('failed')
   })
 
@@ -425,7 +425,7 @@ describe('AuthCallback', () => {
     expect(await platform.storage.get('trial_carryover_attempted')).toBe('1')
     expect(await platform.storage.get('trial_carryover_failed')).toBe('1')
     // The failed attempt is bound to the account that attempted it.
-    expect(await platform.storage.get('trial_carryover_account')).toBe('owner@example.com')
+    expect(await platform.storage.get('trial_carryover_account')).toBe('7')
     expect(await platform.storage.get('trial_draft')).toBe(JSON.stringify(draft))
     first.unmount()
     navigate.mockClear()

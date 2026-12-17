@@ -97,13 +97,18 @@ export async function discardTrialPreview(): Promise<void> {
  * only copy and survives untouched, and when the importer's identity
  * cannot be established the stash is left exactly as it is.
  */
-export async function discardTrialPreviewForImporter(accountEmail: string | null): Promise<void> {
+export async function discardTrialPreviewForImporter(accountId: string | null): Promise<void> {
   const pending = await pendingCarryoverAccount()
-  if (pending && pending !== accountEmail) return
-  if (!pending && !accountEmail) return
+  if (pending && pending !== accountId) return
+  if (!pending && !accountId) return
   await discardTrialPreview()
 }
 
+// The retained owner binding: the account's immutable ID from
+// /api/me, never its email (addresses change, and case-variant
+// addresses can be distinct accounts). A legacy email-shaped
+// binding simply never matches a current ID, so old stashes fail
+// closed — unrestored, unapplied, undiscarded — until they expire.
 const PENDING_ACCOUNT_KEY = 'trial_carryover_account'
 const FAILED_KEY = 'trial_carryover_failed'
 const ATTEMPTED_KEY = 'trial_carryover_attempted'
@@ -166,10 +171,10 @@ export async function markCarryoverAttempted(): Promise<void> {
  *   identity never gets a write, so this fails closed and leaves the
  *   stash and its binding untouched.
  */
-export async function carryoverGate(accountEmail: string | null): Promise<'apply' | 'wait' | 'blocked'> {
+export async function carryoverGate(accountId: string | null): Promise<'apply' | 'wait' | 'blocked'> {
   const pending = await pendingCarryoverAccount()
-  if (pending && pending !== accountEmail) return 'blocked'
-  if (!pending && !accountEmail) return 'blocked'
+  if (pending && pending !== accountId) return 'blocked'
+  if (!pending && !accountId) return 'blocked'
   if (await carryoverWasAttempted() || await carryoverHasFailed()) return 'wait'
   return 'apply'
 }

@@ -89,10 +89,10 @@ it('saveTrialDraft carries the intended account into every operation', async () 
   const applyChanges = vi.spyOn(api, 'applyChanges').mockResolvedValue({
     applied: true, changes: [], position_before: {}, position_after: {},
   } as never)
-  await saveTrialDraft({ grants: [] }, 'owner@example.com')
-  expect(draftChanges).toHaveBeenCalledWith({ grants: [] }, 'owner@example.com')
-  expect(previewChanges).toHaveBeenCalledWith(expect.anything(), 'owner@example.com')
-  expect(applyChanges).toHaveBeenCalledWith(expect.anything(), 'tok', undefined, expect.anything(), 'owner@example.com')
+  await saveTrialDraft({ grants: [] }, '101')
+  expect(draftChanges).toHaveBeenCalledWith({ grants: [] }, '101')
+  expect(previewChanges).toHaveBeenCalledWith(expect.anything(), '101')
+  expect(applyChanges).toHaveBeenCalledWith(expect.anything(), 'tok', undefined, expect.anything(), '101')
 })
 
 it('the preview lineage, not its content, decides whether owner and stamps survive a re-stash', async () => {

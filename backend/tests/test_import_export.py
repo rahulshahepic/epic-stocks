@@ -31,31 +31,43 @@ def test_import_fixture(client):
     assert data["loans"] == 21
 
 
-def test_import_expected_account_mismatch_refused_before_any_write(client):
-    """An import naming a different expected account is refused (409)
-    before backups, deletions or writes; the matching account imports."""
-    register_user(client, "owner@test.com")
+def test_import_expected_account_mismatch_refused_before_any_write(client, make_client):
+    """An import naming a different expected account ID is refused
+    (409) before backups, deletions or writes; the binding travels in
+    the multipart body (never the URL) and is the immutable account
+    ID — an email is not accepted, and a distinct account whose
+    address differs only by case cannot pass the owner's guard."""
+    register_user(client, "Owner@test.com")
+    owner_id = str(client.get("/api/me").json()["id"])
     client.post("/api/prices", json={"effective_date": "2020-01-01", "price": 99.99})
     backups_before = client.get("/api/import/backups").json()
 
-    with open(FIXTURE, "rb") as f:
-        resp = client.post(
-            "/api/import/excel?expected_account=other@test.com",
-            files={"file": ("fixture.xlsx", f, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
-        )
-    assert resp.status_code == 409
+    def post_import(c, expected):
+        with open(FIXTURE, "rb") as f:
+            return c.post(
+                "/api/import/excel",
+                files={"file": ("fixture.xlsx", f, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+                data={"expected_account": expected},
+            )
+
+    assert post_import(client, "999999").status_code == 409
+    assert post_import(client, "Owner@test.com").status_code == 409
     # Nothing was written, replaced or backed up.
     prices = client.get("/api/prices").json()
     assert len(prices) == 1 and prices[0]["price"] == 99.99
     assert client.get("/api/grants").json() == []
     assert client.get("/api/import/backups").json() == backups_before
 
-    with open(FIXTURE, "rb") as f:
-        resp = client.post(
-            "/api/import/excel?expected_account=owner@test.com",
-            files={"file": ("fixture.xlsx", f, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
-        )
-    assert resp.status_code == 201
+    # The case-variant account is a different account: the shared
+    # session swapped to it, the owner's ID still refuses it, and its
+    # own data and backup list stay untouched.
+    with make_client("owner@test.com") as other:
+        assert str(other.get("/api/me").json()["id"]) != owner_id
+        assert post_import(other, owner_id).status_code == 409
+        assert other.get("/api/grants").json() == []
+        assert other.get("/api/import/backups").json() == []
+
+    assert post_import(client, owner_id).status_code == 201
     assert len(client.get("/api/grants").json()) == 12
 
 

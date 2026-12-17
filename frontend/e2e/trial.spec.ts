@@ -158,6 +158,7 @@ test.describe('Signed-in trial carryover', () => {
     const email = `carry-retry-${info.retry}@e2e.test`
     try {
       await loginAs(page, email, 'Carry Retry')
+      const bound = String(((await (await page.request.get('/api/me')).json()) as { id: number }).id)
       await page.route('**/api/changes/apply', route => route.fulfill({
         status: 500, contentType: 'application/json', body: '{"detail":"apply exploded"}',
       }))
@@ -168,7 +169,7 @@ test.describe('Signed-in trial carryover', () => {
       await expect.poll(
         () => page.evaluate(() => sessionStorage.getItem('trial_carryover_account')),
         { timeout: 20_000 },
-      ).toBe(email)
+      ).toBe(bound)
       expect(await page.evaluate(() => sessionStorage.getItem('trial_draft'))).not.toBeNull()
       expect(await grantCount(page)).toBe(0)
 
@@ -272,6 +273,7 @@ test.describe('Signed-in trial carryover', () => {
     const emailB = `carry-reprice-b-${info.retry}-${Date.now()}@e2e.test`
     try {
       await loginAs(page, emailA, 'Carry Reprice A')
+      const idA = String(((await (await page.request.get('/api/me')).json()) as { id: number }).id)
       // Fail A's save at draft derivation.
       await page.route('**/api/epic-import/changes', route => route.fulfill({
         status: 500, contentType: 'application/json', body: '{"detail":"derive exploded"}',
@@ -282,7 +284,7 @@ test.describe('Signed-in trial carryover', () => {
         () => page.evaluate(() => sessionStorage.getItem('trial_carryover_failed')),
         { timeout: 20_000 },
       ).toBe('1')
-      expect(await page.evaluate(() => sessionStorage.getItem('trial_carryover_account'))).toBe(emailA)
+      expect(await page.evaluate(() => sessionStorage.getItem('trial_carryover_account'))).toBe(idA)
       expect(await page.evaluate(() => sessionStorage.getItem('trial_carryover_attempted'))).toBe('1')
       await page.unroute('**/api/epic-import/changes')
 
@@ -299,7 +301,7 @@ test.describe('Signed-in trial carryover', () => {
       await page.getByRole('button', { name: 'Save & sign up' }).click()
       await expect(page).toHaveURL(/\/login$/, { timeout: 20_000 })
       // The regression: ownership and both stamps survive the reprice.
-      expect(await page.evaluate(() => sessionStorage.getItem('trial_carryover_account'))).toBe(emailA)
+      expect(await page.evaluate(() => sessionStorage.getItem('trial_carryover_account'))).toBe(idA)
       expect(await page.evaluate(() => sessionStorage.getItem('trial_carryover_attempted'))).toBe('1')
       expect(await page.evaluate(() => sessionStorage.getItem('trial_carryover_failed'))).toBe('1')
       const stashed = await page.evaluate(() => sessionStorage.getItem('trial_draft'))
@@ -313,7 +315,7 @@ test.describe('Signed-in trial carryover', () => {
       await expect(page.getByRole('button', { name: 'Discard the preview' })).toHaveCount(0)
       expect(await grantCount(page)).toBe(0)
       expect(await page.evaluate(() => sessionStorage.getItem('trial_draft'))).not.toBeNull()
-      expect(await page.evaluate(() => sessionStorage.getItem('trial_carryover_account'))).toBe(emailA)
+      expect(await page.evaluate(() => sessionStorage.getItem('trial_carryover_account'))).toBe(idA)
 
       // A returns and recovers the repriced preview exactly once:
       // the eight grants and all four prices, the appended one too.
@@ -331,11 +333,12 @@ test.describe('Signed-in trial carryover', () => {
 
   test('a preview bound to one account is not offered to another account on the same tab', async ({ page }) => {
     await loginAs(page, 'owner-a@e2e.test', 'Owner A')
-    await page.evaluate(() => {
+    const bound = String(((await (await page.request.get('/api/me')).json()) as { id: number }).id)
+    await page.evaluate((bound) => {
       sessionStorage.setItem('trial_draft', JSON.stringify({ grants: [{ year: 2022, type: 'Bonus', shares: 100 }], prices: [] }))
       sessionStorage.setItem('trial_saved_at', String(Date.now()))
-      sessionStorage.setItem('trial_carryover_account', 'owner-a@e2e.test')
-    })
+      sessionStorage.setItem('trial_carryover_account', bound)
+    }, bound)
     await loginAs(page, 'owner-b@e2e.test', 'Owner B')
     // Positive readiness first: B's dashboard data has actually loaded,
     // so the absence assertions below are about the loaded page, not
@@ -353,11 +356,12 @@ test.describe('Signed-in trial carryover', () => {
 
   test('a landed manual import supersedes a retained preview', async ({ page }) => {
     await loginAs(page, 'supersede@e2e.test', 'Supersede User')
-    await page.evaluate(() => {
+    const bound = String(((await (await page.request.get('/api/me')).json()) as { id: number }).id)
+    await page.evaluate((bound) => {
       sessionStorage.setItem('trial_draft', JSON.stringify({ grants: [{ year: 2022, type: 'Bonus', shares: 100 }], prices: [] }))
       sessionStorage.setItem('trial_saved_at', String(Date.now()))
-      sessionStorage.setItem('trial_carryover_account', 'supersede@e2e.test')
-    })
+      sessionStorage.setItem('trial_carryover_account', bound)
+    }, bound)
     await page.goto('/import')
     await page.locator('#import-file').setInputFiles(XLSX_PATH)
     await page.getByRole('button', { name: 'Import', exact: true }).click()
@@ -368,12 +372,13 @@ test.describe('Signed-in trial carryover', () => {
 
   test("a different account's manual import leaves the owner's retained preview untouched; the owner's own import clears it", async ({ page }) => {
     await loginAs(page, 'switch-a@e2e.test', 'Switch A')
-    await page.evaluate(() => {
+    const bound = String(((await (await page.request.get('/api/me')).json()) as { id: number }).id)
+    await page.evaluate((bound) => {
       sessionStorage.setItem('trial_draft', JSON.stringify({ grants: [{ year: 2022, type: 'Bonus', shares: 100 }], prices: [] }))
       sessionStorage.setItem('trial_saved_at', String(Date.now()))
-      sessionStorage.setItem('trial_carryover_account', 'switch-a@e2e.test')
+      sessionStorage.setItem('trial_carryover_account', bound)
       sessionStorage.setItem('trial_carryover_attempted', '1')
-    })
+    }, bound)
     // B signs in on the same browser and lands a manual import. The
     // cleanup is bound to the account that performed the write, so
     // A's retained preview — A's only copy — survives intact.
@@ -383,7 +388,7 @@ test.describe('Signed-in trial carryover', () => {
     await page.getByRole('button', { name: 'Import', exact: true }).click()
     await expect(page.getByText(/^Imported /)).toBeVisible({ timeout: 20_000 })
     expect(await page.evaluate(() => sessionStorage.getItem('trial_draft'))).not.toBeNull()
-    expect(await page.evaluate(() => sessionStorage.getItem('trial_carryover_account'))).toBe('switch-a@e2e.test')
+    expect(await page.evaluate(() => sessionStorage.getItem('trial_carryover_account'))).toBe(bound)
     // A's own landed import still supersedes it.
     await loginAs(page, 'switch-a@e2e.test', 'Switch A')
     await page.goto('/import')
@@ -395,32 +400,50 @@ test.describe('Signed-in trial carryover', () => {
   })
 
   test('a session swap between the identity check and the workbook upload refuses the import and preserves the owner preview', async ({ page }) => {
-    // The real session is B's, but the identity endpoint still
-    // answers as A — the exact state a shared-browser tab swap leaves
-    // behind between the /api/me capture and the upload dispatch.
-    await loginAs(page, 'swap-b@e2e.test', 'Swap B')
+    // Two DISTINCT accounts whose addresses differ only by case.
+    await loginAs(page, 'CaseSwap@e2e.test', 'Case Swap')
+    const idA = String(((await (await page.request.get('/api/me')).json()) as { id: number }).id)
+    await loginAs(page, 'caseswap@e2e.test', 'Case Swap Lower')
+    const idB = String(((await (await page.request.get('/api/me')).json()) as { id: number }).id)
+    expect(idB).not.toBe(idA)
+    // The real session is the case-variant account's, but the
+    // identity endpoint still answers as the first account — the
+    // exact state a shared-browser tab swap leaves behind between
+    // the /api/me capture and the upload dispatch. An email-based
+    // binding would accept this (the addresses match once
+    // lowercased); the account-ID binding must refuse it.
     await page.route('**/api/me', route => route.fulfill({
       status: 200,
       contentType: 'application/json',
-      body: JSON.stringify({ email: 'swap-a@e2e.test', name: 'Swap A' }),
+      body: JSON.stringify({ id: Number(idA), email: 'CaseSwap@e2e.test', name: 'Case Swap' }),
     }))
     await page.goto('/import')
-    await page.evaluate(() => {
+    await page.evaluate((bound) => {
       sessionStorage.setItem('trial_draft', JSON.stringify({ grants: [{ year: 2022, type: 'Bonus', shares: 100 }], prices: [] }))
       sessionStorage.setItem('trial_saved_at', String(Date.now()))
-      sessionStorage.setItem('trial_carryover_account', 'swap-a@e2e.test')
-    })
+      sessionStorage.setItem('trial_carryover_account', bound)
+    }, idA)
     await page.locator('#import-file').setInputFiles(XLSX_PATH)
     await page.getByRole('button', { name: 'Import', exact: true }).click()
     // The server refuses the mismatched upload before any write:
-    // the error names the account problem, B's account stays empty,
-    // and A's retained preview is untouched.
+    // the error names the account problem, the case-variant
+    // account stays empty, and the owner's retained preview is
+    // untouched.
     await expect(page.getByText(/prepared for a different account/)).toBeVisible({ timeout: 20_000 })
     const grants = await page.request.get('/api/grants')
     expect(await grants.json()).toHaveLength(0)
     expect(await page.evaluate(() => sessionStorage.getItem('trial_draft'))).not.toBeNull()
-    expect(await page.evaluate(() => sessionStorage.getItem('trial_carryover_account'))).toBe('swap-a@e2e.test')
+    expect(await page.evaluate(() => sessionStorage.getItem('trial_carryover_account'))).toBe(idA)
     await page.unroute('**/api/me')
+    // Positive control: the owner itself imports with its own
+    // binding established, and its retained preview is superseded.
+    await loginAs(page, 'CaseSwap@e2e.test', 'Case Swap')
+    await page.goto('/import')
+    await page.locator('#import-file').setInputFiles(XLSX_PATH)
+    await page.getByRole('button', { name: 'Import', exact: true }).click()
+    await expect(page.getByText(/^Imported /)).toBeVisible({ timeout: 20_000 })
+    expect(await page.evaluate(() => sessionStorage.getItem('trial_draft'))).toBeNull()
+    expect(await page.evaluate(() => sessionStorage.getItem('trial_carryover_account'))).toBeNull()
   })
 })
 
@@ -479,11 +502,12 @@ test.describe('Carryover accessibility', () => {
       try {
         const email = `carry-a11y-${theme}@e2e.test`
         await loginAs(page, email, 'Carry A11y')
+        const bound = String(((await (await page.request.get('/api/me')).json()) as { id: number }).id)
         await page.evaluate((bound) => {
           sessionStorage.setItem('trial_draft', JSON.stringify({ grants: [{ year: 2022, type: 'Bonus', shares: 100 }], prices: [] }))
           sessionStorage.setItem('trial_saved_at', String(Date.now()))
           sessionStorage.setItem('trial_carryover_account', bound)
-        }, email)
+        }, bound)
         await page.goto('/')
         const alert = page.getByRole('alert').filter({ has: page.getByRole('button', { name: 'Retry saving my preview' }) })
         await expect(alert).toBeVisible({ timeout: 15_000 })
@@ -537,9 +561,18 @@ test.describe('Carryover accessibility', () => {
         // the axe gate.
         await page.getByRole('button', { name: 'Retry saving my preview' }).click()
         await expect(alert.getByText(/That still didn’t save/)).toBeVisible({ timeout: 15_000 })
-        await alert.evaluate(el => el.setAttribute('id', 'carryover-recovery-under-test'))
-        let results = await new AxeBuilder({ page }).include('#carryover-recovery-under-test').withTags(AXE_TAGS).analyze()
-        expect(results.violations).toEqual([])
+        // The dashboard can remount the alert as its data loads, which
+        // detaches the tagged node mid-scan ("No elements found for
+        // include in page Context"); re-tag and retry the scan until
+        // it lands on a settled node. The gate itself is unchanged:
+        // the scan must complete with zero violations.
+        await expect.poll(async () => {
+          await alert.evaluate(el => el.setAttribute('id', 'carryover-recovery-under-test')).catch(() => {})
+          try {
+            const r = await new AxeBuilder({ page }).include('#carryover-recovery-under-test').withTags(AXE_TAGS).analyze()
+            return r.violations.length
+          } catch { return -1 }
+        }, { timeout: 15_000 }).toBe(0)
         await alert.screenshot({ path: info.outputPath(`dashboard-recovery-retry-failed-${theme}.png`) })
         // The retry lands: the outcome status replaces the controls and
         // takes focus, and the success state passes the axe gate too.
@@ -553,9 +586,13 @@ test.describe('Carryover accessibility', () => {
         const status = page.getByRole('status').filter({ hasText: 'Your import is saved' })
         await expect(status).toBeVisible({ timeout: 15_000 })
         await expect(status).toBeFocused()
-        await status.evaluate(el => el.setAttribute('id', 'carryover-outcome-under-test'))
-        results = await new AxeBuilder({ page }).include('#carryover-outcome-under-test').withTags(AXE_TAGS).analyze()
-        expect(results.violations).toEqual([])
+        await expect.poll(async () => {
+          await status.evaluate(el => el.setAttribute('id', 'carryover-outcome-under-test')).catch(() => {})
+          try {
+            const r = await new AxeBuilder({ page }).include('#carryover-outcome-under-test').withTags(AXE_TAGS).analyze()
+            return r.violations.length
+          } catch { return -1 }
+        }, { timeout: 15_000 }).toBe(0)
         await status.screenshot({ path: info.outputPath(`dashboard-recovery-retry-saved-${theme}.png`) })
       } finally {
         await context.close()
@@ -570,6 +607,7 @@ test.describe('Carryover accessibility', () => {
       try {
         const email = `carry-a11y-matched-${theme}-${info.retry}-${Date.now()}@e2e.test`
         await loginAs(page, email, 'Carry A11y Matched')
+        const bound = String(((await (await page.request.get('/api/me')).json()) as { id: number }).id)
         // Save the whole fixture draft through the API first: the
         // retained carryover below then matches the account exactly,
         // and its retry must report 'matched' and write nothing.
@@ -592,7 +630,7 @@ test.describe('Carryover accessibility', () => {
           sessionStorage.setItem('trial_saved_at', String(Date.now()))
           sessionStorage.setItem('trial_carryover_account', bound)
           sessionStorage.setItem('trial_carryover_failed', '1')
-        }, { d: draft, bound: email })
+        }, { d: draft, bound })
         await page.goto('/')
         await page.getByRole('button', { name: 'Retry saving my preview' }).click()
         const status = page.getByRole('status').filter({ hasText: 'already matches your saved records' })
@@ -615,6 +653,7 @@ test.describe('Carryover accessibility', () => {
       try {
         const email = `carry-a11y-partial-${theme}-${info.retry}-${Date.now()}@e2e.test`
         await loginAs(page, email, 'Carry A11y Partial')
+        const bound = String(((await (await page.request.get('/api/me')).json()) as { id: number }).id)
         // Pre-apply ONLY the draft's prices, then move one in the
         // account: the retry below finds new grants to save alongside
         // a correction it must leave for review — the 'partial'
@@ -652,7 +691,7 @@ test.describe('Carryover accessibility', () => {
           sessionStorage.setItem('trial_saved_at', String(Date.now()))
           sessionStorage.setItem('trial_carryover_account', bound)
           sessionStorage.setItem('trial_carryover_failed', '1')
-        }, { d: draft, bound: email })
+        }, { d: draft, bound })
         await page.goto('/')
         await page.getByRole('button', { name: 'Retry saving my preview' }).click()
         const status = page.getByRole('status').filter({ hasText: 'New records from your preview were saved.' })
@@ -678,6 +717,7 @@ test.describe('Carryover accessibility', () => {
       try {
         const email = `carry-a11y-review-${theme}-${info.retry}-${Date.now()}@e2e.test`
         await loginAs(page, email, 'Carry A11y Review')
+        const bound = String(((await (await page.request.get('/api/me')).json()) as { id: number }).id)
         // Save the whole draft, then move one price in the account:
         // the retained draft now implies only a correction, so its
         // retry is the review-only outcome — nothing is written, the
@@ -708,7 +748,7 @@ test.describe('Carryover accessibility', () => {
           sessionStorage.setItem('trial_saved_at', String(Date.now()))
           sessionStorage.setItem('trial_carryover_account', bound)
           sessionStorage.setItem('trial_carryover_failed', '1')
-        }, { d: draft, bound: email })
+        }, { d: draft, bound })
         await page.goto('/')
         await page.getByRole('button', { name: 'Retry saving my preview' }).click()
         const status = page.getByRole('status').filter({ hasText: 'corrections that were not saved automatically' })
@@ -744,13 +784,14 @@ test.describe('Carryover accessibility', () => {
       // mobile navigation), then widen: the desktop dashboard layout
       // is what this state check is about.
       await loginAs(page, email, 'Carry A11y Desktop')
+      const bound = String(((await (await page.request.get('/api/me')).json()) as { id: number }).id)
       await page.setViewportSize({ width: 1280, height: 800 })
       await page.evaluate((bound) => {
         sessionStorage.setItem('trial_draft', JSON.stringify({ grants: [{ year: 2022, type: 'Bonus', shares: 100 }], prices: [] }))
         sessionStorage.setItem('trial_saved_at', String(Date.now()))
         sessionStorage.setItem('trial_carryover_account', bound)
         sessionStorage.setItem('trial_carryover_failed', '1')
-      }, email)
+      }, bound)
       await page.goto('/')
       const alert = page.getByRole('alert').filter({ has: page.getByRole('button', { name: 'Retry saving my preview' }) })
       await expect(alert).toBeVisible({ timeout: 15_000 })

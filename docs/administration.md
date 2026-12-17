@@ -294,6 +294,8 @@ Either export works as a baseline. The `Vesting.xlsx` is the full dataset. The d
 
 The importer runs against the Eureka files alone, and the result is diffed field by field against the export. Every difference is listed with the id of the rule that produced the value, so the report reads as "rule `G3` reads the cost basis wrong" rather than "the import is wrong". Download it as Markdown and hand it back as a bug report. Every id is explained in [`backend/app/epic_import/RULES.md`](../backend/app/epic_import/RULES.md) — what it reads, what it produces, when it fires and whether it blocks.
 
+![A completed import diagnostics comparison: the derived grant, loan and price counts, a field-by-field difference table where every row names its rule id, and the findings the files themselves raised](../screenshots/import-diagnostics-light-mobile.png)
+
 The page is read-only — it never touches the database, and it only ever reads the three files in the request, which is what makes it safe to run against a production export. It compares against the uploaded export, not against any stored user data, so it exposes no financial data the uploader did not already provide.
 
 ### Email Lookup

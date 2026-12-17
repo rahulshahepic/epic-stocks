@@ -5,7 +5,7 @@ import { summariseFindings } from './findingSummary.ts'
 
 const TONE: Record<string, string> = {
   error: 'border-red-300 bg-red-50 text-red-800 dark:border-red-800 dark:bg-red-900/30 dark:text-red-300',
-  warning: 'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-700 dark:bg-amber-900/30 dark:text-amber-300',
+  warning: 'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-700 dark:bg-amber-900/30 dark:text-amber-200',
   info: 'border-cs-border bg-cs-raised text-cs-text-2',
 }
 
@@ -53,7 +53,7 @@ export default function FindingList({ findings, grouped = false, collapseAll = f
       {sorted.map((f, i) => (
         <li key={`${f.code}-${f.subject}-${i}`}
           className={`rounded-md border p-2 text-xs ${TONE[f.severity]}`}>
-          <span className="font-mono text-[10px] text-cs-muted">{f.code}</span>
+          <span className="font-mono text-[10px]">{f.code}</span>
           {f.subject && <span className="ml-2 font-medium">{f.subject}</span>}
           <p className="mt-1 leading-relaxed">{f.code === 'S1' && f.severity !== 'error' ? `Review the vesting dates against your grant agreement on the Grants page after saving.`
             : f.code === 'C9' ? `The loan rate differs from the company schedule; check it against your statement.`

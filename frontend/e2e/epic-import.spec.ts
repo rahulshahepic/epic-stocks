@@ -515,12 +515,20 @@ test.describe('Epic file import (browser)', () => {
     expect(loanRow?.get('G')?.v).toBe('0.03')
     // Events carries live formulas in their own cells: the granted
     // shares reference (Schedule!C3) and the running vested-shares
-    // total in column I, accumulating row by row.
+    // total in column I. The formulas are read by cell address, not
+    // by row position: event ordering differs between databases, so
+    // which event lands on row 2 is not stable — but every column-I
+    // formula, wherever it sits, must sum column H from row 1 down
+    // to its own row, and there must be several of them accumulating.
     const events = parts.get('xl/worksheets/sheet8.xml') ?? ''
     expect(events).toMatch(/<f[^>]*>Schedule!C3<\/f>/)
-    const eventRows = rowsOf(events)
-    expect(eventRows[1]?.get('I')?.f).toBe('SUM(H$1:H2)')
-    expect(eventRows[2]?.get('I')?.f).toBe('SUM(H$1:H3)')
+    const iFormulas = [...events.matchAll(/<c r="I(\d+)"[^>]*>([\s\S]*?)<\/c>/g)]
+      .map(m => ({ row: Number(m[1]), f: m[2].match(/<f[^>]*>([^<]*)<\/f>/)?.[1] }))
+      .filter(c => c.f !== undefined)
+    expect(iFormulas.length).toBeGreaterThanOrEqual(2)
+    for (const { row, f } of iFormulas) {
+      expect(f).toBe(`SUM(H$1:H${row})`)
+    }
     void BASE
   })
 })

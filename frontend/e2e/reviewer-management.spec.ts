@@ -1,30 +1,6 @@
 import { expect, test } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
-import { loginAs } from './helpers'
-
-/** Focus alone does not prove a control can be seen: the element's
- * centre must lie in the viewport and be the topmost hit at that
- * point (not covered by fixed chrome or an overlay). The whole
- * check polls on a fresh bounding box: it runs right after a
- * keyboard focus scroll, and under parallel load that scroll is
- * still settling when a one-shot snapshot is taken, so the box —
- * and the hit test computed from it — can be a frame behind the
- * layout. A genuinely covered control never becomes topmost, so
- * polling to the same verdict keeps the gate intact. */
-async function expectUnobscured(page: import('@playwright/test').Page, locator: import('@playwright/test').Locator) {
-  await expect.poll(async () => {
-    const box = await locator.boundingBox()
-    const viewport = page.viewportSize()
-    if (!box || !viewport) return false
-    if (box.x < 0 || box.y < 0) return false
-    if (box.x + box.width > viewport.width) return false
-    if (box.y + box.height > viewport.height) return false
-    return locator.evaluate((el, b) => {
-      const top = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2)
-      return !!top && (top === el || el.contains(top) || top.contains(el))
-    }, box)
-  }, { timeout: 5000 }).toBe(true)
-}
+import { expectUnobscured, loginAs } from './helpers'
 
 for (const theme of ['light', 'dark'] as const) {
   test(`admin manages a fictional reviewer through confirmation — ${theme}`, async ({ page }, info) => {

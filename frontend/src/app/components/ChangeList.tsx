@@ -77,7 +77,15 @@ export default function ChangeList({ changes, extra = NO_EXTRA, onApplied, onBus
   async function check() {
     onBusyChange?.(true)
     setBusy(true); setError('')
-    try { setChecked({ selection: chosen, result: await api.previewChanges(chosen) }) }
+    try {
+      // The preview is bound to the account that asked for it, the
+      // same server-verified binding the apply carries: a session
+      // switch before the preview lands refuses it (409) instead of
+      // issuing a confirmation token under the wrong account.
+      let previewerEmail: string | null = null
+      try { previewerEmail = (await api.getMe()).email } catch { /* identity unestablished */ }
+      setChecked({ selection: chosen, result: await api.previewChanges(chosen, previewerEmail ?? undefined) })
+    }
     catch (e) {
       setError(e instanceof Error ? e.message : 'These changes could not be checked')
       setFailedWorkflow(`Preview selected changes (${chosen.length})\n${JSON.stringify(chosen).slice(0, 8_000)}`)

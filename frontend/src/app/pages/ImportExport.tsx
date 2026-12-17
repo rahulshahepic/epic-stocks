@@ -251,17 +251,20 @@ export default function ImportExport() {
     setRestoreError('')
     setStatus('uploading')
     setError('')
-    // The importing account is established BEFORE the upload, so the
-    // cleanup below acts on the account that set this write in motion
-    // — never a lookup made after the fact, which a session switch in
-    // another tab could misattribute to a different account.
+    // The importing account is established BEFORE the upload and
+    // bound into it: the server refuses the import (409) if the
+    // session no longer belongs to that account when the upload
+    // lands, so the write can never land in the wrong account and
+    // the cleanup below acts on the account the server verified as
+    // the writer — never a lookup made after the fact, which a
+    // session switch in another tab could misattribute.
     let importerEmail: string | null = null
     try { importerEmail = (await apiFetch<{ email: string }>('/api/me', {}, '')).email } catch { /* identity unestablished */ }
     try {
       const form = new FormData()
       form.append('file', file)
       const data = await apiFetch<ImportResult>(
-        `/api/import/excel?generate_payoff_sales=${genPayoffSales}`,
+        `/api/import/excel?generate_payoff_sales=${genPayoffSales}${importerEmail ? `&expected_account=${encodeURIComponent(importerEmail)}` : ''}`,
         { method: 'POST', body: form },
         'Import failed',
       )

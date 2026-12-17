@@ -31,6 +31,34 @@ def test_import_fixture(client):
     assert data["loans"] == 21
 
 
+def test_import_expected_account_mismatch_refused_before_any_write(client):
+    """An import naming a different expected account is refused (409)
+    before backups, deletions or writes; the matching account imports."""
+    register_user(client, "owner@test.com")
+    client.post("/api/prices", json={"effective_date": "2020-01-01", "price": 99.99})
+    backups_before = client.get("/api/import/backups").json()
+
+    with open(FIXTURE, "rb") as f:
+        resp = client.post(
+            "/api/import/excel?expected_account=other@test.com",
+            files={"file": ("fixture.xlsx", f, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+        )
+    assert resp.status_code == 409
+    # Nothing was written, replaced or backed up.
+    prices = client.get("/api/prices").json()
+    assert len(prices) == 1 and prices[0]["price"] == 99.99
+    assert client.get("/api/grants").json() == []
+    assert client.get("/api/import/backups").json() == backups_before
+
+    with open(FIXTURE, "rb") as f:
+        resp = client.post(
+            "/api/import/excel?expected_account=owner@test.com",
+            files={"file": ("fixture.xlsx", f, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+        )
+    assert resp.status_code == 201
+    assert len(client.get("/api/grants").json()) == 12
+
+
 def test_import_populates_tables(client):
     """After import, CRUD endpoints return the imported data."""
     register_user(client)

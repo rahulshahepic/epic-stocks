@@ -393,6 +393,35 @@ test.describe('Signed-in trial carryover', () => {
     expect(await page.evaluate(() => sessionStorage.getItem('trial_draft'))).toBeNull()
     expect(await page.evaluate(() => sessionStorage.getItem('trial_carryover_account'))).toBeNull()
   })
+
+  test('a session swap between the identity check and the workbook upload refuses the import and preserves the owner preview', async ({ page }) => {
+    // The real session is B's, but the identity endpoint still
+    // answers as A — the exact state a shared-browser tab swap leaves
+    // behind between the /api/me capture and the upload dispatch.
+    await loginAs(page, 'swap-b@e2e.test', 'Swap B')
+    await page.route('**/api/me', route => route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ email: 'swap-a@e2e.test', name: 'Swap A' }),
+    }))
+    await page.goto('/import')
+    await page.evaluate(() => {
+      sessionStorage.setItem('trial_draft', JSON.stringify({ grants: [{ year: 2022, type: 'Bonus', shares: 100 }], prices: [] }))
+      sessionStorage.setItem('trial_saved_at', String(Date.now()))
+      sessionStorage.setItem('trial_carryover_account', 'swap-a@e2e.test')
+    })
+    await page.locator('#import-file').setInputFiles(XLSX_PATH)
+    await page.getByRole('button', { name: 'Import', exact: true }).click()
+    // The server refuses the mismatched upload before any write:
+    // the error names the account problem, B's account stays empty,
+    // and A's retained preview is untouched.
+    await expect(page.getByText(/prepared for a different account/)).toBeVisible({ timeout: 20_000 })
+    const grants = await page.request.get('/api/grants')
+    expect(await grants.json()).toHaveLength(0)
+    expect(await page.evaluate(() => sessionStorage.getItem('trial_draft'))).not.toBeNull()
+    expect(await page.evaluate(() => sessionStorage.getItem('trial_carryover_account'))).toBe('swap-a@e2e.test')
+    await page.unroute('**/api/me')
+  })
 })
 
 test.describe('Carryover accessibility', () => {

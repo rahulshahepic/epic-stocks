@@ -290,6 +290,9 @@ describe('EpicFileImport — current share price', () => {
     renderCard()
     await readFiles()
     let finish!: (response: Response) => void
+    // The identity read that now precedes the preview answers at
+    // once; the held-open request is the preview itself.
+    vi.mocked(fetch).mockImplementationOnce(async () => new Response(JSON.stringify({ email: 'importer@e2e.test' }), { status: 200 }))
     vi.mocked(fetch).mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
     await userEvent.click(await screen.findByRole('button', {name: 'Review and save'}))
     expect(screen.getByLabelText('Current share price')).toBeDisabled()

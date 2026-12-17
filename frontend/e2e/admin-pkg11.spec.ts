@@ -18,6 +18,20 @@ test.describe('Admin package 11 remainders', () => {
   // worker's cache must not sit between the test and the server.
   test.use({ serviceWorkers: 'block' })
 
+  /** Axe-scan the test-users section, re-tagging through remounts
+   * until the analyze lands on a settled node; the gate itself is
+   * zero violations on the WCAG 2.1 A/AA tag set. */
+  const scanSection = async (page: import('@playwright/test').Page) => {
+    await expect.poll(async () => {
+      await page.evaluate(() => {
+        const heading = [...document.querySelectorAll('h2, h3')].find(h => h.textContent?.includes('Internal test users'))
+        heading?.closest('section')?.setAttribute('id', 'test-users-under-test')
+      })
+      const scan = await new AxeBuilder({ page }).include('#test-users-under-test').withTags(AXE_TAGS).analyze()
+      return scan.violations.length
+    }, { timeout: 15_000 }).toBe(0)
+  }
+
   test('test-user lifecycle: a saved modification survives cancel, reset removes it, revoke and delete read back', async ({ page, browser }) => {
     await loginAs(page, ADMIN_EMAIL, 'Admin User')
     const created = await page.request.post(`${API_BASE}/api/admin/test-users/access`, {
@@ -71,24 +85,18 @@ test.describe('Admin package 11 remainders', () => {
     const row = page.locator('li', { hasText: login })
     await expect(row).toBeVisible()
 
-    // Cancel at the confirm step, operated by keyboard: opening the
-    // step fired only the preview call that issues the confirm
-    // token — cancelling sends nothing further, the row is
+    // Cancel at the confirm step, operated by keyboard: the reset
+    // button is focused and activated with Enter, and the
+    // confirmation announces itself (the panel is a role="alert").
+    // Opening the step fired only the preview call that issues the
+    // confirm token — cancelling sends nothing further, the row is
     // untouched, and the saved modification survives.
-    await row.getByRole('button', { name: 'reset', exact: true }).click()
+    await row.getByRole('button', { name: 'reset', exact: true }).focus()
+    await page.keyboard.press('Enter')
     await expect(page.getByText(`Confirm reset of ${login}?`)).toBeVisible()
-    // The open confirmation panel passes the axe gate. The list
-    // can remount the row mid-scan, so re-tag and retry the analyze
-    // until it lands on a settled node (the zero-violation gate
-    // itself is unchanged).
-    await expect.poll(async () => {
-      await page.evaluate(() => {
-        const panel = [...document.querySelectorAll('p')].find(el => el.textContent?.startsWith('Confirm reset of'))
-        panel?.closest('section')?.setAttribute('id', 'test-user-row-under-test')
-      })
-      const scan = await new AxeBuilder({ page }).include('#test-user-row-under-test').withTags(AXE_TAGS).analyze()
-      return scan.violations.length
-    }, { timeout: 15_000 }).toBe(0)
+    await expect(page.getByRole('alert').filter({ hasText: `Confirm reset of ${login}?` })).toBeVisible()
+    // The open reset confirmation panel passes the axe gate.
+    await scanSection(page)
     await page.getByRole('button', { name: 'Cancel' }).focus()
     await page.keyboard.press('Enter')
     await expect(page.getByText(`Confirm reset of ${login}?`)).not.toBeVisible()
@@ -113,9 +121,14 @@ test.describe('Admin package 11 remainders', () => {
     const callsBeforeRevoke = manageCalls
     await row.getByRole('button', { name: 'revoke', exact: true }).click()
     await expect(page.getByText(`Confirm revoke of ${login}?`)).toBeVisible()
+    await expect(page.getByRole('alert').filter({ hasText: `Confirm revoke of ${login}?` })).toBeVisible()
+    // The open revoke confirmation passes the axe gate.
+    await scanSection(page)
     await page.getByRole('button', { name: 'Confirm revoke' }).click()
     await expect(row).toContainText('revoked')
     expect(manageCalls).toBe(callsBeforeRevoke + 2)
+    // The result state (the row now reading revoked) passes too.
+    await scanSection(page)
 
     // The API list reads the same revoked status back (the query
     // parameter bypasses any service-worker cached copy of the list).
@@ -127,6 +140,9 @@ test.describe('Admin package 11 remainders', () => {
     // the API readback no longer carries the account at all.
     await row.getByRole('button', { name: 'delete', exact: true }).click()
     await expect(page.getByText(`Confirm delete of ${login}?`)).toBeVisible()
+    await expect(page.getByRole('alert').filter({ hasText: `Confirm delete of ${login}?` })).toBeVisible()
+    // The open delete confirmation passes the axe gate.
+    await scanSection(page)
     await page.getByRole('button', { name: 'Confirm delete' }).click()
     await expect(page.locator('li', { hasText: login })).toHaveCount(0)
     const listAfterDelete = await page.request.get(`${API_BASE}/api/admin/test-users?probe=${Date.now()}`)
@@ -134,6 +150,32 @@ test.describe('Admin package 11 remainders', () => {
     expect(rowsAfterDelete.find(r => r.id === id)).toBeUndefined()
 
     await userCtx.close()
+  })
+
+  test('the test-user reset confirmation is axe-clean in the dark theme', async ({ browser }) => {
+    const context = await browser.newContext({ serviceWorkers: 'block', colorScheme: 'dark' })
+    const page = await context.newPage()
+    try {
+      await loginAs(page, ADMIN_EMAIL, 'Admin User')
+      const created = await page.request.post(`${API_BASE}/api/admin/test-users/access`, {
+        data: { label: `Pkg11 Dark ${Date.now()}`, scenario: 'empty', days: 7 },
+      })
+      expect(created.ok()).toBeTruthy()
+      const { login } = await created.json() as { login: string }
+      await navigateTo(page, 'Site Admin')
+      await page.getByRole('link', { name: /^AI Connections/ }).click()
+      await page.getByRole('button', { name: 'Load test users' }).click()
+      const row = page.locator('li', { hasText: login })
+      await expect(row).toBeVisible()
+      await row.getByRole('button', { name: 'reset', exact: true }).focus()
+      await page.keyboard.press('Enter')
+      await expect(page.getByRole('alert').filter({ hasText: `Confirm reset of ${login}?` })).toBeVisible()
+      await scanSection(page)
+      await page.getByRole('button', { name: 'Cancel' }).click()
+      await expect(page.getByText(`Confirm reset of ${login}?`)).not.toBeVisible()
+    } finally {
+      await context.close()
+    }
   })
 
   test('the system health window toggle refetches metrics for the new window', async ({ page }) => {

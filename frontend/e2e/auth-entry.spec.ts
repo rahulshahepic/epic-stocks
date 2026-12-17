@@ -173,35 +173,62 @@ test('the reviewer sign-in answers a real login with a wrong password exactly li
   }
 })
 
-test('the session refresh fires on mount, throttles visibility returns, and fails silently', async ({ browser }) => {
+test('the session refresh posts on mount, reissues the session cookie, throttles visibility returns, and fails silently', async ({ browser }) => {
   const context = await browser.newContext({ serviceWorkers: 'block' })
   const page = await context.newPage()
   try {
-    let refreshCalls = 0
+    const methods: string[] = []
     let failRefresh = false
-    await page.route('**/api/auth/refresh', route => {
-      refreshCalls += 1
-      return failRefresh
-        ? route.fulfill({ status: 401, contentType: 'application/json', body: '{"detail":"Unauthorized"}' })
-        : route.continue()
+    let releaseRefresh: () => void = () => {}
+    const refreshGate = new Promise<void>(resolve => { releaseRefresh = resolve })
+    let holdRefresh = true
+    await page.route('**/api/auth/refresh', async route => {
+      methods.push(route.request().method())
+      if (failRefresh) {
+        return route.fulfill({ status: 401, contentType: 'application/json', body: '{"detail":"Unauthorized"}' })
+      }
+      if (holdRefresh) await refreshGate
+      return route.continue()
     })
+    // The mount refresh is a real POST to the real endpoint. Hold it
+    // at the gate so the login session cookie can be read first; the
+    // refresh must then reissue that cookie with a later expiry.
+    const mountRefresh = page.waitForResponse(
+      r => r.url().includes('/api/auth/refresh') && r.request().method() === 'POST',
+      { timeout: 15_000 })
     await loginAs(page, `entry-refresh-${Date.now()}@e2e.test`, 'Refresh User')
-    // Mounting the app fired the refresh once.
-    await expect.poll(() => refreshCalls, { timeout: 10_000 }).toBeGreaterThanOrEqual(1)
-    const afterMount = refreshCalls
+    const sessionCookie = async () =>
+      (await context.cookies()).find(c => c.name === 'session')
+    const loginCookie = await sessionCookie()
+    expect(loginCookie).toBeTruthy()
+    releaseRefresh()
+    holdRefresh = false
+    const mountResponse = await mountRefresh
+    expect(mountResponse.status()).toBe(200)
+    const refreshedCookie = await sessionCookie()
+    expect(refreshedCookie).toBeTruthy()
+    expect(refreshedCookie!.expires).toBeGreaterThan(loginCookie!.expires)
+    await expect.poll(() => methods.filter(m => m === 'POST').length, { timeout: 10_000 }).toBeGreaterThanOrEqual(1)
+    expect(methods.every(m => m === 'POST')).toBe(true)
+    const afterMount = methods.length
     // Visibility returns inside the hour are throttled away.
     await page.evaluate(() => {
       document.dispatchEvent(new Event('visibilitychange'))
       document.dispatchEvent(new Event('visibilitychange'))
     })
     await page.waitForTimeout(500)
-    expect(refreshCalls).toBe(afterMount)
-    // A failing refresh is silent: a remount that draws a 401 from
-    // the refresh endpoint leaves the session and the page alone.
+    expect(methods.length).toBe(afterMount)
+    // A failing refresh is silent — and this leg WAITS for the 401
+    // response itself before judging the page, so a refresh that was
+    // never processed cannot pass: the session and the page stay put.
     failRefresh = true
+    const failedRefresh = page.waitForResponse(
+      r => r.url().includes('/api/auth/refresh') && r.request().method() === 'POST',
+      { timeout: 15_000 })
     await page.reload()
+    const failedResponse = await failedRefresh
+    expect(failedResponse.status()).toBe(401)
     await expect(page.getByRole('navigation', { name: 'Mobile navigation' })).toBeVisible({ timeout: 15_000 })
-    expect(refreshCalls).toBeGreaterThan(afterMount)
     expect(new URL(page.url()).pathname).toBe('/')
     const me = await page.request.get(`${API_BASE}/api/me`)
     expect(me.ok()).toBeTruthy()

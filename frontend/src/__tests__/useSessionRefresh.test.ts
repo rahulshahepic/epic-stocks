@@ -8,11 +8,11 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { renderHook, act } from '@testing-library/react'
 
 const refresh = vi.fn(() => Promise.resolve(new Response(null, { status: 200 })))
+const inits: unknown[] = []
 let loggedIn = true
 vi.mock('../api.ts', () => ({
   apiFetchRaw: (path: string, init?: unknown) => {
-    if (path === '/api/auth/refresh') return refresh()
-    void init
+    if (path === '/api/auth/refresh') { inits.push(init); return refresh() }
     return Promise.resolve(new Response(null, { status: 200 }))
   },
   isLoggedIn: () => loggedIn,
@@ -27,6 +27,7 @@ function setVisibility(state: string) {
 describe('useSessionRefresh', () => {
   beforeEach(() => {
     refresh.mockClear()
+    inits.length = 0
     loggedIn = true
     setVisibility('visible')
   })
@@ -37,6 +38,9 @@ describe('useSessionRefresh', () => {
   it('refreshes once on mount for a signed-in, visible page', () => {
     renderHook(() => useSessionRefresh())
     expect(refresh).toHaveBeenCalledTimes(1)
+    // The refresh is a POST: a GET would be a different, state-free
+    // request and must never satisfy this hook's contract.
+    expect(inits).toEqual([{ method: 'POST' }])
   })
 
   it('throttles visibility returns within the hour, then refreshes after it', () => {

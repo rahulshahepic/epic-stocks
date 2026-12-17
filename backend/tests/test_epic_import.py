@@ -1702,3 +1702,36 @@ def test_draft_retains_recoverable_sales_and_reports_invalid_prices(skeleton, dr
     assert [(s.shares, s.price_per_share) for s in draft.sales] == [(3, None), (4, None), (5, 15)]
     warnings = {f.subject for f in findings if f.code == "R1" and f.severity == "warning"}
     assert warnings == {f"prices[{i}]" for i in range(3)} | {f"sales[{i}]" for i in range(5)}
+
+
+def test_draft_changes_refuses_a_mismatched_expected_account(client):
+    """Deriving a draft's changes for the wrong account is refused by
+    the endpoint itself; the owning account derives normally."""
+    register_user(client, email="owner@example.com")
+    owner_id = str(client.get("/api/me").json()["id"])
+    draft = {"grants": [{"year": 2026, "type": "Purchase", "shares": 100,
+                         "price": 2.0, "vest_start": "2027-09-30", "periods": 4,
+                         "exercise_date": "2026-11-30", "loans": []}],
+             "prices": [], "sales": []}
+    r = client.post("/api/epic-import/changes", json={"draft": draft, "expected_account": "999999"})
+    assert r.status_code == 409
+    r = client.post("/api/epic-import/changes", json={"draft": draft, "expected_account": "OWNER@example.com"})
+    assert r.status_code == 409
+    ok = client.post("/api/epic-import/changes", json={"draft": draft, "expected_account": owner_id})
+    assert ok.status_code == 200
+    assert ok.json()["changes"]
+
+
+def test_draft_changes_refuses_the_case_variant_account(client, make_client):
+    # A distinct account whose address differs only by case cannot
+    # derive under the owner's expected ID either.
+    register_user(client, email="owner@example.com")
+    owner_id = str(client.get("/api/me").json()["id"])
+    draft = {"grants": [{"year": 2026, "type": "Purchase", "shares": 100,
+                         "price": 2.0, "vest_start": "2027-09-30", "periods": 4,
+                         "exercise_date": "2026-11-30", "loans": []}],
+             "prices": [], "sales": []}
+    with make_client("OWNER@example.com") as other:
+        assert str(other.get("/api/me").json()["id"]) != owner_id
+        r = other.post("/api/epic-import/changes", json={"draft": draft, "expected_account": owner_id})
+        assert r.status_code == 409

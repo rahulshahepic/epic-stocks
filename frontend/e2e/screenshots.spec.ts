@@ -438,6 +438,40 @@ test.describe('Screenshots', () => {
     await shoot(page, 'dashboard-dark-desktop')
   })
 
+  test('sign in preview waiting - light - mobile', async ({ page }) => {
+    await page.emulateMedia({ colorScheme: 'light' })
+    await page.setViewportSize(MOBILE)
+    // Anonymous: keep a computed preview the way /try does, then land on
+    // the sign-in page that holds it for the account that signs in.
+    await page.goto(BASE)
+    await page.evaluate(() => {
+      sessionStorage.setItem('trial_draft', JSON.stringify({ grants: [{ year: 2022, type: 'Bonus', shares: 100 }], prices: [] }))
+      sessionStorage.setItem('trial_saved_at', String(Date.now()))
+    })
+    await page.goto(`${BASE}/login`)
+    await expect(page.getByRole('heading', { name: 'Sign in to save your numbers' })).toBeVisible({ timeout: 15_000 })
+    await shoot(page, 'sign-in-preview-waiting-light-mobile', { fullPage: true })
+  })
+
+  test('dashboard preview recovery - light - mobile', async ({ page }) => {
+    await authedPage(page, MOBILE, 'light')
+    const bound = String(((await (await page.request.get('/api/me')).json()) as { id: number }).id)
+    await page.evaluate((bound) => {
+      sessionStorage.setItem('trial_draft', JSON.stringify({ grants: [{ year: 2022, type: 'Bonus', shares: 100 }], prices: [] }))
+      sessionStorage.setItem('trial_saved_at', String(Date.now()))
+      sessionStorage.setItem('trial_carryover_account', bound)
+    }, bound)
+    await page.goto(BASE)
+    const alert = page.getByRole('alert').filter({ has: page.getByRole('button', { name: 'Retry saving my preview' }) })
+    await expect(alert).toBeVisible()
+    await alert.screenshot({ path: `${OUT}/dashboard-preview-recovery-light-mobile.png` })
+    await page.evaluate(() => {
+      sessionStorage.removeItem('trial_draft')
+      sessionStorage.removeItem('trial_carryover_account')
+      sessionStorage.removeItem('trial_saved_at')
+    })
+  })
+
   // An estimated Jan 1 price change as the next event, viewed the day before.
   for (const [viewport, size] of [[MOBILE, 'mobile'], [DESKTOP, 'desktop']] as const) {
     test(`dashboard estimated price - light - ${size}`, async ({ page }) => {

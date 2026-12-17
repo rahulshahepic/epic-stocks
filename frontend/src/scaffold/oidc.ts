@@ -71,12 +71,17 @@ export async function clearPendingLogin(): Promise<void> {
   ])
 }
 
-/** Exchange the authorization code and record whatever credential comes back. */
+/** Exchange the authorization code and record whatever credential comes back.
+ * Returns the ID of the account the exchange itself authenticated (or
+ * null when the exchange did not say): ownership established after a
+ * sign-in must come from this, never from a later /api/me, because the
+ * shared session cookie can change hands between the two. */
 export async function completeLogin(
   provider: string,
   code: string,
   verifier: string,
-): Promise<void> {
+): Promise<number | null> {
   const result = await api.exchangeCode(provider, code, verifier, platform.auth.redirectUri())
   await platform.auth.onSessionEstablished(result?.access_token)
+  return result?.account_id ?? null
 }

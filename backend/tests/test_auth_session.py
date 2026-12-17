@@ -105,3 +105,44 @@ def test_token_with_wrong_sv_rejected(client):
     bad = create_token(1, session_version=999)
     resp = client.get("/api/me", cookies={"session": bad})
     assert resp.status_code == 401
+
+
+# ── rejected sessions clear the browser's cookies ─────────────────────────
+
+
+def _cleared_cookie_names(resp) -> set[str]:
+    names = set()
+    for header in resp.headers.get_list("set-cookie"):
+        if "max-age=0" in header.lower() or "expires=thu, 01 jan 1970" in header.lower():
+            names.add(header.split("=", 1)[0].strip())
+    return names
+
+
+def test_revoked_session_response_clears_both_cookies(client, make_client):
+    """After sign-out-everywhere from another browser, this browser's next
+    call is a 401 that also drops its session and auth_hint cookies —
+    otherwise the readable hint keeps claiming a session and sign-in
+    bounces forever."""
+    register_user(client, email="revoked-cookies@test.com")
+    with make_client("revoked-cookies@test.com") as other:
+        other.post("/api/auth/logout-everywhere")
+        resp = client.get("/api/me")
+        assert resp.status_code == 401
+        assert {"session", "auth_hint"} <= _cleared_cookie_names(resp)
+
+
+def test_forged_session_response_clears_both_cookies(client):
+    register_user(client, email="forged-cookies@test.com")
+    from scaffold.auth import create_token
+    bad = create_token(1, session_version=999)
+    resp = client.get("/api/me", cookies={"session": bad, "auth_hint": "1"})
+    assert resp.status_code == 401
+    assert {"session", "auth_hint"} <= _cleared_cookie_names(resp)
+
+
+def test_missing_session_response_clears_nothing(client):
+    """No cookie presented, nothing to clear: a plain logged-out 401 must
+    not grow Set-Cookie headers it has no business sending."""
+    resp = client.get("/api/me")
+    assert resp.status_code == 401
+    assert _cleared_cookie_names(resp) == set()

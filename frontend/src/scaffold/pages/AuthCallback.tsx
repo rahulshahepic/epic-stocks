@@ -8,7 +8,7 @@ import { api } from '../../api.ts'
 import { clearPendingLogin, completeLogin, readPendingLogin } from '../oidc.ts'
 import { takeNext } from '../postLogin.ts'
 import { platform } from '../../platform/index.ts'
-import { saveTrialDraft, takeStashedTrialPayload } from '../../app/trialImport.ts'
+import { bindCarryoverAccount, carryoverGate, markCarryoverFailed, saveTrialDraft, takeStashedTrialPayload } from '../../app/trialImport.ts'
 
 export default function AuthCallback() {
   const navigate = useNavigate()
@@ -40,19 +40,22 @@ export default function AuthCallback() {
       const pending = await readPendingLogin()
 
       if (!state || state !== pending.state) {
+        await clearPendingLogin()
         setExchangeError('Invalid state — possible CSRF attempt. Please try signing in again.')
         return
       }
 
       if (!pending.verifier || !pending.provider) {
+        await clearPendingLogin()
         setExchangeError('Session data missing. Please try signing in again.')
         return
       }
 
       await clearPendingLogin()
 
+      let authenticatedAccountId: number | null = null
       try {
-        await completeLogin(pending.provider, code, pending.verifier)
+        authenticatedAccountId = await completeLogin(pending.provider, code, pending.verifier)
       } catch (e) {
         setExchangeError(e instanceof Error ? e.message : 'Authentication failed. Please try again.')
         return
@@ -86,14 +89,43 @@ export default function AuthCallback() {
         await platform.storage.set('trial_carryover_result', 'expired')
         await platform.storage.remove('trial_preview_expired')
       }
+      if (!trialDraft && await platform.storage.get('trial_carryover_failed')) {
+        publicUsage('preview_save_failed')
+        await platform.storage.set('trial_carryover_result', 'failed')
+        await platform.storage.remove('trial_carryover_failed')
+      }
       if (trialDraft) {
-        try {
-          await saveTrialDraft(trialDraft)
-        } catch {
-          publicUsage('preview_save_failed')
-          void measurementEvent('carryover_failed')
+        // The carryover gate decides whether this sign-in may apply the
+        // stash at all. A stash bound to another account is never
+        // applied here, and neither is one whose owner cannot be
+        // established. The owner here is the account THIS callback's
+        // exchange authenticated — not whoever owns the shared session
+        // cookie by the time a later /api/me would run, and not an
+        // identity a failed lookup leaves to be picked up by the next
+        // sign-in. A stash that already failed once is not replayed
+        // either — it waits for its owner's explicit dashboard retry.
+        const accountId: string | null = authenticatedAccountId != null ? String(authenticatedAccountId) : null
+        const gate = await carryoverGate(accountId)
+        if (gate === 'apply' && accountId) {
+          // The gate only returns 'apply' for an established identity:
+          // bind the attempt to this account before any write, so an
+          // ambiguous result is always attributable to its owner, and
+          // a failed attempt is never an unbound draft other accounts
+          // could pick up.
+          await bindCarryoverAccount(accountId)
+          try {
+            await saveTrialDraft(trialDraft, accountId)
+          } catch {
+            publicUsage('preview_save_failed')
+            void measurementEvent('carryover_failed')
+            await markCarryoverFailed()
+            await platform.storage.set('trial_carryover_result', 'failed')
+          }
+        } else if (gate === 'wait') {
           await platform.storage.set('trial_carryover_result', 'failed')
         }
+        // 'blocked': the stash and its binding stay exactly as they
+        // are, and nothing is recorded against this account.
       }
 
       // Something sent this user to sign in mid-flow — the OAuth consent

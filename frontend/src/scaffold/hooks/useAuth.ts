@@ -4,6 +4,7 @@ import { platform } from '../../platform/index.ts'
 import { resetMeCache } from './useMe.ts'
 import { resetConfigCache } from './useConfig.ts'
 import { resetMeasurement } from '../onboarding.ts'
+import { discardTrialPreview } from '../../app/trialImport.ts'
 
 function clearLocalSessionState() {
   resetMeCache()
@@ -21,6 +22,10 @@ export function useAuth() {
   const logout = useCallback(async () => {
     await resetMeasurement()
     clearLocalSessionState()
+    // A retained trial preview belongs to this account's journey;
+    // signing out discards it so the next account on this tab never
+    // inherits it.
+    await discardTrialPreview().catch(() => {})
     await apiFetchRaw('/api/auth/logout', { method: 'POST' }).catch(() => {})
     await platform.auth.clearSession()
     setAuthenticated(false)
@@ -35,6 +40,7 @@ export function useAuth() {
     if (!response.ok) throw new Error('Could not sign out all devices')
     await resetMeasurement()
     clearLocalSessionState()
+    await discardTrialPreview().catch(() => {})
     await platform.auth.clearSession()
     setAuthenticated(false)
     platform.auth.onUnauthorized()

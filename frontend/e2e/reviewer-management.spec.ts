@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
-import { deleteOwnedFixture, expectUnobscured, loginAs, shiftTabUntilFocused, withOwnedFixture } from './helpers'
+import { deleteOwnedFixtures, expectUnobscured, loginAs, shiftTabUntilFocused, withOwnedFixture } from './helpers'
 
 /**
  * Reviewer and internal-test-user management journeys, each run in
@@ -53,9 +53,14 @@ for (const theme of ['light', 'dark'] as const) {
       await loginAs(page, 'admin@e2e.test', 'Fictional administrator')
       const sentinelIds: number[] = []
       let ownedId: number | undefined
+      let captureDone: Promise<void> = Promise.resolve()
       const cleanup = async () => {
-        if (ownedId) await deleteOwnedFixture(page.request, '', 'reviewers', ownedId)
-        for (const sentinelId of sentinelIds) await deleteOwnedFixture(page.request, '', 'reviewers', sentinelId)
+        // If provisioning's response is still in flight (e.g. the
+        // click itself threw after the response arrived), let the
+        // capture land first so its id joins the teardown set.
+        await Promise.race([captureDone, new Promise(resolve => setTimeout(resolve, 5000))]).catch(() => { /* bounded wait only */ })
+        const ids = [...(ownedId ? [ownedId] : []), ...sentinelIds]
+        if (ids.length > 0) await deleteOwnedFixtures(page.request, '', 'reviewers', ids)
       }
       await withOwnedFixture(cleanup, async () => {
         // Sentinels first: their ids precede the owned fixture's in
@@ -87,9 +92,15 @@ for (const theme of ['light', 'dark'] as const) {
         provisionStarted = true
         const provisionResponse = page.waitForResponse(res =>
           res.request().method() === 'POST' && res.url().includes('/api/admin/reviewers/access'))
+        // The capture chain is attached BEFORE the click, so the id
+        // is recorded the moment the response arrives — even if the
+        // click itself then throws, teardown already owns the id.
+        captureDone = provisionResponse.then(async res => {
+          ownedId = (await res.json() as { id: number }).id
+          resolveOwned(ownedId)
+        }).catch(() => { /* a failed provision surfaces through the click */ })
         await panel.getByRole('button', { name: 'Provision reviewer' }).click()
-        ownedId = (await (await provisionResponse).json() as { id: number }).id
-        resolveOwned(ownedId)
+        await captureDone
         await expect(panel.getByLabel('Password')).toBeVisible()
         const password = await panel.getByLabel('Password').inputValue()
         expect(password.length > 0).toBe(true)
@@ -188,9 +199,14 @@ for (const theme of ['light', 'dark'] as const) {
       await loginAs(page, 'admin@e2e.test', 'Fictional administrator')
       const sentinelIds: number[] = []
       let ownedId: number | undefined
+      let captureDone: Promise<void> = Promise.resolve()
       const cleanup = async () => {
-        if (ownedId) await deleteOwnedFixture(page.request, '', 'test-users', ownedId)
-        for (const sentinelId of sentinelIds) await deleteOwnedFixture(page.request, '', 'test-users', sentinelId)
+        // If provisioning's response is still in flight (e.g. the
+        // click itself threw after the response arrived), let the
+        // capture land first so its id joins the teardown set.
+        await Promise.race([captureDone, new Promise(resolve => setTimeout(resolve, 5000))]).catch(() => { /* bounded wait only */ })
+        const ids = [...(ownedId ? [ownedId] : []), ...sentinelIds]
+        if (ids.length > 0) await deleteOwnedFixtures(page.request, '', 'test-users', ids)
       }
       await withOwnedFixture(cleanup, async () => {
         for (let i = 0; i < preceding; i++) {
@@ -214,9 +230,15 @@ for (const theme of ['light', 'dark'] as const) {
         provisionStarted = true
         const provisionResponse = page.waitForResponse(res =>
           res.request().method() === 'POST' && res.url().includes('/api/admin/test-users/access'))
+        // The capture chain is attached BEFORE the click, so the id
+        // is recorded the moment the response arrives — even if the
+        // click itself then throws, teardown already owns the id.
+        captureDone = provisionResponse.then(async res => {
+          ownedId = (await res.json() as { id: number }).id
+          resolveOwned(ownedId)
+        }).catch(() => { /* a failed provision surfaces through the click */ })
         await panel.getByRole('button', { name: 'Provision test user' }).click()
-        ownedId = (await (await provisionResponse).json() as { id: number }).id
-        resolveOwned(ownedId)
+        await captureDone
         const passwordInput = panel.getByLabel('Password')
         await expect(passwordInput).toBeVisible()
         const first = await passwordInput.inputValue()

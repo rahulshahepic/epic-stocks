@@ -187,6 +187,31 @@ export async function deleteOwnedFixture(
 }
 
 /**
+ * Delete several owned fixtures of one kind, attempting EVERY id
+ * even when an earlier delete fails: a refused delete must not
+ * strand the remaining cleanable fixtures behind it. All failures
+ * are collected and thrown together at the end, naming each id.
+ */
+export async function deleteOwnedFixtures(
+  request: FixtureRequest,
+  apiBase: string,
+  kind: 'test-users' | 'reviewers',
+  ids: number[],
+): Promise<void> {
+  const failures: string[] = []
+  for (const id of ids) {
+    try {
+      await deleteOwnedFixture(request, apiBase, kind, id)
+    } catch (error) {
+      failures.push(`${kind}/${id}: ${String(error)}`)
+    }
+  }
+  if (failures.length > 0) {
+    throw new Error(`fixture cleanup failed for ${failures.length} of ${ids.length} fixtures — ${failures.join('; ')}`)
+  }
+}
+
+/**
  * Run a test body under protected fixture teardown: the cleanup
  * ALWAYS runs, a cleanup failure fails the test even when the body
  * passed, and when both fail the thrown error names both, so the

@@ -6,7 +6,7 @@
  */
 import AxeBuilder from '@axe-core/playwright'
 import { test, expect } from '@playwright/test'
-import { deleteOwnedFixture, isSyntheticBusy, loginAs, navigateTo, postRetryingBusy, withOwnedFixture, type PostOutcome } from './helpers'
+import { deleteOwnedFixture, deleteOwnedFixtures, isSyntheticBusy, loginAs, navigateTo, postRetryingBusy, withOwnedFixture, type PostOutcome } from './helpers'
 
 const AXE_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']
 
@@ -219,28 +219,37 @@ test.describe('Admin package 11 remainders', () => {
       expect(res.ok()).toBeTruthy()
       return (await res.json() as { id: number }).id
     }
-    const sentinelId = await provision(`Pkg11 Sentinel ${Date.now()}`)
-    const ownedId = await provision(`Pkg11 Owned ${Date.now()}`)
     const readIds = async () => {
       const res = await page.request.get(`${API_BASE}/api/admin/test-users?probe=${Date.now()}`)
       return (await res.json() as Array<{ id: number }>).map(row => row.id)
     }
+    // A bystander account this test does NOT own the teardown of:
+    // it must survive the protected cleanup untouched.
+    const bystanderId = await provision(`Pkg11 Bystander ${Date.now()}`)
+    let sentinelId: number | undefined
+    let ownedId: number | undefined
+    const cleanup = async () => {
+      const ids = [ownedId, sentinelId].filter((value): value is number => value !== undefined)
+      if (ids.length > 0) await deleteOwnedFixtures(page.request, API_BASE, 'test-users', ids)
+    }
     let caught: unknown
     try {
-      await withOwnedFixture(
-        () => deleteOwnedFixture(page.request, API_BASE, 'test-users', ownedId),
-        async () => { throw new Error('forced failure after provisioning') },
-      )
+      await withOwnedFixture(cleanup, async () => {
+        sentinelId = await provision(`Pkg11 Sentinel ${Date.now()}`)
+        ownedId = await provision(`Pkg11 Owned ${Date.now()}`)
+        throw new Error('forced failure after provisioning')
+      })
     } catch (error) {
       caught = error
     }
-    // The original failure is preserved, the owned fixture is gone,
-    // and the other account is left intact.
+    // The original failure is preserved; both protected fixtures
+    // are gone; the bystander is intact.
     expect(String(caught)).toContain('forced failure after provisioning')
     const ids = await readIds()
     expect(ids).not.toContain(ownedId)
-    expect(ids).toContain(sentinelId)
-    await deleteOwnedFixture(page.request, API_BASE, 'test-users', sentinelId)
+    expect(ids).not.toContain(sentinelId)
+    expect(ids).toContain(bystanderId)
+    await deleteOwnedFixture(page.request, API_BASE, 'test-users', bystanderId)
   })
 
   test('synthetic-account contention: a busy save retried through the helper lands and reads back', async ({ page, browser }, info) => {
@@ -274,35 +283,43 @@ test.describe('Admin package 11 remainders', () => {
       })
       // Contention rounds: seven plain saves and one helper-retried
       // save race for the same account's exclusive lock. A round
-      // with no observed busy response proves nothing, so rounds
-      // repeat with fresh dates until contention is actually
-      // observed (bounded); the retried save must land in the round
-      // that observed it, and its row must read back.
-      let busyObserved = false
-      let retriedDate = ''
-      let retriedAttempts = 0
-      for (let round = 0; round < 5 && !busyObserved; round++) {
+      // qualifies ONLY when the helper's own save records a busy
+      // attempt before its 201 — busy observed on some other request
+      // while this save succeeds first try proves nothing about the
+      // retry. Rounds repeat with fresh dates (bounded) until the
+      // retried save itself has contended; its exact row must then
+      // read back.
+      let qualified = false
+      let savedDate = ''
+      let savedStatuses: number[] = []
+      for (let round = 0; round < 8 && !qualified; round++) {
         const base = new Date(Date.UTC(2044, round, 10))
         const dates = Array.from({ length: 8 }, (_, i) =>
           new Date(base.getTime() + i * 86_400_000).toISOString().slice(0, 10))
+        const attempts: PostOutcome[] = []
         const plain = dates.slice(0, 7).map(date =>
           userCtx!.request.post(`${API_BASE}/api/prices`, { data: { effective_date: date, price: 1000 } }).then(toOutcome))
-        const retriedPromise = postRetryingBusy(() =>
-          userCtx!.request.post(`${API_BASE}/api/prices`, { data: { effective_date: dates[7], price: 1000 } }).then(toOutcome))
-        const plainOutcomes = await Promise.all(plain)
+        const retriedPromise = postRetryingBusy(async () => {
+          const outcome = await toOutcome(await userCtx!.request.post(
+            `${API_BASE}/api/prices`, { data: { effective_date: dates[7], price: 1000 } }))
+          attempts.push(outcome)
+          return outcome
+        })
+        await Promise.all(plain)
         const retried = await retriedPromise
-        busyObserved = plainOutcomes.some(isSyntheticBusy)
-        if (busyObserved) {
-          expect(retried.outcome.status).toBe(201)
-          retriedDate = dates[7]
-          retriedAttempts = retried.attempts
+        if (attempts.length > 1
+          && attempts.slice(0, -1).every(isSyntheticBusy)
+          && retried.outcome.status === 201) {
+          qualified = true
+          savedDate = dates[7]
+          savedStatuses = attempts.map(outcome => outcome.status)
         }
       }
-      expect(busyObserved, 'no synthetic-account busy response observed in 5 contention rounds').toBe(true)
-      info.annotations.push({ type: 'busy-contention', description: `retried save attempts=${retriedAttempts} for ${retriedDate}` })
+      expect(qualified, "the helper's own save never encountered busy in 8 contention rounds").toBe(true)
+      info.annotations.push({ type: 'busy-contention', description: `own save attempts=${savedStatuses.join('>')} for ${savedDate}` })
       const prices = await userCtx.request.get(`${API_BASE}/api/prices`)
       const rows = await prices.json() as Array<{ effective_date: string }>
-      expect(rows.some(row => row.effective_date === retriedDate)).toBe(true)
+      expect(rows.some(row => row.effective_date === savedDate)).toBe(true)
     })
   })
 

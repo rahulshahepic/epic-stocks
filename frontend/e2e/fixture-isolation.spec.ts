@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test'
 import {
   deleteOwnedFixture,
+  deleteOwnedFixtures,
   postRetryingBusy,
   shiftTabUntilFocused,
   withOwnedFixture,
@@ -146,7 +147,7 @@ test('a perpetual busy exhausts the budget without crossing it (fake clock)', as
  * surface, with fault switches for the failure branches. */
 function stubRequest(
   rows: Array<{ id: number }>,
-  faults: { previewStatus?: number; confirmStatus?: number; survive?: boolean } = {},
+  faults: { listStatus?: number; previewStatus?: number; previewRefusedIds?: number[]; confirmStatus?: number; survive?: boolean } = {},
 ) {
   const store = rows.map(row => ({ ...row }))
   const respond = (status: number, body: unknown) => ({
@@ -156,11 +157,16 @@ function stubRequest(
     text: async () => JSON.stringify(body),
   })
   const request: FixtureRequest = {
-    get: async () => respond(200, store.map(row => ({ ...row }))),
+    get: async () => (faults.listStatus
+      ? respond(faults.listStatus, { detail: 'list refused' })
+      : respond(200, store.map(row => ({ ...row })))),
     post: async (url: string, opts: { data: unknown }) => {
       const data = opts.data as { action: string; confirm?: string }
       if (!data.confirm) {
-        if (faults.previewStatus) return respond(faults.previewStatus, { detail: 'preview refused' })
+        const targetId = Number(url.match(/\/(\d+)\/manage/)![1])
+        if (faults.previewStatus || faults.previewRefusedIds?.includes(targetId)) {
+          return respond(faults.previewStatus ?? 500, { detail: 'preview refused' })
+        }
         return respond(200, { confirm: 'token-1' })
       }
       if (faults.confirmStatus) return respond(faults.confirmStatus, { detail: 'confirm refused' })
@@ -221,6 +227,38 @@ test('withOwnedFixture names both failures when body and cleanup both fail', asy
     async () => { throw new Error('cleanup boom') },
     async () => { throw new Error('body boom') },
   )).rejects.toThrow(/cleanup boom.*body boom/)
+})
+
+test('deleteOwnedFixture throws when the list read itself is not OK', async () => {
+  const { request } = stubRequest([{ id: 2 }], { listStatus: 500 })
+  await expect(deleteOwnedFixture(request, 'http://fixture', 'test-users', 2)).rejects.toThrow('list read failed (500)')
+})
+
+test('deleteOwnedFixtures attempts every id: a refused first delete strands nothing else', async () => {
+  const { request, store } = stubRequest(
+    [{ id: 1 }, { id: 2 }, { id: 3 }, { id: 4 }],
+    { previewRefusedIds: [1] },
+  )
+  await expect(deleteOwnedFixtures(request, 'http://fixture', 'test-users', [1, 2, 3]))
+    .rejects.toThrow(/1 of 3 fixtures.*test-users\/1/)
+  // The refused row remains, the later owned rows are gone, and the
+  // unrelated row was never touched.
+  expect(store.map(row => row.id)).toEqual([1, 4])
+})
+
+test('a second-provision failure still tears down the first fixture and preserves the error', async () => {
+  const { request, store } = stubRequest([{ id: 7 }, { id: 8 }])
+  let caught: unknown
+  try {
+    await withOwnedFixture(
+      () => deleteOwnedFixtures(request, 'http://fixture', 'reviewers', [7]),
+      async () => { throw new Error('second provision failed') },
+    )
+  } catch (error) {
+    caught = error
+  }
+  expect(String(caught)).toContain('second provision failed')
+  expect(store.map(row => row.id)).toEqual([8])
 })
 
 test('the tab walk reaches a target past the former 20-press cap, with the count recorded', async ({ page }) => {

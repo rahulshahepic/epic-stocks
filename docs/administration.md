@@ -97,6 +97,10 @@ Enabling maintenance always asks first, and the toggle stays disabled while the 
 
 ![The maintenance confirmation prompt on a phone](../screenshots/admin-maintenance-confirm-light-mobile.png)
 
+Master-key rotation asks first too, in place: **Rotate Master Key** opens the confirmation, and only **Yes, Rotate** starts the streamed rotation. (This is the site's encryption key — not the directory-reviewer credential rotation further down.)
+
+![The master-key rotation confirmation on a phone](../screenshots/admin-master-key-rotation-confirm-light-mobile.png)
+
 ### Backups (admin)
 
 Admin → **Backups** shows the last attempt and successful upload, backup age, encrypted sizes, duration, host-credential readiness and safe failure details. Retention failures have their own warning: a completed upload stays successful, while old backups may accumulate. Status becomes unavailable when the host collector is stale instead of displaying an old green result.
@@ -111,6 +115,10 @@ If cleanup fails, the inventory is missing or stale, or settings no longer match
 
 ![Backup status and configuration on a phone](../screenshots/admin-backups-light-mobile.png)
 ![Backup status and configuration in dark mode](../screenshots/admin-backups-dark-mobile.png)
+
+After a save, the panel reads back what the host has applied so far — **Settings saved; waiting for the host** until the host reports the new revision:
+
+![Backup status readback after saving settings](../screenshots/admin-backups-status-readback-light-mobile.png)
 
 ### Cloudflare edge (admin)
 
@@ -340,6 +348,10 @@ To retry via MCP, read the announcement again, review the failed count, and appr
 Delivery rechecks consent and skips users who changed addresses, opted out, were blocked, or deleted their accounts after preview. Accepted means the email provider accepted a message. A retry can queue known failed deliveries, while deliveries with unknown acceptance are reported separately to avoid sending duplicate mail.
 
 ![Email announcement preview on mobile](../screenshots/admin-email-announcement-light-mobile.png)
+
+Approving the preview queues the send for the next scheduled run (the page confirms with an “Email queued for the next scheduled run.” notice); the same section becomes the **Delivery status** with the per-state counts:
+
+![A queued announcement's delivery status on mobile](../screenshots/admin-email-announcement-queued-light-mobile.png)
 
 ![System-wide notices under Notifications](../screenshots/system-wide-notices-light-mobile.png)
 

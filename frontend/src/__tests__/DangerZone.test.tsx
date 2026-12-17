@@ -1,7 +1,7 @@
 import { render, screen, waitFor } from '@testing-library/react'
 import { useState } from 'react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from '../api.ts'
 import { DangerZone } from '../scaffold/pages/admin/DangerZone.tsx'
 
@@ -259,5 +259,93 @@ describe('DangerZone races and focus ownership', () => {
     attempt.reject(new Error('boom'))
     expect(await screen.findByText('Failed to toggle maintenance mode')).toBeInTheDocument()
     expect(epic).toHaveFocus()
+  })
+})
+
+describe('DangerZone master-key rotation', () => {
+  // jsdom has no Element.scrollTo; the component scrolls its
+  // rotation log on every streamed event. Stub it the way
+  // AiConnectionsDeepLink stubs scrollIntoView, or the deferred
+  // scroll throws as an unhandled error after the test. The stub
+  // is restored after each test so nothing leaks between files.
+  const originalScrollTo = Element.prototype.scrollTo
+  beforeEach(() => { Element.prototype.scrollTo = vi.fn() })
+  afterEach(() => { Element.prototype.scrollTo = originalScrollTo })
+
+  function mockRotationStatus() {
+    return vi.spyOn(api, 'adminRotationStatus').mockResolvedValue({
+      maintenance_active: false, snapshot_exists: false,
+    } as never)
+  }
+
+  it('opening rotation and cancelling the confirmation calls nothing', async () => {
+    const rotate = vi.spyOn(api, 'adminRotateKey')
+    mockRotationStatus()
+    renderZone(false)
+    await userEvent.click(screen.getByRole('button', { name: 'Rotate Encryption Master Key' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Rotate Master Key' }))
+    expect(screen.getByText('Are you sure?')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByText('Are you sure?')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Rotate Master Key' })).toBeInTheDocument()
+    expect(rotate).not.toHaveBeenCalled()
+  })
+
+  it('a deferred rotation shows the running state, streams its log, then lands success', async () => {
+    mockRotationStatus()
+    let emit: (step: 'snapshot' | 'rotating' | 'done', msg: string) => void = () => {}
+    let finish: () => void = () => {}
+    const rotate = vi.spyOn(api, 'adminRotateKey').mockImplementation(
+      (onEvent: (e: { step: 'snapshot' | 'rotating' | 'done'; msg: string }) => void) => {
+        emit = (step, msg) => onEvent({ step, msg })
+        return new Promise<void>(resolve => { finish = resolve })
+      })
+    const status = mockRotationStatus()
+    renderZone(false)
+    await userEvent.click(screen.getByRole('button', { name: 'Rotate Encryption Master Key' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Rotate Master Key' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Yes, Rotate' }))
+    expect(rotate).toHaveBeenCalledTimes(1)
+    // While the stream is in flight the log accumulates and neither
+    // the start button nor the confirmation is offered.
+    emit('snapshot', 'Snapshot written')
+    expect(await screen.findByText(/Snapshot written/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Rotate Master Key' })).not.toBeInTheDocument()
+    expect(screen.queryByText('Are you sure?')).not.toBeInTheDocument()
+    emit('done', 'New master key is live')
+    finish()
+    expect(await screen.findByText('Rotation complete. New key is live — no deploy needed.')).toBeInTheDocument()
+    // Settling consults the rotation status exactly once.
+    await waitFor(() => expect(status).toHaveBeenCalledTimes(1))
+  })
+
+  it('an error event offers Try Again, which resets to the first step', async () => {
+    mockRotationStatus()
+    vi.spyOn(api, 'adminRotateKey').mockImplementation(
+      async (onEvent: (e: { step: 'error'; msg: string }) => void) => {
+        onEvent({ step: 'error', msg: 'A user key could not be re-wrapped' })
+      })
+    renderZone(false)
+    await userEvent.click(screen.getByRole('button', { name: 'Rotate Encryption Master Key' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Rotate Master Key' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Yes, Rotate' }))
+    expect(await screen.findByText('Rotation failed — all changes were rolled back, no data was modified.')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Try Again' }))
+    expect(screen.queryByText(/could not be re-wrapped/)).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Rotate Master Key' })).toBeInTheDocument()
+  })
+
+  it('Hide resets an open confirmation', async () => {
+    const rotate = vi.spyOn(api, 'adminRotateKey')
+    mockRotationStatus()
+    renderZone(false)
+    await userEvent.click(screen.getByRole('button', { name: 'Rotate Encryption Master Key' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Rotate Master Key' }))
+    expect(screen.getByText('Are you sure?')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Hide' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Rotate Encryption Master Key' }))
+    expect(screen.queryByText('Are you sure?')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Rotate Master Key' })).toBeInTheDocument()
+    expect(rotate).not.toHaveBeenCalled()
   })
 })

@@ -318,3 +318,28 @@ def test_sample_during_run_keeps_last_finished_scheduler_state(tmp_path, monkeyp
     collector.collect('staging', path)
     codes = [row['event_code'] for row in json.loads(path.read_text())['events']]
     assert codes == ([] if previous_state == 'scheduler_succeeded' else ['scheduler_recovered'])
+
+
+def test_collector_reports_disk_pressure_then_recovery(tmp_path, monkeypatch):
+    import collections
+    collector = collector_module()
+    path = tmp_path / 'host.json'
+    values = {'docker': '\"running\"|false|1|healthy|' + 'a' * 40,
+              'systemctl': 'Result=success\nExecMainStartTimestampMonotonic=123\nActiveState=inactive'}
+    monkeypatch.setattr(collector, 'command', lambda args: values[Path(args[0]).name])
+    usage = collections.namedtuple('usage', ['total', 'used', 'free'])
+    # 95% used: the collector flags disk pressure and records the event.
+    monkeypatch.setattr(collector.shutil, 'disk_usage',
+                        lambda _path: usage(total=100, used=95, free=5))
+    collector.collect('staging', path)
+    data = json.loads(path.read_text())
+    assert data['states']['disk'] == 'disk_pressure'
+    assert any(e['event_code'] == 'disk_pressure' for e in data['events'])
+    # Back under the threshold on the next sample: recovered, and the
+    # transition is itself an event.
+    monkeypatch.setattr(collector.shutil, 'disk_usage',
+                        lambda _path: usage(total=100, used=50, free=50))
+    collector.collect('staging', path)
+    data = json.loads(path.read_text())
+    assert data['states']['disk'] == 'disk_recovered'
+    assert any(e['event_code'] == 'disk_recovered' for e in data['events'])

@@ -183,6 +183,10 @@ Your figures go to whichever assistant you choose, by your own hand and on your 
 
 The reply can come back three ways: pasted into the box, uploaded as a `.json` file, or as a filled copy of the app's own `Vesting.xlsx` workbook.
 
+The pasted reply, checked the same way as the files and ready to save:
+
+![Import repair](../screenshots/import-repair-light-mobile.png)
+
 #### Saving
 
 The import lists every change on one screen — grants and loans to add, figures to update, loans to remove — each with a tick box. Untick anything you don't want and press **Check**: the changes run exactly as they would be saved, nothing is written, and you see your stock value, loans and net equity before and after. **Save** then writes them together, or none of them if anything is refused. Grants the files don't mention are never touched.

@@ -778,6 +778,39 @@ test.describe('Screenshots', () => {
     await shoot(page, 'import-diagnostics-light-mobile', { fullPage: true })
   })
 
+  test('import repair - light - mobile', async ({ page }) => {
+    await authedPage(page, MOBILE, 'light')
+    await page.request.post(`${BASE}/api/auth/test-login`, {
+      data: { email: 'import-repair@e2e.test', name: 'Import repair' },
+    })
+    // Harvest the clean draft these files derive: it is the corrected
+    // reply the repair loop exists to check.
+    const clean = await page.request.post(`${BASE}/api/epic-import/analyze`, {
+      multipart: {
+        share_csv: { name: 'epic_share_summary.csv', mimeType: 'text/csv', buffer: readFileSync(TRIAL_CSV) },
+        statement_pdf: { name: 'epic_loan_statement.pdf', mimeType: 'application/pdf', buffer: readFileSync(TRIAL_PDF) },
+      },
+    })
+    expect(clean.ok()).toBeTruthy()
+    const draft = (await clean.json()).draft
+    // A workbook whose cost-basis column was renamed blocks the import
+    // before anything is saved and offers the repair loop.
+    const renamedPath = path.join(mkdtempSync(path.join(os.tmpdir(), 'repair-shot-')), 'shares.csv')
+    writeFileSync(renamedPath, readFileSync(TRIAL_CSV, 'utf8').replace('Cost Basis of Shares', 'Total Cost Basis'))
+    await page.goto(`${BASE}/import`)
+    await page.locator('#epic-csv').setInputFiles(renamedPath)
+    await page.locator('#epic-pdf').setInputFiles(TRIAL_PDF)
+    await page.getByRole('button', { name: 'Read my files' }).click()
+    await expect(page.getByText('Import stopped before saving any changes.')).toBeVisible({ timeout: 20_000 })
+    // Paste the corrected reply back: it is checked exactly the same
+    // way, the block clears, and the change set is offered for saving.
+    await page.getByLabel(/Paste the reply/).fill(JSON.stringify(draft))
+    await page.getByRole('button', { name: 'Check this' }).click()
+    await expect(page.getByText('Import stopped before saving any changes.')).toBeHidden({ timeout: 20_000 })
+    await expect(page.getByRole('button', { name: 'Review and save' })).toBeVisible()
+    await shoot(page, 'import-repair-light-mobile', { fullPage: true })
+  })
+
   test('sales page - light - mobile', async ({ page }) => {
     await authedPage(page, MOBILE, 'light')
     await navigateTo(page, 'Sales')

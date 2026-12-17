@@ -573,9 +573,15 @@ def preview_sale(body: SalePreview, user: User = Depends(get_current_user), db: 
         get_owned(db, Sale, body.exclude_sale_id, user, "Sale")
     settings = tax_settings_or_defaults(user, db)
     grants = {}
+    loan_balance = 0.0
     if body.loan_id is not None:
         loan = get_owned(db, Loan, body.loan_id, user, "Loan")
         grants[loan.id] = (loan.grant_year, loan.grant_type)
+        from scaffold.models import LoanPayment
+        paid = sum(lp.amount for lp in db.query(LoanPayment).filter(
+            LoanPayment.loan_id == loan.id, LoanPayment.date <= body.date,
+        ).all())
+        loan_balance = round(max(0.0, loan.amount - paid), 2)
     order, year, kind = resolve_sale_lot_order(
         body.loan_id, body.lot_selection_method or settings.loan_payoff_method,
         body.lot_selection_method or settings.lot_selection_method,
@@ -596,6 +602,7 @@ def preview_sale(body: SalePreview, user: User = Depends(get_current_user), db: 
         timeline, body.date, {**rates, "lot_selection_method": order},
         price_per_share=body.price_per_share, shares=body.shares, target_net_cash=body.target_net_cash,
         grant_year=year, grant_type=kind, manual=manual, actual=body.actual_tax_paid,
+        loan_balance=loan_balance, has_loan=body.loan_id is not None,
     )
 
 

@@ -88,9 +88,13 @@ Click any user in the list to open a detail card:
 | **Clear invitation opt-out** | Removes an email from the invitation opt-out list. Works for non-users who opted out without an account. |
 | **Block / unblock email** | Prevents an email address from logging in or creating an account. |
 | **Make / Revoke Content Admin** | Promotes or revokes the persistent content-admin role for a user. |
-| **Enable / disable maintenance** | Toggles app-managed downtime. Financial API routes return 503; auth and admin remain accessible. Use before planned ops that affect financial data. |
+| **Enable / disable maintenance** | Toggles app-managed downtime. Enabling asks for confirmation first, since financial API routes return 503 for everyone while it is on; auth and admin remain accessible. Disabling is one click, so recovery is never gated. Use before planned ops that affect financial data. |
 | **Rotate encryption key** | Generates a new master key, re-wraps all per-user keys, smoke-tests, and persists to the database. Propagates to all replicas automatically within seconds — no deploy or env var change needed. On PostgreSQL, rotation includes accounts created while the recovery snapshot was saved. New key creation may briefly wait for rotation to finish. The new master key and all wrapped user keys commit together. A failed check rolls back the changes. Check rotation status before retrying. An existing recovery snapshot blocks a new rotation. |
 | **Restore from snapshot** | Appears when an interrupted rotation left a snapshot in the database. Recovers from a crash without SSH access. |
+
+Enabling maintenance always asks first, and the toggle stays disabled while the prompt is open, so only the explicit **Confirm enable** can take the site down; focus starts on **Cancel**. Disabling never asks.
+
+![The maintenance confirmation prompt on a phone](../screenshots/admin-maintenance-confirm-light-mobile.png)
 
 ### Backups (admin)
 

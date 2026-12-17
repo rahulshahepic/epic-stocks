@@ -466,8 +466,13 @@ function SharingSection() {
   const [accepting, setAccepting] = useState(false)
   const [error, setError] = useState('')
   const [success, setSuccess] = useState('')
+  const [decisionFeedbackVersion, setDecisionFeedbackVersion] = useState(0)
 
   const [loadFailed, setLoadFailed] = useState(false)
+
+  useEffect(() => {
+    if (decisionFeedbackVersion) feedback.current?.focus()
+  }, [decisionFeedbackVersion])
 
   const loadSent = useCallback(() => {
     api.getSentInvitations().then(setSent).catch(() => setLoadFailed(true))
@@ -497,7 +502,7 @@ function SharingSection() {
       loadSent()
     } finally {
       setDeciding(false)
-      requestAnimationFrame(() => feedback.current?.focus())
+      setDecisionFeedbackVersion(version => version + 1)
     }
   }
 

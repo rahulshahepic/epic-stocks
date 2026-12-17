@@ -623,6 +623,22 @@ test.describe('Screenshots', () => {
     })
   }
 
+  test('admin maintenance confirmation - light - mobile', async ({ page }) => {
+    await authedPage(page, MOBILE, 'light')
+    await page.goto('/admin#maintenance')
+    const zone = page.locator('section', {
+      has: page.getByRole('button', { name: /Maintenance/ }),
+    }).filter({ hasText: 'Danger Zone' })
+    await zone.getByRole('button', { name: 'Enable Maintenance' }).click()
+    await expect(zone.getByRole('alert')).toContainText('Enable maintenance mode?')
+    await zone.scrollIntoViewIfNeeded()
+    await zone.screenshot({ path: `${OUT}/admin-maintenance-confirm-light-mobile.png`,
+      style: '.sticky.top-0, nav[aria-label="Mobile navigation"] { visibility: hidden !important; }' })
+    // The capture only opens the prompt; it never confirms.
+    await zone.getByRole('button', { name: 'Cancel' }).click()
+    await expect(zone.getByRole('alert')).toHaveCount(0)
+  })
+
   for (const theme of ['light', 'dark'] as const) {
     test(`admin cloudflare edge - ${theme} - mobile`, async ({ page }) => {
       await page.route('**/api/admin/edge-summary', route => route.fulfill({ json: {

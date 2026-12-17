@@ -10,6 +10,7 @@
  * Requires backend started with E2E_TEST=1 and ADMIN_EMAIL=admin@e2e.test.
  */
 import { test, expect } from '@playwright/test'
+import AxeBuilder from '@axe-core/playwright'
 import { loginAs, navigateTo } from './helpers'
 import * as path from 'path'
 import { fileURLToPath } from 'url'
@@ -25,9 +26,9 @@ async function setEpicMode(page: import('@playwright/test').Page, active: boolea
   await page.request.post(`${API_BASE}/api/auth/test-login`, {
     data: { email: ADMIN_EMAIL, name: 'Admin User' },
   })
-  await page.request.post(`${API_BASE}/api/admin/epic-mode`, {
+  await expect(await page.request.post(`${API_BASE}/api/admin/epic-mode`, {
     data: { active },
-  })
+  })).toBeOK()
 }
 
 /** Import fixture data for a user via the API (bypasses epic-mode write guard). */
@@ -165,3 +166,115 @@ test.describe('Epic Mode', () => {
     expect(resp.status()).not.toBe(403)
   })
 })
+
+// This suite owns the shared Epic-mode switch. Exercise the real sale estimator
+// and persistence behind the read-only grant entry point, with fictional rows.
+for (const theme of ['light', 'dark'] as const) for (const size of ['mobile', 'desktop'] as const) {
+  test(`grant sale quote recovery and persistence — ${theme} / ${size}`, async ({ page }, info) => {
+    test.setTimeout(65_000)
+    await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' })
+    await setEpicMode(page, false)
+    const email = `grant-sale-${theme}-${size}-${info.retry}@e2e.test`
+    await loginAs(page, email)
+    await expect(await page.request.post('/api/me/reset')).toBeOK()
+    await expect(await page.request.post('/api/grants', { data: {
+      year: 2021, type: 'Purchase', shares: 100, price: 10, vest_start: '2021-01-01',
+      periods: 1, exercise_date: '2021-01-01', dp_shares: 0, election_83b: true,
+    } })).toBeOK()
+    await expect(await page.request.post('/api/prices', { data: { effective_date: '2021-01-01', price: 10, is_estimate: false } })).toBeOK()
+    await expect(await page.request.post('/api/grants', { data: {
+      year: 2022, type: 'Purchase', shares: 100, price: 1, vest_start: '2022-01-01',
+      periods: 1, exercise_date: '2022-01-01', dp_shares: 0, election_83b: true,
+    } })).toBeOK()
+    await expect(await page.request.put('/api/tax-settings', { data: { lot_selection_method: 'fifo' } })).toBeOK()
+    const grants = await (await page.request.get('/api/grants')).json()
+    await setEpicMode(page, true)
+    try {
+      await loginAs(page, email)
+      if (size === 'desktop') await page.setViewportSize({ width: 1280, height: 900 })
+      await navigateTo(page, 'Grants')
+      await expect(page.getByText('Data provided by Epic — view only')).toBeVisible()
+      const opener = page.getByRole('button', { name: 'Record a sale' }).first()
+      await opener.press('Enter')
+      const dialog = page.getByRole('dialog', { name: 'Record a sale — Purchase 2022' })
+      const save = dialog.getByRole('button', { name: 'Save sale record' })
+      const cash = dialog.getByLabel('Target Net Cash ($)')
+      await expect(dialog).toBeFocused()
+      await page.keyboard.press('Escape')
+      await expect(dialog).toHaveCount(0)
+      await expect(opener).toBeFocused()
+      await opener.press('Enter')
+      await expect(dialog).toBeFocused()
+      await page.keyboard.press('Tab')
+      await expect(dialog.getByRole('button', { name: 'Close dialog' })).toBeFocused()
+      await page.keyboard.press('Shift+Tab')
+      await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused()
+      await dialog.getByLabel('Sale Date').fill('2030-01-01')
+      await dialog.getByLabel('Price per Share ($)').fill('10')
+      await cash.fill('20')
+      await expect(save).toBeEnabled()
+      await expect(dialog.getByText('Shares needed', { exact: true }).locator('xpath=following-sibling::*[1]')).toHaveText('2')
+      const audit = async () => {
+        const { violations } = await new AxeBuilder({ page }).include('[role="dialog"]').withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
+        expect(violations.map(v => [v.id, v.nodes.map(n => n.target)])).toEqual([])
+        const bounds = await dialog.boundingBox()
+        expect(bounds!.x).toBeGreaterThanOrEqual(0)
+        expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(page.viewportSize()!.width)
+      }
+      await audit()
+
+      let releaseOld!: () => void
+      let startedOld!: () => void
+      const oldHeld = new Promise<void>(resolve => { releaseOld = resolve })
+      const oldStarted = new Promise<void>(resolve => { startedOld = resolve })
+      await page.route('**/api/sales/estimate', async route => {
+        const target = route.request().postDataJSON().target_net_cash
+        if (target !== 40) return route.continue()
+        const response = await route.fetch()
+        startedOld()
+        await oldHeld
+        await route.fulfill({ response })
+      })
+      await cash.fill('40')
+      await expect(save).toBeDisabled()
+      await oldStarted
+      await cash.fill('50')
+      await expect(save).toBeDisabled()
+      await expect(dialog.getByText('Shares needed', { exact: true }).locator('xpath=following-sibling::*[1]')).toHaveText('5')
+      await expect(save).toBeEnabled()
+      const late = page.waitForResponse(r => r.url().endsWith('/api/sales/estimate') && r.request().postDataJSON().target_net_cash === 40)
+      releaseOld()
+      await late
+      await expect(dialog.getByText('Shares needed', { exact: true }).locator('xpath=following-sibling::*[1]')).toHaveText('5')
+      await page.unroute('**/api/sales/estimate')
+      await page.route('**/api/sales/estimate', route => route.fulfill({ status: 503, json: { detail: 'Fictional unavailable estimator' } }), { times: 1 })
+      await cash.fill('60')
+      await expect(dialog.getByRole('alert')).toContainText('Could not estimate the sale')
+      await expect(save).toBeDisabled()
+      expect(await (await page.request.get('/api/sales')).json()).toEqual([])
+      await audit()
+      await page.screenshot({ path: info.outputPath(`grant-sale-error-${theme}-${size}.png`) })
+      await dialog.getByRole('button', { name: 'Retry estimate' }).press('Enter')
+      await expect(save).toBeEnabled()
+      await expect(dialog.getByText('Shares needed', { exact: true }).locator('xpath=following-sibling::*[1]')).toHaveText('6')
+      await audit()
+      await page.screenshot({ path: info.outputPath(`grant-sale-preview-${theme}-${size}.png`) })
+      await page.route('**/api/sales', route => route.request().method() === 'POST'
+        ? route.fulfill({ status: 503, json: { detail: 'Fictional sale rejection' } }) : route.continue(), { times: 1 })
+      await save.press('Enter')
+      await expect(dialog.getByRole('alert')).toContainText('Fictional sale rejection')
+      expect(await (await page.request.get('/api/sales')).json()).toEqual([])
+      await audit()
+      await save.press('Enter')
+      await expect(dialog).toHaveCount(0)
+      await expect(opener).toBeFocused()
+      const sales = await (await page.request.get('/api/sales')).json()
+      expect(sales).toEqual([expect.objectContaining({ date: '2030-01-01', shares: 6, price_per_share: 10, loan_id: null })])
+      expect(await (await page.request.get('/api/grants')).json()).toEqual(grants)
+      const tax = await (await page.request.get(`/api/sales/${sales[0].id}/tax`)).json()
+      expect(tax).toEqual(expect.objectContaining({ estimated_tax: 0, cost_basis: 60 }))
+    } finally {
+      await setEpicMode(page, false)
+    }
+  })
+}

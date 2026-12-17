@@ -62,4 +62,26 @@ test.describe('Import diagnostics (browser)', () => {
     expect(report).toMatch(/\b[A-Z]\d{1,2}\b/)
     expect(report.toLowerCase()).toContain('import')
   })
+
+  test('a non-admin is turned away, and an export that is not a workbook is refused by name', async ({ page }) => {
+    // The page is admin-only: a signed-in ordinary user is redirected
+    // to their dashboard and never sees the comparison surface.
+    await loginAs(page, 'diag-user@e2e.test', 'Ordinary User')
+    await page.goto(`${BASE}/import-diagnostics`)
+    await expect(page.getByRole('heading', { name: 'Import diagnostics' })).toHaveCount(0)
+    await expect(page).toHaveURL(`${BASE}/`)
+
+    // Garbage bytes under an .xlsx name are refused with the reason on
+    // the page; no report is produced.
+    await loginAs(page, 'admin@e2e.test', 'Admin User')
+    await page.goto(`${BASE}/import-diagnostics`)
+    await expect(page.getByRole('heading', { name: 'Import diagnostics' })).toBeVisible()
+    const junkPath = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'diag-junk-')), 'Vesting.xlsx')
+    fs.writeFileSync(junkPath, 'this is not a workbook at all')
+    await page.locator('#diag-export').setInputFiles(junkPath)
+    await page.locator('#diag-csv').setInputFiles(EPIC_CSV)
+    await page.getByRole('button', { name: 'Compare' }).click()
+    await expect(page.getByText('export xlsx is not a valid file of that type')).toBeVisible({ timeout: 15_000 })
+    await expect(page.getByRole('button', { name: 'Download report (.md)' })).toHaveCount(0)
+  })
 })

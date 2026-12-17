@@ -224,6 +224,9 @@ test.describe('Epic file import (browser)', () => {
     await expect(page.getByText(/apply exploded|could not be saved/i).first()).toBeVisible({ timeout: 15_000 })
     expect(await persisted(page)).toEqual(EMPTY)
     await page.screenshot({ path: info.outputPath('epic-import-confirm-failed.png'), fullPage: true })
+    // The same state is the published guide capture for the retry
+    // workflow (docs/getting-started.md, "Saving").
+    await page.screenshot({ path: '../screenshots/import-retry-light-mobile.png', fullPage: true })
 
     await page.unroute('**/api/changes/apply')
     await reachConfirm(page)
@@ -529,7 +532,156 @@ test.describe('Epic file import (browser)', () => {
     for (const { row, f } of iFormulas) {
       expect(f).toBe(`SUM(H$1:H${row})`)
     }
+    // Sales: exactly the nine generated payoff sales, each row keyed
+    // by its own loan number, carrying that loan's due date as the
+    // sale date, the $15 price and the generated note naming the loan.
+    const salesRows = rowsOf(parts.get('xl/worksheets/sheet6.xml') ?? '')
+      .filter(r => /^\d+$/.test(r.get('E')?.v ?? ''))
+    expect(salesRows.length).toBe(9)
+    const dueByNumber = new Map(EXPECTED_LOAN_ROWS.map(l => [l.loan_number, l.due_date]))
+    const seenLoans = new Set<string>()
+    for (const row of salesRows) {
+      const num = row.get('E')!.v!
+      seenLoans.add(num)
+      expect(row.get('A')?.v).toBe(serialOf(dueByNumber.get(num)!))
+      expect(row.get('C')?.v).toBe('15')
+      expect(row.get('D')?.v).toBe(`Auto-generated payoff sale for loan ${num}`)
+      expect(Number(row.get('B')?.v)).toBeGreaterThan(0)
+    }
+    expect([...seenLoans].sort()).toEqual(ALL_LOAN_NUMBERS)
+    // Vesting: one row per vesting date of every grant (29 for this
+    // fixture), shares summing to the granted total; spot rows carry
+    // their own grant's split.
+    const vesting = rowsOf(parts.get('xl/worksheets/sheet4.xml') ?? '')
+      .filter(r => /^\d+$/.test(r.get('A')?.v ?? ''))
+    expect(vesting.length).toBe(29)
+    expect(vesting.reduce((sum, r) => sum + Number(r.get('D')?.v ?? 0), 0)).toBe(679000)
+    const vestRow = (year: string, type: string, serial: string) =>
+      vesting.find(r => r.get('A')?.v === year && r.get('B')?.v === type && r.get('C')?.v === serial)
+    expect(vestRow('2020', 'Catch-Up', '44469')?.get('D')?.v).toBe('4000')
+    expect(vestRow('2020', 'Purchase', '44469')?.get('D')?.v).toBe('20000')
+    expect(vestRow('2021', 'Bonus', '44834')?.get('D')?.v).toBe('2720')
+    // The fixture has no loan payments and no interest checkpoints:
+    // both sheets carry their header and nothing else.
+    expect(rowsOf(parts.get('xl/worksheets/sheet5.xml') ?? '').length).toBe(1)
+    expect(rowsOf(parts.get('xl/worksheets/sheet3.xml') ?? '').length).toBe(1)
     void BASE
+  })
+
+  test('a failed read keeps the files and the empty account, and the retry saves exactly once', async ({ page }, info) => {
+    await loginAs(page, `epic-readfail-${info.retry}-${Date.now()}@e2e.test`, 'Epic Read Fail')
+    await page.goto('/')
+    await expect(page.getByRole('heading', { name: 'Get your stock in' })).toBeVisible()
+    await page.getByLabel(/Data for Stock Workbook/).setInputFiles(CSV)
+    await page.getByLabel('Stock Loan Statement (.pdf)', { exact: true }).setInputFiles(PDF)
+
+    // The analyze request fails once: the refusal is announced on the
+    // card, nothing is derived or written, and the picked files stay
+    // in place for the retry.
+    await page.route('**/api/epic-import/analyze', route => route.fulfill({
+      status: 500, contentType: 'application/json', body: '{"detail":"analyze exploded"}',
+    }))
+    await page.getByRole('button', { name: 'Read my files', exact: true }).click()
+    await expect(page.getByRole('alert').filter({ hasText: /analyze exploded|failed|went wrong/i }).first())
+      .toBeVisible({ timeout: 15_000 })
+    expect(await persisted(page)).toEqual(EMPTY)
+
+    await page.unroute('**/api/epic-import/analyze')
+    await page.getByRole('button', { name: 'Read my files', exact: true }).click()
+    await expect(page.getByRole('heading', { name: 'What we found' })).toBeVisible({ timeout: 20_000 })
+    await reachConfirm(page)
+    await page.getByRole('button', { name: `Save ${EXPECTED.changes} changes` }).click()
+    await expectPersisted(page, FULL)
+    await expectGeneratedSales(page, ALL_LOAN_NUMBERS)
+  })
+
+  test('a statement that is not a PDF is refused by name, and the corrected files read normally', async ({ page }, info) => {
+    await loginAs(page, `epic-wrongkind-${info.retry}-${Date.now()}@e2e.test`, 'Epic Wrong Kind')
+    const junkPath = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'epic-wrongkind-')), 'statement.txt')
+    fs.writeFileSync(junkPath, 'this is a text file, not a loan statement\n')
+    await page.goto('/')
+    await expect(page.getByRole('heading', { name: 'Get your stock in' })).toBeVisible()
+    await page.getByLabel(/Data for Stock Workbook/).setInputFiles(CSV)
+    await page.getByLabel('Stock Loan Statement (.pdf)', { exact: true }).setInputFiles(junkPath)
+    await page.getByRole('button', { name: 'Read my files', exact: true }).click()
+    await expect(page.getByText('statement PDF is not a valid file of that type')).toBeVisible({ timeout: 15_000 })
+    expect(await persisted(page)).toEqual(EMPTY)
+
+    await page.getByLabel('Stock Loan Statement (.pdf)', { exact: true }).setInputFiles(PDF)
+    await page.getByRole('button', { name: 'Read my files', exact: true }).click()
+    await expect(page.getByRole('heading', { name: 'What we found' })).toBeVisible({ timeout: 20_000 })
+  })
+
+  test('replacing files on a populated account: cancelling keeps every saved row, confirming saves the correction exactly', async ({ page }, info) => {
+    await loginAs(page, `epic-replace-${info.retry}-${Date.now()}@e2e.test`, 'Epic Replace')
+    // Seed the populated account through the API path (the UI import
+    // itself is covered above), then work on the Import page, where
+    // the same import card serves populated accounts.
+    const analyze = await page.request.post(`${API}/api/epic-import/analyze`, {
+      multipart: {
+        share_csv: { name: 'epic_share_summary.csv', mimeType: 'text/csv', buffer: fs.readFileSync(CSV) },
+        statement_pdf: { name: 'epic_loan_statement.pdf', mimeType: 'application/pdf', buffer: fs.readFileSync(PDF) },
+      },
+    })
+    const changes = (await analyze.json()).changes
+    const preview = await (await page.request.post(`${API}/api/changes/preview`, { data: { changes } })).json()
+    const applied = await page.request.post(`${API}/api/changes/apply`, { data: { changes, confirm: preview.confirm } })
+    expect(applied.ok(), `apply → ${applied.status()}`).toBeTruthy()
+    await expectPersisted(page, FULL)
+
+    // The ambiguous-shares variant of the workbook: the 2020 Purchase
+    // grant's cost basis no longer covers its down payment, so the
+    // grant's price corrects to 0, its 2020 price row goes away, and
+    // 9,000 shares are left unexplained.
+    const variantCsv = fs.readFileSync(CSV, 'utf8')
+      .replace('2020 Purchased,100000.0,10000.0,90000.0', '2020 Purchased,100000.0,9000.0,91000.0')
+    expect(variantCsv).not.toBe(fs.readFileSync(CSV, 'utf8'))
+    const variantPath = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'epic-replace-')), 'epic_share_summary.csv')
+    fs.writeFileSync(variantPath, variantCsv)
+
+    const readVariant = async () => {
+      await page.getByRole('button', { name: 'Replace files' }).click()
+      await page.getByLabel(/Data for Stock Workbook/).setInputFiles(variantPath)
+      await page.getByLabel('Stock Loan Statement (.pdf)', { exact: true }).setInputFiles(PDF)
+      await page.getByRole('button', { name: 'Read my files', exact: true }).click()
+      await expect(page.getByRole('heading', { name: 'What we found' })).toBeVisible({ timeout: 20_000 })
+    }
+
+    await navigateTo(page, 'Import')
+    // A first in-session read of the same files establishes the
+    // current result the replacement would displace.
+    await page.getByLabel(/Data for Stock Workbook/).setInputFiles(CSV)
+    await page.getByLabel('Stock Loan Statement (.pdf)', { exact: true }).setInputFiles(PDF)
+    await page.getByRole('button', { name: 'Read my files', exact: true }).click()
+    await expect(page.getByRole('heading', { name: 'What we found' })).toBeVisible({ timeout: 20_000 })
+
+    // Cancel the replacement at the pick stage, before choosing
+    // different files (choosing a file is itself what discards the
+    // earlier result): the earlier review comes back and the saved
+    // account is untouched.
+    await page.getByRole('button', { name: 'Replace files' }).click()
+    await page.getByRole('button', { name: 'Back to review' }).click()
+    await expect(page.getByRole('heading', { name: 'What we found' })).toBeVisible({ timeout: 15_000 })
+    await expectPersisted(page, FULL)
+    await expectGeneratedSales(page, ALL_LOAN_NUMBERS)
+
+    // Confirm the replacement: the correction lands exactly — the
+    // one change reprices the grant to 0. The saved 2020 price row
+    // is history the new files no longer imply, and the import never
+    // deletes rows the files do not mention, so it stands; on a
+    // fresh import it simply never gets created. The unexplained
+    // 9,000 shares invent no sale.
+    await readVariant()
+    await page.getByRole('button', { name: 'Review and save' }).click()
+    await expect(page.getByRole('heading', { name: 'Confirm import' })).toBeVisible({ timeout: 15_000 })
+    await page.getByRole('button', { name: /Save \d+ changes?/ }).click()
+    const correctedGrants = EXPECTED_GRANT_ROWS.map(g =>
+      g.year === 2020 && g.type === 'Purchase' ? { ...g, price: 0 } : g)
+    await expectPersisted(page, {
+      grants: correctedGrants, loans: EXPECTED_LOAN_ROWS,
+      prices: EXPECTED_PRICE_ROWS, sales: [],
+    })
+    await expectGeneratedSales(page, ALL_LOAN_NUMBERS, [9000])
   })
 })
 

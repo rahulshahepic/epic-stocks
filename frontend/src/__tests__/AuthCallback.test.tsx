@@ -404,16 +404,19 @@ describe('AuthCallback', () => {
     expect(await platform.storage.get('trial_carryover_result')).toBeNull()
   })
 
-  it('binds the carryover to the account the exchange authenticated, not the session’s later owner', async () => {
-    // Regression (ninth review): the exchange authenticated the owner,
-    // then the shared session cookie changed hands before any later
-    // identity lookup could run. The callback must bind and save for
-    // the account the exchange authenticated; the later session owner
-    // gets nothing and is never bound.
+  it('a post-exchange session swap rejects as the other account: nothing is written, the owner’s stash is retained, and the owner’s retry lands it', async () => {
+    // Regression (tenth review): the exchange authenticated the owner
+    // (account 7), then the shared session cookie changed hands to
+    // account 8 before the guarded operations ran. Those operations
+    // execute under the live session, so the server refuses them for
+    // expected account 7 — modelled here by the derive step rejecting
+    // with the account-mismatch refusal. The callback must write
+    // nothing for either account, keep the draft bound to its owner
+    // with the attempt stamped, and the owner's later explicit retry
+    // (the dashboard recovery's engine) must land it and clear it.
     vi.spyOn(api, 'exchangeCode').mockResolvedValue({ ok: true, account_id: 7 })
-    vi.spyOn(api, 'getMe').mockResolvedValue({ id: 8, email: 'someone-else@example.com', name: 'Other', is_admin: false, is_content_admin: false })
-    const draftChanges = vi.spyOn(api, 'draftChanges').mockResolvedValue(
-      { changes: [ADD_GRANT, KEEP_GRANT], findings: [], blocked: false })
+    const draftChanges = vi.spyOn(api, 'draftChanges')
+      .mockRejectedValue(new Error('This draft was prepared for a different account; nothing was derived.'))
     const preview = vi.spyOn(api, 'previewChanges').mockResolvedValue({ ...RESULT, applied: false, confirm: 'tok' })
     const apply = vi.spyOn(api, 'applyChanges').mockResolvedValue(RESULT)
     setCallbackUrl('?code=abc123&state=st-1')
@@ -425,19 +428,40 @@ describe('AuthCallback', () => {
     renderCallback()
 
     await waitFor(() => expect(navigate).toHaveBeenCalledWith('/', { replace: true }))
+    // The one attempted operation carried the owner's ID and was
+    // refused under the swapped session; nothing downstream ran and
+    // nothing was written for the other account.
     expect(draftChanges).toHaveBeenCalledWith(draft, '7')
+    expect(preview).not.toHaveBeenCalled()
+    expect(apply).not.toHaveBeenCalled()
+    // The stash is retained for its owner: draft intact, bound to 7,
+    // attempt and failure stamped.
+    expect(await platform.storage.get('trial_draft')).toBe(JSON.stringify(draft))
+    expect(await platform.storage.get('trial_carryover_account')).toBe('7')
+    expect(await platform.storage.get('trial_carryover_attempted')).toBe('1')
+    expect(await platform.storage.get('trial_carryover_failed')).toBe('1')
+    expect(await platform.storage.get('trial_carryover_result')).toBe('failed')
+
+    // The owner's explicit retry: the session is the owner's again,
+    // the same retained draft lands, and the stash clears.
+    draftChanges.mockResolvedValue({ changes: [ADD_GRANT, KEEP_GRANT], findings: [], blocked: false })
+    const { saveTrialDraft } = await import('../app/trialImport')
+    const outcome = await saveTrialDraft(draft, '7')
+    expect(outcome).toBe('partial')
     expect(preview).toHaveBeenCalledWith([ADD_GRANT], '7')
     expect(apply).toHaveBeenCalledWith([ADD_GRANT], 'tok', undefined, true, '7')
     expect(await platform.storage.get('trial_draft')).toBeNull()
+    expect(await platform.storage.get('trial_carryover_account')).toBeNull()
   })
 
-  it('binds and saves from the exchange alone when /api/me is unavailable', async () => {
+  it('binds and saves from the exchange alone: the callback never consults /api/me', async () => {
     // Regression (ninth review): the owner's exchange succeeded but
-    // the identity lookup failed, and the unbound stash used to stay
+    // the identity lookup used to fail, leaving the unbound stash
     // unstamped for a later, unrelated sign-in to pick up. The
-    // exchange's own account now binds it immediately.
+    // exchange's own account now binds it immediately, and no
+    // /api/me call is made at all.
     vi.spyOn(api, 'exchangeCode').mockResolvedValue({ ok: true, account_id: 7 })
-    vi.spyOn(api, 'getMe').mockRejectedValue(new Error('identity unavailable'))
+    const getMe = vi.spyOn(api, 'getMe').mockRejectedValue(new Error('identity unavailable'))
     const draftChanges = vi.spyOn(api, 'draftChanges').mockResolvedValue(
       { changes: [ADD_GRANT, KEEP_GRANT], findings: [], blocked: false })
     vi.spyOn(api, 'previewChanges').mockResolvedValue({ ...RESULT, applied: false, confirm: 'tok' })
@@ -451,6 +475,7 @@ describe('AuthCallback', () => {
     renderCallback()
 
     await waitFor(() => expect(navigate).toHaveBeenCalledWith('/', { replace: true }))
+    expect(getMe).not.toHaveBeenCalled()
     expect(draftChanges).toHaveBeenCalledWith(draft, '7')
     expect(apply).toHaveBeenCalledWith([ADD_GRANT], 'tok', undefined, true, '7')
     expect(await platform.storage.get('trial_draft')).toBeNull()

@@ -124,6 +124,71 @@ test.describe('No-account trial — sign-in carryover edges', () => {
   })
 })
 
+test.describe('No-account trial — the signed-out journey completing', () => {
+  test('a signed-out preview is saved into the new account at sign-in', async ({ browser }) => {
+    // Service workers blocked so the callback stub cannot be bypassed.
+    const context = await browser.newContext({ serviceWorkers: 'block' })
+    const page = await context.newPage()
+    try {
+      const email = `journey-${Date.now()}@e2e.test`
+      // Build the preview signed out and stash it from the Save button.
+      await page.goto('/try')
+      await page.locator('#trial-csv').setInputFiles(CSV_PATH)
+      await page.locator('#trial-pdf').setInputFiles(PDF_PATH)
+      await page.getByRole('button', { name: 'See my numbers' }).click()
+      await expect(page.getByRole('button', { name: 'Save & sign up' })).toBeVisible({ timeout: 20_000 })
+      await page.getByRole('button', { name: 'Save & sign up' }).click()
+      await expect(page).toHaveURL(/\/login$/)
+      await expect(page.getByRole('heading', { name: 'Sign in to save your numbers' })).toBeVisible()
+
+      // Replace only the external identity leg, exactly as the
+      // invitation flow does — but the fulfilled exchange carries the
+      // account_id the real endpoint returns (rework 9/10), which is
+      // what lets the callback bind and save the unbound stash. The
+      // session itself is a real test-login session on this context.
+      await page.route('**/api/auth/providers', route => route.fulfill({
+        status: 200, contentType: 'application/json',
+        body: JSON.stringify([{ name: 'fixture', label: 'Fixture' }]),
+      }))
+      await page.route('**/api/auth/login?*', route => {
+        const state = new URL(route.request().url()).searchParams.get('state')
+        return route.fulfill({
+          status: 200, contentType: 'application/json',
+          body: JSON.stringify({ authorization_url: `/auth/callback?code=fixture&state=${state}` }),
+        })
+      })
+      await page.route('**/api/auth/callback', async route => {
+        const login = await context.request.post(`${API_BASE}/api/auth/test-login`, {
+          data: { email, name: 'Journey User' },
+        })
+        expect(login.ok()).toBeTruthy()
+        const me = await context.request.get(`${API_BASE}/api/me`)
+        const { id } = await me.json() as { id: number }
+        await route.fulfill({
+          status: 200, contentType: 'application/json',
+          body: JSON.stringify({ ok: true, account_id: id }),
+        })
+      })
+      await page.reload()
+      await expect(page.getByRole('heading', { name: 'Sign in to save your numbers' })).toBeVisible()
+      await page.getByRole('button', { name: 'Sign in with Fixture' }).click()
+
+      // The callback bound the stash to the exchanged account and
+      // saved it: the dashboard announces the saved outcome, the
+      // records are in the account, and the stash is consumed.
+      await expect(page).toHaveURL(/\/$/)
+      await expect(page.getByText('Your import is saved.')).toBeVisible({ timeout: 20_000 })
+      const grants = await page.request.get(`${API_BASE}/api/grants`)
+      expect(await grants.json()).toHaveLength(8)
+      const prices = await page.request.get(`${API_BASE}/api/prices`)
+      expect(await prices.json()).toHaveLength(3)
+      expect(await page.evaluate(() => sessionStorage.getItem('trial_draft'))).toBeNull()
+    } finally {
+      await context.close()
+    }
+  })
+})
+
 test.describe('Signed-in trial carryover', () => {
   async function preview(page: import('@playwright/test').Page) {
     await page.goto('/try')

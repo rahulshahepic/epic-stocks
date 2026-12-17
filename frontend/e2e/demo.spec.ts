@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test'
+import { loginAs } from './helpers'
 import AxeBuilder from '@axe-core/playwright'
 
 for (const theme of ['light', 'dark'] as const) {
@@ -143,4 +144,59 @@ test('early career can quote every vested share', async ({ page }) => {
   await page.getByLabel('Shares to sell').fill(String(vested))
   await page.getByRole('button', { name: 'Estimate sale' }).click()
   await expect(page.getByLabel('Sale estimate')).toBeVisible()
+})
+
+const API_BASE = process.env.E2E_API_URL ?? process.env.E2E_BASE_URL ?? 'http://localhost:5173'
+
+test('demo exits by the brand link to an own account with nothing carried over', async ({ page }) => {
+  const email = `demo-exit-${Date.now()}@e2e.test`
+  await page.goto('/demo')
+  await expect(page.getByText('Loading fictional profile…')).toHaveCount(0)
+  await page.getByRole('button', { name: /Early career/ }).click()
+  await expect(page.getByText('Estimated cash if leaving', { exact: false })).toBeVisible()
+  // The brand link is the demo's sign-in door.
+  await page.getByRole('link', { name: 'Epic Stocks Unofficial' }).click()
+  await expect(page).toHaveURL(/\/login$/)
+  // Complete the sign-in (harness door); the sign-in page's
+  // authenticated branch sends the browser home on its own.
+  const login = await page.request.post(`${API_BASE}/api/auth/test-login`, {
+    data: { email, name: 'Demo Exit' },
+  })
+  expect(login.ok()).toBeTruthy()
+  await page.reload()
+  await expect(page).toHaveURL(/\/$/)
+  // The account is brand new and untouched by the demo session: no
+  // grants, no prices, and no saved-outcome banner from the demo.
+  const grants = await page.request.get(`${API_BASE}/api/grants`)
+  expect(await grants.json()).toEqual([])
+  const prices = await page.request.get(`${API_BASE}/api/prices`)
+  expect(await prices.json()).toEqual([])
+  await expect(page.getByText('Your import is saved.')).toHaveCount(0)
+})
+
+test('a signed-in user can look at the demo and come back to their own numbers', async ({ page }) => {
+  const email = `demo-return-${Date.now()}@e2e.test`
+  await loginAs(page, email, 'Demo Return')
+  const grant = await page.request.post(`${API_BASE}/api/grants`, {
+    data: {
+      year: 2024, type: 'Purchase', shares: 1000, price: 10,
+      exercise_date: '2024-12-31', vest_start: '2025-09-30', periods: 5,
+    },
+  })
+  expect(grant.ok(), `grant → ${grant.status()}`).toBeTruthy()
+  // The demo route is public: a signed-in user can open it, explore,
+  // and leave by the brand link — which lands back on their own
+  // dashboard through the sign-in page's authenticated branch.
+  await page.goto('/demo')
+  await expect(page.getByText('Loading fictional profile…')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Sale what-if' }).click()
+  await page.getByLabel('Shares to sell').fill('100')
+  await page.getByRole('button', { name: 'Estimate sale' }).click()
+  await expect(page.getByLabel('Sale estimate')).toBeVisible()
+  await page.getByRole('link', { name: 'Epic Stocks Unofficial' }).click()
+  await expect(page).toHaveURL(/\/$/)
+  await expect(page.getByText('Vested shares', { exact: true })).toBeVisible({ timeout: 15_000 })
+  // Their own data is intact and the demo wrote nothing into it.
+  const grants = await page.request.get(`${API_BASE}/api/grants`)
+  expect(await grants.json()).toHaveLength(1)
 })

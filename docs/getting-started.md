@@ -211,6 +211,10 @@ If that automatic save fails — a dropped connection, a preview that needs revi
 
 ![Preview recovery on the dashboard](../screenshots/dashboard-preview-recovery-light-mobile.png)
 
+When the sign-in save succeeds, the dashboard says so once — **Your import is saved.** — and the records are in your account:
+
+![The saved outcome on the dashboard](../screenshots/dashboard-preview-saved-light-mobile.png)
+
 The computed preview never leaves this device until you sign in and save it. Closing the tab, or letting 30 minutes pass, removes it — the account binding and failure record go with it; choose your files again to make a fresh one.
 
 ---

@@ -472,6 +472,24 @@ test.describe('Screenshots', () => {
     })
   })
 
+  test('dashboard preview saved - light - mobile', async ({ page }) => {
+    await authedPage(page, MOBILE, 'light')
+    // The successful signed-out carryover outcome: saveTrialDraft
+    // records 'saved' and the dashboard announces it once. Seed the
+    // recorded outcome the way the waiting/recovery captures seed
+    // theirs.
+    await page.evaluate(() => {
+      sessionStorage.setItem('trial_carryover_result', 'saved')
+    })
+    await page.goto(BASE)
+    const status = page.locator('[data-carryover-status]')
+    await expect(status).toContainText('Your import is saved.')
+    await status.screenshot({ path: `${OUT}/dashboard-preview-saved-light-mobile.png` })
+    await page.evaluate(() => {
+      sessionStorage.removeItem('trial_carryover_result')
+    })
+  })
+
   // An estimated Jan 1 price change as the next event, viewed the day before.
   for (const [viewport, size] of [[MOBILE, 'mobile'], [DESKTOP, 'desktop']] as const) {
     test(`dashboard estimated price - light - ${size}`, async ({ page }) => {

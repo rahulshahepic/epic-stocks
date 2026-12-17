@@ -3,6 +3,7 @@
  * return route, and the directory reviewer sign-in's negative path.
  * Requires the E2E backend (E2E_TEST=1, ADMIN_EMAIL=admin@e2e.test).
  */
+import AxeBuilder from '@axe-core/playwright'
 import { test, expect } from '@playwright/test'
 import { loginAs, navigateTo } from './helpers'
 
@@ -170,4 +171,82 @@ test('the reviewer sign-in answers a real login with a wrong password exactly li
     await adminContext.close()
     await attemptContext.close()
   }
+})
+
+test('the session refresh fires on mount, throttles visibility returns, and fails silently', async ({ browser }) => {
+  const context = await browser.newContext({ serviceWorkers: 'block' })
+  const page = await context.newPage()
+  try {
+    let refreshCalls = 0
+    let failRefresh = false
+    await page.route('**/api/auth/refresh', route => {
+      refreshCalls += 1
+      return failRefresh
+        ? route.fulfill({ status: 401, contentType: 'application/json', body: '{"detail":"Unauthorized"}' })
+        : route.continue()
+    })
+    await loginAs(page, `entry-refresh-${Date.now()}@e2e.test`, 'Refresh User')
+    // Mounting the app fired the refresh once.
+    await expect.poll(() => refreshCalls, { timeout: 10_000 }).toBeGreaterThanOrEqual(1)
+    const afterMount = refreshCalls
+    // Visibility returns inside the hour are throttled away.
+    await page.evaluate(() => {
+      document.dispatchEvent(new Event('visibilitychange'))
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    await page.waitForTimeout(500)
+    expect(refreshCalls).toBe(afterMount)
+    // A failing refresh is silent: a remount that draws a 401 from
+    // the refresh endpoint leaves the session and the page alone.
+    failRefresh = true
+    await page.reload()
+    await expect(page.getByRole('navigation', { name: 'Mobile navigation' })).toBeVisible({ timeout: 15_000 })
+    expect(refreshCalls).toBeGreaterThan(afterMount)
+    expect(new URL(page.url()).pathname).toBe('/')
+    const me = await page.request.get(`${API_BASE}/api/me`)
+    expect(me.ok()).toBeTruthy()
+  } finally {
+    await context.close()
+  }
+})
+
+test('a provider sign-in that fails to start is announced and the button recovers', async ({ page }) => {
+  await page.route('**/api/auth/providers', route => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify([{ name: 'google', label: 'Google' }]),
+  }))
+  await page.route('**/api/auth/login?*', route => route.fulfill({
+    status: 500, contentType: 'application/json', body: '{"detail":"provider unavailable"}',
+  }))
+  await page.goto('/login')
+  const button = page.getByRole('button', { name: 'Sign in with Google' })
+  await expect(button).toBeVisible({ timeout: 15_000 })
+  await button.click()
+  const alert = page.getByRole('alert').first()
+  await expect(alert).toBeVisible({ timeout: 15_000 })
+  await expect(alert).toContainText(/provider unavailable|sign-in failed/i)
+  // The button leaves its loading state and can be tried again.
+  await expect(button).toBeEnabled()
+  await expect(button).toHaveText(/Sign in with Google/)
+})
+
+test('the auth callback error screens are announced, axe-clean and link back to sign-in', async ({ page }) => {
+  // An IdP error is shown verbatim, without any exchange attempt.
+  await page.goto('/auth/callback?error=access_denied&error_description=The%20user%20denied%20access')
+  await expect(page.getByRole('alert')).toContainText('The user denied access')
+  await expect(page.getByRole('link', { name: 'Back to sign-in' })).toBeVisible()
+  expect((await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()).violations).toEqual([])
+
+  // A callback with no code at all names the missing code.
+  await page.goto('/auth/callback')
+  await expect(page.getByRole('alert')).toContainText('No authorization code received.')
+  await expect(page.getByRole('link', { name: 'Back to sign-in' })).toBeVisible()
+
+  // A code whose state matches nothing stashed is refused as a
+  // possible CSRF attempt, and no session is established.
+  await page.goto('/auth/callback?code=fixture&state=not-the-stashed-state')
+  await expect(page.getByRole('alert')).toContainText('Invalid state')
+  await expect(page.getByRole('link', { name: 'Back to sign-in' })).toBeVisible()
+  const me = await page.request.get(`${API_BASE}/api/me`)
+  expect(me.status()).toBe(401)
 })

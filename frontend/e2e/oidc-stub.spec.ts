@@ -60,17 +60,20 @@ test.describe('OIDC sign-in through the stub provider (browser)', () => {
 
   test('signing out and back in returns the same account for the same identity', async ({ page }) => {
     const first = await signInThroughStub(page, 'stub-return@example.test')
+    // Park the page off-app before signing out. A live shell races
+    // the logout two ways: an in-flight request carrying the old
+    // cookie can land after the logout response and re-issue a
+    // session cookie into the shared jar (the host CI flake that
+    // read /api/me as 200 right after a successful logout), and the
+    // shell's own dead-session redirect can abort the test's
+    // navigation to /login (the Compose failure). Parked, neither
+    // race exists: no page request is in flight and nothing
+    // self-navigates.
+    await page.goto('about:blank')
     const out = await page.request.post(`${API}/api/auth/logout`)
     expect(out.ok(), `logout → ${out.status()}`).toBeTruthy()
     expect((await page.request.get(`${API}/api/me`)).status()).toBe(401)
-    // The still-open signed-in shell notices its dead session and
-    // sends the browser to sign-in itself. Wait for that handoff
-    // rather than racing it with a goto: in the Compose runner the
-    // app's redirect aborted the test's goto('/login') on both
-    // attempts. If the shell has not reacted, navigate directly.
-    const handedOff = await page.waitForURL(url => url.pathname === '/login', { timeout: 10_000 })
-      .then(() => true, () => false)
-    if (!handedOff) await page.goto(`${BASE}/login`).catch(() => {})
+    await page.goto(`${BASE}/login`)
     await expect(page.getByRole('button', { name: 'Sign in with Stub IdP' })).toBeVisible({ timeout: 15_000 })
     await providerSignIn(page, 'stub-return@example.test')
     await expect(page).not.toHaveURL(/auth\/callback/, { timeout: 15_000 })

@@ -245,8 +245,18 @@ test('a genuinely time-expired session is rejected by the server and lands on a 
         httpOnly: false, secure: hint!.secure, sameSite: hint!.sameSite,
       },
     ])
-
+    // Both cookies are in the jar before the browser asks for
+    // anything: the rejection below is the server answering the
+    // browser's own request, not a jar that was pre-cleared.
+    const jar = await context.cookies()
+    expect(jar.find(c => c.name === 'session')?.value).toContain('.')
+    expect(jar.find(c => c.name === 'auth_hint')?.value).toBe('1')
+    const rejection = page.waitForResponse(
+      r => r.status() === 401 && /\/api\/(me|auth\/refresh)/.test(r.url()),
+      { timeout: 15_000 },
+    )
     await page.reload().catch(() => {})
+    await rejection
     await expect(page).toHaveURL(/\/login\?next=%2Fplanning/, { timeout: 15_000 })
     await expect(page.getByText('Connect an AI assistant')).toBeVisible({ timeout: 15_000 })
     await page.waitForTimeout(1_500)

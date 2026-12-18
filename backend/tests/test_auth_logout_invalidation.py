@@ -433,12 +433,19 @@ def live_server(request, tmp_path):
     """The real app under uvicorn against an isolated database, so
     concurrent HTTP requests run in genuinely independent
     transactions (the shared client fixture cannot). PostgreSQL
-    comes from TEST_POSTGRES_URL in CI and skips locally."""
+    comes from TEST_POSTGRES_URL in CI and skips locally.
+
+    Provisioning mirrors production: PostgreSQL is migrated with
+    Alembic (which is also what the app's own startup runs there),
+    SQLite uses create_all, and the owner is seeded by a subprocess
+    running with the server's exact environment, so the master-key
+    record is wrapped with the same key-encryption key the server
+    will unwrap it with."""
     import os
     import socket
     import subprocess
     import sys
-    from sqlalchemy import create_engine
+    from sqlalchemy import create_engine, text
     from sqlalchemy.orm import sessionmaker
     from database import Base
     if request.param == "postgresql":
@@ -447,20 +454,8 @@ def live_server(request, tmp_path):
             pytest.skip("TEST_POSTGRES_URL is supplied by the PostgreSQL CI service")
     else:
         url = f"sqlite:///{tmp_path}/live.db"
-    engine = create_engine(url)
-    Base.metadata.drop_all(engine)
-    Base.metadata.create_all(engine)
-    factory = sessionmaker(bind=engine)
-    with factory() as db:
-        owner = User(email="live@test.com", name="Live",
-                     provider_name="test", google_id="live-owner")
-        db.add(owner)
-        db.commit()
-        owner_id = owner.id
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        port = sock.getsockname()[1]
     import secrets as secrets_mod
+    backend_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
     env = {
         **os.environ,
         "DATABASE_URL": url,
@@ -470,9 +465,39 @@ def live_server(request, tmp_path):
         "KEY_ENCRYPTION_KEY": secrets_mod.token_hex(32),
         "ADMIN_EMAIL": "admin@e2e.test",
         "OIDC_PROVIDERS": "[]",
+        "PYTHONPATH": backend_dir,
     }
     env.pop("DOMAIN", None)
-    backend_dir = os.path.join(os.path.dirname(__file__), "..")
+    engine = create_engine(url)
+    if request.param == "postgresql":
+        subprocess.run(
+            [sys.executable, "-m", "alembic", "upgrade", "head"],
+            cwd=backend_dir, env=env, check=True,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+    else:
+        Base.metadata.drop_all(engine)
+        Base.metadata.create_all(engine)
+    seed = subprocess.run(
+        [sys.executable, "-c", (
+            "from database import SessionLocal\n"
+            "from scaffold.crypto import initialize_master_key\n"
+            "from scaffold.models import User\n"
+            "db = SessionLocal()\n"
+            "initialize_master_key(db)\n"
+            "owner = User(email='live@test.com', name='Live',"
+            " provider_name='test', google_id='live-owner')\n"
+            "db.add(owner)\n"
+            "db.commit()\n"
+            "print(owner.id)\n"
+        )],
+        cwd=backend_dir, env=env, check=True, capture_output=True, text=True,
+    )
+    owner_id = int(seed.stdout.strip().splitlines()[-1])
+    factory = sessionmaker(bind=engine)
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
     proc = subprocess.Popen(
         [sys.executable, "-m", "uvicorn", "main:app", "--app-dir", backend_dir,
          "--host", "127.0.0.1", "--port", str(port)],
@@ -499,6 +524,9 @@ def live_server(request, tmp_path):
         except Exception:
             proc.kill()
         Base.metadata.drop_all(engine)
+        if request.param == "postgresql":
+            with engine.begin() as conn:
+                conn.execute(text("DROP TABLE IF EXISTS alembic_version"))
         engine.dispose()
 
 

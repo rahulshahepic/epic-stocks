@@ -48,11 +48,18 @@ test.describe('Content admin role', () => {
     await navigateTo(editorPage, 'Content Admin')
     await expect(editorPage.getByRole('heading', { name: 'Content Admin', exact: true })).toBeVisible()
 
-    // Change flexible-payoff toggle and save
-    await editorPage.getByRole('link', { name: /^Program Settings/ }).click()
-    await editorPage.getByLabel(/Flexible loan-payoff methods/).check()
-    await editorPage.getByRole('button', { name: 'Save settings' }).click()
-    await expect(editorPage.getByText('Program settings saved')).toBeVisible()
+    // The editor can perform a real mutation without changing global settings
+    // while unrelated browser tests run. The settings spec runs serially.
+    const created = await editorPage.request.post('/api/content/loan-rates', {
+      data: { loan_kind: 'tax', grant_type: 'Free', year: 2095, rate: 0.02 },
+    })
+    expect(created.status()).toBe(201)
+    const { id } = await created.json()
+    try {
+      expect((await editorPage.request.get('/api/content')).ok()).toBeTruthy()
+    } finally {
+      expect((await editorPage.request.delete(`/api/content/loan-rates/${id}`)).status()).toBe(204)
+    }
 
     await editorCtx.close()
   })

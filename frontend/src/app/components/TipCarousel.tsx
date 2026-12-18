@@ -21,6 +21,7 @@ export default function TipCarousel({ onApply }: Props) {
   const [dismissed, setDismissed] = useState<Set<string>>(new Set())
   const [index, setIndex] = useState(0)
   const [applying, setApplying] = useState(false)
+  const [failedTip, setFailedTip] = useState<SmartTip['type'] | null>(null)
 
   if (loading || !allTips) return null
 
@@ -32,12 +33,10 @@ export default function TipCarousel({ onApply }: Props) {
   async function handleApply() {
     if (applying) return
     setApplying(true)
+    setFailedTip(null)
     try {
-      // Record acceptance (fire-and-forget — don't block on failure)
-      api.recordTipAcceptance(tip.type, tip.savings).catch(() => {})
-
-      // Apply the setting change
       await api.updateTaxSettings(tip.apply as Partial<TaxSettings>)
+      void api.recordTipAcceptance(tip.type, tip.savings).catch(() => {})
 
       // Remove this tip from local state
       const next = new Set(dismissed)
@@ -47,7 +46,7 @@ export default function TipCarousel({ onApply }: Props) {
 
       onApply()
     } catch {
-      // leave tip visible; user can retry
+      setFailedTip(tip.type)
     } finally {
       setApplying(false)
     }
@@ -64,7 +63,7 @@ export default function TipCarousel({ onApply }: Props) {
   const canNext = index < tips.length - 1
 
   return (
-    <Card pad="md">
+    <Card pad="md" as="section" id="dashboard-stock-tip">
       <div className="flex items-start gap-3">
         <IconTile tone="amber" className="h-10 w-10 shrink-0 rounded-xl text-lg leading-none">
           <span aria-hidden="true">{TIP_ICONS[tip.type]}</span>
@@ -87,17 +86,19 @@ export default function TipCarousel({ onApply }: Props) {
             </button>}
             <button
               onClick={handleDismiss}
+              disabled={applying}
               className="text-xs font-medium text-cs-text-2 hover:text-cs-text"
             >
               Dismiss
             </button>
           </div>
+          {failedTip === tip.type && <p role="alert" className="mt-2 text-xs text-red-700 dark:text-red-300">Could not apply the tip. Try again.</p>}
         </div>
         {tips.length > 1 && (
           <div className="flex shrink-0 items-center gap-1">
             <button
               onClick={() => setIndex(i => Math.max(0, i - 1))}
-              disabled={!canPrev}
+              disabled={applying || !canPrev}
               aria-label="Previous tip"
               className="rounded p-0.5 text-cs-text-2 hover:text-cs-text disabled:opacity-30"
             >
@@ -105,7 +106,7 @@ export default function TipCarousel({ onApply }: Props) {
             </button>
             <button
               onClick={() => setIndex(i => Math.min(tips.length - 1, i + 1))}
-              disabled={!canNext}
+              disabled={applying || !canNext}
               aria-label="Next tip"
               className="rounded p-0.5 text-cs-text-2 hover:text-cs-text disabled:opacity-30"
             >
@@ -121,6 +122,7 @@ export default function TipCarousel({ onApply }: Props) {
               key={i}
               onClick={() => setIndex(i)}
               aria-label={`Tip ${i + 1}`}
+              disabled={applying}
               className={`h-1.5 rounded-full transition-all ${
                 i === index
                   ? 'w-4 bg-cs-brand'

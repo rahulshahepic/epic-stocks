@@ -293,6 +293,7 @@ export default function Dashboard() {
   }), [vid])
   const { data: chartData, error: chartsError, reload: reloadCharts } = useApiData<DashboardChartsData & {viewId: number}>(fetchCharts)
   const charts = !chartsError && chartData?.viewId === (vid ?? 0) ? chartData : null
+  const [earningsOpen, setEarningsOpen] = useState(false)
   const [exitBreakdownOpen, setExitBreakdownOpen] = useState(false)
   const [exitSectionOpen, setExitSectionOpen] = useState(false)
   const [openBreakdowns, setOpenBreakdowns] = useState<Set<string>>(() => {
@@ -339,11 +340,19 @@ export default function Dashboard() {
 
   // Investment interest deduction preview
   const [pendingDeduction, setPendingDeduction] = useState<boolean | null>(null)
-  const [deductionPreview, setDeductionPreview] = useState<DeductionPreview | null | 'loading'>(null)
+  const [deductionPreview, setDeductionPreview] = useState<{ key: string; result: DeductionPreview | null } | null>(null)
+  const [deductionRetry, setDeductionRetry] = useState(0)
+  const [deductionSaveFailed, setDeductionSaveFailed] = useState(false)
+  const deductionToggle = useRef<HTMLButtonElement>(null)
+  const restoreDeductionFocus = useRef(false)
   const [savingDeduction, setSavingDeduction] = useState(false)
 
   // Reset pending when saved setting reloads
-  useEffect(() => { setPendingDeduction(null) }, [taxSettings])
+  useEffect(() => {
+    setPendingDeduction(null)
+    setDeductionPreview(null)
+    setDeductionSaveFailed(false)
+  }, [taxSettings, vid])
 
   const savedDeduction = taxSettings?.deduct_investment_interest ?? false
   const pendingDeductionChanged = pendingDeduction !== null && pendingDeduction !== savedDeduction
@@ -354,22 +363,37 @@ export default function Dashboard() {
   const pastYearCutoff = pendingDeduction === true && !savedDeduction && !taxSettings?.deduction_excluded_years?.length
     ? thisYear : undefined
 
+  const previewKey = JSON.stringify([pendingDeduction, cardDate, showExitPreview, pastYearCutoff, deductionRetry])
+  const currentPreview = deductionPreview?.key === previewKey ? deductionPreview : null
+
   useEffect(() => {
-    if (!pendingDeductionChanged || pendingDeduction === null) {
-      setDeductionPreview(null)
-      return
+    if (restoreDeductionFocus.current && !savingDeduction && !pendingDeductionChanged && deductionToggle.current) {
+      restoreDeductionFocus.current = false
+      deductionToggle.current.focus()
     }
-    setDeductionPreview('loading')
+  }, [snapshot, savingDeduction, pendingDeductionChanged])
+
+  useEffect(() => {
+    if (!pendingDeductionChanged || pendingDeduction === null || vid) return
     let cancelled = false
     const timer = setTimeout(() => {
       api.previewDeduction(pendingDeduction, cardDate, showExitPreview, pastYearCutoff)
-        .then(result => { if (!cancelled) setDeductionPreview(result) })
-        .catch(() => { if (!cancelled) setDeductionPreview(null) })
+        .then(result => { if (!cancelled) setDeductionPreview({ key: previewKey, result }) })
+        .catch(() => { if (!cancelled) setDeductionPreview({ key: previewKey, result: null }) })
     }, 400)
     return () => { cancelled = true; clearTimeout(timer) }
-  }, [pendingDeductionChanged, pendingDeduction, pastYearCutoff, cardDate, showExitPreview])
+  }, [pendingDeductionChanged, pendingDeduction, pastYearCutoff, cardDate, showExitPreview, previewKey, vid])
 
-  async function applyDeduction(enabled: boolean) {
+  function changePendingDeduction(enabled: boolean | null) {
+    setDeductionPreview(null)
+    setDeductionSaveFailed(false)
+    setPendingDeduction(enabled)
+  }
+
+  async function applyDeduction() {
+    if (pendingDeduction === null || !currentPreview?.result || savingDeduction) return
+    const enabled = pendingDeduction
+    setDeductionSaveFailed(false)
     setSavingDeduction(true)
     try {
       const update: Partial<TaxSettings> = { deduct_investment_interest: enabled }
@@ -382,10 +406,13 @@ export default function Dashboard() {
         }
       }
       await api.updateTaxSettings(update)
+      restoreDeductionFocus.current = true
       reloadDash()
       reloadCharts()
       reloadEvents()
       reloadTaxSettings()
+    } catch {
+      setDeductionSaveFailed(true)
     } finally {
       setSavingDeduction(false)
     }
@@ -608,15 +635,10 @@ export default function Dashboard() {
   const deductionControl = showDeductionCard && !readOnly && (() => {
     const displayEnabled = pendingDeduction ?? savedDeduction
     const currentSavings = showExitPreview ? datedExit?.deduction_savings : cv?.tax_savings_from_deduction
-    const previewSavings = pendingDeductionChanged
-      ? (deductionPreview === 'loading' ? null : deductionPreview?.tax_savings_from_deduction ?? null)
-      : null
-    const delta = pendingDeductionChanged
-      ? (deductionPreview === 'loading' ? '…' : previewSavings !== null
-        ? (displayEnabled ? `+${fmt$(previewSavings)}`
-          : currentSavings != null ? `−${fmt$(currentSavings)}` : null)
-        : null)
-      : (displayEnabled && currentSavings != null ? fmt$(currentSavings) : null)
+    const previewSavings = pendingDeductionChanged ? currentPreview?.result?.tax_savings_from_deduction : undefined
+    const delta = previewSavings != null
+      ? (displayEnabled ? `+${fmt$(previewSavings)}` : currentSavings != null ? `−${fmt$(currentSavings)}` : null)
+      : (savedDeduction && currentSavings != null ? fmt$(currentSavings) : null)
     const excludedYears = new Set(taxSettings?.deduction_excluded_years ?? [])
     const allYears = [...(taxSettings?.taxable_years ?? [])].sort((a, b) => a - b)
     const appliedYears = allYears.filter(y => !excludedYears.has(y))
@@ -628,41 +650,56 @@ export default function Dashboard() {
           ? `Applied to ${appliedYears.join(', ')}.`
           : `Applied to ${appliedYears[0]}–${appliedYears[appliedYears.length - 1]} (${excludedYears.size} yr${excludedYears.size !== 1 ? 's' : ''} excluded).`
     return (
-      <div className="rounded-md bg-cs-raised px-3 py-2 text-xs">
+      <div role="group" aria-label="Investment interest deduction" className="rounded-md bg-cs-raised px-3 py-2 text-xs">
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-cs-muted">{showExitPreview ? 'Estimated tax savings through exit' : 'Tax savings through this date'}</span>
-          <span className={`flex-1 font-semibold tabular-nums ${pendingDeductionChanged ? (displayEnabled ? 'text-green-700 dark:text-green-400' : 'text-red-600 dark:text-red-400') : 'text-cs-text-2'}`}>
+          <span aria-live="polite" className={`flex-1 font-semibold tabular-nums ${previewSavings != null ? (displayEnabled ? 'text-green-700 dark:text-green-400' : 'text-red-700 dark:text-red-300') : 'text-cs-text-2'}`}>
             {delta ?? '—'}
           </span>
-          {pendingDeductionChanged && (
-            <>
-              <button
-                onClick={() => applyDeduction(pendingDeduction!)}
-                disabled={savingDeduction || deductionPreview === 'loading'}
-                className="rounded bg-rose-700 px-2.5 py-1 font-medium text-white hover:bg-rose-800 disabled:opacity-60"
-              >
-                {savingDeduction ? '…' : 'Apply'}
-              </button>
-              <button
-                onClick={() => setPendingDeduction(null)}
-                disabled={savingDeduction}
-                className="text-cs-muted hover:text-cs-text-2 disabled:opacity-50 "
-              >
-                ✕
-              </button>
-            </>
-          )}
           <button
+            ref={deductionToggle}
+            type="button"
             role="switch"
             aria-label="Investment interest deduction"
             aria-checked={displayEnabled}
-            onClick={() => setPendingDeduction(!displayEnabled)}
+            onClick={() => changePendingDeduction(!displayEnabled)}
             disabled={savingDeduction}
             className={`relative shrink-0 h-6 w-11 rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cs-text disabled:opacity-50 ${displayEnabled ? 'bg-cs-brand' : 'bg-cs-border-strong '}`}
           >
             <span className={`absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform ${displayEnabled ? 'translate-x-5' : 'translate-x-0'}`} />
           </button>
+          {pendingDeductionChanged && (
+            <>
+              <button
+                type="button"
+                onClick={applyDeduction}
+                disabled={savingDeduction || !currentPreview?.result}
+                className="rounded bg-rose-700 px-2.5 py-1 font-medium text-white hover:bg-rose-800 disabled:opacity-60"
+              >
+                {savingDeduction ? '…' : 'Apply'}
+              </button>
+              <button
+                type="button"
+                onClick={() => { changePendingDeduction(null); deductionToggle.current?.focus() }}
+                disabled={savingDeduction}
+                aria-label="Cancel deduction change"
+                className="min-h-8 px-1 text-cs-muted hover:text-cs-text-2 disabled:opacity-50"
+              >
+                Cancel
+              </button>
+            </>
+          )}
         </div>
+        {pendingDeductionChanged && !currentPreview && <p role="status" className="mt-1 text-cs-text-2">Calculating deduction preview…</p>}
+        {pendingDeductionChanged && currentPreview && !currentPreview.result && (
+          <p role="alert" className="mt-1 text-red-700 dark:text-red-300">
+            <span>Could not preview the deduction.</span>{' '}
+            <button type="button" className="min-h-8 underline" onClick={() => { setDeductionRetry(value => value + 1); deductionToggle.current?.focus() }}>Retry preview</button>
+          </p>
+        )}
+        {pendingDeductionChanged && deductionSaveFailed && (
+          <p role="alert" className="mt-1 text-red-700 dark:text-red-300">Could not save the deduction. Try applying it again.</p>
+        )}
         {breakdowns?.interest.booked != null && (
           <p className="mt-1 text-cs-muted">Interest booked on statements {fmt$(breakdowns.interest.booked)}</p>
         )}
@@ -760,7 +797,7 @@ export default function Dashboard() {
         </div>
 
         {(cv.total_income !== 0 || cv.total_cap_gains !== 0 || cv.cash_received !== 0 || cv.total_tax_paid !== 0 || cv.total_loan_principal !== 0 || cv.total_interest !== 0 || deductionControl) && <div className="relative rounded-xl border border-cs-border bg-cs-surface">
-          <details>
+          <details open={earningsOpen} onToggle={event => setEarningsOpen(event.currentTarget.open)}>
             <DisclosureSummary className="cursor-pointer px-4 pt-3 pb-11 text-sm font-semibold text-cs-text sm:py-3 sm:pr-48">Earnings and borrowing costs</DisclosureSummary>
             <div className="space-y-3 px-4 pb-4">
               <EarningsCards cv={cv} breakdowns={breakdowns}

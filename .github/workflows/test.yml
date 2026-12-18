@@ -384,6 +384,8 @@ jobs:
             frontend/test-results/**/grant-sale-*.png
             frontend/test-results/**/grant-create-*.png
             frontend/test-results/**/grant-edit-retry-*.png
+            frontend/test-results/**/grant-custom-vesting-*.png
+            frontend/test-results/**/grant-linked-sale-*.png
             frontend/test-results/**/account-delete-retry-*.png
             frontend/test-results/**/content-rate-retry-*.png
             frontend/test-results/**/growth-retry-*.png

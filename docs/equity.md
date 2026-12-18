@@ -38,7 +38,11 @@ For a purchase, use **+ Purchase** and enter the shares, exercise date and vesti
 
 ![Fictional purchase grant with Catch-Up shares, loan and planned payoff](../screenshots/grant-create-light-mobile.png)
 
-Use **Edit** to adjust the share total or individual vesting dates and share counts. The rows must sum to the grant's share count and have distinct dates. If saving fails, your edits remain available for retry; a concurrent edit must be reconciled using **Reload latest** or **Discard my changes**.
+Use **Edit** to adjust the share total or individual vesting dates and share counts. Use **Add a date** or the × beside a row to match the actual grant agreement. The rows must sum to the grant's share count and have distinct dates. After saving, expand the vesting schedule on the grant row to verify the saved dates and shares. A zero-basis grant without an 83(b) election generates ordinary income at each saved vest date, using the share price effective on that date; a zero-basis grant with an election generates ordinary income at exercise instead. A purchase or paid-basis Bonus does not generate income at vesting. See **Events** for individual vests and **If you leave** for the income tax estimate using your saved tax rates.
+
+![Fictional custom Free grant with 49 shares split across three unequal, irregularly spaced vest dates, without an 83(b) election](../screenshots/grant-custom-vesting-light-mobile.png)
+
+If saving fails, your edits remain available for retry; a concurrent edit must be reconciled using **Reload latest** or **Discard my changes**.
 
 ![Fictional edited grant schedule with the entered values retained after a rejected save](../screenshots/grant-edit-retry-light-mobile.png)
 
@@ -47,6 +51,14 @@ If a grant has an attached loan, deletion is rejected. Remove or reassign the lo
 In Epic-provided read-only grant mode, use **Record a sale** on the grant to estimate shares needed for a cash target. For a regular sale, the estimate follows your saved account-wide lot order, not just the grant you opened it from; a loan-linked sale uses the saved payoff rules. Changing the date, price or target invalidates the previous estimate; Save is unavailable until the new estimate succeeds. If estimation fails, select **Retry estimate**. Review the new shares, proceeds and estimated tax before saving.
 
 ![Fictional grant sale estimate for a $60 cash target at $10 per share](../screenshots/grant-sale-preview-light-mobile.png)
+
+To plan a sale to cover a matching purchase loan, open **Record a sale** on that grant and confirm or choose the loan under **Loan to repay**. The current principal less payments to date fills the target; change the date or target if needed and review the new estimate. A loan with a replacement refinance is not offered. Choose **No loan (cash-out sale)** for a regular sale instead, then enter the desired cash target. The loan-linked quote displays the balance and whether the sale covers it; Save is unavailable if the quote falls short.
+
+![Fictional linked payoff sale quote showing the selected $40 loan and four shares at $10 each, with no estimated tax and sufficient net proceeds](../screenshots/grant-linked-sale-preview-light-mobile.png)
+
+Select **Save sale record**. After saving, expand **Loan and sale details** to verify the linked sale; the saved sale also appears under **Sales**. Recording a planned sale does not change the loan principal or record a cash payment. A second payoff sale for the same loan is refused; revisit the existing record under Sales instead.
+
+![Fictional purchase grant showing its saved linked four-share sale on January 1, 2030 and the original $40 loan](../screenshots/grant-linked-sale-saved-light-mobile.png)
 
 ### Vesting
 

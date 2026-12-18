@@ -5,6 +5,7 @@ per-user).  All write endpoints require content-admin access (is_admin OR
 is_content_admin) and mutate the six content tables introduced in Phase 1.
 """
 from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -162,13 +163,35 @@ def delete_bonus_variant(
 
 # ── Loan rates ─────────────────────────────────────────────────────────────
 
+def _lock_loan_rate_writes(db: Session):
+    # For rate kinds with a NULL grant_type the SQL unique constraint does not
+    # detect duplicates. Serialize the short check-and-write transaction on PG.
+    if db.get_bind().dialect.name == "postgresql":
+        db.execute(text("LOCK TABLE loan_rates IN SHARE ROW EXCLUSIVE MODE"))
+
+
+def _check_loan_rate_key(db: Session, row: LoanRate):
+    duplicate = db.query(LoanRate.id).filter(
+        LoanRate.loan_kind == row.loan_kind,
+        LoanRate.year == row.year,
+        LoanRate.grant_type == row.grant_type,
+    )
+    if row.id is not None:
+        duplicate = duplicate.filter(LoanRate.id != row.id)
+    if duplicate.first() is not None:
+        db.rollback()
+        raise HTTPException(409, "Loan rate already exists")
+
+
 @router.post("/loan-rates", status_code=201)
 def create_loan_rate(
     body: LoanRateCreate,
     _admin: User = Depends(get_content_admin_user),
     db: Session = Depends(get_db),
 ):
+    _lock_loan_rate_writes(db)
     row = LoanRate(**body.model_dump())
+    _check_loan_rate_key(db, row)
     db.add(row)
     _commit_or_409(db, "Loan rate already exists")
     db.refresh(row)
@@ -182,6 +205,7 @@ def update_loan_rate(
     _admin: User = Depends(get_content_admin_user),
     db: Session = Depends(get_db),
 ):
+    _lock_loan_rate_writes(db)
     row = db.get(LoanRate, rid)
     if not row:
         raise HTTPException(404, "Loan rate not found")
@@ -191,6 +215,11 @@ def update_loan_rate(
     if row.loan_kind == "tax" and not row.grant_type:
         db.rollback()
         raise HTTPException(400, "tax loan rates require a grant_type")
+    if row.loan_kind != "tax" and row.grant_type is not None:
+        db.rollback()
+        raise HTTPException(422, "only tax loan rates have a grant_type")
+    with db.no_autoflush:
+        _check_loan_rate_key(db, row)
     _commit_or_409(db, "Loan rate constraint violation")
     return {"id": row.id}
 
@@ -210,13 +239,39 @@ def delete_loan_rate(
 
 # ── Loan refinances ────────────────────────────────────────────────────────
 
+def _lock_refinance_writes(db: Session):
+    if db.get_bind().dialect.name == "postgresql":
+        db.execute(text("LOCK TABLE loan_refinances IN SHARE ROW EXCLUSIVE MODE"))
+
+
+def _check_refinance_key(db: Session, row: LoanRefinance):
+    # Each order belongs to exactly one step in its content-service chain.
+    duplicate = db.query(LoanRefinance.id).filter(
+        LoanRefinance.chain_kind == row.chain_kind,
+        LoanRefinance.grant_year == row.grant_year,
+        LoanRefinance.order_idx == row.order_idx,
+    )
+    if row.chain_kind == "tax":
+        duplicate = duplicate.filter(
+            LoanRefinance.grant_type == row.grant_type,
+            LoanRefinance.orig_loan_year == row.orig_loan_year,
+        )
+    if row.id is not None:
+        duplicate = duplicate.filter(LoanRefinance.id != row.id)
+    if duplicate.first() is not None:
+        db.rollback()
+        raise HTTPException(409, "Refinance order already exists in this chain")
+
+
 @router.post("/loan-refinances", status_code=201)
 def create_loan_refinance(
     body: LoanRefinanceCreate,
     _admin: User = Depends(get_content_admin_user),
     db: Session = Depends(get_db),
 ):
+    _lock_refinance_writes(db)
     row = LoanRefinance(**body.model_dump())
+    _check_refinance_key(db, row)
     db.add(row)
     db.commit()
     db.refresh(row)
@@ -230,11 +285,14 @@ def update_loan_refinance(
     _admin: User = Depends(get_content_admin_user),
     db: Session = Depends(get_db),
 ):
+    _lock_refinance_writes(db)
     row = db.get(LoanRefinance, rid)
     if not row:
         raise HTTPException(404, "Loan refinance not found")
     for k, v in body.model_dump(exclude_unset=True).items():
         setattr(row, k, v)
+    with db.no_autoflush:
+        _check_refinance_key(db, row)
     db.commit()
     return {"id": row.id}
 

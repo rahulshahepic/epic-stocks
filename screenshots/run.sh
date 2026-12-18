@@ -88,15 +88,17 @@ echo "    Both services ready."
 echo "==> Capturing screenshots..."
 cd frontend
 PROJECT=main
+PROJECT_ARGS=()
   case "${PLAYWRIGHT_SPECS:-}" in
     *epic-mode*) PROJECT=epic-mode ;;
     *admin-maintenance*) PROJECT=global-admin ;;
+    *content-program*) PROJECT=global-content; PROJECT_ARGS=(--no-deps) ;;
   esac
   # Exported, not prefixed to an assignment: a VAR=value prefix on a
   # plain assignment line never reaches the npx child process, and the
   # screenshots spec silently skips every capture without these.
   export SCREENSHOT_EMAIL="demo@example.com" SCREENSHOT_BASE_URL="http://localhost:5173"
-  npx playwright test --project=$PROJECT ${PLAYWRIGHT_SPECS:-e2e/screenshots.spec.ts} ${GREP:+-g "$GREP"} 2>&1
+  npx playwright test --project=$PROJECT "${PROJECT_ARGS[@]}" ${PLAYWRIGHT_SPECS:-e2e/screenshots.spec.ts} ${GREP:+-g "$GREP"} 2>&1
 cd ..
 
 echo "==> Done. Screenshots:"

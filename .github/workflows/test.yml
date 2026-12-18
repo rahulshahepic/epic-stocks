@@ -405,6 +405,10 @@ jobs:
             frontend/test-results/**/content-downstream-loan-*.png
             frontend/test-results/**/growth-retry-*.png
             frontend/test-results/**/price-recovery-*.png
+            frontend/test-results/**/expense-save-failed-*.png
+            frontend/test-results/**/expense-funding-schedule-*.png
+            frontend/test-results/**/retirement-expense-comparison-*.png
+            frontend/test-results/**/retirement-recalculated-comparison-*.png
             frontend/test-results/**/admin-active-pauses-*.png
             frontend/test-results/**/admin-usage-*.png
             frontend/test-results/**/admin-blocked-sender-*.png

@@ -122,14 +122,25 @@ conditional decision. These controls are available in the web planner and the
 ChatGPT retirement card; read-only MCP tools accept the same fields. See
 [conditions and lifetimes](life-events-planner.md).
 
-**Plan workflow:** **Before retirement** shows a yearly funding chart and a
-per-expense funding schedule; **Retirement** puts core inputs before expenses and
-core funding results before purchase charts. The same saved expenses carry their
-ongoing costs across retirement. New expenses default to today's prices, converted
-on save. The expense editor starts with type, name, date and price, then opens one topic
-at a time for purchase rules, ownership or price assumptions. Cash purchases hide
-loan fields; ownership costs stop automatically when sold, and recurring expenses
-such as college keep their duration when the start moves.
+**Plan workflow:** Open **Planning → Planned Expenses** to add a purchase or
+recurring expense. The yearly funding chart and **Review funding by year and expense**
+show cash needed before retirement. If a save fails, the draft stays open in
+Planning. Choose **Try saving again** before reloading to save the changes. Use
+**Funding options** on an eligible saved expense to review the first bill and
+record a savings plan or a tentative sale. The first bill is expressed in the
+dollars needed when it is due. The yearly schedule expresses the same expense
+in retirement-year dollars.
+
+| Saved funding schedule | Retry a failed expense save |
+| --- | --- |
+| ![Cash needed by year and saved funding choice](../screenshots/expense-funding-schedule-light-375.png) | ![Expense save alert with a retry button](../screenshots/expense-save-failed-light-375.png) |
+
+**Retirement** puts the core inputs ahead of purchase results. The same saved
+expenses carry ongoing costs across retirement. New expenses default to today's
+prices and convert on save. Switch the price basis to enter retirement-year
+amounts directly. Enter costs as nonnegative amounts. Cash purchases hide loan
+fields. Ownership costs stop automatically at sale, and recurring expenses such as
+college keep their duration when the start date moves.
 
 The MCP card opens results without a form. **Edit assumptions** and **Compare dates**
 are separate views; running returns to results. Chat-specified assumptions survive
@@ -176,6 +187,12 @@ only; saved plans and simulation calculations are unchanged.
 
 [Web funding details](../screenshots/retirement-risk-details-dark-mobile.png) ·
 [Connector funding details](../screenshots/mcp-retirement-risk-details-dark-mobile.png)
+
+The web date comparison uses the same market samples for both dates and
+recalculates stock proceeds for each date when the plan uses automatic exit.
+A comparison leaves the saved retirement date and assumptions in place.
+
+![Retirement date comparison with different automatically projected exit proceeds](../screenshots/retirement-recalculated-comparison-light-375.png)
 
 **Life events and major purchases:** The Retirement tab and MCP Apps card can
 compare a baseline with hypothetical homes, cars, weddings, tuition, childcare,

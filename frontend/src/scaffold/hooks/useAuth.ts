@@ -1,6 +1,7 @@
 import { useState, useCallback } from 'react'
 import { apiFetchRaw, isLoggedIn } from '../../api.ts'
 import { platform } from '../../platform/index.ts'
+import { pendingSessionRefresh } from './useSessionRefresh.ts'
 import { resetMeCache } from './useMe.ts'
 import { resetConfigCache } from './useConfig.ts'
 import { resetMeasurement } from '../onboarding.ts'
@@ -20,6 +21,11 @@ export function useAuth() {
   const [authenticated, setAuthenticated] = useState<boolean>(isLoggedIn)
 
   const logout = useCallback(async () => {
+    // A refresh still in flight would re-issue the session cookie
+    // whenever its response lands — including after the logout
+    // response clears it. Let it settle first so the clearing is
+    // the last word.
+    await pendingSessionRefresh()
     await resetMeasurement()
     clearLocalSessionState()
     // A retained trial preview belongs to this account's journey;
@@ -33,6 +39,7 @@ export function useAuth() {
   }, [])
 
   const logoutEverywhere = useCallback(async () => {
+    await pendingSessionRefresh()
     // A local sign-out is not proof that the other sessions were revoked.
     // Leave the current session intact and the confirmation retryable unless
     // the server actually acknowledges invalidating every device.

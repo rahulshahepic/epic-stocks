@@ -60,27 +60,81 @@ test.describe('OIDC sign-in through the stub provider (browser)', () => {
 
   test('signing out and back in returns the same account for the same identity', async ({ page }) => {
     const first = await signInThroughStub(page, 'stub-return@example.test')
-    // Park the page off-app before signing out. A live shell races
-    // the logout two ways: an in-flight request carrying the old
-    // cookie can land after the logout response and re-issue a
-    // session cookie into the shared jar (the host CI flake that
-    // read /api/me as 200 right after a successful logout), and the
-    // shell's own dead-session redirect can abort the test's
-    // navigation to /login (the Compose failure). Parked, neither
-    // race exists: no page request is in flight and nothing
-    // self-navigates.
-    await page.goto('about:blank')
-    const out = await page.request.post(`${API}/api/auth/logout`)
-    expect(out.ok(), `logout → ${out.status()}`).toBeTruthy()
+    // The normal sign-out control, not an API logout: the criterion
+    // is the UI flow a user actually takes.
+    await page.getByRole('button', { name: 'Sign out of your account' }).click()
+    await expect(page).toHaveURL(/\/login/, { timeout: 15_000 })
+    await expect.poll(async () => (await page.context().cookies()).find(c => c.name === 'session'),
+      { timeout: 10_000 }).toBeUndefined()
     expect((await page.request.get(`${API}/api/me`)).status()).toBe(401)
-    await page.goto(`${BASE}/login`)
-    await expect(page.getByRole('button', { name: 'Sign in with Stub IdP' })).toBeVisible({ timeout: 15_000 })
     await providerSignIn(page, 'stub-return@example.test')
     await expect(page).not.toHaveURL(/auth\/callback/, { timeout: 15_000 })
     const secondResponse = await page.request.get(`${API}/api/me`)
     expect(secondResponse.ok(), `GET /api/me → ${secondResponse.status()}`).toBeTruthy()
     const second = await secondResponse.json() as { id: number }
     expect(second.id).toBe(first.id)
+  })
+
+  test('a refresh in flight when the user signs out cannot restore the session', async ({ browser }) => {
+    // The race, controlled deterministically: the mount refresh's
+    // REAL server response (fetched through the route, Set-Cookie
+    // and all) is held back from the page while the user signs out
+    // through the normal control. Sign-out must order itself after
+    // the in-flight refresh; a logout that completes first is undone
+    // when the held response is finally delivered, because it
+    // re-issues the session cookie.
+    const context = await browser.newContext({ serviceWorkers: 'block' })
+    const page = await context.newPage()
+    try {
+      const first = await signInThroughStub(page, 'stub-race@example.test')
+
+      let release!: () => void
+      const gate = new Promise<void>((resolve) => { release = resolve })
+      let refreshInFlight!: () => void
+      const inFlight = new Promise<void>((resolve) => { refreshInFlight = resolve })
+      const order: string[] = []
+      await page.route('**/api/auth/refresh', async (route) => {
+        const response = await route.fetch()
+        refreshInFlight()
+        await gate
+        order.push('refresh-delivered')
+        await route.fulfill({ response })
+      })
+      page.on('response', (response) => {
+        if (response.url().includes('/api/auth/logout')) order.push('logout-answered')
+      })
+
+      // A fresh mount fires a fresh refresh; it is now provably in
+      // flight, its real response held at the gate.
+      await page.reload()
+      await inFlight
+
+      await page.getByRole('button', { name: 'Sign out of your account' }).click()
+      // Give an unordered logout its chance to answer while the
+      // refresh is still held, then deliver the refresh response.
+      await page.waitForTimeout(1_500)
+      release()
+
+      await expect(page).toHaveURL(/\/login/, { timeout: 15_000 })
+      // The refresh was delivered before the logout was answered:
+      // the clearing is the last word.
+      expect(order.indexOf('refresh-delivered')).toBeGreaterThanOrEqual(0)
+      expect(order.indexOf('logout-answered')).toBeGreaterThan(order.indexOf('refresh-delivered'))
+      await expect.poll(async () => (await context.cookies()).find(c => c.name === 'session'),
+        { timeout: 10_000 }).toBeUndefined()
+      await expect.poll(async () => (await context.cookies()).find(c => c.name === 'auth_hint'),
+        { timeout: 10_000 }).toBeUndefined()
+      expect((await page.request.get(`${API}/api/me`)).status()).toBe(401)
+      await expect(page.getByRole('button', { name: 'Sign in with Stub IdP' })).toBeVisible({ timeout: 15_000 })
+
+      await providerSignIn(page, 'stub-race@example.test')
+      await expect(page).not.toHaveURL(/auth\/callback/, { timeout: 15_000 })
+      const secondResponse = await page.request.get(`${API}/api/me`)
+      expect(secondResponse.ok(), `GET /api/me → ${secondResponse.status()}`).toBeTruthy()
+      expect((await secondResponse.json() as { id: number }).id).toBe(first.id)
+    } finally {
+      await context.close()
+    }
   })
 
   test('a signed-out visit to a returnable route lands back there after sign-in', async ({ page }) => {

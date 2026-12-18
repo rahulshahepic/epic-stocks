@@ -18,7 +18,7 @@ vi.mock('../api.ts', () => ({
   isLoggedIn: () => loggedIn,
 }))
 
-import { useSessionRefresh } from '../scaffold/hooks/useSessionRefresh.ts'
+import { useSessionRefresh, pendingSessionRefresh } from '../scaffold/hooks/useSessionRefresh.ts'
 
 function setVisibility(state: string) {
   Object.defineProperty(document, 'visibilityState', { value: state, configurable: true })
@@ -68,6 +68,19 @@ describe('useSessionRefresh', () => {
     setVisibility('visible')
     act(() => { document.dispatchEvent(new Event('visibilitychange')) })
     expect(refresh).toHaveBeenCalledTimes(1)
+  })
+
+  it('exposes the in-flight refresh until it settles, so sign-out can order itself after it', async () => {
+    let settle!: () => void
+    refresh.mockImplementationOnce(() => new Promise<Response>((resolve) => {
+      settle = () => resolve(new Response(null, { status: 200 }))
+    }))
+    renderHook(() => useSessionRefresh())
+    const pending = pendingSessionRefresh()
+    expect(pending).not.toBeNull()
+    settle()
+    await pending
+    expect(pendingSessionRefresh()).toBeNull()
   })
 
   it('a failed refresh is silent and does not throw', async () => {

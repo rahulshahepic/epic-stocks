@@ -5,6 +5,7 @@
  * whose credential dies mid-flight drops to a stable sign-in.
  * Requires the E2E backend (E2E_TEST=1, ADMIN_EMAIL=admin@e2e.test).
  */
+import { createHmac } from 'node:crypto'
 import { test, expect, type Browser, type BrowserContext, type Page } from '@playwright/test'
 import { loginAs, navigateTo, postRetryingBusy, type PostOutcome } from './helpers'
 
@@ -169,6 +170,65 @@ test('the test-user sign-in door refuses a wrong password and a revoked credenti
   } finally {
     await attemptContext.close()
     await adminCtx.close()
+  }
+})
+
+/** Mint a session JWT the way scaffold/auth.py's sign_jwt does, but
+ *  already expired. Only possible against the isolated E2E signing
+ *  configuration (docker-compose.e2e.yml's disposable JWT_SECRET,
+ *  wired to the runners as E2E_JWT_SECRET); never a production or
+ *  staging secret, and no application endpoint is involved. */
+function mintExpiredSession(secret: string, userId: number): string {
+  const b64 = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url')
+  const now = Math.floor(Date.now() / 1000)
+  const header = b64({ alg: 'HS256', typ: 'JWT' })
+  const payload = b64({ sub: String(userId), exp: now - 3600, sv: 0, siat: now - 7200, typ: 'session' })
+  const signature = createHmac('sha256', secret).update(`${header}.${payload}`).digest('base64url')
+  return `${header}.${payload}.${signature}`
+}
+
+test('a genuinely time-expired session is rejected by the server and lands on a stable sign-in', async ({ browser }) => {
+  const secret = process.env.E2E_JWT_SECRET
+  test.skip(!secret, 'E2E_JWT_SECRET is not set on this runner; the isolated E2E signing configuration is required')
+  const context = await browser.newContext()
+  const page = await context.newPage()
+  try {
+    await loginAs(page, 'expired-session@e2e.test', 'Expired Session')
+    const me = await (await page.request.get(`${API_BASE}/api/me`)).json() as { id: number }
+    await navigateTo(page, 'Planning')
+    await expect(page).toHaveURL(/\/planning$/)
+
+    // Swap the live session for a correctly signed one whose only
+    // defect is that its exp has passed. Unlike the malformed-cookie
+    // case below, the server verifies this signature successfully
+    // and rejects on expiry itself.
+    const cookies = await context.cookies()
+    const session = cookies.find(c => c.name === 'session')
+    expect(session).toBeTruthy()
+    await context.addCookies([{
+      name: 'session', value: mintExpiredSession(secret!, me.id),
+      domain: session!.domain, path: session!.path,
+      httpOnly: true, secure: session!.secure, sameSite: session!.sameSite,
+    }])
+    const direct = await page.request.get(`${API_BASE}/api/me`)
+    expect(direct.status()).toBe(401)
+
+    await page.reload().catch(() => {})
+    await expect(page).toHaveURL(/\/login\?next=%2Fplanning/, { timeout: 15_000 })
+    await expect(page.getByText('Connect an AI assistant')).toBeVisible({ timeout: 15_000 })
+    await page.waitForTimeout(1_500)
+    await expect(page).toHaveURL(/\/login\?next=%2Fplanning/)
+    await expect.poll(async () => (await context.cookies()).find(c => c.name === 'session'),
+      { timeout: 10_000 }).toBeUndefined()
+    await expect.poll(async () => (await context.cookies()).find(c => c.name === 'auth_hint'),
+      { timeout: 10_000 }).toBeUndefined()
+
+    // A renewed sign-in returns to the kept destination.
+    await page.request.post(`${API_BASE}/api/auth/test-login`, { data: { email: 'expired-session@e2e.test', name: 'Expired Session' } })
+    await page.reload()
+    await expect(page).toHaveURL(/\/planning$/, { timeout: 15_000 })
+  } finally {
+    await context.close()
   }
 })
 

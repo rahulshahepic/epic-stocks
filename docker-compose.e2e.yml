@@ -55,3 +55,8 @@ services:
     environment:
       E2E_BASE_URL: http://127.0.0.1:8000
       E2E_API_URL: http://127.0.0.1:8000
+      # The app's own disposable signing secret from this same file,
+      # exposed to the test process only so one spec can mint a
+      # correctly signed but time-expired session cookie. Test-only;
+      # never a production or staging secret.
+      E2E_JWT_SECRET: e2e-test-secret

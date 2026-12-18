@@ -327,6 +327,8 @@ Blocked emails are checked at login time (case-insensitive). A blocked user cann
 
 Addresses land on the blocklist only when an admin adds them there. Delivery bounces and spam complaints are **not** fed in automatically: the email provider (Resend) offers a webhook for those events, and wiring it up was considered and deliberately deferred (December 2026), so a bounced or complaining address keeps receiving mail until an admin blocks it by hand.
 
+Admins also cannot intervene in an ordinary user's session: there is no force sign-out and no session revocation for real accounts, and that is out of scope by decision (December 2026). Session reset and revocation exist only for internal test users and reviewer credentials, whose sessions are fixtures rather than people's.
+
 ---
 
 #### Outgoing email sender

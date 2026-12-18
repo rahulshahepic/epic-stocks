@@ -211,6 +211,53 @@ test('the first deduction preview and save exclude preceding years', async ({ pa
   })
 })
 
+for (const [theme, width] of [['light', 375], ['dark', 375], ['light', 1280], ['dark', 1280]] as const) {
+  test(`custom deduction years persist and change the estimate — ${theme} / ${width}`, async ({ page }, info) => {
+    await page.emulateMedia({ colorScheme: theme })
+    await seedPosition(page, `deduction-custom-${theme}-${width}-${info.retry}@example.test`)
+    await page.setViewportSize({ width, height: width === 375 ? 812 : 900 })
+    const settingsUrl = '/api/tax-settings'
+    await expect(await page.request.put(settingsUrl, { data: { deduct_investment_interest: true } })).toBeOK()
+
+    const read = async (url: string) => {
+      const response = await page.request.get(url)
+      await expect(response).toBeOK()
+      return response.json()
+    }
+    const dashboardUrl = '/api/dashboard?as_of=2022-12-31'
+    expect(await read(dashboardUrl)).toMatchObject({ cards: {
+      interest_deduction_total: 2000, tax_savings_from_deduction: 500, total_tax_paid: 0, cash_received: 3500,
+    } })
+
+    await page.goto('/settings#tax')
+    const section = page.locator('#tax')
+    const openYears = async () => {
+      await section.getByRole('button', { name: 'Edit', exact: true }).press('Enter')
+      await section.getByText('Customize by year', { exact: true }).press('Enter')
+    }
+    await openYears()
+    const year = section.getByRole('checkbox', { name: '2022', exact: true })
+    await expect(year).toBeChecked()
+    await year.press('Space')
+    await expect(year).not.toBeChecked()
+    await section.getByRole('button', { name: 'Save', exact: true }).press('Enter')
+    await expect(section.getByRole('status')).toContainText('Review these changes')
+    expect(await read(settingsUrl)).toMatchObject({ deduction_excluded_years: [2023] })
+    await audit(page, '#tax')
+    await section.getByRole('button', { name: 'Confirm and save assumptions' }).press('Enter')
+    await expect(section.getByText('Enabled (excl. 2022, 2023)', { exact: true })).toBeVisible()
+    expect(await read(settingsUrl)).toMatchObject({ deduct_investment_interest: true, deduction_excluded_years: [2022, 2023] })
+    expect(await read(dashboardUrl)).toMatchObject({ cards: {
+      interest_deduction_total: 0, tax_savings_from_deduction: 0, total_tax_paid: 500, cash_received: 3500,
+    } })
+    await page.reload()
+    await openYears()
+    await expect(year).not.toBeChecked()
+    await expect(section.getByRole('checkbox', { name: '2023', exact: true })).not.toBeChecked()
+    await expect(section.getByRole('checkbox', { name: '2024', exact: true })).toBeChecked()
+  })
+}
+
 test('completed annual summary recovers and reports saved ledger totals', async ({ page }, info) => {
   await seedPosition(page, `events-annual-${info.retry}@example.test`)
   await page.route('**/api/annual-stock-summary', route => route.fulfill({ status: 503 }))
@@ -223,6 +270,14 @@ test('completed annual summary recovers and reports saved ledger totals', async 
   await expect(table.getByRole('row', { name: /Vested holdings/ })).toContainText('800')
   await expect(table.getByRole('row', { name: /Cumulative cash received/ })).toContainText('$3,500')
   await audit(page, '#annual-summary')
+
+  const completed = await page.request.get('/api/annual-stock-summary')
+  await expect(completed).toBeOK()
+  const { year } = await completed.json()
+  await expect(summary.getByText(`Your ${year} stock summary`, { exact: true })).toBeVisible()
+  const current = await page.request.get(`/api/annual-stock-summary?year=${year + 1}`)
+  expect(current.status()).toBe(400)
+  expect(await current.json()).toEqual({ detail: 'Choose a completed calendar year from 1901 onward' })
 })
 
 for (const [theme, width] of [['light', 375], ['dark', 1280]] as const) {

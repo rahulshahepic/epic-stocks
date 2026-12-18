@@ -177,6 +177,23 @@ def test_a_wrong_verifier_fails_the_callback_without_a_session(stub_provider):
     assert client.get("/api/me").status_code == 401
 
 
+@pytest.mark.parametrize("fault", ["expired", "wrong-key", "no-email"])
+def test_stub_faults_fail_the_callback_without_a_session(stub_provider, fault):
+    client = stub_provider
+    decided = _decide(client, email=f"{fault}@example.test", fault=fault)
+    code = parse_qs(urlsplit(decided.headers["location"]).query)["code"][0]
+    callback = client.post("/api/auth/callback", json=dict(
+        provider="stub", code=code, code_verifier=VERIFIER,
+        redirect_uri=REDIRECT_URI))
+    assert callback.status_code == 401
+    assert client.get("/api/me").status_code == 401
+
+
+def test_an_unknown_stub_fault_is_refused_at_the_authorize_step(client):
+    r = _decide(client, fault="make-it-weird")
+    assert r.status_code == 400
+
+
 def test_the_stub_refuses_to_serve_a_production_looking_process(client, monkeypatch):
     monkeypatch.setenv("APP_ENV", "production")
     assert client.get("/test-idp/.well-known/openid-configuration").status_code == 404

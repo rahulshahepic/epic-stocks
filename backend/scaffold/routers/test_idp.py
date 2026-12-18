@@ -34,8 +34,15 @@ from joserfc.jwk import RSAKey
 router = APIRouter(prefix="/test-idp", tags=["test-idp"])
 
 _KEY = RSAKey.generate_key(2048, parameters={"kid": "stub-idp-1"})
+# A second key that is never published in the JWKS: tokens signed with
+# it must fail verification at the app, like a misconfigured real IdP.
+_WRONG_KEY = RSAKey.generate_key(2048, parameters={"kid": "stub-idp-wrong"})
 _CODES: dict[str, dict] = {}
 _CODE_TTL_SECS = 300
+# Faults a test can ask the authorize form for. Each is stored with the
+# authorization code and applied when the token is issued, so the app
+# sees exactly the broken provider behavior the fault names.
+FAULTS = ("expired", "wrong-key", "no-email")
 
 
 def _refuse_in_production() -> None:
@@ -95,6 +102,14 @@ def authorize(request: Request, client_id: str = "", redirect_uri: str = "",
     {hidden}
     <label>Email <input name="email" type="email" value="stub-user@example.test" required></label>
     <label>Name <input name="name" type="text" value="Stub User"></label>
+    <label>Fault
+      <select name="fault">
+        <option value="">None</option>
+        <option value="expired">Expired token</option>
+        <option value="wrong-key">Wrong signing key</option>
+        <option value="no-email">No email claim</option>
+      </select>
+    </label>
     <button type="submit" name="decision" value="allow">Sign in</button>
     <button type="submit" name="decision" value="deny">Cancel</button>
   </form>
@@ -105,8 +120,10 @@ def authorize(request: Request, client_id: str = "", redirect_uri: str = "",
 def authorize_decide(client_id: str = Form(...), redirect_uri: str = Form(...),
                      state: str = Form(...), code_challenge: str = Form(...),
                      email: str = Form(""), name: str = Form(""),
-                     decision: str = Form(...)):
+                     fault: str = Form(""), decision: str = Form(...)):
     _refuse_in_production()
+    if fault and fault not in FAULTS:
+        raise HTTPException(status_code=400, detail="Unknown stub IdP fault")
     sep = "&" if "?" in redirect_uri else "?"
     if decision != "allow":
         return RedirectResponse(
@@ -117,7 +134,7 @@ def authorize_decide(client_id: str = Form(...), redirect_uri: str = Form(...),
     _CODES[code] = {
         "challenge": code_challenge, "redirect_uri": redirect_uri,
         "client_id": client_id, "email": email.strip(), "name": name.strip(),
-        "expires": time.time() + _CODE_TTL_SECS,
+        "fault": fault, "expires": time.time() + _CODE_TTL_SECS,
     }
     return RedirectResponse(f"{redirect_uri}{sep}code={code}&state={state}", status_code=302)
 
@@ -149,12 +166,18 @@ def token(request: Request, grant_type: str = Form(...), code: str = Form(...),
         return invalid("PKCE verification failed")
 
     now = int(time.time())
+    fault = grant.get("fault", "")
     sub = "stub-" + hashlib.sha256(grant["email"].encode()).hexdigest()[:24]
     claims = {
         "iss": _base(request), "aud": client_id, "sub": sub,
-        "iat": now, "exp": now + 300,
-        "email": grant["email"], "email_verified": True, "name": grant["name"] or None,
+        "iat": now - 600 if fault == "expired" else now,
+        "exp": now - 300 if fault == "expired" else now + 300,
+        "name": grant["name"] or None,
     }
-    id_token = jwt.encode({"alg": "RS256", "kid": "stub-idp-1"}, claims, _KEY)
+    if fault != "no-email":
+        claims.update({"email": grant["email"], "email_verified": True})
+    signing_key = _WRONG_KEY if fault == "wrong-key" else _KEY
+    kid = "stub-idp-wrong" if fault == "wrong-key" else "stub-idp-1"
+    id_token = jwt.encode({"alg": "RS256", "kid": kid}, claims, signing_key)
     return {"access_token": "stub-access-token", "token_type": "Bearer",
             "expires_in": 300, "id_token": id_token}

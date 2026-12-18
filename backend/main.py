@@ -776,6 +776,12 @@ async def global_exception_handler(request: Request, exc: Exception):
 
 
 _fastapi_app.include_router(auth_router.router)
+if os.getenv("E2E_TEST") == "1":
+    # Test-only stub identity provider (see scaffold/routers/test_idp.py):
+    # mounted solely under the E2E gate, and its routes additionally
+    # refuse when the process looks like production.
+    from scaffold.routers import test_idp as _test_idp
+    _fastapi_app.include_router(_test_idp.router)
 _fastapi_app.include_router(reviewers.router)
 _fastapi_app.include_router(test_users.router)
 _fastapi_app.include_router(staging_review.router)

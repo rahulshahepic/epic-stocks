@@ -23,7 +23,9 @@ services:
       DATABASE_URL: postgresql://postgres:e2e-pass@e2e-db:5432/vesting_e2e
       JWT_SECRET: e2e-test-secret
       KEY_ENCRYPTION_KEY: ${E2E_KEY_ENCRYPTION_KEY:-}
-      OIDC_PROVIDERS: "[]"
+      # One controlled provider: the app's own stub IdP (E2E_TEST only,
+      # scaffold/routers/test_idp.py), reached on the app's loopback.
+      OIDC_PROVIDERS: '[{"name": "stub", "label": "Stub IdP", "client_id": "stub-client", "client_secret": "stub-secret", "discovery_url": "http://127.0.0.1:8000/test-idp/.well-known/openid-configuration"}]'
       E2E_TEST: "1"
       E2E_LOCAL_STAGING: "1"
       APP_ENV: ${E2E_APP_ENV:-development}

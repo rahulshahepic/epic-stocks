@@ -92,34 +92,51 @@ test.describe('OIDC sign-in through the stub provider (browser)', () => {
       const gate = new Promise<void>((resolve) => { release = resolve })
       let refreshInFlight!: () => void
       const inFlight = new Promise<void>((resolve) => { refreshInFlight = resolve })
+      let logoutArrived!: () => void
+      const logoutSeen = new Promise<void>((resolve) => { logoutArrived = resolve })
       const order: string[] = []
+      let heldReissuance = false
       await page.route('**/api/auth/refresh', async (route) => {
         const response = await route.fetch()
+        // The held response must be a REAL re-issuance: a successful
+        // refresh carrying a fresh session cookie. A failed or
+        // cookie-less response could not restore anything, and this
+        // test would prove nothing without it.
+        const setCookie = response.headers()['set-cookie'] ?? ''
+        heldReissuance = response.status() === 200 && /(?:^|, )session=/.test(setCookie)
         refreshInFlight()
         await gate
         order.push('refresh-delivered')
         await route.fulfill({ response })
       })
-      page.on('response', (response) => {
-        if (response.url().includes('/api/auth/logout')) order.push('logout-answered')
+      await page.route('**/api/auth/logout', async (route) => {
+        order.push('logout-sent')
+        logoutArrived()
+        await route.continue()
       })
 
       // A fresh mount fires a fresh refresh; it is now provably in
-      // flight, its real response held at the gate.
+      // flight, its real re-issuing response held at the gate.
       await page.reload()
       await inFlight
+      expect(heldReissuance).toBe(true)
 
       await page.getByRole('button', { name: 'Sign out of your account' }).click()
-      // Give an unordered logout its chance to answer while the
-      // refresh is still held, then deliver the refresh response.
-      await page.waitForTimeout(1_500)
+      // While the refresh is held, the logout request must not be
+      // sent at all: sign-out owns the refresh lifecycle. (On the
+      // pre-barrier code the logout is sent immediately and this
+      // race resolves the other way.)
+      const sentWhileHeld = await Promise.race([
+        logoutSeen.then(() => true),
+        new Promise<false>((resolve) => { setTimeout(() => resolve(false), 3_000) }),
+      ])
+      expect(sentWhileHeld).toBe(false)
       release()
 
       await expect(page).toHaveURL(/\/login/, { timeout: 15_000 })
-      // The refresh was delivered before the logout was answered:
-      // the clearing is the last word.
-      expect(order.indexOf('refresh-delivered')).toBeGreaterThanOrEqual(0)
-      expect(order.indexOf('logout-answered')).toBeGreaterThan(order.indexOf('refresh-delivered'))
+      // The refresh was delivered before the logout was sent: the
+      // clearing is the last word.
+      expect(order).toEqual(['refresh-delivered', 'logout-sent'])
       await expect.poll(async () => (await context.cookies()).find(c => c.name === 'session'),
         { timeout: 10_000 }).toBeUndefined()
       await expect.poll(async () => (await context.cookies()).find(c => c.name === 'auth_hint'),

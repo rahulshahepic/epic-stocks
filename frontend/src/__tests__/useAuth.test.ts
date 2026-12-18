@@ -1,25 +1,28 @@
 /**
- * useAuth sign-out ordering: a session refresh still in flight must
- * settle before the logout request is sent. The refresh response
- * re-issues the session cookie whenever it lands; a logout that
- * completes first can be undone by that late response, leaving the
- * browser signed in after the user signed out.
+ * useAuth sign-out ordering: sign-out takes the refresh barrier
+ * (beginSignOut) before sending its request, and releases it
+ * (endSignOut) afterwards — including when sign-out-everywhere
+ * fails, so a kept session goes on refreshing. The barrier itself
+ * is covered with the real hooks in useSignOutBarrier.test.ts.
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { renderHook, act } from '@testing-library/react'
 
 const calls: string[] = []
-let pending: Promise<void> | null = null
+let barrier: Promise<void> = Promise.resolve()
+let everywhereStatus = 200
 
 vi.mock('../api.ts', () => ({
   apiFetchRaw: (path: string) => {
     calls.push(path)
-    return Promise.resolve(new Response(null, { status: 200 }))
+    const status = path === '/api/auth/logout-everywhere' ? everywhereStatus : 200
+    return Promise.resolve(new Response(null, { status }))
   },
   isLoggedIn: () => true,
 }))
 vi.mock('../scaffold/hooks/useSessionRefresh.ts', () => ({
-  pendingSessionRefresh: () => pending,
+  beginSignOut: () => { calls.push('beginSignOut'); return barrier },
+  endSignOut: () => { calls.push('endSignOut') },
 }))
 vi.mock('../platform/index.ts', () => ({
   platform: { auth: { clearSession: () => Promise.resolve(), onUnauthorized: () => {} } },
@@ -31,30 +34,31 @@ vi.mock('../app/trialImport.ts', () => ({ discardTrialPreview: () => Promise.res
 
 import { useAuth } from '../scaffold/hooks/useAuth.ts'
 
-describe('useAuth logout ordering', () => {
+describe('useAuth sign-out barrier', () => {
   beforeEach(() => {
     calls.length = 0
-    pending = null
+    barrier = Promise.resolve()
+    everywhereStatus = 200
   })
 
-  it('sends the logout request only after an in-flight refresh settles', async () => {
+  it('sends the logout request only after the barrier settles, then releases it', async () => {
     let settle!: () => void
-    pending = new Promise<void>((resolve) => { settle = resolve })
+    barrier = new Promise<void>((resolve) => { settle = resolve })
     const { result } = renderHook(() => useAuth())
     let done!: Promise<void>
     act(() => { done = result.current.logout() })
-    // Flush microtasks: everything except the pending refresh could
-    // have run, and the logout request must not be among it.
     await act(async () => { await Promise.resolve() })
-    expect(calls).not.toContain('/api/auth/logout')
+    expect(calls).toEqual(['beginSignOut'])
     settle()
     await act(async () => { await done })
-    expect(calls).toContain('/api/auth/logout')
+    expect(calls.indexOf('/api/auth/logout')).toBeGreaterThan(calls.indexOf('beginSignOut'))
+    expect(calls[calls.length - 1]).toBe('endSignOut')
   })
 
-  it('signs out immediately when no refresh is in flight', async () => {
+  it('releases the barrier when sign-out-everywhere is refused, so the kept session can refresh again', async () => {
+    everywhereStatus = 500
     const { result } = renderHook(() => useAuth())
-    await act(async () => { await result.current.logout() })
-    expect(calls).toContain('/api/auth/logout')
+    await expect(result.current.logoutEverywhere()).rejects.toThrow('Could not sign out all devices')
+    expect(calls).toEqual(['beginSignOut', '/api/auth/logout-everywhere', 'endSignOut'])
   })
 })

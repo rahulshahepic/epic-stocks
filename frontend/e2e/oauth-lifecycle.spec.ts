@@ -222,6 +222,7 @@ async function adminJournal(request: APIRequestContext, action: string) {
   expect(response.ok(), await response.text()).toBeTruthy()
   return response.json() as Promise<{
     action: string; outcome: string; target_id: number | null; request_id: number | null
+    before?: { label?: string } | null; after?: { label?: string } | null
   }[]>
 }
 
@@ -735,14 +736,17 @@ test.describe('Admin AI controls (browser)', () => {
       await page.goto(`${BASE}/admin#ai-connections`)
       await expect(nameField).toBeVisible()
 
-      // The journal holds the whole rule lifecycle for this rule.
+      // SQLite can reuse IDs after deletion, so match the unique fixture label too.
       const journal = await adminJournal(page.request, 'add_redirect_rule')
       expect(journal).toEqual(expect.arrayContaining([
-        expect.objectContaining({ target_id: ruleId, outcome: 'ok' }),
+        expect.objectContaining({
+          target_id: ruleId, outcome: 'ok', after: expect.objectContaining({ label }),
+        }),
       ]))
       for (const action of ['disable_redirect_rule', 'enable_redirect_rule']) {
         const entries = await adminJournal(page.request, action)
-        expect(entries.filter(entry => entry.target_id === ruleId && entry.outcome === 'ok'))
+        expect(entries.filter(entry =>
+          entry.target_id === ruleId && entry.outcome === 'ok' && entry.before?.label === label))
           .toHaveLength(1)
       }
 
@@ -751,7 +755,9 @@ test.describe('Admin AI controls (browser)', () => {
       expect((await readHosts()).some(host => host.pattern === pattern)).toBe(false)
       const deletions = await adminJournal(page.request, 'delete_redirect_rule')
       expect(deletions).toEqual(expect.arrayContaining([
-        expect.objectContaining({ target_id: ruleId, outcome: 'ok' }),
+        expect.objectContaining({
+          target_id: ruleId, outcome: 'ok', before: expect.objectContaining({ label }),
+        }),
       ]))
       expect((await axe(page)).violations).toEqual([])
     } finally {

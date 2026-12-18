@@ -278,3 +278,148 @@ for (const theme of ['light', 'dark'] as const) for (const size of ['mobile', 'd
     }
   })
 }
+
+// Unlike the unlinked cash-out cases above, this starts with a purchase
+// loan that has no generated payoff, so the normal modal can create one.
+for (const theme of ['light', 'dark'] as const) for (const size of ['mobile', 'desktop'] as const) {
+  test(`select and record a linked grant sale, refuse duplicates — ${theme} / ${size}`, async ({ page }, info) => {
+    test.setTimeout(80_000)
+    await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' })
+    await setEpicMode(page, false)
+    const email = `grant-linked-sale-${theme}-${size}-${info.retry}@e2e.test`
+    await loginAs(page, email)
+    await expect(await page.request.post('/api/me/reset')).toBeOK()
+    const read = async (path: string) => {
+      const response = await page.request.get(path)
+      await expect(response).toBeOK()
+      return response.json()
+    }
+    await expect(await page.request.post('/api/prices', { data: {
+      effective_date: '2021-01-01', price: 10, is_estimate: false,
+    } })).toBeOK()
+    const grantResponse = await page.request.post('/api/grants', { data: {
+      year: 2021, type: 'Purchase', shares: 100, price: 10, vest_start: '2021-01-01',
+      periods: 1, exercise_date: '2021-01-01', dp_shares: 0, election_83b: true,
+    } })
+    await expect(grantResponse).toBeOK()
+    const grant = await grantResponse.json()
+    const loanResponse = await page.request.post('/api/loans?generate_payoff_sale=false', { data: {
+      grant_year: 2021, grant_type: 'Purchase', loan_type: 'Purchase', loan_year: 2021,
+      amount: 40, interest_rate: 0, due_date: '2040-12-31', loan_number: 'FICTIONAL-001',
+      disbursed_on: '2021-01-01',
+    } })
+    await expect(loanResponse).toBeOK()
+    const loan = await loanResponse.json()
+    const loansBefore = await read('/api/loans')
+    const paymentsBefore = await read('/api/loan-payments')
+    expect(await read('/api/sales')).toEqual([])
+    await setEpicMode(page, true)
+    try {
+      await loginAs(page, email)
+      if (size === 'desktop') await page.setViewportSize({ width: 1280, height: 900 })
+      await navigateTo(page, 'Grants')
+      await expect(page.getByText('Data provided by Epic — view only')).toBeVisible()
+      await expect(page.getByRole('button', { name: /^\+ (Purchase|Bonus)$/ })).toHaveCount(0)
+      await expect(page.getByRole('button', { name: 'Edit', exact: true })).toHaveCount(0)
+      const forbidden = await page.request.put(`/api/grants/${grant.id}`, { data: { shares: 101, version: grant.version } })
+      expect(forbidden.status()).toBe(403)
+      expect(await read('/api/grants')).toEqual([grant])
+
+      const opener = page.getByRole('button', { name: 'Record a sale' })
+      const dialog = page.getByRole('dialog', { name: 'Record a sale — Purchase 2021' })
+      const picker = dialog.getByRole('combobox', { name: 'Loan to repay' })
+      const cash = dialog.getByLabel('Target Net Cash ($)')
+      const save = dialog.getByRole('button', { name: 'Save sale record' })
+      const value = (label: string) => dialog.getByText(label, { exact: true }).locator('xpath=following-sibling::*[1]')
+      const audit = async () => {
+        const { violations } = await new AxeBuilder({ page }).include('[role="dialog"]').withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
+        expect(violations.map(v => [v.id, v.nodes.map(n => n.target)])).toEqual([])
+        const bounds = await dialog.boundingBox()
+        expect(bounds!.x).toBeGreaterThanOrEqual(0)
+        expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(page.viewportSize()!.width)
+      }
+
+      await opener.press('Enter')
+      await expect(dialog).toBeFocused()
+      await expect(picker).toHaveValue(String(loan.id))
+      await expect(picker.getByRole('option', { name: /FICTIONAL-001/ })).toHaveCount(1)
+      await page.keyboard.press('Tab')
+      await expect(dialog.getByRole('button', { name: 'Close dialog' })).toBeFocused()
+      await page.keyboard.press('Tab')
+      await expect(picker).toBeFocused()
+      // Explicitly choose the payoff loan using the keyboard. A choice change
+      // must invalidate any previous estimate, even with the same cash value.
+      await picker.press('Home')
+      await expect(picker).toHaveValue('')
+      await expect(cash).toHaveValue('')
+      await expect(save).toBeDisabled()
+      await dialog.getByLabel('Sale Date').fill('2030-01-01')
+      await dialog.getByLabel('Price per Share ($)').fill('10')
+      const quoteRequest = page.waitForResponse(r => r.url().endsWith('/api/sales/estimate') &&
+        r.request().postDataJSON().loan_id === loan.id && r.request().postDataJSON().date === '2030-01-01')
+      await picker.press('End')
+      await expect(picker).toHaveValue(String(loan.id))
+      const quote = await quoteRequest
+      expect(quote.ok()).toBeTruthy()
+      expect(quote.request().postDataJSON()).toMatchObject({ loan_id: loan.id, target_net_cash: 40, price_per_share: 10 })
+      expect(await quote.json()).toMatchObject({ shares_needed: 4, gross_proceeds: 40, estimated_tax: 0, net_proceeds: 40, loan_balance: 40, covers_loan: true })
+      await expect(value('Shares needed')).toHaveText('4')
+      await expect(value('Loan balance')).toHaveText('$40.00')
+      await expect(value('Covers loan')).toHaveText('Yes')
+      await expect(save).toBeEnabled()
+
+      // A shortfall is not a valid payoff. No record may be written.
+      await cash.fill('30')
+      await expect(save).toBeDisabled()
+      await expect(value('Covers loan')).toHaveText('No')
+      expect(await read('/api/sales')).toEqual([])
+      await cash.fill('40')
+      await expect(save).toBeEnabled()
+      await audit()
+      await dialog.screenshot({ path: info.outputPath(`grant-linked-sale-preview-${theme}-${size}.png`) })
+      const saved = page.waitForResponse(r => r.url().endsWith('/api/sales') && r.request().method() === 'POST')
+      await save.press('Enter')
+      const result = await saved
+      expect(result.ok()).toBeTruthy()
+      expect(result.request().postDataJSON()).toMatchObject({ loan_id: loan.id, date: '2030-01-01', shares: 4, price_per_share: 10 })
+      await expect(dialog).toHaveCount(0)
+      await expect(opener).toBeFocused()
+      const sale = await result.json()
+      expect(sale).toMatchObject({ loan_id: loan.id, date: '2030-01-01', shares: 4, price_per_share: 10, is_generated: false })
+      await page.reload()
+      await expect(page.getByRole('button', { name: 'Loan and sale details' })).toBeVisible()
+      await page.getByRole('button', { name: 'Loan and sale details' }).press('Enter')
+      await expect(page.getByText(/(Repayment|Payoff) sale Jan 1, 2030 · 4 shares/)).toBeVisible()
+      expect(await read('/api/sales')).toEqual([sale])
+      expect(await read('/api/loans')).toEqual(loansBefore)
+      expect(await read('/api/loan-payments')).toEqual(paymentsBefore)
+      expect(await read('/api/grants')).toEqual([grant])
+      expect(await read(`/api/sales/${sale.id}/tax`)).toMatchObject({ estimated_tax: 0, cost_basis: 40 })
+      const events = await read('/api/events')
+      expect(events.filter((e: { event_type: string; loan_db_id?: number }) => e.event_type === 'Loan Payoff' && e.loan_db_id === loan.id))
+        .toEqual([expect.objectContaining({ covered_by_sale: true, status: 'covered', cash_due: 40 })])
+      await page.locator('.record-list').screenshot({ path: info.outputPath(`grant-linked-sale-saved-${theme}-${size}.png`) })
+
+      // The same loan may not receive a second payoff record. Real backend
+      // refusal, not an intercepted/mock response; all ledgers stay intact.
+      await opener.press('Enter')
+      await expect(picker).toHaveValue(String(loan.id))
+      await dialog.getByLabel('Sale Date').fill('2031-01-01')
+      await expect(save).toBeEnabled()
+      const duplicate = page.waitForResponse(r => r.url().endsWith('/api/sales') && r.request().method() === 'POST')
+      await save.press('Enter')
+      expect((await duplicate).status()).toBe(409)
+      await expect(dialog.getByRole('alert')).toContainText("A sale already covers this loan's payoff")
+      await audit()
+      expect(await read('/api/sales')).toEqual([sale])
+      expect(await read('/api/loans')).toEqual(loansBefore)
+      expect(await read('/api/loan-payments')).toEqual(paymentsBefore)
+      expect(await read('/api/grants')).toEqual([grant])
+      await page.keyboard.press('Escape')
+      await expect(dialog).toHaveCount(0)
+      await expect(opener).toBeFocused()
+    } finally {
+      await setEpicMode(page, false)
+    }
+  })
+}

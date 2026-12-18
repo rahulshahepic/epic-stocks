@@ -16,7 +16,7 @@ import { useConfig } from '../../scaffold/hooks/useConfig.ts'
 import { useViewing } from '../../scaffold/contexts/viewing.ts'
 import { ZERO_BASIS_TYPES } from '../grantTypes.ts'
 import { fmtFullDate, fmtMonthYear, fmtNum, fmtPrice } from '../format.ts'
-import { Field, FIELD_INPUT_CLASS } from '../../scaffold/components/ui/Field.tsx'
+import { Field, FIELD_INPUT_CLASS, SelectField } from '../../scaffold/components/ui/Field.tsx'
 import { ConflictBanner } from '../../scaffold/components/ui/ConflictBanner.tsx'
 import { Card } from '../../scaffold/components/ui/Card.tsx'
 import { useToday } from '../dateUtils.ts'
@@ -113,8 +113,11 @@ export default function Grants() {
   const [sellModal, setSellModal] = useState<{
     grantYear: number
     grantType: string
-    loanId?: number
   } | null>(null)
+  const [sellLoanId, setSellLoanId] = useState<number | null>(null)
+  const sellLoans = sellModal ? (loans ?? []).filter(l => l.grant_year === sellModal.grantYear &&
+    l.grant_type === sellModal.grantType && l.loan_type === 'Purchase' && !refinancedLoanIds.has(l.id)) : []
+  const selectedSaleLoan = sellLoans.find(l => l.id === sellLoanId)
   const [sellDate, setSellDate] = useState('')
   const [sellPrice, setSellPrice] = useState('')
   const [sellTargetCash, setSellTargetCash] = useState('')
@@ -125,7 +128,7 @@ export default function Grants() {
   const quoteCash = Number(sellTargetCash)
   const sellQuoteKey = sellModal && sellDate && Number.isFinite(quotePrice) && quotePrice > 0 &&
     Number.isFinite(quoteCash) && quoteCash > 0
-    ? JSON.stringify([sellModal, sellDate, sellPrice, sellTargetCash, sellQuoteAttempt, quoteRates, taxSettings?.lot_selection_method, taxSettings?.loan_payoff_method]) : null
+    ? JSON.stringify([sellModal, sellLoanId, sellDate, sellPrice, sellTargetCash, sellQuoteAttempt, quoteRates, taxSettings?.lot_selection_method, taxSettings?.loan_payoff_method]) : null
   const currentQuote = sellQuoteKey && sellQuote?.key === sellQuoteKey ? sellQuote : null
   const sellEstimate = currentQuote?.estimate ?? null
   const sellEstimateLoading = !!sellQuoteKey && !currentQuote
@@ -376,18 +379,23 @@ export default function Grants() {
     }
   }
 
-  function openSellModal(g: GrantEntry, opener: HTMLButtonElement) {
-    sellOpenerRef.current = opener
-    const loan = loans?.find(l => l.grant_year === g.year && l.grant_type === g.type && l.loan_type === 'Purchase' && !refinancedLoanIds.has(l.id))
-    setSellModal({ grantYear: g.year, grantType: g.type, loanId: loan?.id })
-    setSellDate(today)
-    setSellPrice(String(priceAt(today, prices) || ''))
+  function selectSaleLoan(loan: LoanEntry | undefined) {
+    setSellLoanId(loan?.id ?? null)
     const paid = loan ? (loanPayments ?? [])
       .filter(p => p.loan_id === loan.id && p.date <= today)
       .reduce((sum, p) => sum + p.amount, 0) : 0
     setSellTargetCash(loan ? String(Math.max(0, loan.amount - paid)) : '')
     setSellQuote(null)
     setSellError('')
+  }
+
+  function openSellModal(g: GrantEntry, opener: HTMLButtonElement) {
+    sellOpenerRef.current = opener
+    const loan = loans?.find(l => l.grant_year === g.year && l.grant_type === g.type && l.loan_type === 'Purchase' && !refinancedLoanIds.has(l.id))
+    setSellModal({ grantYear: g.year, grantType: g.type })
+    setSellDate(today)
+    setSellPrice(String(priceAt(today, prices) || ''))
+    selectSaleLoan(loan)
   }
 
   function closeSellModal() {
@@ -414,7 +422,7 @@ export default function Grants() {
           price_per_share: quotePrice,
           target_net_cash: quoteCash,
           date: sellDate,
-          loan_id: sellModal.loanId ?? null,
+          loan_id: sellLoanId,
         })
         if (active) setSellQuote({ key: sellQuoteKey, estimate })
       } catch {
@@ -422,7 +430,7 @@ export default function Grants() {
       }
     }, 300)
     return () => { active = false; clearTimeout(timer) }
-  }, [sellModal, sellQuoteKey, quotePrice, quoteCash, sellDate, quoteRates])
+  }, [sellModal, sellLoanId, sellQuoteKey, quotePrice, quoteCash, sellDate, quoteRates])
 
   useEffect(() => {
     if (!sellModal) return
@@ -448,7 +456,7 @@ export default function Grants() {
         shares: sellEstimate.shares_needed,
         price_per_share: parseFloat(sellPrice),
         notes: `Sale — ${sellModal.grantType} ${sellModal.grantYear}`,
-        loan_id: sellModal.loanId ?? null,
+        loan_id: sellLoanId,
         ...quoteRates,
       })
       broadcastChange('sales')
@@ -706,7 +714,7 @@ export default function Grants() {
                   )}
                 </div>
                 {readOnly ? null : epicMode ? (
-                  <button onClick={e => openSellModal(g, e.currentTarget)} className="rounded-lg px-2 text-emerald-700 hover:text-emerald-800 dark:text-emerald-300">Record a sale</button>
+                  <button disabled={loans == null || loanPayments == null} onClick={e => openSellModal(g, e.currentTarget)} className="rounded-lg px-2 text-emerald-700 hover:text-emerald-800 dark:text-emerald-300 disabled:opacity-50">Record a sale</button>
                 ) : (
                   <button onClick={() => openEdit(g)} className="text-cs-brand hover:text-cs-brand-hover dark:hover:text-rose-300">Edit</button>
                 )}
@@ -800,7 +808,7 @@ export default function Grants() {
                       </td>
                       <td className="px-3 py-2 text-right">
                         {readOnly ? null : epicMode ? (
-                          <button onClick={e => openSellModal(g, e.currentTarget)} className="rounded-lg px-2 text-emerald-700 hover:text-emerald-800 dark:text-emerald-300 dark:hover:text-emerald-300">Record a sale</button>
+                          <button disabled={loans == null || loanPayments == null} onClick={e => openSellModal(g, e.currentTarget)} className="rounded-lg px-2 text-emerald-700 hover:text-emerald-800 dark:text-emerald-300 dark:hover:text-emerald-300 disabled:opacity-50">Record a sale</button>
                         ) : (
                           <button onClick={() => openEdit(g)} className="text-cs-brand hover:text-cs-brand-hover dark:hover:text-rose-300">Edit</button>
                         )}
@@ -850,7 +858,7 @@ export default function Grants() {
             onKeyDown={event => {
               if (event.key === 'Escape' && !sellSubmitting) { event.stopPropagation(); closeSellModal(); return }
               if (event.key !== 'Tab') return
-              const controls = event.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled)')
+              const controls = event.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), select:not(:disabled)')
               const first = controls[0], last = controls[controls.length - 1]
               if (!first) { event.preventDefault(); return }
               if (event.shiftKey && (document.activeElement === first || document.activeElement === event.currentTarget)) {
@@ -867,6 +875,20 @@ export default function Grants() {
             </div>
 
             <div className="space-y-3">
+              {sellLoans.length > 0 && (
+                <div>
+                  <SelectField label="Loan to repay" value={sellLoanId ?? ''} disabled={sellSubmitting}
+                    onChange={v => selectSaleLoan(sellLoans.find(l => String(l.id) === v))}>
+                    <option value="">No loan (cash-out sale)</option>
+                    {sellLoans.map(loan => (
+                      <option key={loan.id} value={loan.id}>
+                        {loan.loan_number || `Purchase loan ${loan.loan_year} (${fmtFullDate(loan.due_date)})`} — {fmtPrice(loan.amount)}
+                      </option>
+                    ))}
+                  </SelectField>
+                  {selectedSaleLoan && <p className="mt-1 text-xs text-cs-text-2">Due {fmtFullDate(selectedSaleLoan.due_date)}</p>}
+                </div>
+              )}
               <Field label="Sale Date" type="date" value={sellDate} disabled={sellSubmitting} onChange={v => changeSaleInput(setSellDate, v)} />
               <Field label="Target Net Cash ($)" type="number" step="0.01" placeholder="e.g. 50000"
                 value={sellTargetCash} disabled={sellSubmitting} onChange={v => changeSaleInput(setSellTargetCash, v)} />

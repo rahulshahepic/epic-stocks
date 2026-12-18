@@ -29,7 +29,9 @@ const ADMIN_ME = { id: 1, email: 'admin@test.com', name: 'Admin', is_admin: true
 const EDITOR_ME = { id: 2, email: 'editor@test.com', name: 'Editor', is_admin: false, is_content_admin: true }
 const REGULAR_ME = { id: 3, email: 'regular@test.com', name: 'Regular', is_admin: false, is_content_admin: false }
 
-function mockApi(me: typeof ADMIN_ME, rejectFirstRate = false) {
+function mockApi(me: typeof ADMIN_ME, rejectFirstRate = false, retrySettings = false) {
+  let settings = CONTENT.grant_program_settings
+  let rejectSettings = retrySettings
   const calls: Array<{ url: string; method: string; body?: unknown }> = []
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const url = typeof input === 'string' ? input : (input as Request).url
@@ -43,9 +45,14 @@ function mockApi(me: typeof ADMIN_ME, rejectFirstRate = false) {
       return new Response(JSON.stringify({ detail: 'Fictional duplicate rate' }), { status: 400 })
     }
     if (url.includes('/api/content/grant-program-settings') && method === 'PUT') {
+      if (rejectSettings) {
+        rejectSettings = false
+        return new Response(JSON.stringify({ detail: 'Fictional settings retry' }), { status: 503 })
+      }
+      if (retrySettings) settings = { ...settings, dp_min_cap: 150, flexible_payoff_enabled: true }
       return new Response(JSON.stringify({ id: 1 }), { status: 200 })
     }
-    if (url.includes('/api/content')) return new Response(JSON.stringify(CONTENT), { status: 200 })
+    if (url.includes('/api/content')) return new Response(JSON.stringify({ ...CONTENT, grant_program_settings: settings }), { status: 200 })
     return new Response('{}', { status: 200 })
   })
   return calls
@@ -204,6 +211,30 @@ describe('Content page', () => {
         dp_min_percent: 0.1, dp_min_cap: 150, flexible_payoff_enabled: false,
       })
     })
+  })
+
+  it('preserves rejected settings and refreshes from server readback without replacing form controls', async () => {
+    const calls = mockApi(ADMIN_ME, false, true)
+    renderContent('#settings')
+    const cap = await screen.findByLabelText('Min DP cap ($)')
+    const flexible = screen.getByLabelText(/Flexible loan-payoff methods/i)
+    const save = screen.getByRole('button', { name: /Save settings/ })
+    await userEvent.clear(cap)
+    await userEvent.type(cap, '151')
+    await userEvent.click(flexible)
+    await userEvent.click(save)
+    expect(await screen.findByRole('alert')).toHaveTextContent('Fictional settings retry')
+    expect(cap).toHaveValue(151)
+    expect(flexible).toBeChecked()
+    expect(calls.filter(c => c.url.endsWith('/api/content') && c.method === 'GET')).toHaveLength(1)
+
+    await userEvent.click(save)
+    await waitFor(() => expect(cap).toHaveValue(150))
+    expect(screen.getByLabelText('Min DP cap ($)')).toBe(cap)
+    expect(flexible).toBeChecked()
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.getByRole('status')).toHaveTextContent('Program settings saved')
+    expect(calls.filter(c => c.url.endsWith('/api/content') && c.method === 'GET')).toHaveLength(2)
   })
 
   it('preserves the rate draft when a save is rejected, then retries', async () => {

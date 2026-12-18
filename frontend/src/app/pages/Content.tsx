@@ -725,11 +725,14 @@ function SettingsTab({ blob, wrap, busy }: { blob: ContentBlob; wrap: WrapFn; bu
   const [flexible, setFlexible] = useState(blob.grant_program_settings.flexible_payoff_enabled)
   const [errors, setErrors] = useState<Partial<Record<SettingKey, string>>>({})
 
-  useEffect(() => {
+  // Reset only on a new server readback, not on a rejected save or busy render.
+  const [previousBlob, setPreviousBlob] = useState(blob)
+  if (previousBlob !== blob) {
+    setPreviousBlob(blob)
     setForm(settingsDraft(blob.grant_program_settings))
     setFlexible(blob.grant_program_settings.flexible_payoff_enabled)
     setErrors({})
-  }, [blob])
+  }
 
   const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault()

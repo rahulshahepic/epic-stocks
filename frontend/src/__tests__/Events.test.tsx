@@ -103,11 +103,18 @@ describe('Events', () => {
   })
 
   it('shows error on fetch failure', async () => {
-    vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('fail'))
-    renderEvents()
-    await waitFor(() => {
-      expect(screen.getByText('Failed to load events')).toBeInTheDocument()
+    const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      if (String(input).endsWith('/api/events')) throw new Error('fail')
+      return new Response('{}')
     })
+    renderEvents()
+    const retry = await screen.findByRole('button', { name: 'Retry loading events' })
+    fetch.mockImplementation(async input => new Response(JSON.stringify(
+      String(input).endsWith('/api/events') ? MOCK_EVENTS : {},
+    )))
+    await userEvent.click(retry)
+    expect(await screen.findByText('Mar 1, 2021')).toBeInTheDocument()
+    expect(retry).not.toBeInTheDocument()
   })
 
   it('pre-filters by types URL param', async () => {

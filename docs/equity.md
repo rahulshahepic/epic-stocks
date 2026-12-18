@@ -138,6 +138,12 @@ Its visual language draws from Epic's Verona campus: a hand-painted botanical,
 library, observatory, and dragon panorama frames the summary without obscuring
 the financial data.
 
+On **Events**, select the tax amount on a sale to see the shares sold, cost basis, gain, tax and net proceeds. Select the tax amount again to close the detail. If the breakdown fails to load, select it again to retry. If the timeline fails, choose **Retry loading events**.
+
+| Sale details | Ordinary tax at vesting |
+| --- | --- |
+| ![Sale ledger showing shares, basis, tax and net proceeds](../screenshots/events-sale-tax-light-375.png) | ![Expanded vesting tax with ordinary income and estimated tax](../screenshots/events-vesting-tax-light-375.png) |
+
 The **Export** button in the date bar downloads a formatted Excel holdings report for the selected date, useful for financial or estate planners. The report distinguishes shares vested by the award schedule from **Shares Held** after sales and down-payment exchanges.
 
 #### If you leave
@@ -187,7 +193,11 @@ Implementation: `backend/app/routers/interest_checkpoints.py` provides owner-sco
 
 #### Investment interest deduction toggle
 
-On the dashboard, open **Your position → Earnings and borrowing costs** for the **investment interest deduction** toggle. Flip it to preview the estimated tax impact before applying — see [Investment Interest Deduction](#investment-interest-deduction) below.
+On the dashboard, open **Your position → Earnings and borrowing costs** for the **investment interest deduction** toggle. Switch it on or off to see the estimated effect for the selected date. Choose **Apply** after the estimate loads, or **Cancel** to keep the saved setting. If the estimate fails, choose **Retry preview**. If saving fails, the estimate stays visible and you can choose **Apply** again. See [Investment Interest Deduction](#investment-interest-deduction).
+
+| Before applying | After saving |
+| --- | --- |
+| ![Estimated investment interest deduction before applying](../screenshots/deduction-preview-light-375.png) | ![Saved deduction and link to customize years](../screenshots/deduction-saved-light-375.png) |
 
 ---
 
@@ -345,7 +355,7 @@ Toggle the deduction estimate on the **Dashboard**. In **Settings → Stock, Tax
 **What changes on the dashboard when enabled:**
 
 - "Total Cap Gains" relabels to **"Cap Gains (after int. ded.)"** and shows the reduced amount.
-- "Cash Received" relabels to **"Cash (incl. int. ded. savings)"** and includes estimated tax savings.
+- **Cash Received** still shows net sale proceeds. The deduction appears separately in the estimate of taxes paid and in modeled cash through a hypothetical exit.
 - The Income vs. Cap Gains and Estimated Tax Liability charts update to reflect lower taxable gains.
 - The dashboard shows interest booked on statements alongside the estimated tax savings through the selected exit date. For past dates it shows estimated savings on recorded activity. The toggle previews the change for the same date before saving.
 
@@ -363,8 +373,8 @@ Toggle the deduction estimate on the **Dashboard**. In **Settings → Stock, Tax
 
 The dashboard automatically analyzes your settings and surfaces actionable tips in a carousel above the summary cards:
 
-- **Investment interest deduction** — shown if enabling Form 4952 would save ≥ $500 going forward. Tap **Apply** to enable in one tap.
-- **Lot selection method** — shown if switching to a different method would save ≥ $1,000 vs. your current method. Tap **Apply** to update the setting.
+- **Investment interest deduction** — shown if enabling Form 4952 would save ≥ $500 going forward. Choose **Learn more** to review eligibility and settings before enabling the deduction.
+- **Lot selection method** — shown if switching to a different method would save ≥ $1,000 vs. your current method. Choose **Apply** to update the setting. If saving fails, the tip stays open so you can retry.
 
 Each tip shows estimated savings. Interest-deduction scenarios use the same projected interest and tax loans as the dashboard and payoff schedule, including interest not yet booked on a statement. Tips can be dismissed for the session.
 

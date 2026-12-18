@@ -28,6 +28,15 @@
       "admin-report-retry-light.png"
     ]
   },
+  "dashboard-events-audit.spec.ts": {
+    "capture_kind": "feature spec capture; verify assertions separately",
+    "pngs": [
+      "deduction-preview-light-375.png",
+      "deduction-saved-light-375.png",
+      "events-sale-tax-light-375.png",
+      "events-vesting-tax-light-375.png"
+    ]
+  },
   "compensation-notice.spec.ts": {
     "capture_kind": "feature spec capture; verify assertions separately",
     "pngs": [

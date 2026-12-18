@@ -36,7 +36,7 @@ beforeEach(() => {
 describe('AiConnections', () => {
   it('provides one admin MCP download for this site', async () => {
     vi.spyOn(api, 'adminGetMcp').mockResolvedValue(SETTINGS)
-    render(<AiConnections onError={() => {}} />)
+    render(<AiConnections />)
     await screen.findByText('Admin MCP')
     expect(screen.getByRole('link', { name: 'Download admin MCP' })).toHaveAttribute('href', '/api/admin/ai/plugin')
   })
@@ -48,7 +48,7 @@ describe('AiConnections', () => {
       ...USAGE, users: [], tools: [], calls_24h: 0, calls_7d: 0, calls_30d: 0,
       errors_7d: 0, denied_7d: 0, audit_rows: 0,
     })
-    render(<AiConnections onError={() => {}} />)
+    render(<AiConnections />)
 
     await screen.findByText('ChatGPT')
     // Claude is two hostnames but one thing to switch off.
@@ -59,21 +59,28 @@ describe('AiConnections', () => {
 
   it('reports how many connections are live', async () => {
     vi.spyOn(api, 'adminGetMcp').mockResolvedValue(SETTINGS)
-    render(<AiConnections onError={() => {}} />)
+    render(<AiConnections />)
     await screen.findByText(/2 connections active/)
   })
 
   it('says so when nobody can connect because the list is empty', async () => {
     vi.spyOn(api, 'adminGetMcp').mockResolvedValue({ ...SETTINGS, hosts: [] })
-    render(<AiConnections onError={() => {}} />)
+    render(<AiConnections />)
     await screen.findByText(/No providers listed/)
+  })
+
+  it('reports a settings load failure in the panel', async () => {
+    vi.spyOn(api, 'adminGetMcp').mockRejectedValue(new Error('unavailable'))
+    render(<AiConnections />)
+    expect(await screen.findByRole('alert')).toHaveTextContent('Failed to load AI connection settings')
+    expect(screen.getByRole('button', { name: 'Loading' })).toBeDisabled()
   })
 
   it('toggles the master switch', async () => {
     vi.spyOn(api, 'adminGetMcp').mockResolvedValue(SETTINGS)
     const set = vi.spyOn(api, 'adminSetMcpEnabled')
       .mockResolvedValue({ ...SETTINGS, enabled: false })
-    render(<AiConnections onError={() => {}} />)
+    render(<AiConnections />)
 
     await userEvent.click(await screen.findByRole('button', { name: 'Turn off' }))
     expect(set).toHaveBeenCalledWith(false)
@@ -83,7 +90,7 @@ describe('AiConnections', () => {
   it('toggles a single provider', async () => {
     vi.spyOn(api, 'adminGetMcp').mockResolvedValue(SETTINGS)
     const toggle = vi.spyOn(api, 'adminToggleMcpHost').mockResolvedValue(SETTINGS)
-    render(<AiConnections onError={() => {}} />)
+    render(<AiConnections />)
 
     await screen.findByText('https://chatgpt.com/connector_platform_oauth_redirect')
     await userEvent.click(screen.getAllByRole('button', { name: 'Disable' })[0])
@@ -93,7 +100,7 @@ describe('AiConnections', () => {
   it('adds a provider and clears the form', async () => {
     vi.spyOn(api, 'adminGetMcp').mockResolvedValue(SETTINGS)
     const add = vi.spyOn(api, 'adminAddMcpHost').mockResolvedValue(SETTINGS)
-    render(<AiConnections onError={() => {}} />)
+    render(<AiConnections />)
 
     await userEvent.type(await screen.findByPlaceholderText('Copilot'), 'Copilot')
     await userEvent.type(screen.getByPlaceholderText('https://copilot.microsoft.com/oauth/callback'), 'copilot.microsoft.com')
@@ -105,25 +112,34 @@ describe('AiConnections', () => {
     })
   })
 
-  it('surfaces the server message when a change is refused', async () => {
+  it('announces a refused rule, keeps the draft, and clears the error after a successful retry', async () => {
     vi.spyOn(api, 'adminGetMcp').mockResolvedValue(SETTINGS)
-    vi.spyOn(api, 'adminAddMcpHost').mockRejectedValue(new Error('chatgpt.com is already on the list'))
-    const onError = vi.fn()
-    render(<AiConnections onError={onError} />)
+    const add = vi.spyOn(api, 'adminAddMcpHost')
+      .mockRejectedValueOnce(new Error('Provider rules temporarily unavailable'))
+      .mockResolvedValueOnce(SETTINGS)
+    render(<AiConnections />)
 
-    await userEvent.type(await screen.findByPlaceholderText('Copilot'), 'Again')
-    await userEvent.type(screen.getByPlaceholderText('https://copilot.microsoft.com/oauth/callback'), 'chatgpt.com')
-    await userEvent.click(screen.getByRole('button', { name: 'Add' }))
+    const name = await screen.findByRole('textbox', { name: 'Name' })
+    const callback = screen.getByRole('textbox', { name: 'Callback URL or hostname' })
+    const submit = screen.getByRole('button', { name: 'Add' })
+    await userEvent.type(name, 'Example Provider')
+    await userEvent.type(callback, 'https://provider.example/callback')
+    await userEvent.click(submit)
+    expect(await screen.findByRole('alert')).toHaveTextContent('Provider rules temporarily unavailable')
+    expect(name).toHaveValue('Example Provider')
+    expect(callback).toHaveValue('https://provider.example/callback')
 
-    await waitFor(() => {
-      expect(onError).toHaveBeenCalledWith('chatgpt.com is already on the list')
-    })
+    await userEvent.click(submit)
+    await waitFor(() => expect(callback).toHaveValue(''))
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(add).toHaveBeenCalledTimes(2)
+    expect(add).toHaveBeenLastCalledWith('Example Provider', 'https://provider.example/callback', undefined)
   })
 
   it('passes the chosen match type when adding a rule', async () => {
     vi.spyOn(api, 'adminGetMcp').mockResolvedValue(SETTINGS)
     const add = vi.spyOn(api, 'adminAddMcpHost').mockResolvedValue(SETTINGS)
-    render(<AiConnections onError={() => {}} />)
+    render(<AiConnections />)
 
     await userEvent.type(await screen.findByPlaceholderText('Copilot'), 'Copilot')
     await userEvent.type(screen.getByPlaceholderText('https://copilot.microsoft.com/oauth/callback'), 'https://copilot.microsoft.com/oauth/')
@@ -140,7 +156,7 @@ describe('AiConnections', () => {
   it('lists refused redirect addresses and allows one exactly', async () => {
     vi.spyOn(api, 'adminGetMcp').mockResolvedValue({ ...SETTINGS, rejected: [REFUSED] })
     const add = vi.spyOn(api, 'adminAddMcpHost').mockResolvedValue(SETTINGS)
-    render(<AiConnections onError={() => {}} />)
+    render(<AiConnections />)
 
     expect(await screen.findByText(REFUSED.redirect_uri)).toBeInTheDocument()
     expect(screen.getByText(/Copilot · 3 attempts/)).toBeInTheDocument()
@@ -153,7 +169,7 @@ describe('AiConnections', () => {
     const spoof = { ...REFUSED, client_name: 'Claude', redirect_uri: 'https://evil.example/cb' }
     vi.spyOn(api, 'adminGetMcp').mockResolvedValue({ ...SETTINGS, rejected: [spoof] })
     const add = vi.spyOn(api, 'adminAddMcpHost').mockResolvedValue(SETTINGS)
-    render(<AiConnections onError={() => {}} />)
+    render(<AiConnections />)
     await userEvent.click(await screen.findByRole('button', { name: 'Allow exactly' }))
     expect(add).toHaveBeenCalledWith('evil.example', spoof.redirect_uri, 'exact')
   })
@@ -168,7 +184,7 @@ describe('AiConnections', () => {
 
   it('shows the exact proposed rule, its consequence and the assistant note as unverified', async () => {
     vi.spyOn(api, 'adminGetMcp').mockResolvedValue({ ...SETTINGS, requests: [PENDING] })
-    render(<AiConnections onError={() => {}} />)
+    render(<AiConnections />)
     expect(await screen.findByText('Allow a new redirect address')).toBeInTheDocument()
     expect(screen.getByText('https://copilot.microsoft.com/cb')).toBeInTheDocument()
     expect(screen.getByText('Copilot')).toBeInTheDocument()
@@ -184,7 +200,7 @@ describe('AiConnections', () => {
     }
     const unknown = { ...unblock, id: 7, action: 'something_new', description: 'Do something new' }
     vi.spyOn(api, 'adminGetMcp').mockResolvedValue({ ...SETTINGS, requests: [unblock, unknown] })
-    render(<AiConnections onError={() => {}} />)
+    render(<AiConnections />)
     expect(await screen.findByText('Unblock an address')).toBeInTheDocument()
     expect(screen.getAllByText('This address can sign in again.').length).toBe(2)
     expect(screen.getAllByText('Do something new').length).toBeGreaterThan(0)
@@ -198,7 +214,7 @@ describe('AiConnections', () => {
       consequence: 'Changes the From name and address of all outgoing Resend mail in this environment.',
     }
     vi.spyOn(api, 'adminGetMcp').mockResolvedValue({ ...SETTINGS, requests: [request] })
-    render(<AiConnections onError={() => {}} />)
+    render(<AiConnections />)
     expect(await screen.findByText(description)).toBeVisible()
     expect(screen.getByRole('button', { name: `Approve: ${description}` })).toBeEnabled()
   })
@@ -209,7 +225,7 @@ describe('AiConnections', () => {
       ...SETTINGS, requests: [],
       request_history: [{ ...PENDING, status: 'approved', decided_by: 'admin@example.com', outcome: 'Added exact rule' }],
     })
-    render(<AiConnections onError={() => {}} />)
+    render(<AiConnections />)
     await userEvent.click(await screen.findByRole('button', { name: /^Approve:/ }))
     expect(decide).toHaveBeenCalledWith(4, true)
     expect(await screen.findByText(/approved by admin@example.com/)).toBeInTheDocument()
@@ -219,7 +235,7 @@ describe('AiConnections', () => {
   it('rejects an AI request', async () => {
     vi.spyOn(api, 'adminGetMcp').mockResolvedValue({ ...SETTINGS, requests: [{ ...PENDING, id: 5 }] })
     const decide = vi.spyOn(api, 'adminDecideMcpRequest').mockResolvedValue(SETTINGS)
-    render(<AiConnections onError={() => {}} />)
+    render(<AiConnections />)
     await userEvent.click(await screen.findByRole('button', { name: /^Reject:/ }))
     expect(decide).toHaveBeenCalledWith(5, false)
   })
@@ -227,14 +243,14 @@ describe('AiConnections', () => {
   it('dismisses a refused redirect address', async () => {
     vi.spyOn(api, 'adminGetMcp').mockResolvedValue({ ...SETTINGS, rejected: [REFUSED] })
     const dismiss = vi.spyOn(api, 'adminDismissRejectedRedirect').mockResolvedValue(SETTINGS)
-    render(<AiConnections onError={() => {}} />)
+    render(<AiConnections />)
     await userEvent.click(await screen.findByRole('button', { name: 'Dismiss' }))
     expect(dismiss).toHaveBeenCalledWith(9)
   })
 
   it('loads a refused address into the form to edit as a rule', async () => {
     vi.spyOn(api, 'adminGetMcp').mockResolvedValue({ ...SETTINGS, rejected: [REFUSED] })
-    render(<AiConnections onError={() => {}} />)
+    render(<AiConnections />)
     await userEvent.click(await screen.findByRole('button', { name: 'Edit as rule' }))
     expect(screen.getByPlaceholderText('https://copilot.microsoft.com/oauth/callback')).toHaveValue(REFUSED.redirect_uri)
     expect(screen.getByPlaceholderText('Copilot')).toHaveValue('copilot.microsoft.com')
@@ -243,7 +259,7 @@ describe('AiConnections', () => {
 
   it('reports usage per account and per tool', async () => {
     vi.spyOn(api, 'adminGetMcp').mockResolvedValue(SETTINGS)
-    render(<AiConnections onError={() => {}} />)
+    render(<AiConnections />)
 
     await screen.findByText('a@example.com')
     expect(screen.getByText('list_events')).toBeInTheDocument()
@@ -256,7 +272,7 @@ describe('AiConnections', () => {
   it('keeps the controls when usage cannot be loaded', async () => {
     vi.spyOn(api, 'adminGetMcp').mockResolvedValue(SETTINGS)
     vi.spyOn(api, 'adminGetMcpUsage').mockRejectedValue(new Error('boom'))
-    render(<AiConnections onError={() => {}} />)
+    render(<AiConnections />)
     expect(await screen.findByRole('button', { name: 'Turn off' })).toBeInTheDocument()
   })
 
@@ -264,7 +280,7 @@ describe('AiConnections', () => {
     // This panel sits above others on the admin page; a bad response should
     // cost its own card, not every card below it.
     vi.spyOn(api, 'adminGetMcp').mockResolvedValue({} as never)
-    render(<AiConnections onError={() => {}} />)
+    render(<AiConnections />)
     await screen.findByText('AI Connections')
   })
 })

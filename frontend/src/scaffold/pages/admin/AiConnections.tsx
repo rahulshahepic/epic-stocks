@@ -22,10 +22,11 @@ const MATCH_LABELS: Record<McpMatchType, string> = {
   host: 'any path on host',
   loopback: 'any port',
 }
-export function AiConnections({ onError }: { onError: (message: string) => void }) {
+export function AiConnections() {
   const [settings, setSettings] = useState<McpSettings | null>(null)
   const [usage, setUsage] = useState<McpUsageReport | null>(null)
   const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
   const [label, setLabel] = useState('')
   const [host, setHost] = useState('')
   // Approval pushes and emails link to /admin?request=<id>#ai-connections
@@ -37,7 +38,7 @@ export function AiConnections({ onError }: { onError: (message: string) => void 
   const [matchType, setMatchType] = useState<McpMatchType | ''>('')
 
   useEffect(() => {
-    api.adminGetMcp().then(setSettings).catch(() => onError('Failed to load AI connection settings'))
+    api.adminGetMcp().then(setSettings).catch(() => setError('Failed to load AI connection settings'))
     // Best-effort: usage is context, not a reason to lose the controls.
     api.adminGetMcpUsage()
       // Same defensiveness as the settings above: an unexpected shape should
@@ -46,7 +47,7 @@ export function AiConnections({ onError }: { onError: (message: string) => void 
         Array.isArray(report?.users) && Array.isArray(report?.tools) ? report : null,
       ))
       .catch(() => setUsage(null))
-  }, [onError])
+  }, [])
 
   useEffect(() => {
     if (deepLinkId === null || !settings) return
@@ -67,8 +68,9 @@ export function AiConnections({ onError }: { onError: (message: string) => void 
     setBusy(true)
     try {
       setSettings(await action())
+      setError('')
     } catch (e) {
-      onError(e instanceof Error && e.message ? e.message : failure)
+      setError(e instanceof Error && e.message ? e.message : failure)
     } finally {
       setBusy(false)
     }
@@ -94,6 +96,7 @@ export function AiConnections({ onError }: { onError: (message: string) => void 
           ? ` ${settings.connections} connection${settings.connections === 1 ? '' : 's'} active.`
           : ''}
       </p>
+      {error && <p role="alert" className="mt-2 text-xs text-red-700 dark:text-red-300">{error}</p>}
 
       <div className="mt-3 rounded-md border border-cs-border bg-cs-raised p-3 text-xs">
         <p className="font-medium text-cs-text">Admin MCP</p>

@@ -325,6 +325,8 @@ Works for non-users too — useful for clearing opt-outs set by people who recei
 
 Blocked emails are checked at login time (case-insensitive). A blocked user cannot log in or create a new account. The blocklist is managed via the admin panel.
 
+Addresses land on the blocklist only when an admin adds them there. Delivery bounces and spam complaints are **not** fed in automatically: the email provider (Resend) offers a webhook for those events, and wiring it up was considered and deliberately deferred (December 2026), so a bounced or complaining address keeps receiving mail until an admin blocks it by hand.
+
 ---
 
 #### Outgoing email sender

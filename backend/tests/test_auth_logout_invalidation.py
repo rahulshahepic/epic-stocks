@@ -570,3 +570,23 @@ def test_concurrent_duplicate_sign_outs_over_http_commit_once(live_server):
     assert rows[0].sid == "live-race-sid"
     with httpx.Client(base_url=base, timeout=15, trust_env=False) as http:
         assert http.get("/api/me", cookies={"session": token}).status_code == 401
+
+
+def test_nightly_cleanup_reports_the_invalidated_count(client, db_session):
+    """The monitoring half of the approved retention policy: the
+    nightly cleanup's result (which the maintenance job logs) counts
+    the invalidation records it removed, and live records stay."""
+    from scaffold.oauth.cleanup import prune
+    register_user(client, email="monitored@test.com")
+    user = db_session.query(User).filter_by(email="monitored@test.com").first()
+    past = datetime.now(timezone.utc) - timedelta(days=1)
+    future = datetime.now(timezone.utc) + timedelta(days=30)
+    db_session.add_all([
+        InvalidatedSession(user_id=user.id, sid="gone", expires_at=past),
+        InvalidatedSession(user_id=user.id, sid="stays", expires_at=future),
+    ])
+    db_session.commit()
+    result = prune(db_session)
+    assert result["invalidated_sessions"] == 1
+    rows = db_session.query(InvalidatedSession).filter_by(user_id=user.id).all()
+    assert [r.sid for r in rows] == ["stays"]

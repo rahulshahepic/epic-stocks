@@ -42,10 +42,21 @@
       "compensation-pay-light.png"
     ]
   },
+  "content-program.spec.ts": {
+    "capture_kind": "feature spec capture; verify assertions separately",
+    "pngs": [
+      "content-tax-duplicate-light.png",
+      "content-program-saved-light.png",
+      "content-downstream-loan-light.png"
+    ]
+  },
   "content-workflows.spec.ts": {
     "capture_kind": "feature spec capture; verify assertions separately",
     "pngs": [
-      "content-rate-retry-light.png"
+      "content-rate-retry-light.png",
+      "content-templates-edit-light.png",
+      "content-variants-edit-light.png",
+      "content-refinances-edit-light.png"
     ]
   },
   "demo.spec.ts": {

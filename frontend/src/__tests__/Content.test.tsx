@@ -179,6 +179,33 @@ describe('Content page', () => {
       expect((put?.body as { flexible_payoff_enabled: boolean }).flexible_payoff_enabled).toBe(true)
     })
   })
+  it('rejects blank or out-of-range settings without posting, then saves corrected values', async () => {
+    const calls = mockApi(ADMIN_ME)
+    renderContent('#settings')
+    const federal = await screen.findByLabelText('Federal tax fallback (%)')
+    const cap = screen.getByLabelText('Min DP cap ($)')
+    await userEvent.clear(federal)
+    await userEvent.clear(cap)
+    await userEvent.type(cap, '-1')
+    await userEvent.click(screen.getByRole('button', { name: /Save settings/ }))
+    expect(federal).toHaveFocus()
+    expect(federal).toHaveValue(null)
+    expect(federal).toHaveAccessibleDescription('Enter a percentage from 0 to 100.')
+    expect(cap).toHaveAccessibleDescription('Enter a non-negative dollar amount.')
+    expect(calls.filter(c => c.method === 'PUT')).toHaveLength(0)
+    await userEvent.type(federal, '22')
+    await userEvent.clear(cap)
+    await userEvent.type(cap, '150')
+    await userEvent.click(screen.getByRole('button', { name: /Save settings/ }))
+    await waitFor(() => {
+      const put = calls.find(c => c.method === 'PUT')
+      expect(put?.body).toEqual({
+        tax_fallback_federal: 0.22, tax_fallback_state: 0.0765,
+        dp_min_percent: 0.1, dp_min_cap: 150, flexible_payoff_enabled: false,
+      })
+    })
+  })
+
   it('preserves the rate draft when a save is rejected, then retries', async () => {
     const calls = mockApi(ADMIN_ME, true)
     renderContent('#rates')

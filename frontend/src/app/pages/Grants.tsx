@@ -8,6 +8,7 @@ import { useIsMobile } from '../hooks/useIsMobile.ts'
 import { api, ConflictError } from '../../api.ts'
 import type { GrantEntry, LoanEntry, LoanPaymentEntry, PriceEntry, SaleEntry, TaxSettings, SaleEstimate } from '../../api.ts'
 import { useApiData } from '../hooks/useApiData.ts'
+import { useContent } from '../hooks/useContent.ts'
 import { broadcastChange, useDataSync } from '../hooks/useDataSync.ts'
 import { TaxRateFields } from './Sales.tsx'
 import { DEFAULT_RATES, ratesFromDefaults, ratesFromSale, type TaxRates } from './salesTaxRates.ts'
@@ -90,6 +91,7 @@ export default function Grants() {
   const fetchTaxSettings = useCallback(() => vid ? api.getSharedTaxSettings(vid) : api.getTaxSettings(), [vid])
   const { data: taxSettings } = useApiData<TaxSettings>(fetchTaxSettings)
 
+  const programSettings = useContent()?.grant_program_settings
   const config = useConfig()
   const epicMode = (config?.epic_mode ?? false) || readOnly
   const isMobile = useIsMobile()
@@ -590,8 +592,12 @@ export default function Grants() {
             <div className="grid grid-cols-2 gap-3">
               <Field label="Loan Amount" type="number" step="0.01" value={loanAmount} onChange={v => {
                 const total = (form.price || 0) * (form.shares || 0)
-                const maxLoan = total > 0 ? Math.max(total * 0.90, total - 20000) : Infinity
-                setLoanAmount(total > 0 ? Math.min(+v, maxLoan) : +v)
+                // Once content loads, use the same minimum as the server.
+                // If unavailable, let the server validate instead of using stale defaults.
+                const maxLoan = total > 0 && programSettings
+                  ? total - Math.min(total * programSettings.dp_min_percent, programSettings.dp_min_cap)
+                  : Infinity
+                setLoanAmount(Math.min(+v, maxLoan))
               }} />
               <Field label="Interest Rate (%)" type="number" step="0.01" value={+(loanRate * 100).toFixed(4)} onChange={v => setLoanRate(+v / 100)} />
               <Field label="Due Date" type="date" value={loanDueDate} onChange={v => setLoanDueDate(v)} />

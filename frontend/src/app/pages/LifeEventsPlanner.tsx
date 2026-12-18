@@ -16,7 +16,7 @@ const KINDS: Array<[PlannedEventKind, string]> = [
   ['renovation', 'Renovation'], ['gift', 'Family gift'], ['other', 'Other'],
 ]
 const dollar = (n: number) => n.toLocaleString('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 })
-const toM = (n: string) => Math.max(0, Number(n) || 0) / 1_000_000
+const toM = (n: string) => Number(n) / 1_000_000
 const MONEY_FIELDS = ['amountM', 'annualCostM', 'saleOffsetM', 'resaleValueM', 'replacementCostM'] as const
 const convertMoney = (event: PlannedEvent, factor: number): PlannedEvent => ({ ...event, ...Object.fromEntries(MONEY_FIELDS.filter(key => event[key] != null).map(key => [key, event[key]! * factor])) })
 const fromM = (n?: number) => String(Math.round((n ?? 0) * 1_000_000))
@@ -444,7 +444,7 @@ export default function LifeEventsPlanner({
               <option value="brokerage">Brokerage</option><option value="cash">Cash</option>
             </select>
           </label>
-          {error && <p role="alert" className="text-xs text-red-600">{error}</p>}
+          {error && <p role="alert" className="text-xs text-red-700 dark:text-red-300">{error}</p>}
           <div className="flex gap-2">
             <button type="button" className="min-h-11 flex-1 rounded-lg bg-cs-text px-3 py-2 text-sm font-semibold text-cs-surface"
               onClick={event => {

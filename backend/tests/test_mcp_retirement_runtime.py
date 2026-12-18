@@ -292,3 +292,51 @@ def test_sale_corrections_flow_into_recalculated_retirement_once(client, db_sess
     reconcile(200, 5000, 2_001_000)
     assert client.delete(url).status_code == 204
     reconcile(0, 0, 2_000_000)
+
+
+def test_saved_plan_comparison_matches_web_exit_quotes(client, db_session, monkeypatch, runtime):
+    from datetime import date
+
+    register_user(client)
+    monkeypatch.setattr(sim, "RUNNER", runtime)
+    owner = db_session.query(User).first()
+    with user_key(owner):
+        owner.date_of_birth = date(1988, 1, 1)
+        db_session.commit()
+
+    grant = {
+        "year": 2022, "type": "Purchase", "shares": 10000, "price": 10,
+        "exercise_date": "2022-01-01", "vesting": [{"date": "2022-01-01", "shares": 10000}],
+    }
+    assert client.post("/api/grants", json=grant).is_success
+    for effective_date, price in [("2025-01-01", 10), ("2032-01-01", 100), ("2033-01-01", 125)]:
+        assert client.post("/api/prices", json={"effective_date": effective_date, "price": price}).is_success
+
+    saved = {
+        "retirementDate": "2032-01-01", "epicExitMode": "auto",
+        "taxableAdditional": 1, "additionalBasis": 1, "traditional": 0, "roth": 0,
+        "endAge": 65, "defaultSpend": 40, "minSpend": 40, "includeSpouse": True,
+        "spouseDOB": "1989-05-01", "spouseWorkIncome": 50, "healthInsurance": 6,
+        "ssMonthly": 0, "paths": 100, "seed": 891,
+    }
+    assert client.put("/api/retirement/params", json={"params": saved}).is_success
+    before = client.get("/api/retirement/params").json()
+
+    mcp = Mcp(client)
+    scenarios = [
+        {"name": "Saved date", "overrides": {"retirementDate": "2032-01-01"}},
+        {"name": "One year later", "overrides": {"retirementDate": "2033-01-01"}},
+    ]
+    comparison = mcp.call("compare_retirement_scenarios", scenarios=scenarios)
+    assert comparison["saved"] is False
+    for outcome, scenario, expected_thousands in zip(comparison["scenarios"], scenarios, (738, 915), strict=True):
+        exit_date = scenario["overrides"]["retirementDate"]
+        quote = client.get("/api/preview-exit", params={"date": exit_date})
+        assert quote.is_success
+        web_quote = quote.json()
+        assert {key: outcome["exitProjection"][key] for key in web_quote} == web_quote
+        assert outcome["assumptions"]["seed"] == 891
+        assert outcome["assumptions"]["paths"] == 100
+        assert round(outcome["assumptions"]["epicExit"] * 1000) == expected_thousands
+    assert mcp.call("compare_retirement_scenarios", scenarios=scenarios) == comparison
+    assert client.get("/api/retirement/params").json() == before

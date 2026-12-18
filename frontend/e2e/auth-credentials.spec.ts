@@ -6,7 +6,7 @@
  * Requires the E2E backend (E2E_TEST=1, ADMIN_EMAIL=admin@e2e.test).
  */
 import { createHmac } from 'node:crypto'
-import { test, expect, type Browser, type BrowserContext, type Page } from '@playwright/test'
+import { test, expect, request as playwrightRequest, type Browser, type BrowserContext, type Page } from '@playwright/test'
 import { loginAs, navigateTo, postRetryingBusy, type PostOutcome } from './helpers'
 
 const BASE_URL = process.env.E2E_BASE_URL ?? 'http://localhost:5173'
@@ -133,11 +133,18 @@ test('a reviewer session revoked mid-flight drops to a stable sign-in', async ({
     const me = await page.request.get(`${API_BASE}/api/me`)
     expect(me.ok()).toBeTruthy()
 
+    // Park the page off-app before revoking: the live session's
+    // reads hold the synthetic account's shared lock, and under
+    // suite load they can starve the revoke's exclusive lock past
+    // the busy-retry budget. The session stays live in this context;
+    // only the page's fetching stops. Returning to the app root is
+    // the reload that takes the revocation's 401.
+    await page.goto('about:blank')
     await revoke(adminPage, 'reviewers', reviewer.id)
 
     // The 401 handler answers with a full-page redirect, which can
-    // abort the reload itself — that abort is the expected path.
-    await page.reload().catch(() => {})
+    // abort the navigation itself — that abort is the expected path.
+    await page.goto(`${API_BASE}/`).catch(() => {})
     await expect(page).toHaveURL(/\/login/, { timeout: 15_000 })
     await page.waitForTimeout(1_500)
     await expect(page).toHaveURL(/\/login/)
@@ -173,16 +180,19 @@ test('the test-user sign-in door refuses a wrong password and a revoked credenti
   }
 })
 
-/** Mint a session JWT the way scaffold/auth.py's sign_jwt does, but
- *  already expired. Only possible against the isolated E2E signing
- *  configuration (docker-compose.e2e.yml's disposable JWT_SECRET,
- *  wired to the runners as E2E_JWT_SECRET); never a production or
- *  staging secret, and no application endpoint is involved. */
-function mintExpiredSession(secret: string, userId: number): string {
+/** Mint a session JWT the way scaffold/auth.py's sign_jwt does.
+ *  Only possible against the isolated E2E signing configuration
+ *  (docker-compose.e2e.yml's disposable JWT_SECRET, wired to the
+ *  runners as E2E_JWT_SECRET); never a production or staging secret,
+ *  and no application endpoint is involved. */
+function mintSession(secret: string, userId: number, expOffsetSeconds: number): string {
   const b64 = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url')
   const now = Math.floor(Date.now() / 1000)
   const header = b64({ alg: 'HS256', typ: 'JWT' })
-  const payload = b64({ sub: String(userId), exp: now - 3600, sv: 0, siat: now - 7200, typ: 'session' })
+  const payload = b64({
+    sub: String(userId), exp: now + expOffsetSeconds, sv: 0,
+    siat: now + Math.min(expOffsetSeconds, 0) - 3600, typ: 'session',
+  })
   const signature = createHmac('sha256', secret).update(`${header}.${payload}`).digest('base64url')
   return `${header}.${payload}.${signature}`
 }
@@ -198,20 +208,43 @@ test('a genuinely time-expired session is rejected by the server and lands on a 
     await navigateTo(page, 'Planning')
     await expect(page).toHaveURL(/\/planning$/)
 
-    // Swap the live session for a correctly signed one whose only
-    // defect is that its exp has passed. Unlike the malformed-cookie
-    // case below, the server verifies this signature successfully
-    // and rejects on expiry itself.
+    // Fixture control: an identically shaped token that has NOT
+    // expired is accepted for the same account, proving the fixture
+    // secret and claim shape are right and only the exp differs in
+    // the expired case. Probed through an isolated request context
+    // so the browser's own cookie jar is never touched: a direct
+    // probe on the page's request context would share the jar, and
+    // the rejection's Set-Cookie would sign the browser out before
+    // the browser itself ever presented the expired cookie.
+    const probe = await playwrightRequest.newContext({
+      baseURL: API_BASE,
+      extraHTTPHeaders: { Cookie: `session=${mintSession(secret!, me.id, 3600)}` },
+    })
+    const accepted = await probe.get('/api/me')
+    expect(accepted.status()).toBe(200)
+    expect((await accepted.json() as { id: number }).id).toBe(me.id)
+    await probe.dispose()
+
+    // Present the expired version to the browser itself, with both
+    // cookies intact, and let the browser's own request take the
+    // real 401.
     const cookies = await context.cookies()
     const session = cookies.find(c => c.name === 'session')
+    const hint = cookies.find(c => c.name === 'auth_hint')
     expect(session).toBeTruthy()
-    await context.addCookies([{
-      name: 'session', value: mintExpiredSession(secret!, me.id),
-      domain: session!.domain, path: session!.path,
-      httpOnly: true, secure: session!.secure, sameSite: session!.sameSite,
-    }])
-    const direct = await page.request.get(`${API_BASE}/api/me`)
-    expect(direct.status()).toBe(401)
+    expect(hint).toBeTruthy()
+    await context.addCookies([
+      {
+        name: 'session', value: mintSession(secret!, me.id, -3600),
+        domain: session!.domain, path: session!.path,
+        httpOnly: true, secure: session!.secure, sameSite: session!.sameSite,
+      },
+      {
+        name: 'auth_hint', value: '1',
+        domain: hint!.domain, path: hint!.path,
+        httpOnly: false, secure: hint!.secure, sameSite: hint!.sameSite,
+      },
+    ])
 
     await page.reload().catch(() => {})
     await expect(page).toHaveURL(/\/login\?next=%2Fplanning/, { timeout: 15_000 })

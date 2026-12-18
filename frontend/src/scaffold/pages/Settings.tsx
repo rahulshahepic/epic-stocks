@@ -552,7 +552,7 @@ function SharingSection() {
       setSuccess(result.email_sent
         ? 'Invitation resent!'
         : result.short_code
-          ? `Email could not be sent. Share the new code: ${result.short_code}`
+          ? `Email could not be sent. Share this code instead: ${result.short_code}`
           : 'Email could not be sent. Revoke this invitation and send a new one.')
     } catch { setError('Could not resend the invitation. Try again.') }
   }

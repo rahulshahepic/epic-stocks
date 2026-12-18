@@ -56,6 +56,35 @@ for (const [theme, width] of [['light', 375], ['dark', 375], ['light', 1280], ['
       await accept.press('Enter')
       await expect(reader.getByRole('alert')).toContainText(/not found|invalid/i)
       expect(await (await reader.request.get('/api/sharing/received')).json()).toEqual([])
+
+      const expirePath = `/api/sharing/test-expire/${invitation.id}`
+      expect((await reader.request.post(expirePath)).status()).toBe(404)
+      expect((await owner.request.post(expirePath)).status()).toBe(204)
+      await code.fill(invitation.short_code)
+      await accept.press('Enter')
+      await expect(reader.getByRole('alert')).toHaveText('This invitation has expired')
+      expect(await (await reader.request.get('/api/sharing/received')).json()).toEqual([])
+      expect((await reader.request.get(sharedPath)).status()).toBe(404)
+      await audit(reader)
+      await reader.screenshot({ path: info.outputPath(`invitation-expired-${theme}-${width}.png`) })
+
+      const resendButton = owner.getByRole('button', { name: 'resend', exact: true })
+      const resent = owner.waitForResponse(response => response.url().endsWith(`/api/sharing/invite/${invitation.id}/resend`))
+      await resendButton.press('Enter')
+      const resentResponse = await resent
+      expect(resentResponse.status()).toBe(200)
+      const renewed = await resentResponse.json()
+      expect(renewed).toMatchObject({ id: invitation.id, short_code: invitation.short_code, email_sent: false })
+      expect(Date.parse(renewed.expires_at)).toBeGreaterThan(Date.parse(invitation.expires_at))
+      await expect(owner.getByRole('status').filter({ hasText: 'Email could not be sent.' }))
+        .toHaveText(`Email could not be sent. Share this code instead: ${invitation.short_code}`)
+      await expect(resendButton).toBeFocused()
+      expect(await (await owner.request.get('/api/sharing/sent')).json()).toContainEqual(
+        expect.objectContaining({ id: invitation.id, status: 'pending', expires_at: renewed.expires_at }))
+      await audit(owner)
+      await owner.screenshot({ path: info.outputPath(`invitation-resent-${theme}-${width}.png`) })
+
+      await reader.reload()
       await code.fill(invitation.short_code)
       await accept.press('Enter')
       await expect(reader.getByText('Data shared with me')).toBeVisible()

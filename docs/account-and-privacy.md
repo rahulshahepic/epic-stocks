@@ -82,7 +82,7 @@ In **Settings → Sharing → Data shared with me**, use **notify** to choose wh
 |---|---|
 | ![Notifications and removal controls for a received share](../screenshots/received-sharing-light-mobile.png) | ![Read-only grants for a shared account](../screenshots/readonly-sharing-light-mobile.png) |
 
-[Invitation landing in dark mode](../screenshots/invite-landing-dark-mobile.png). Both the inviter and the viewer can revoke access at any time. Invitation tokens expire after 7 days; inviters can resend to extend. All emails include an unsubscribe link; recipients can opt out of invitation emails without needing an account.
+[Invitation landing in dark mode](../screenshots/invite-landing-dark-mobile.png). Both the inviter and the viewer can revoke access at any time. If a pending invitation expires after seven days, use **Resend** in **Settings → Sharing**. The latest email contains a fresh link, and the existing invitation code works again. All invitation emails include an unsubscribe link. Recipients can opt out of invitation emails without an account.
 
 ---
 

@@ -17,12 +17,32 @@ Open **More → Content Admin**, then choose a category. On a phone, **Back to C
 | **Grant templates** | The per-year, per-type schedule a new grant starts from: vest dates, periods, exercise dates. A grant's own dates can then be edited |
 | **Bonus vesting variants** | The A/B/C schedule options for the 2020 Bonus grant |
 | **Loan rates** | Interest rates, tax rates, and purchase-original rates by year |
-| **Loan refinance chains** | The sequence of refinance steps for purchase and tax loans, used by the projections |
-| **Program settings** | Fallback tax rates, minimum down-payment policy (percent + dollar cap), flexible loan-payoff toggle |
+| **Loan refinance chains** | The configured reference sequence of refinance steps for purchase and tax loans |
+| **Program settings** | Stored fallback-tax fields, minimum down-payment policy (percent + dollar cap), flexible loan-payoff toggle |
 
 Edits take effect immediately. They change where new grants start, never a grant already saved. If a save is rejected, the editor retains the draft and shows the server error so you can correct it or retry. Deletion requires confirmation. The editable rows have named keyboard-operable buttons.
 
 ![A fictional content-rate draft remains open after a rejected save](../screenshots/content-rate-retry-light.png)
+
+For templates, select an existing year/type row to adjust vesting periods, exercise date or loan due dates. Bonus variants use the year, type and variant code as their unique identifier; their default flag is used when building the import schedule. Refinance steps are ordered within each purchase or tax chain; duplicate positions are refused. These reference entries do not refinance an already-saved loan.
+
+| Grant template | Bonus schedule variant | Refinance step |
+|---|---|---|
+| ![Editing a fictional grant template](../screenshots/content-templates-edit-light.png) | ![Editing a fictional vesting variant](../screenshots/content-variants-edit-light.png) | ![Editing a fictional refinance step](../screenshots/content-refinances-edit-light.png) |
+
+In **Loan Rates → Tax**, choose the grant type and year before entering a percentage. Each type/year has one tax rate. The import schedule checks the rate against a draft; changing the reference rate does not change a recorded loan. Duplicate rates are refused, leaving both the original record and the open draft intact. Correct the draft or cancel to return to the list.
+
+![A duplicate fictional tax rate is rejected without discarding the draft](../screenshots/content-tax-duplicate-light.png)
+
+In **Program Settings**, enter percentage values between 0 and 100 and a non-negative dollar cap. Clear or invalid fields are identified before saving; after correction, select **Save settings**. The new minimum down payment is the smaller of the purchase percentage and the dollar cap. It limits the optional purchase loan in a newly loaded Grants form, and the server enforces the rule even if a browser is stale. The flexible-payoff toggle controls whether users can choose a different payoff lot method; the federal and state fallback fields are stored in content but are not currently used by the calculation engine. Account tax assumptions remain in the account's tax settings.
+
+The example below uses invented settings and a fictional purchase in an isolated test database: 100 shares at a synthetic $10 each, a 5% minimum and a $150 cap. The resulting $50 equity contribution permits a $950 loan, which is saved and read back in the Loans page.
+
+| Saved fictional program settings | Resulting fictional loan |
+|---|---|
+| ![Saved fictional program settings](../screenshots/content-program-saved-light.png) | ![The fictional purchase loan saved using the new minimum](../screenshots/content-downstream-loan-light.png) |
+
+Content writes affect the whole connected environment; never test with production settings. A signed-in ordinary user can read the reference content but cannot write it; revocation removes Content Admin access from the editor's existing session.
 
 > **Grant types** (Purchase, Catch-Up, Bonus, Free, Developer Bonus Shares) are hard-coded and cannot be changed from the content editor — the core computation engine branches on those specific strings. Year ranges shown in Program Settings (price and rate bounds) are derived from the rates and templates tables and are read-only.
 

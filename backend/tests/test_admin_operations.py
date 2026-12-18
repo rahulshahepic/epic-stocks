@@ -309,3 +309,26 @@ def test_consolidated_content_writes_respect_maintenance(client):
         }, ok=False)
     finally:
         call("admin_set_maintenance", {"active": False})
+
+
+def test_content_program_and_tax_rate_refusal_retry_shared_with_browser(client):
+    _, call = _admin_session(client, OPERATOR)
+    before = call("admin_get_content")["result"]
+    def settings(body, ok=True):
+        return call("admin_update_grant_program_settings", {"body": body}, ok=ok)
+    assert "Invalid values" in settings({"dp_min_percent": -0.05, "dp_min_cap": 150}, ok=False)
+    assert "Invalid values" in settings({"dp_min_cap": None}, ok=False)
+    assert call("admin_get_content")["result"] == before
+    settings({"dp_min_percent": 0.05, "dp_min_cap": 150})
+    assert client.get("/api/content").json()["grant_program_settings"] == {
+        **before["grant_program_settings"], "dp_min_percent": 0.05, "dp_min_cap": 150,
+    }
+    row = {"loan_kind": "tax", "grant_type": "Free", "year": 2071, "rate": 0.025}
+    id = call("admin_create_loan_rate", {"body": row})["result"]["id"]
+    assert "already exists" in call("admin_create_loan_rate", {"body": row}, ok=False)
+    assert "Invalid values" in call("admin_update_loan_rate", {"id": id, "body": {"rate": None}}, ok=False)
+    assert client.get("/api/content").json()["loan_rates"]["tax"]["Free"]["2071"] == 0.025
+    call("admin_update_loan_rate", {"id": id, "body": {"rate": 0.035}})
+    assert client.get("/api/content").json()["loan_rates"]["tax"]["Free"]["2071"] == 0.035
+    call("admin_delete_loan_rate", {"id": id})
+    assert "Free" not in client.get("/api/content").json()["loan_rates"]["tax"]

@@ -70,6 +70,9 @@ for (const theme of ['light', 'dark'] as const) {
           await editor.focus()
           await page.keyboard.press('Enter')
           await dialog.getByLabel(config.change[0], { exact: true }).fill(config.change[1])
+          if (size === 'mobile' && config.hash !== 'rates') {
+            await page.screenshot({ path: info.outputPath(`content-${config.hash}-edit-${theme}.png`), fullPage: true })
+          }
           await dialog.getByRole('button', { name: 'Save', exact: true }).click()
           await expect(dialog).toBeHidden()
           expect((await readContent(config.key)).find(r => r.id === createdId)).toMatchObject(config.expected)

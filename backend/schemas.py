@@ -718,7 +718,9 @@ class GrantTemplateCreate(InputModel):
         return self
 
 
-class GrantTemplateUpdate(InputModel):
+class GrantTemplateUpdate(UpdateModel):
+    non_nullable = {"year", "type", "vest_start", "periods", "exercise_date",
+                    "default_catch_up", "show_dp_shares", "display_order", "active"}
     year: int | None = None
     # Deliberately a bare str: unlike the Create model this has never rejected an
     # empty type, and tightening it would fail admin writes that work today.
@@ -744,7 +746,8 @@ class BonusScheduleVariantCreate(InputModel):
     is_default: bool = False
 
 
-class BonusScheduleVariantUpdate(InputModel):
+class BonusScheduleVariantUpdate(UpdateModel):
+    non_nullable = {"grant_year", "grant_type", "variant_code", "periods", "label", "is_default"}
     grant_year: int | None = None
     grant_type: str | None = None
     variant_code: str | None = None
@@ -767,10 +770,13 @@ class LoanRateCreate(InputModel):
     def check_shape(self):
         if self.loan_kind == "tax" and not self.grant_type:
             raise ValueError("tax loan rates require a grant_type")
+        if self.loan_kind != "tax" and self.grant_type is not None:
+            raise ValueError("only tax loan rates have a grant_type")
         return self
 
 
-class LoanRateUpdate(InputModel):
+class LoanRateUpdate(UpdateModel):
+    non_nullable = {"loan_kind", "year", "rate"}
     loan_kind: LoanKind | None = None
     grant_type: str | None = None
     year: int | None = None
@@ -786,30 +792,33 @@ class LoanRefinanceCreate(InputModel):
     grant_year: int
     grant_type: str | None = None
     orig_loan_year: int | None = None
-    order_idx: int = 0
+    order_idx: Annotated[int, Field(ge=0)] = 0
     date: IsoDate
-    rate: float
+    rate: ContentRate
     loan_year: int
     due_date: IsoDate
     orig_due_date: IsoDate | None = None
 
 
-class LoanRefinanceUpdate(InputModel):
+class LoanRefinanceUpdate(UpdateModel):
+    non_nullable = {"chain_kind", "grant_year", "order_idx", "date", "rate", "loan_year", "due_date"}
     chain_kind: ChainKind | None = None
     grant_year: int | None = None
     grant_type: str | None = None
     orig_loan_year: int | None = None
-    order_idx: int | None = None
+    order_idx: Annotated[int, Field(ge=0)] | None = None
     date: IsoDate | None = None
-    rate: float | None = None
+    rate: ContentRate | None = None
     loan_year: int | None = None
     due_date: IsoDate | None = None
     orig_due_date: IsoDate | None = None
 
 
-class GrantProgramSettingsUpdate(InputModel):
-    tax_fallback_federal: float | None = None
-    tax_fallback_state: float | None = None
-    dp_min_percent: float | None = None
-    dp_min_cap: float | None = None
+class GrantProgramSettingsUpdate(UpdateModel):
+    non_nullable = {"tax_fallback_federal", "tax_fallback_state", "dp_min_percent",
+                    "dp_min_cap", "flexible_payoff_enabled"}
+    tax_fallback_federal: Annotated[float, Field(ge=0, le=1)] | None = None
+    tax_fallback_state: Annotated[float, Field(ge=0, le=1)] | None = None
+    dp_min_percent: Annotated[float, Field(ge=0, le=1)] | None = None
+    dp_min_cap: Annotated[float, Field(ge=0)] | None = None
     flexible_payoff_enabled: bool | None = None

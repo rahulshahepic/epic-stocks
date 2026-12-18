@@ -11,6 +11,8 @@ const expected = {
     ...themed('loan-payoff-preview', 'loan-payoff-recorded', 'loan-entry', 'admin-report-retry',
       'account-delete-retry', 'content-rate-retry', 'growth-retry', 'tax-confirm',
       'compensation-fictional', 'compensation-pay'),
+    ...themed('content-templates-edit', 'content-variants-edit', 'content-refinances-edit',
+      'content-tax-duplicate', 'content-program-saved', 'content-downstream-loan'),
     'compensation-ordinary-light',
     ...mobile('sale-sizing', 'sale-target', 'sale-outcome', 'reviewer-reset-confirm',
       'invite-landing', 'invite-landing-admin', 'system-wide-notice-unsubscribe'),

@@ -189,7 +189,7 @@ export default function Content() {
   }
   if (!blob) {
     return error
-      ? <p role="alert" className="text-xs text-red-600 dark:text-red-400">{error}</p>
+      ? <p role="alert" className="text-xs text-red-700 dark:text-red-400">{error}</p>
       : <p role="status" className="text-xs text-cs-text-2">Loading content…</p>
   }
 
@@ -218,8 +218,8 @@ export default function Content() {
     >
       <h2 className="text-base font-semibold text-cs-text">{active?.label}</h2>
       <p className="text-xs text-cs-text-2">Saved changes take effect immediately.</p>
-      {error && active?.hash === '#settings' && <p role="alert" className="text-xs text-red-600 dark:text-red-400">{error}</p>}
-      {notice && <p role="status" className="text-xs text-green-700 dark:text-green-400">{notice}</p>}
+      {error && active?.hash === '#settings' && <p role="alert" className="text-xs text-red-700 dark:text-red-400">{error}</p>}
+      {notice && <p role="status" className="text-xs text-green-800 dark:text-green-400">{notice}</p>}
 
       {active?.hash === '#templates' && <TemplatesTab blob={blob} wrap={wrap} busy={busy} error={error} clearError={() => setError('')} />}
       {active?.hash === '#variants' && <VariantsTab blob={blob} wrap={wrap} busy={busy} error={error} clearError={() => setError('')} />}
@@ -528,7 +528,7 @@ function RatesTab({ blob, wrap, busy, error, clearError }: { blob: ContentBlob; 
                 className="cursor-pointer border-t border-cs-border hover:bg-cs-raised "
               >
                 {kind === 'tax' && <td className="px-2 py-1">{r.grant_type}</td>}
-                <td className="px-2 py-1"><button type="button" onClick={e => { e.stopPropagation(); openEdit(r) }} aria-label={`Edit ${r.year} ${r.loan_kind} rate`} className="text-cs-brand dark:text-rose-300 underline">{r.year}</button></td>
+                <td className="px-2 py-1"><button type="button" onClick={e => { e.stopPropagation(); openEdit(r) }} aria-label={`Edit ${r.year} ${r.loan_kind} rate${kind === 'tax' ? ` for ${r.grant_type}` : ''}`} className="text-cs-brand dark:text-rose-300 underline">{r.year}</button></td>
                 <td className="px-2 py-1">{(r.rate * 100).toFixed(3)}%</td>
               </tr>
             ))}
@@ -707,41 +707,74 @@ function RefinancesTab({ blob, wrap, busy, error, clearError }: { blob: ContentB
 
 // ── Program Settings (singleton) ─────────────────────────────────────────
 
+const settingFields = [
+  { key: 'tax_fallback_federal', label: 'Federal tax fallback (%)', multiplier: 100, max: 100 },
+  { key: 'tax_fallback_state', label: 'State tax fallback (%)', multiplier: 100, max: 100 },
+  { key: 'dp_min_percent', label: 'Min DP (% of purchase)', multiplier: 100, max: 100 },
+  { key: 'dp_min_cap', label: 'Min DP cap ($)', multiplier: 1 },
+] as const
+type SettingKey = typeof settingFields[number]['key']
+
+function settingsDraft(settings: GrantProgramSettings) {
+  return Object.fromEntries(settingFields.map(({ key, multiplier }) =>
+    [key, String(+(settings[key] * multiplier).toFixed(4))])) as Record<SettingKey, string>
+}
+
 function SettingsTab({ blob, wrap, busy }: { blob: ContentBlob; wrap: WrapFn; busy: boolean }) {
-  const [form, setForm] = useState<GrantProgramSettings>(blob.grant_program_settings)
+  const [form, setForm] = useState(() => settingsDraft(blob.grant_program_settings))
+  const [flexible, setFlexible] = useState(blob.grant_program_settings.flexible_payoff_enabled)
+  const [errors, setErrors] = useState<Partial<Record<SettingKey, string>>>({})
 
-  useEffect(() => { setForm(blob.grant_program_settings) }, [blob])
+  // Reset only on a new server readback, not on a rejected save or busy render.
+  const [previousBlob, setPreviousBlob] = useState(blob)
+  if (previousBlob !== blob) {
+    setPreviousBlob(blob)
+    setForm(settingsDraft(blob.grant_program_settings))
+    setFlexible(blob.grant_program_settings.flexible_payoff_enabled)
+    setErrors({})
+  }
 
-  const update = (patch: Partial<GrantProgramSettings>) => setForm(f => ({ ...f, ...patch }))
+  const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault()
+    const nextErrors: Partial<Record<SettingKey, string>> = {}
+    for (const field of settingFields) {
+      const value = Number(form[field.key])
+      if (!form[field.key].trim() || !Number.isFinite(value) || value < 0 || ('max' in field && value > field.max)) {
+        nextErrors[field.key] = 'max' in field ? 'Enter a percentage from 0 to 100.' : 'Enter a non-negative dollar amount.'
+      }
+    }
+    setErrors(nextErrors)
+    const firstInvalid = Object.keys(nextErrors)[0]
+    if (firstInvalid) {
+      e.currentTarget.querySelector<HTMLInputElement>(`#program-${firstInvalid}`)?.focus()
+      return
+    }
+    const values = Object.fromEntries(settingFields.map(({ key, multiplier }) =>
+      [key, Number(form[key]) / multiplier])) as Record<SettingKey, number>
+    wrap(() => api.updateGrantProgramSettings({ ...values, flexible_payoff_enabled: flexible }), 'Program settings saved')
+  }
 
   return (
-    <form
-      onSubmit={e => {
-        e.preventDefault()
-        wrap(() => api.updateGrantProgramSettings(form), 'Program settings saved')
-      }}
-      className="grid grid-cols-1 gap-3 md:grid-cols-2"
-    >
-      <label className="flex flex-col text-xs">
-        <span className="mb-1 font-medium text-cs-text-2">Federal tax fallback (%)</span>
-        <TextInput type="number" step="0.1" value={+(form.tax_fallback_federal * 100).toFixed(4)} onChange={e => update({ tax_fallback_federal: Number(e.target.value) / 100 })} />
-      </label>
-      <label className="flex flex-col text-xs">
-        <span className="mb-1 font-medium text-cs-text-2">State tax fallback (%)</span>
-        <TextInput type="number" step="0.01" value={+(form.tax_fallback_state * 100).toFixed(4)} onChange={e => update({ tax_fallback_state: Number(e.target.value) / 100 })} />
-      </label>
-      <label className="flex flex-col text-xs">
-        <span className="mb-1 font-medium text-cs-text-2">Min DP (% of purchase)</span>
-        <TextInput type="number" step="0.1" value={+(form.dp_min_percent * 100).toFixed(4)} onChange={e => update({ dp_min_percent: Number(e.target.value) / 100 })} />
-      </label>
-      <label className="flex flex-col text-xs">
-        <span className="mb-1 font-medium text-cs-text-2">Min DP cap ($)</span>
-        <TextInput type="number" step="1000" value={form.dp_min_cap} onChange={e => update({ dp_min_cap: Number(e.target.value) })} />
-      </label>
+    <form noValidate onSubmit={handleSubmit} className="grid grid-cols-1 gap-3 md:grid-cols-2">
+      {settingFields.map(({ key, label, ...field }) => {
+        const id = `program-${key}`
+        return (
+          <div key={key} className="flex flex-col text-xs">
+            <label htmlFor={id} className="mb-1 font-medium text-cs-text-2">{label}</label>
+            <TextInput id={id} type="number" min={0} max={'max' in field ? field.max : undefined} step="any" required
+              value={form[key]} aria-invalid={!!errors[key]} aria-describedby={errors[key] ? `${id}-error` : undefined}
+              onChange={e => {
+                setForm(f => ({ ...f, [key]: e.target.value }))
+                setErrors(previous => ({ ...previous, [key]: undefined }))
+              }} />
+            {errors[key] && <p id={`${id}-error`} role="alert" className="mt-1 text-xs text-red-700 dark:text-red-400">{errors[key]}</p>}
+          </div>
+        )
+      })}
 
       <div className="col-span-full rounded-md border border-cs-border p-3 text-[11px] text-cs-text-2 ">
         <span className="font-medium text-cs-text-2 ">Derived price years: </span>
-        <span className="font-mono">{form.price_years_start}</span>–<span className="font-mono">{form.price_years_end}</span>
+        <span className="font-mono">{blob.grant_program_settings.price_years_start}</span>–<span className="font-mono">{blob.grant_program_settings.price_years_end}</span>
         {' '}(from Grant Templates and Loan Rates; updates automatically).
       </div>
 
@@ -749,8 +782,8 @@ function SettingsTab({ blob, wrap, busy }: { blob: ContentBlob; wrap: WrapFn; bu
         <label className="inline-flex items-start gap-2">
           <input
             type="checkbox"
-            checked={!!form.flexible_payoff_enabled}
-            onChange={e => update({ flexible_payoff_enabled: e.target.checked })}
+            checked={flexible}
+            onChange={e => setFlexible(e.target.checked)}
             className="mt-0.5"
           />
           <span>

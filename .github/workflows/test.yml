@@ -388,6 +388,10 @@ jobs:
             frontend/test-results/**/grant-linked-sale-*.png
             frontend/test-results/**/account-delete-retry-*.png
             frontend/test-results/**/content-rate-retry-*.png
+            frontend/test-results/**/content-*-edit-*.png
+            frontend/test-results/**/content-tax-duplicate-*.png
+            frontend/test-results/**/content-program-saved-*.png
+            frontend/test-results/**/content-downstream-loan-*.png
             frontend/test-results/**/growth-retry-*.png
             frontend/test-results/**/price-recovery-*.png
             frontend/test-results/**/admin-active-pauses-*.png

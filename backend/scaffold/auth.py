@@ -202,6 +202,30 @@ def _aware(value: datetime) -> datetime:
     return value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
 
 
+def session_lineage(payload: dict) -> str | None:
+    """The lineage id of a session token.
+
+    Modern tokens carry it as their sid claim. A token minted before
+    the claim existed gets a deterministic id derived from its
+    account and siat: every descendant of that token (refresh
+    carries siat forward) derives the same id, so the whole legacy
+    lineage is one lineage for invalidation, and refresh stamps the
+    derived id into the re-issued token as its sid. A token with
+    neither claim predates the absolute session ceiling as well and
+    has no lineage; its next refresh mints a modern one."""
+    sid = payload.get("sid")
+    if sid:
+        return str(sid)
+    siat = int(payload.get("siat", 0) or 0)
+    sub = payload.get("sub")
+    if siat and sub:
+        digest = hmac.new(
+            JWT_SECRET.encode(), f"legacy-session:{sub}:{siat}".encode(), hashlib.sha256,
+        ).hexdigest()
+        return f"lg-{digest[:24]}"
+    return None
+
+
 def invalidate_session_lineage(db: Session, user_id: int, sid: str, expires_at: datetime) -> None:
     """Record a local sign-out of one session lineage (user + sid).
 
@@ -229,6 +253,22 @@ def session_lineage_invalidated(db: Session, user_id: int, sid: str) -> bool:
     from scaffold.models import InvalidatedSession
     row = db.get(InvalidatedSession, (user_id, sid))
     return bool(row and _aware(row.expires_at) > datetime.now(timezone.utc))
+
+
+def prune_invalidated_sessions(db: Session) -> int:
+    """Drop every expired invalidation row, for every user.
+
+    Rows are self-expiring (each lives until its lineage's absolute
+    ceiling); this is the global half of the bound, run by the
+    nightly cleanup, so users who never sign out again do not leave
+    rows behind forever. A live row is never removed: forgetting one
+    would resurrect its session."""
+    from scaffold.models import InvalidatedSession
+    removed = db.query(InvalidatedSession).filter(
+        InvalidatedSession.expires_at <= datetime.now(timezone.utc),
+    ).delete(synchronize_session=False)
+    db.commit()
+    return removed
 
 
 class SessionRejected(HTTPException):
@@ -267,10 +307,10 @@ def get_session_user(request: Request, db: Session) -> User:
         raise SessionRejected(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session revoked")
     # A local sign-out invalidates just this lineage (see
     # invalidate_session_lineage): the same refusal, scoped to the
-    # session that was signed out. Tokens minted before the sid
-    # claim carry no lineage and skip the check.
-    sid = payload.get("sid")
-    if sid and session_lineage_invalidated(db, user_id, str(sid)):
+    # session that was signed out.
+    lineage = session_lineage(payload)
+    request.state.session_lineage = lineage
+    if lineage and session_lineage_invalidated(db, user_id, lineage):
         raise SessionRejected(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session revoked")
     if "review_pair" in payload:
         from scaffold.staging_review import check_session

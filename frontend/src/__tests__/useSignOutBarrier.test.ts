@@ -22,6 +22,8 @@ const everywhereQueue: { resolve: (r: Response) => void }[] = []
 let holdEverywhere = false
 const discardQueue: { resolve: () => void }[] = []
 let holdDiscard = false
+const logoutQueue: { resolve: (r: Response) => void }[] = []
+let holdLogout = false
 let ignoreAbort = false
 
 vi.mock('../api.ts', () => ({
@@ -41,6 +43,9 @@ vi.mock('../api.ts', () => ({
     sent.push(path)
     if (path === '/api/auth/logout-everywhere' && holdEverywhere) {
       return new Promise<Response>((resolve) => { everywhereQueue.push({ resolve }) })
+    }
+    if (path === '/api/auth/logout' && holdLogout) {
+      return new Promise<Response>((resolve) => { logoutQueue.push({ resolve }) })
     }
     const status = path === '/api/auth/logout-everywhere' ? everywhereStatus : 200
     return Promise.resolve(new Response(null, { status }))
@@ -91,8 +96,10 @@ describe('sign-out owns the refresh lifecycle (real hooks)', () => {
     everywhereStatus = 200
     everywhereQueue.length = 0
     discardQueue.length = 0
+    logoutQueue.length = 0
     holdEverywhere = false
     holdDiscard = false
+    holdLogout = false
     ignoreAbort = false
     Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true })
   })
@@ -149,19 +156,19 @@ describe('sign-out owns the refresh lifecycle (real hooks)', () => {
 
   it('overlapping sign-outs: a failed all-device attempt does not reopen admission while a local sign-out is still clearing', async () => {
     holdEverywhere = true
-    holdDiscard = true
+    holdLogout = true
     const { result } = renderHook(() => useBoth())
     expect(sent).toEqual(['refresh'])
     // The all-device attempt starts (R1 is cancelled at its barrier)
     // and hangs on the server; a local sign-out starts behind it and
-    // hangs on its trial discard.
+    // hangs on its logout response.
     let everywhereDone!: Promise<void>
     act(() => { everywhereDone = result.current.logoutEverywhere().catch(() => {}) })
     let localDone!: Promise<void>
     act(() => { localDone = result.current.logout() })
     await act(async () => { await Promise.resolve() })
     expect(refreshCalls[0].signal?.aborted).toBe(true)
-    expect(sent).toEqual(['refresh', '/api/auth/logout-everywhere'])
+    expect(sent).toEqual(['refresh', '/api/auth/logout-everywhere', '/api/auth/logout'])
     // The all-device attempt fails. Its cleanup must NOT reopen
     // admission: the local clearing is still in flight.
     everywhereQueue[0].resolve(new Response(null, { status: 500 }))
@@ -169,7 +176,7 @@ describe('sign-out owns the refresh lifecycle (real hooks)', () => {
     foregroundPastThrottle()
     expect(sent.filter(s => s === 'refresh')).toHaveLength(1)
     // The local sign-out finishes; only now may refresh resume.
-    discardQueue[0].resolve()
+    logoutQueue[0].resolve(new Response(null, { status: 200 }))
     await act(async () => { await localDone })
     expect(sent).toEqual(['refresh', '/api/auth/logout-everywhere', '/api/auth/logout'])
     foregroundPastThrottle()

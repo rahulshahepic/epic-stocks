@@ -27,13 +27,19 @@ export function useAuth() {
     // afterwards and re-issue the session cookie.
     await beginSignOut()
     try {
+      // The server ends the session lineage itself; the sign-out is
+      // only complete when it says so. A failed request (or a 500
+      // from a failed invalidation) leaves the session live, so
+      // announce nothing and keep the local state: the caller can
+      // retry from the still-signed-in page.
+      const response = await apiFetchRaw('/api/auth/logout', { method: 'POST' })
+      if (!response.ok) throw new Error('Could not sign out')
       await resetMeasurement()
       clearLocalSessionState()
       // A retained trial preview belongs to this account's journey;
       // signing out discards it so the next account on this tab never
       // inherits it.
       await discardTrialPreview().catch(() => {})
-      await apiFetchRaw('/api/auth/logout', { method: 'POST' }).catch(() => {})
       await platform.auth.clearSession()
       setAuthenticated(false)
       platform.auth.onUnauthorized()

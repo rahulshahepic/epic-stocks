@@ -10,6 +10,7 @@ absolute expiry. Other sessions of the same user keep working.
 """
 import sys
 import os
+import time
 import json
 import base64
 from datetime import datetime, timedelta, timezone
@@ -96,3 +97,113 @@ def test_invalidation_lives_until_the_sessions_absolute_expiry(client, db_sessio
     expected = datetime.fromtimestamp(siat + 90 * 24 * 3600, tz=timezone.utc)
     actual = row.expires_at if row.expires_at.tzinfo else row.expires_at.replace(tzinfo=timezone.utc)
     assert actual == expected
+
+
+# ── descendants and legacy tokens ────────────────────────────────────
+
+
+def test_a_refreshed_descendant_dies_with_its_lineage(client):
+    register_user(client, email="descendant@test.com")
+    original = client.cookies["session"]
+    # Second-resolution claims: sleep so the descendant is a
+    # genuinely different token, not a byte-identical re-issue.
+    time.sleep(1.1)
+    resp = client.post("/api/auth/refresh")
+    assert resp.status_code == 200
+    descendant = resp.cookies["session"]
+    assert descendant != original
+    assert _decode_payload(descendant)["sid"] == _decode_payload(original)["sid"]
+
+    assert client.post("/api/auth/logout", cookies={"session": original}).status_code == 200
+    # The descendant, minted before the sign-out, is refused too.
+    assert client.get("/api/me", cookies={"session": descendant}).status_code == 401
+    assert client.post("/api/auth/refresh", cookies={"session": descendant}).status_code == 401
+
+
+def _legacy_token(user_id: int, siat: int) -> str:
+    """A session token as minted before the sid claim existed."""
+    from scaffold.auth import sign_jwt
+    return sign_jwt({
+        "sub": str(user_id),
+        "exp": int(time.time()) + 3600,
+        "sv": 0,
+        "siat": siat,
+        "typ": "session",
+    })
+
+
+def test_legacy_tokens_share_one_derived_lineage(client, db_session):
+    register_user(client, email="legacy@test.com")
+    user = db_session.query(User).filter_by(email="legacy@test.com").first()
+    legacy = _legacy_token(user.id, int(time.time()) - 600)
+    assert "sid" not in _decode_payload(legacy)
+    assert client.get("/api/me", cookies={"session": legacy}).status_code == 200
+
+    # Two independent refreshes of the same legacy cookie derive the
+    # SAME lineage, and the descendants carry it as their sid.
+    first = client.post("/api/auth/refresh", cookies={"session": legacy})
+    second = client.post("/api/auth/refresh", cookies={"session": legacy})
+    assert first.status_code == second.status_code == 200
+    sid_first = _decode_payload(first.cookies["session"])["sid"]
+    sid_second = _decode_payload(second.cookies["session"])["sid"]
+    assert sid_first == sid_second and sid_first.startswith("lg-")
+
+    # Signing out with the legacy cookie kills the whole lineage,
+    # descendants included.
+    assert client.post("/api/auth/logout", cookies={"session": legacy}).status_code == 200
+    assert client.get("/api/me", cookies={"session": legacy}).status_code == 401
+    assert client.get("/api/me", cookies={"session": first.cookies["session"]}).status_code == 401
+    assert client.get("/api/me", cookies={"session": second.cookies["session"]}).status_code == 401
+
+
+# ── failure is not masked ────────────────────────────────────────────
+
+
+def test_a_failed_invalidation_fails_the_sign_out(client, db_session, monkeypatch):
+    register_user(client, email="fault@test.com")
+    token = client.cookies["session"]
+
+    import scaffold.auth as auth_module
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("database is having a day")
+
+    monkeypatch.setattr(auth_module, "invalidate_session_lineage", boom)
+    resp = client.post("/api/auth/logout", cookies={"session": token})
+    assert resp.status_code == 500
+    # Nothing was cleared and nothing was recorded: the session the
+    # user still holds is still valid, and a retry can complete.
+    set_cookie = "; ".join(resp.headers.get_list("set-cookie"))
+    assert "session=" not in set_cookie
+    assert db_session.query(InvalidatedSession).count() == 0
+    monkeypatch.undo()
+    assert client.get("/api/me", cookies={"session": token}).status_code == 200
+    assert client.post("/api/auth/logout", cookies={"session": token}).status_code == 200
+    assert client.get("/api/me", cookies={"session": token}).status_code == 401
+
+
+def test_duplicate_sign_outs_both_succeed(client):
+    register_user(client, email="twice@test.com")
+    token = client.cookies["session"]
+    assert client.post("/api/auth/logout", cookies={"session": token}).status_code == 200
+    assert client.post("/api/auth/logout", cookies={"session": token}).status_code == 200
+
+
+# ── the table is bounded by expiry ───────────────────────────────────
+
+
+def test_prune_removes_only_expired_rows(client, db_session):
+    from scaffold.auth import prune_invalidated_sessions
+    register_user(client, email="prune@test.com")
+    user = db_session.query(User).filter_by(email="prune@test.com").first()
+    now = datetime.now(timezone.utc)
+    db_session.add_all([
+        InvalidatedSession(user_id=user.id, sid="expired-one", expires_at=now - timedelta(seconds=1)),
+        InvalidatedSession(user_id=user.id, sid="live-one", expires_at=now + timedelta(days=30)),
+    ])
+    db_session.commit()
+    assert prune_invalidated_sessions(db_session) == 1
+    remaining = db_session.query(InvalidatedSession).all()
+    assert [row.sid for row in remaining] == ["live-one"]
+    # And the live one's session is still refused (a token carrying
+    # that sid is what the row exists for).

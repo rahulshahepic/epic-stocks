@@ -64,6 +64,8 @@ def prune(db: Session) -> dict[str, int]:
 
     from scaffold.synthetic_accounts import prune_test_accounts
     synthetic = prune_test_accounts(db)
+    from scaffold.auth import prune_invalidated_sessions
+    invalidated = prune_invalidated_sessions(db)
     from scaffold.onboarding import cleanup
     cleanup(db)
     db.commit()
@@ -73,7 +75,8 @@ def prune(db: Session) -> dict[str, int]:
 
     result = {"synthetic_accounts": synthetic, "auth_codes": codes, "clients": clients, "audit_entries": entries,
               "admin_journal_entries": journal, "reviewer_auth_buckets": reviewer_auth,
-              "test_user_auth_buckets": test_user_auth, "review_pairs": review_pairs}
+              "test_user_auth_buckets": test_user_auth, "review_pairs": review_pairs,
+              "invalidated_sessions": invalidated}
     if any(result.values()):
         logger.info("Connector cleanup removed %s", result)
     return result

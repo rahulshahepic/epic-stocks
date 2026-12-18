@@ -1,5 +1,5 @@
 import AxeBuilder from '@axe-core/playwright'
-import { test, expect } from '@playwright/test'
+import { test, expect, request as playwrightRequest } from '@playwright/test'
 
 // The controlled-provider OIDC journeys: the app's own stub IdP
 // (backend/scaffold/routers/test_idp.py, E2E_TEST only) is configured
@@ -163,42 +163,26 @@ test.describe('OIDC sign-in through the stub provider (browser)', () => {
   })
 
   test('a held re-issuance and a late-joining tab cannot resurrect the session either', async ({ browser }) => {
-    // The server half of the barrier: a local sign-out invalidates
-    // the session lineage server-side, so no delivery ordering can
-    // bring it back. Tab B's mount refresh is held with its real
-    // re-issuing response, fetched before the sign-out; tab A's
-    // logout response is held at a gate; a third tab joins while
-    // the clearing is held. After the clearing verifiably empties
-    // the jar, tab B's held response is delivered — its cookie
-    // belongs to the dead lineage, its first use is refused, and
-    // the refusal clears the jar again.
+    // The joiner case, with the held refresh belonging to the
+    // joiner itself. Tab A's logout REQUEST is held before it
+    // reaches the server (route.fetch() would apply the response's
+    // clearing cookies to the shared jar at fetch time, which is
+    // not what holding a response means in a real browser). Tab C
+    // opens while the sign-out is in flight — after tab A's
+    // broadcast, so no client-side coordination reaches it — and
+    // its mount refresh is admitted and held with its real
+    // re-issuing response. Only after tab A's clearing response has
+    // verifiably emptied the jar is the joiner's held response
+    // delivered, and the delivery is awaited at the page. The
+    // delivered token belongs to the lineage the server invalidated
+    // at logout: presented on its own it is refused, and the
+    // joiner's next load lands on sign-in with the jar cleared.
     const context = await browser.newContext({ serviceWorkers: 'block' })
     const tabA = await context.newPage()
-    const tabB = await context.newPage()
+    const tabC = await context.newPage()
     try {
       const first = await signInThroughStub(tabA, 'stub-joiner@example.test')
 
-      let releaseRefresh!: () => void
-      const refreshGate = new Promise<void>((resolve) => { releaseRefresh = resolve })
-      let refreshHeld!: () => void
-      const refreshInFlight = new Promise<void>((resolve) => { refreshHeld = resolve })
-      let heldReissuance = false
-      await tabB.route('**/api/auth/refresh', async (route) => {
-        const response = await route.fetch()
-        const setCookie = response.headers()['set-cookie'] ?? ''
-        heldReissuance = response.status() === 200 && /(?:^|, )session=/.test(setCookie)
-        refreshHeld()
-        await refreshGate
-        await route.fulfill({ response }).catch(() => {})
-      })
-      await tabB.goto(`${BASE}/`)
-      await refreshInFlight
-      expect(heldReissuance).toBe(true)
-
-      // The logout REQUEST is held before it reaches the server:
-      // route.fetch() would apply the response's clearing cookies
-      // to the shared jar at fetch time, which is not what holding
-      // a response means in a real browser.
       let releaseLogout!: () => void
       const logoutGate = new Promise<void>((resolve) => { releaseLogout = resolve })
       let logoutHeld!: () => void
@@ -211,28 +195,82 @@ test.describe('OIDC sign-in through the stub provider (browser)', () => {
       await tabA.getByRole('button', { name: 'Sign out of your account' }).click()
       await logoutInFlight
 
-      // A tab joining while the logout is still in flight opens on
-      // the live session, like any tab would.
-      const tabC = await context.newPage()
+      let releaseRefresh!: () => void
+      const refreshGate = new Promise<void>((resolve) => { releaseRefresh = resolve })
+      let refreshHeld!: () => void
+      const refreshInFlight = new Promise<void>((resolve) => { refreshHeld = resolve })
+      let heldReissuance = false
+      let heldToken: string | undefined
+      await tabC.route('**/api/auth/refresh', async (route) => {
+        const response = await route.fetch()
+        const setCookie = response.headers()['set-cookie'] ?? ''
+        heldReissuance = response.status() === 200 && /(?:^|, )session=/.test(setCookie)
+        heldToken = /(?:^|, )session=([^;,]+)/.exec(setCookie)?.[1]
+        refreshHeld()
+        await refreshGate
+        await route.fulfill({ response })
+      })
+      // The joiner's /api/me is gated too: once tab A's clearing
+      // empties the shared jar, an ungated /api/me would 401 and the
+      // joiner's app would navigate itself to sign-in, killing the
+      // held refresh's document before the delivery can land. The
+      // gate opens once to prove admission, then closes until the
+      // delivery has been observed.
+      let meBlocked = true
+      const meWaiters: Array<() => void> = []
+      const setMeBlocked = (blocked: boolean) => {
+        meBlocked = blocked
+        if (!blocked) meWaiters.splice(0).forEach(r => r())
+      }
+      await tabC.route('**/api/me', async (route) => {
+        if (meBlocked) await new Promise<void>((resolve) => { meWaiters.push(resolve) })
+        await route.continue()
+      })
       await tabC.goto(`${BASE}/`)
-      await expect(tabC).not.toHaveURL(/\/login/, { timeout: 15_000 })
+      await refreshInFlight
+      expect(heldReissuance).toBe(true)
+      // The joiner was genuinely admitted on the live session.
+      setMeBlocked(false)
+      await expect(tabC.getByRole('button', { name: 'Sign out of your account' })).toBeVisible({ timeout: 15_000 })
+      setMeBlocked(true)
 
+      // The clearing lands; the jar is verifiably empty.
+      const clearing = tabA.waitForResponse(
+        r => r.url().includes('/api/auth/logout') && r.status() === 200,
+        { timeout: 15_000 },
+      )
       releaseLogout()
+      await clearing
       await expect(tabA).toHaveURL(/\/login/, { timeout: 15_000 })
       await expect.poll(async () => (await context.cookies()).find(c => c.name === 'session'),
         { timeout: 10_000 }).toBeUndefined()
 
-      // The joining tab shares the dead lineage too.
+      // Deliver the joiner's held re-issuance. The token it carries
+      // was captured from the response itself before delivery: the
+      // jar is not a stable witness afterwards, because the
+      // joiner's own next request presents the token, is refused,
+      // and the refusal clears the jar again — correctly, but
+      // racily for an observer.
+      expect(heldToken, 'the held response carries the re-issued session cookie').toBeTruthy()
+      releaseRefresh()
+
+      // The exact delivered token, presented on its own, is refused.
+      const deliveredToken = heldToken
+      const probe = await playwrightRequest.newContext({
+        baseURL: API,
+        extraHTTPHeaders: { Cookie: `session=${deliveredToken}` },
+      })
+      expect((await probe.get('/api/me')).status()).toBe(401)
+      await probe.dispose()
+
+      // The joiner's own next load is refused and clears the jar.
+      setMeBlocked(false)
       await tabC.reload()
       await expect(tabC).toHaveURL(/\/login/, { timeout: 15_000 })
-      await tabC.close()
-
-      releaseRefresh()
-      expect((await tabB.request.get(`${API}/api/me`)).status()).toBe(401)
       await expect.poll(async () => (await context.cookies()).find(c => c.name === 'session'),
         { timeout: 10_000 }).toBeUndefined()
-      await tabB.reload()
-      await expect(tabB).toHaveURL(/\/login/, { timeout: 15_000 })
+      await expect.poll(async () => (await context.cookies()).find(c => c.name === 'auth_hint'),
+        { timeout: 10_000 }).toBeUndefined()
 
       await providerSignIn(tabA, 'stub-joiner@example.test')
       await expect(tabA).not.toHaveURL(/auth\/callback/, { timeout: 15_000 })

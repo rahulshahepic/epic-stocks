@@ -200,7 +200,7 @@ function mintSession(secret: string, userId: number, expOffsetSeconds: number): 
 test('a genuinely time-expired session is rejected by the server and lands on a stable sign-in', async ({ browser }) => {
   const secret = process.env.E2E_JWT_SECRET
   test.skip(!secret, 'E2E_JWT_SECRET is not set on this runner; the isolated E2E signing configuration is required')
-  const context = await browser.newContext()
+  const context = await browser.newContext({ serviceWorkers: 'block' })
   const page = await context.newPage()
   try {
     await loginAs(page, 'expired-session@e2e.test', 'Expired Session')

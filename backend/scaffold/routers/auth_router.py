@@ -224,25 +224,45 @@ def logout(request: Request, response: Response, db: Session = Depends(get_db)):
     one. With the lineage recorded, any later presentation of this
     session is refused until its absolute expiry. Other sessions of
     the same user (other devices) are unaffected. A request without
-    a readable session simply clears."""
-    from scaffold.auth import _decode_token, _token_from_request, invalidate_session_lineage, token_type, TOKEN_TYPE_SESSION, ABSOLUTE_SESSION_HOURS
+    a readable session simply clears; a request whose invalidation
+    cannot be committed fails with a 500 and clears nothing, so the
+    caller keeps its live session and can retry."""
+    from scaffold.auth import _decode_token, _token_from_request, invalidate_session_lineage, session_lineage, token_type, TOKEN_TYPE_SESSION, ABSOLUTE_SESSION_HOURS
     token = _token_from_request(request)
+    lineage = None
+    user_id = None
+    ceiling = None
     if token:
         try:
             payload = _decode_token(token)
-            sid = payload.get("sid")
-            siat = int(payload.get("siat", 0))
-            if sid and token_type(payload) == TOKEN_TYPE_SESSION and "review_pair" not in payload:
+        except Exception:
+            payload = None
+        if payload is not None and token_type(payload) == TOKEN_TYPE_SESSION and "review_pair" not in payload:
+            lineage = session_lineage(payload)
+            if lineage is not None:
+                user_id = int(payload["sub"])
+                siat = int(payload.get("siat", 0))
                 # The lineage can be presented until the session's
                 # absolute ceiling (or this token's own expiry when
                 # it carries no siat).
                 ceiling = siat + ABSOLUTE_SESSION_HOURS * 3600 if siat else int(payload["exp"])
-                invalidate_session_lineage(
-                    db, int(payload["sub"]), str(sid),
-                    datetime.fromtimestamp(ceiling, tz=timezone.utc),
-                )
+    if lineage is not None:
+        # A real session's sign-out is only complete once the
+        # invalidation is committed. A failure here must not be
+        # masked as success: the caller keeps its (still valid)
+        # session and can retry, rather than being told it signed
+        # out while its cookie can still be rewritten back to life.
+        try:
+            invalidate_session_lineage(
+                db, user_id, lineage,
+                datetime.fromtimestamp(ceiling, tz=timezone.utc),
+            )
         except Exception:
-            pass
+            db.rollback()
+            raise HTTPException(
+                status_code=500,
+                detail="Sign-out could not be completed. Please try again.",
+            ) from None
     clear_session_cookies(response)
     return {"ok": True}
 
@@ -272,8 +292,13 @@ def refresh(request: Request, response: Response, user: User = Depends(get_curre
             existing_sid = payload.get("sid") or None
     except Exception:
         pass
+    # The lineage was already derived during authentication (which
+    # decoded this same token); prefer it over a second decode, so a
+    # legacy token's descendants all land in its one derived lineage
+    # and a decode hiccup here cannot split the lineage.
+    lineage = getattr(request.state, "session_lineage", None) or existing_sid
     set_session_cookies(response, create_token(
-        user.id, user.session_version, siat=existing_siat, sid=existing_sid,
+        user.id, user.session_version, siat=existing_siat, sid=lineage,
         verified_email=request.state.verified_email,
     ))
     return {"ok": True}

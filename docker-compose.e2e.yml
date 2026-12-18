@@ -23,7 +23,9 @@ services:
       DATABASE_URL: postgresql://postgres:e2e-pass@e2e-db:5432/vesting_e2e
       JWT_SECRET: e2e-test-secret
       KEY_ENCRYPTION_KEY: ${E2E_KEY_ENCRYPTION_KEY:-}
-      OIDC_PROVIDERS: "[]"
+      # One controlled provider: the app's own stub IdP (E2E_TEST only,
+      # scaffold/routers/test_idp.py), reached on the app's loopback.
+      OIDC_PROVIDERS: '[{"name": "stub", "label": "Stub IdP", "client_id": "stub-client", "client_secret": "stub-secret", "discovery_url": "http://127.0.0.1:8000/test-idp/.well-known/openid-configuration"}]'
       E2E_TEST: "1"
       E2E_LOCAL_STAGING: "1"
       APP_ENV: ${E2E_APP_ENV:-development}
@@ -44,6 +46,12 @@ services:
     depends_on:
       e2e-app:
         condition: service_healthy
+    # Share the app's network namespace so loopback means the app from
+    # the browser too: the stub IdP's discovery-derived endpoints are
+    # loopback addresses (the backend reaches the provider on its own
+    # loopback), and a separate namespace would send the browser to
+    # its own loopback, where nothing listens.
+    network_mode: "service:e2e-app"
     environment:
-      E2E_BASE_URL: http://e2e-app:8000
-      E2E_API_URL: http://e2e-app:8000
+      E2E_BASE_URL: http://127.0.0.1:8000
+      E2E_API_URL: http://127.0.0.1:8000

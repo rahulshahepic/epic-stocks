@@ -207,3 +207,103 @@ def test_prune_removes_only_expired_rows(client, db_session):
     assert [row.sid for row in remaining] == ["live-one"]
     # And the live one's session is still refused (a token carrying
     # that sid is what the row exists for).
+
+
+# ── concurrency, dead accounts, boundaries ───────────────────────────
+
+
+def test_concurrent_duplicate_sign_outs_are_idempotent(client, db_session):
+    import threading
+    from starlette.testclient import TestClient
+    import main as main_module
+    register_user(client, email="race@test.com")
+    user = db_session.query(User).filter_by(email="race@test.com").first()
+    session_cookie = client.cookies["session"]
+
+    barrier = threading.Barrier(2)
+    results: list[int] = []
+
+    def sign_out():
+        with TestClient(main_module.app) as other:
+            barrier.wait(timeout=10)
+            results.append(other.post(
+                "/api/auth/logout", cookies={"session": session_cookie},
+            ).status_code)
+
+    threads = [threading.Thread(target=sign_out) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=30)
+    assert sorted(results) == [200, 200]
+    rows = db_session.query(InvalidatedSession).filter_by(user_id=user.id).all()
+    assert len(rows) == 1
+    assert client.get("/api/me", cookies={"session": session_cookie}).status_code == 401
+
+
+def test_sign_out_for_a_deleted_account_is_complete_not_a_failure(client, db_session):
+    from scaffold.user_deletion import delete_user
+    register_user(client, email="gone@test.com")
+    user = db_session.query(User).filter_by(email="gone@test.com").first()
+    session_cookie = client.cookies["session"]
+    delete_user(db_session, user.id)
+    db_session.commit()
+    # Drop this session's cached copy so the logout handler's
+    # existence check reads the database, as a fresh production
+    # request (with its own session) would.
+    db_session.expunge_all()
+    # The signed token's account no longer exists: there is nothing
+    # to invalidate, and the sign-out completes (and clears) instead
+    # of reporting an outage.
+    resp = client.post("/api/auth/logout", cookies={"session": session_cookie})
+    assert resp.status_code == 200
+    assert db_session.query(InvalidatedSession).count() == 0
+
+
+def test_refresh_never_moves_the_absolute_deadline(client, db_session):
+    register_user(client, email="deadline@test.com")
+    user = db_session.query(User).filter_by(email="deadline@test.com").first()
+    # A session issued just inside the 90-day ceiling: refresh may
+    # extend the cookie, but the descendant must carry the same
+    # siat (and lineage), so the ceiling still ends it on time.
+    siat = int(time.time()) - (90 * 24 * 3600 - 600)
+    near = _legacy_token(user.id, siat)
+    resp = client.post("/api/auth/refresh", cookies={"session": near})
+    assert resp.status_code == 200
+    descendant = _decode_payload(resp.cookies["session"])
+    assert descendant["siat"] == siat
+    assert descendant["sid"].startswith("lg-")
+    # And a token already past the ceiling is refused outright.
+    past = _legacy_token(user.id, int(time.time()) - (90 * 24 * 3600 + 60))
+    assert client.post("/api/auth/refresh", cookies={"session": past}).status_code == 401
+
+
+def test_prune_keeps_live_rows_refusing_across_users(client, db_session):
+    from scaffold.auth import prune_invalidated_sessions, sign_jwt
+    register_user(client, email="keep-a@test.com")
+    user_a = db_session.query(User).filter_by(email="keep-a@test.com").first()
+    # Second account through a fresh client on the same app.
+    from tests.conftest import register_user as _register
+    from starlette.testclient import TestClient
+    import main as main_module
+    with TestClient(main_module.app) as other:
+        _register(other, email="keep-b@test.com")
+    user_b = db_session.query(User).filter_by(email="keep-b@test.com").first()
+    now = datetime.now(timezone.utc)
+    db_session.add_all([
+        InvalidatedSession(user_id=user_a.id, sid="a-expired", expires_at=now - timedelta(seconds=1)),
+        InvalidatedSession(user_id=user_a.id, sid="a-live", expires_at=now + timedelta(days=30)),
+        InvalidatedSession(user_id=user_b.id, sid="b-expired", expires_at=now - timedelta(seconds=1)),
+        InvalidatedSession(user_id=user_b.id, sid="b-live", expires_at=now + timedelta(days=30)),
+    ])
+    db_session.commit()
+    assert prune_invalidated_sessions(db_session) == 2
+    remaining = {(r.user_id, r.sid) for r in db_session.query(InvalidatedSession).all()}
+    assert remaining == {(user_a.id, "a-live"), (user_b.id, "b-live")}
+    # The live rows still refuse their sessions.
+    for user, sid in ((user_a, "a-live"), (user_b, "b-live")):
+        forged = sign_jwt({
+            "sub": str(user.id), "exp": int(time.time()) + 3600, "sv": 0,
+            "siat": int(time.time()) - 60, "typ": "session", "sid": sid,
+        })
+        assert client.get("/api/me", cookies={"session": forged}).status_code == 401

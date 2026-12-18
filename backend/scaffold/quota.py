@@ -46,7 +46,7 @@ def check_row_quota(db, model, user_id: int, adding: int = 1) -> None:
     limit = ROW_QUOTAS.get(model.__name__)
     if limit is None:
         return
-    count = db.query(func.count(model.id)).filter(model.user_id == user_id).scalar() or 0
+    count = db.query(func.count()).select_from(model).filter(model.user_id == user_id).scalar() or 0
     if count + adding > limit:
         label = model.__tablename__.replace("_", " ")
         raise HTTPException(

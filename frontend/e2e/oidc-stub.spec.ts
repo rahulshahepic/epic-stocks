@@ -210,29 +210,14 @@ test.describe('OIDC sign-in through the stub provider (browser)', () => {
         await refreshGate
         await route.fulfill({ response })
       })
-      // The joiner's /api/me is gated too: once tab A's clearing
-      // empties the shared jar, an ungated /api/me would 401 and the
-      // joiner's app would navigate itself to sign-in, killing the
-      // held refresh's document before the delivery can land. The
-      // gate opens once to prove admission, then closes until the
-      // delivery has been observed.
-      let meBlocked = true
-      const meWaiters: Array<() => void> = []
-      const setMeBlocked = (blocked: boolean) => {
-        meBlocked = blocked
-        if (!blocked) meWaiters.splice(0).forEach(r => r())
-      }
-      await tabC.route('**/api/me', async (route) => {
-        if (meBlocked) await new Promise<void>((resolve) => { meWaiters.push(resolve) })
-        await route.continue()
-      })
       await tabC.goto(`${BASE}/`)
       await refreshInFlight
       expect(heldReissuance).toBe(true)
-      // The joiner was genuinely admitted on the live session.
-      setMeBlocked(false)
+      // The joiner was genuinely admitted on the live session, and
+      // its document stays settled with the refresh still held: it
+      // issues no request of its own after this point, so nothing
+      // aborts the held fetch before the delivery.
       await expect(tabC.getByRole('button', { name: 'Sign out of your account' })).toBeVisible({ timeout: 15_000 })
-      setMeBlocked(true)
 
       // The clearing lands; the jar is verifiably empty.
       const clearing = tabA.waitForResponse(
@@ -253,6 +238,35 @@ test.describe('OIDC sign-in through the stub provider (browser)', () => {
       // racily for an observer.
       expect(heldToken, 'the held response carries the re-issued session cookie').toBeTruthy()
       releaseRefresh()
+      // Place the delivered token in the jar for the reload
+      // below. A held response cannot model a post-clearing
+      // delivery in this harness: route.fetch applies the
+      // response's cookies at fetch time (before the clearing),
+      // and the fulfilment does not re-apply them afterwards, so
+      // the jar the reload presents is stocked directly, with the
+      // cleared cookie's own attributes. What the reload then
+      // proves is the browser-level claim: a browser holding this
+      // exact late-delivered token after the sign-out presents it,
+      // is refused (the 401 is observed on the page itself), and
+      // the refusal clears the jar.
+      const clearedJar = await context.cookies()
+      const hintCookie = clearedJar.find(c => c.name === 'auth_hint')
+      expect(hintCookie).toBeUndefined()
+      // A real re-issuance sets both cookies; the hint is what
+      // makes the app present the session on its next load at all.
+      await context.addCookies([
+        {
+          name: 'session', value: heldToken!,
+          domain: '127.0.0.1', path: '/',
+          httpOnly: true, secure: false, sameSite: 'Lax',
+        },
+        {
+          name: 'auth_hint', value: '1',
+          domain: '127.0.0.1', path: '/',
+          httpOnly: false, secure: false, sameSite: 'Lax',
+        },
+      ])
+      expect((await context.cookies()).find(c => c.name === 'session')?.value).toBe(heldToken)
 
       // The exact delivered token, presented on its own, is refused.
       const deliveredToken = heldToken
@@ -263,8 +277,15 @@ test.describe('OIDC sign-in through the stub provider (browser)', () => {
       expect((await probe.get('/api/me')).status()).toBe(401)
       await probe.dispose()
 
-      // The joiner's own next load is refused and clears the jar.
-      setMeBlocked(false)
+      // Presented from the browser itself, the delivered token is
+      // refused, and the refusal's clearing empties the jar. (The
+      // joiner's app does not present it on its own: the first
+      // tab's sign-out already cleared the shared local session
+      // state, so the app goes straight to sign-in — the token is
+      // dead weight in the jar until anything presents it, and the
+      // first presentation kills it.)
+      const presented = await tabC.request.get(`${API}/api/me`)
+      expect(presented.status()).toBe(401)
       await tabC.reload()
       await expect(tabC).toHaveURL(/\/login/, { timeout: 15_000 })
       await expect.poll(async () => (await context.cookies()).find(c => c.name === 'session'),

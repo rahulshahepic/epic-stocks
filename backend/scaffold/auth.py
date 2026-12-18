@@ -7,6 +7,7 @@ import base64
 import time
 from datetime import datetime, timedelta, timezone
 from fastapi import Depends, HTTPException, Request, status
+from sqlalchemy import case
 from sqlalchemy.orm import Session
 
 from database import get_db
@@ -219,8 +220,18 @@ def session_lineage(payload: dict) -> str | None:
     siat = int(payload.get("siat", 0) or 0)
     sub = payload.get("sub")
     if siat and sub:
+        # Every claim that distinguishes one sign-in from another is
+        # in the derivation, so two legacy sessions share a lineage
+        # only when their claims are identical — and identical claims
+        # sign to the identical token, which is one session by
+        # definition. Refresh carries each of these forward, so the
+        # whole descendant family derives the same id.
+        basis = ":".join([
+            str(sub), str(siat), str(payload.get("sv", 0)),
+            str(payload.get("verified_address", "")),
+        ])
         digest = hmac.new(
-            JWT_SECRET.encode(), f"legacy-session:{sub}:{siat}".encode(), hashlib.sha256,
+            JWT_SECRET.encode(), f"legacy-session:{basis}".encode(), hashlib.sha256,
         ).hexdigest()
         return f"lg-{digest[:24]}"
     return None
@@ -241,11 +252,25 @@ def invalidate_session_lineage(db: Session, user_id: int, sid: str, expires_at: 
         InvalidatedSession.user_id == user_id,
         InvalidatedSession.expires_at <= now_utc,
     ).delete(synchronize_session=False)
-    row = db.get(InvalidatedSession, (user_id, sid))
-    if row is None:
-        db.add(InvalidatedSession(user_id=user_id, sid=sid, expires_at=expires_at))
+    # One atomic upsert: concurrent duplicate sign-outs of the same
+    # lineage race to the same row, and the row keeps the LATER of
+    # the two expiries, so a replayed older logout cannot shorten
+    # an invalidation.
+    if db.bind is not None and db.bind.dialect.name == "postgresql":
+        from sqlalchemy.dialects.postgresql import insert as dialect_insert
     else:
-        row.expires_at = expires_at
+        from sqlalchemy.dialects.sqlite import insert as dialect_insert
+    stmt = dialect_insert(InvalidatedSession).values(
+        user_id=user_id, sid=sid, expires_at=expires_at,
+    )
+    stmt = stmt.on_conflict_do_update(
+        index_elements=["user_id", "sid"],
+        set_={"expires_at": case(
+            (stmt.excluded.expires_at > InvalidatedSession.expires_at, stmt.excluded.expires_at),
+            else_=InvalidatedSession.expires_at,
+        )},
+    )
+    db.execute(stmt)
     db.commit()
 
 
@@ -309,7 +334,12 @@ def get_session_user(request: Request, db: Session) -> User:
     # invalidate_session_lineage): the same refusal, scoped to the
     # session that was signed out.
     lineage = session_lineage(payload)
+    # The complete validated session context, stashed for handlers
+    # (refresh) so nothing downstream decodes the token a second
+    # time or re-derives any of it with a fallback.
     request.state.session_lineage = lineage
+    request.state.session_siat = siat or None
+    request.state.session_review_pair = "review_pair" in payload
     if lineage and session_lineage_invalidated(db, user_id, lineage):
         raise SessionRejected(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session revoked")
     if "review_pair" in payload:

@@ -275,6 +275,37 @@ test('a genuinely time-expired session is rejected by the server and lands on a 
   }
 })
 
+test('a sign-out the server refuses keeps the session, and a retry signs out', async ({ browser }) => {
+  const context = await browser.newContext({ serviceWorkers: 'block' })
+  const page = await context.newPage()
+  try {
+    await loginAs(page, 'logout-failure@e2e.test', 'Logout Failure')
+    await navigateTo(page, 'Planning')
+    await expect(page).toHaveURL(/\/planning$/)
+
+    // The server cannot commit the sign-out (the invalidation write
+    // failed): the entry point must not announce a sign-out that did
+    // not happen. The session stays live and the control stays
+    // available for a retry.
+    await page.route('**/api/auth/logout', route =>
+      route.fulfill({ status: 500, contentType: 'application/json', body: '{"detail":"Sign-out could not be completed. Please try again."}' }))
+    await page.getByRole('button', { name: 'Sign out of your account' }).click()
+    await expect(page.getByRole('button', { name: 'Sign out of your account' })).toBeVisible({ timeout: 15_000 })
+    await expect(page).not.toHaveURL(/\/login/, { timeout: 3_000 }).catch(() => {})
+    expect(page.url()).not.toContain('/login')
+    const stillMe = await page.request.get(`${API_BASE}/api/me`)
+    expect(stillMe.status()).toBe(200)
+
+    await page.unroute('**/api/auth/logout')
+    await page.getByRole('button', { name: 'Sign out of your account' }).click()
+    await expect(page).toHaveURL(/\/login/, { timeout: 15_000 })
+    const gone = await page.request.get(`${API_BASE}/api/me`)
+    expect(gone.status()).toBe(401)
+  } finally {
+    await context.close()
+  }
+})
+
 test('a session cookie that no longer validates lands on a stable sign-in with the destination kept', async ({ browser }) => {
   const context = await browser.newContext()
   const page = await context.newPage()

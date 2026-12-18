@@ -84,4 +84,34 @@ test.describe('Import diagnostics (browser)', () => {
     await expect(page.getByText('export xlsx is not a valid file of that type')).toBeVisible({ timeout: 15_000 })
     await expect(page.getByRole('button', { name: 'Download report (.md)' })).toHaveCount(0)
   })
+
+  test('Epic files in the wrong slots are refused or named, never silently compared', async ({ page }) => {
+    await loginAs(page, 'admin@e2e.test', 'Admin User')
+    const exported = await page.request.get(`${API}/api/export/excel`)
+    expect(exported.ok()).toBeTruthy()
+    const exportPath = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'diag-')), 'Vesting.xlsx')
+    fs.writeFileSync(exportPath, await exported.body())
+
+    // The workbook in the statement slot fails the PDF check: the
+    // refusal names the slot, and no report is produced.
+    await page.goto(`${BASE}/import-diagnostics`)
+    await expect(page.getByRole('heading', { name: 'Import diagnostics' })).toBeVisible()
+    await page.locator('#diag-export').setInputFiles(exportPath)
+    await page.locator('#diag-csv').setInputFiles(EPIC_CSV)
+    await page.locator('#diag-pdf').setInputFiles(EPIC_CSV)
+    await page.getByRole('button', { name: 'Compare' }).click()
+    await expect(page.getByText('statement PDF is not a valid file of that type')).toBeVisible({ timeout: 15_000 })
+    await expect(page.getByRole('button', { name: 'Download report (.md)' })).toHaveCount(0)
+
+    // The statement in the workbook slot parses as a CSV with no
+    // Grant column: the report names that instead of deriving rows
+    // from the wrong file, and nothing is counted as derived.
+    await page.goto(`${BASE}/import-diagnostics`)
+    await page.locator('#diag-export').setInputFiles(exportPath)
+    await page.locator('#diag-csv').setInputFiles(EPIC_PDF)
+    await page.locator('#diag-pdf').setInputFiles(EPIC_PDF)
+    await page.getByRole('button', { name: 'Compare' }).click()
+    await expect(page.getByText(/CSV has no 'Grant' column/)).toBeVisible({ timeout: 15_000 })
+    await expect(page.getByText(/0 grants \/ 0 loans \/ 0 prices derived/)).toBeVisible()
+  })
 })

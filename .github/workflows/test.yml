@@ -490,3 +490,22 @@ jobs:
       - name: Teardown
         if: always()
         run: docker compose -f docker-compose.e2e.yml down -v
+
+  e2e-compose:
+    # The default ./e2e.sh entry point runs Playwright inside the Compose
+    # playwright service, which shares the app's network namespace. The host
+    # e2e job above cannot exercise that topology, so the stub-IdP journeys
+    # (whose provider endpoints are loopback addresses) also run here,
+    # through the Compose service itself.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - name: Build the e2e images
+        run: docker compose -f docker-compose.e2e.yml build e2e-app playwright
+      - name: Run the stub-IdP journeys in the Compose Playwright service
+        run: |
+          docker compose -f docker-compose.e2e.yml run --rm playwright \
+            npx playwright test e2e/oidc-stub.spec.ts --project=main
+      - name: Teardown
+        if: always()
+        run: docker compose -f docker-compose.e2e.yml down -v

@@ -1013,6 +1013,48 @@ def test_diff_finds_nothing_when_the_data_came_from_the_same_files(client):
     assert report["differences"] == []
 
 
+def test_diff_without_epic_files_is_refused(client):
+    """The comparison needs at least one Epic file: an export alone is
+    refused with the instruction, not compared against nothing."""
+    register_user(client)
+    export = client.get("/api/export/excel")
+    assert export.status_code == 200, export.text
+    r = client.post("/api/epic-import/diff", files={
+        "export_xlsx": ("export.xlsx", export.content,
+                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")})
+    assert r.status_code == 400, r.text
+    assert r.json()["detail"] == (
+        "Upload Data for Stock Workbook, your Stock Loan Statement, or both")
+
+
+def test_diff_refuses_a_csv_in_the_statement_slot_by_name(client):
+    """A workbook uploaded as the statement fails the PDF magic check
+    and is refused with the slot named, before any derivation runs."""
+    register_user(client)
+    r = client.post("/api/epic-import/diff", files=diff_files(
+        client, statement_pdf=("epic_share_summary.csv", csv_bytes(), "text/csv")))
+    assert r.status_code == 400, r.text
+    assert r.json()["detail"] == "statement PDF is not a valid file of that type"
+
+
+def test_diff_names_a_pdf_in_the_workbook_slot_and_derives_nothing(client):
+    """A statement uploaded as the workbook parses as a CSV with no
+    Grant column: the report's findings name that, and no grants,
+    loans or prices are derived from the wrong file."""
+    register_user(client)
+    pdf_bytes = upload_files()["statement_pdf"][1]
+    r = client.post("/api/epic-import/diff", files=diff_files(
+        client, share_csv=("epic_loan_statement.pdf", pdf_bytes, "application/pdf")))
+    assert r.status_code == 200, r.text
+    body = r.json()
+    messages = [f["message"] for f in body["findings"]]
+    assert any("CSV has no 'Grant' column" in m for m in messages), messages
+    counts = body["report"]["counts"]
+    assert counts["imported_grants"] == 0
+    assert counts["imported_loans"] == 0
+    assert counts["imported_prices"] == 0
+
+
 def test_an_as_of_export_leaves_out_what_came_later(client):
     """Reconciling against a document dated months ago needs the data of that
     date. Nothing is versioned, so as-of is read off the dates each record has."""
@@ -1678,6 +1720,47 @@ def test_statement_omission_never_preselects_loan_deletion(client):
     removed = [c for c in analyze(client)["changes"] if c["kind"] == "loan" and c["action"] == "delete" and c["id"] == response.json()["id"]]
     assert len(removed) == 1
     assert removed[0]["selected"] is False
+
+
+def test_reimport_with_a_loan_missing_from_the_statement_offers_its_removal(client):
+    """The fixture statement minus loan 100002 (test_data's missing-loan
+    variant: same text, that loan's row gone and the subtotal, principal
+    total and interest total reduced by its figures, so the statement
+    still reconciles with itself) offers exactly that loan's removal —
+    unselected — and applying the offer removes the loan and its
+    generated payoff sale, nothing else."""
+    register_user(client)
+    submit(client, analyze(client)["draft"])
+    saved = {l["loan_number"]: l["id"] for l in client.get("/api/loans").json()}
+    assert len(saved) == 9
+
+    with open(os.path.join(DATA, "epic_loan_statement_missing_loan.pdf"), "rb") as fh:
+        variant = fh.read()
+    files = upload_files()
+    files["statement_pdf"] = ("epic_loan_statement_missing_loan.pdf", variant, "application/pdf")
+    resp = client.post("/api/epic-import/analyze", files=files)
+    assert resp.status_code == 200, resp.text
+    result = client.post("/api/epic-import/changes", json={"draft": resp.json()["draft"]})
+    assert result.status_code == 200, result.text
+    changes = result.json()["changes"]
+    assert len(changes) == 1, changes
+    offer = changes[0]
+    assert offer["kind"] == "loan" and offer["action"] == "delete"
+    assert offer["id"] == saved["100002"]
+    assert offer["selected"] is False
+
+    offer["selected"] = True
+    preview = client.post("/api/changes/preview", json={"changes": changes})
+    assert preview.status_code == 200, preview.text
+    applied = client.post("/api/changes/apply",
+                          json={"changes": changes, "confirm": preview.json()["confirm"]})
+    assert applied.status_code == 200, applied.text
+    remaining_loans = client.get("/api/loans").json()
+    assert sorted(l["loan_number"] for l in remaining_loans) == sorted(n for n in saved if n != "100002")
+    remaining_ids = {l["id"] for l in remaining_loans}
+    sales = client.get("/api/sales").json()
+    assert len(sales) == 8
+    assert all(s["loan_id"] in remaining_ids for s in sales)
 
 
 def test_printed_zero_total_is_checked_instead_of_treated_as_absent(skeleton, drafted):

@@ -99,7 +99,7 @@ export default function Settings() {
     setPushTestResult(null)
     try {
       const { sent } = await api.pushTest()
-      setPushTestResult(sent > 0 ? 'Test notification sent!' : 'No subscriptions found — enable push first.')
+      setPushTestResult(sent > 0 ? 'Test notification sent!' : 'No test notification was delivered. Try again.')
     } catch (e: unknown) {
       setPushTestResult(e instanceof Error ? e.message : 'Failed to send test notification')
     } finally { setPushTestLoading(false) }

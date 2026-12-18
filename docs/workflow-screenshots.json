@@ -328,6 +328,20 @@
       "settings-loans-light-desktop.png"
     ]
   },
+  "settings-preferences.spec.ts": {
+    "capture_kind": "feature spec capture; verify assertions separately",
+    "pngs": [
+      "notification-preferences-light-mobile.png",
+      "push-test-failed-light-mobile.png"
+    ]
+  },
+  "shared-account-settings.spec.ts": {
+    "capture_kind": "feature spec capture; verify assertions separately",
+    "pngs": [
+      "readonly-sharing-light-mobile.png",
+      "received-sharing-light-mobile.png"
+    ]
+  },
   "staging-mcp.spec.ts": {
     "capture_kind": "feature spec capture; verify assertions separately",
     "pngs": [

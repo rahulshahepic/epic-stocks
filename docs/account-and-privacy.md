@@ -4,11 +4,13 @@
 
 ### Notifications
 
-![Settings](../screenshots/settings-light-mobile.png)
+| Saved notification preferences | Test push delivery failure |
+|---|---|
+| ![Reminder timing, annual summary, and notice preferences](../screenshots/notification-preferences-light-mobile.png) | ![A test notification could not be delivered](../screenshots/push-test-failed-light-mobile.png) |
 
 Go to **Settings → Notifications** to configure.
 
-- **Push** — **per device, always.** A browser can only create a push subscription for itself, and only after you allow notifications on that device, so the toggle in Settings shows the state of *the device you are looking at* — never your account. Devices you have already enabled appear underneath as "also on N other devices". Tap **Send test** to verify it's working without waiting for a real event.
+- **Push** — **per device, always.** A browser can only create a push subscription for itself, and only after you allow notifications on that device, so the toggle in Settings shows the state of *the device you are looking at* — never your account. Devices you have already enabled appear underneath as "also on N other devices". Tap **Send test** to check delivery without waiting for a real event. If delivery fails, you can retry from the same control. To stop push on this device, tap **Disable**. The app keeps it off across reloads even if your browser still allows notifications.
 
   Settings tells you which of five situations this device is in: on, off (tap **Enable**), blocked (you declined before — only your device settings can undo that), not available, or, on an iPhone or iPad, *add the app to your home screen first* — iOS only allows notifications for an installed app, never for a tab in Safari.
 
@@ -16,7 +18,7 @@ Go to **Settings → Notifications** to configure.
 - **Email** — enable the toggle to receive notification emails. All notification emails include an unsubscribe link in the footer, and the `List-Unsubscribe` header that puts an Unsubscribe button in Gmail and Outlook next to the sender.
 - **System-wide notices** — included by default when email notifications are on. Under **Settings → Notifications**, uncheck **System-wide notices** to keep other notification emails. The link in each notice offers both choices.
 
-**Advance timing** — choose when to be notified: day-of (default), 3 days before, or 1 week before. This applies to both push and email.
+**Advance timing** — choose when to be notified: day-of (default), 3 days before, or 1 week before. This applies to both push and email. The annual stock summary uses your enabled channels. If you disable every channel, the app saves your annual summary choice and pauses delivery until you turn one back on.
 
 **Which events trigger a notification:**
 
@@ -72,7 +74,13 @@ In **Settings → Sharing**, compare the requesting account with the address you
 
 **What a viewer cannot do:** Create or modify any data, see your Smart Tips, or use What If scenarios (enforced on the backend).
 
-A financial advisor invited by multiple users can switch between them using the **account switcher** in the header. Viewers can also control whether they receive event notifications for shared accounts.
+Open the **account switcher** in the header and choose the sender to see their records. The read-only banner identifies the account you are viewing. Choose **Back to my data** to return to your own records.
+
+In **Settings → Sharing → Data shared with me**, use **notify** to choose whether to receive event notifications for that account. Use **remove** to end your access. The sender can grant access again with a new invitation.
+
+| Received shares | Shared records |
+|---|---|
+| ![Notifications and removal controls for a received share](../screenshots/received-sharing-light-mobile.png) | ![Read-only grants for a shared account](../screenshots/readonly-sharing-light-mobile.png) |
 
 [Invitation landing in dark mode](../screenshots/invite-landing-dark-mobile.png). Both the inviter and the viewer can revoke access at any time. Invitation tokens expire after 7 days; inviters can resend to extend. All emails include an unsubscribe link; recipients can opt out of invitation emails without needing an account.
 

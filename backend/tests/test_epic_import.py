@@ -1722,6 +1722,47 @@ def test_statement_omission_never_preselects_loan_deletion(client):
     assert removed[0]["selected"] is False
 
 
+def test_reimport_with_a_loan_missing_from_the_statement_offers_its_removal(client):
+    """The fixture statement minus loan 100002 (test_data's missing-loan
+    variant: same text, that loan's row gone and the subtotal, principal
+    total and interest total reduced by its figures, so the statement
+    still reconciles with itself) offers exactly that loan's removal —
+    unselected — and applying the offer removes the loan and its
+    generated payoff sale, nothing else."""
+    register_user(client)
+    submit(client, analyze(client)["draft"])
+    saved = {l["loan_number"]: l["id"] for l in client.get("/api/loans").json()}
+    assert len(saved) == 9
+
+    with open(os.path.join(DATA, "epic_loan_statement_missing_loan.pdf"), "rb") as fh:
+        variant = fh.read()
+    files = upload_files()
+    files["statement_pdf"] = ("epic_loan_statement_missing_loan.pdf", variant, "application/pdf")
+    resp = client.post("/api/epic-import/analyze", files=files)
+    assert resp.status_code == 200, resp.text
+    result = client.post("/api/epic-import/changes", json={"draft": resp.json()["draft"]})
+    assert result.status_code == 200, result.text
+    changes = result.json()["changes"]
+    assert len(changes) == 1, changes
+    offer = changes[0]
+    assert offer["kind"] == "loan" and offer["action"] == "delete"
+    assert offer["id"] == saved["100002"]
+    assert offer["selected"] is False
+
+    offer["selected"] = True
+    preview = client.post("/api/changes/preview", json={"changes": changes})
+    assert preview.status_code == 200, preview.text
+    applied = client.post("/api/changes/apply",
+                          json={"changes": changes, "confirm": preview.json()["confirm"]})
+    assert applied.status_code == 200, applied.text
+    remaining_loans = client.get("/api/loans").json()
+    assert sorted(l["loan_number"] for l in remaining_loans) == sorted(n for n in saved if n != "100002")
+    remaining_ids = {l["id"] for l in remaining_loans}
+    sales = client.get("/api/sales").json()
+    assert len(sales) == 8
+    assert all(s["loan_id"] in remaining_ids for s in sales)
+
+
 def test_printed_zero_total_is_checked_instead_of_treated_as_absent(skeleton, drafted):
     draft, _ = drafted
     statement = Statement(date(2024, 2, 1), None, None, printed_total=0.0)

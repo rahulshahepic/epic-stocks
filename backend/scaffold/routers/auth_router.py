@@ -216,8 +216,33 @@ def auth_callback(body: CallbackRequest, request: Request, response: Response, d
 
 
 @router.post("/logout")
-def logout(response: Response):
-    """Clear the session cookie."""
+def logout(request: Request, response: Response, db: Session = Depends(get_db)):
+    """Clear the session cookie, and invalidate the presented session
+    lineage server-side. The clear alone is not authoritative: a
+    refresh in flight in another tab of this browser can rewrite the
+    shared cookie after it, and a tab opened mid-sign-out can start
+    one. With the lineage recorded, any later presentation of this
+    session is refused until its absolute expiry. Other sessions of
+    the same user (other devices) are unaffected. A request without
+    a readable session simply clears."""
+    from scaffold.auth import _decode_token, _token_from_request, invalidate_session_lineage, token_type, TOKEN_TYPE_SESSION, ABSOLUTE_SESSION_HOURS
+    token = _token_from_request(request)
+    if token:
+        try:
+            payload = _decode_token(token)
+            sid = payload.get("sid")
+            siat = int(payload.get("siat", 0))
+            if sid and token_type(payload) == TOKEN_TYPE_SESSION and "review_pair" not in payload:
+                # The lineage can be presented until the session's
+                # absolute ceiling (or this token's own expiry when
+                # it carries no siat).
+                ceiling = siat + ABSOLUTE_SESSION_HOURS * 3600 if siat else int(payload["exp"])
+                invalidate_session_lineage(
+                    db, int(payload["sub"]), str(sid),
+                    datetime.fromtimestamp(ceiling, tz=timezone.utc),
+                )
+        except Exception:
+            pass
     clear_session_cookies(response)
     return {"ok": True}
 
@@ -234,6 +259,7 @@ def refresh(request: Request, response: Response, user: User = Depends(get_curre
     """
     from scaffold.auth import _decode_token, _token_from_request
     existing_siat = None
+    existing_sid = None
     try:
         token = _token_from_request(request)
         if token:
@@ -243,10 +269,12 @@ def refresh(request: Request, response: Response, user: User = Depends(get_curre
             if "review_pair" in payload:
                 return {"ok": True}
             existing_siat = int(payload.get("siat", 0)) or None
+            existing_sid = payload.get("sid") or None
     except Exception:
         pass
     set_session_cookies(response, create_token(
-        user.id, user.session_version, siat=existing_siat, verified_email=request.state.verified_email,
+        user.id, user.session_version, siat=existing_siat, sid=existing_sid,
+        verified_email=request.state.verified_email,
     ))
     return {"ok": True}
 

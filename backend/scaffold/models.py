@@ -162,6 +162,22 @@ class InternalTestLoginAudit(Base):
     last_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
 
 
+class InvalidatedSession(Base):
+    """A session lineage (user + sid) ended by a local sign-out.
+
+    Local logout clears the browser's cookies, but a refresh already
+    in flight in another tab of the same browser can rewrite the
+    shared cookie afterwards, and a tab opened mid-sign-out can start
+    one. Recording the lineage here makes the server refuse that
+    session wherever it is presented, until its absolute expiry.
+    Other sessions of the same user (other devices, other sid) are
+    unaffected; sign-out-everywhere uses session_version instead."""
+    __tablename__ = "invalidated_sessions"
+    user_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    sid: Mapped[str] = mapped_column(String(32), primary_key=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
+
+
 class Grant(Base):
     __tablename__ = "grants"
 

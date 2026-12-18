@@ -91,7 +91,7 @@ The preview then says what an account adds that a one-off read cannot: notificat
 |--------|-------------------|----------------|
 | ![Try it](../screenshots/try-light-mobile.png) | ![Preview dashboard](../screenshots/try-preview-light-mobile.png) | ![Preview events](../screenshots/try-preview-events-light-mobile.png) |
 
-1. **Sign in** — click the sign-in button for your organization's identity provider (Google, Azure AD, or whatever your admin has configured). Your data is tied to that account; you can export everything at any time. Signing out is final on that device: a background session refresh already under way is cancelled before the session is cleared, so it cannot sign you back in afterwards.
+1. **Sign in** — click the sign-in button for your organization's identity provider (Google, Azure AD, or whatever your admin has configured). Your data is tied to that account; you can export everything at any time. Signing out is final on that device: the server ends that session itself, so a background refresh already under way in any tab of the browser cannot sign you back in afterwards. Your sessions on other devices stay signed in unless you choose "sign out everywhere".
 
    | Light | Dark |
    |-------|------|

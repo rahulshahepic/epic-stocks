@@ -162,6 +162,88 @@ test.describe('OIDC sign-in through the stub provider (browser)', () => {
     }
   })
 
+  test('a held re-issuance and a late-joining tab cannot resurrect the session either', async ({ browser }) => {
+    // The server half of the barrier: a local sign-out invalidates
+    // the session lineage server-side, so no delivery ordering can
+    // bring it back. Tab B's mount refresh is held with its real
+    // re-issuing response, fetched before the sign-out; tab A's
+    // logout response is held at a gate; a third tab joins while
+    // the clearing is held. After the clearing verifiably empties
+    // the jar, tab B's held response is delivered — its cookie
+    // belongs to the dead lineage, its first use is refused, and
+    // the refusal clears the jar again.
+    const context = await browser.newContext({ serviceWorkers: 'block' })
+    const tabA = await context.newPage()
+    const tabB = await context.newPage()
+    try {
+      const first = await signInThroughStub(tabA, 'stub-joiner@example.test')
+
+      let releaseRefresh!: () => void
+      const refreshGate = new Promise<void>((resolve) => { releaseRefresh = resolve })
+      let refreshHeld!: () => void
+      const refreshInFlight = new Promise<void>((resolve) => { refreshHeld = resolve })
+      let heldReissuance = false
+      await tabB.route('**/api/auth/refresh', async (route) => {
+        const response = await route.fetch()
+        const setCookie = response.headers()['set-cookie'] ?? ''
+        heldReissuance = response.status() === 200 && /(?:^|, )session=/.test(setCookie)
+        refreshHeld()
+        await refreshGate
+        await route.fulfill({ response }).catch(() => {})
+      })
+      await tabB.goto(`${BASE}/`)
+      await refreshInFlight
+      expect(heldReissuance).toBe(true)
+
+      // The logout REQUEST is held before it reaches the server:
+      // route.fetch() would apply the response's clearing cookies
+      // to the shared jar at fetch time, which is not what holding
+      // a response means in a real browser.
+      let releaseLogout!: () => void
+      const logoutGate = new Promise<void>((resolve) => { releaseLogout = resolve })
+      let logoutHeld!: () => void
+      const logoutInFlight = new Promise<void>((resolve) => { logoutHeld = resolve })
+      await tabA.route('**/api/auth/logout', async (route) => {
+        logoutHeld()
+        await logoutGate
+        await route.continue()
+      })
+      await tabA.getByRole('button', { name: 'Sign out of your account' }).click()
+      await logoutInFlight
+
+      // A tab joining while the logout is still in flight opens on
+      // the live session, like any tab would.
+      const tabC = await context.newPage()
+      await tabC.goto(`${BASE}/`)
+      await expect(tabC).not.toHaveURL(/\/login/, { timeout: 15_000 })
+
+      releaseLogout()
+      await expect(tabA).toHaveURL(/\/login/, { timeout: 15_000 })
+      await expect.poll(async () => (await context.cookies()).find(c => c.name === 'session'),
+        { timeout: 10_000 }).toBeUndefined()
+
+      // The joining tab shares the dead lineage too.
+      await tabC.reload()
+      await expect(tabC).toHaveURL(/\/login/, { timeout: 15_000 })
+      await tabC.close()
+
+      releaseRefresh()
+      expect((await tabB.request.get(`${API}/api/me`)).status()).toBe(401)
+      await expect.poll(async () => (await context.cookies()).find(c => c.name === 'session'),
+        { timeout: 10_000 }).toBeUndefined()
+      await tabB.reload()
+      await expect(tabB).toHaveURL(/\/login/, { timeout: 15_000 })
+
+      await providerSignIn(tabA, 'stub-joiner@example.test')
+      await expect(tabA).not.toHaveURL(/auth\/callback/, { timeout: 15_000 })
+      const secondResponse = await tabA.request.get(`${API}/api/me`)
+      expect(secondResponse.ok(), `GET /api/me → ${secondResponse.status()}`).toBeTruthy()
+      expect((await secondResponse.json() as { id: number }).id).toBe(first.id)
+    } finally {
+      await context.close()
+    }
+  })
+
   test('a signed-out visit to a returnable route lands back there after sign-in', async ({ page }) => {
     const me = await signInThroughStub(page, 'stub-return@example.test', { startPath: '/planning' })
     expect(me.email).toBe('stub-return@example.test')

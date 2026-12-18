@@ -54,6 +54,9 @@ USER_OWNED_TABLES: list[tuple[str, str]] = [
     # diagnostic someone else needs to keep.
     ("mcp_audit", "user_id"),
     ("product_usage_days", "user_id"),
+    # Dead session lineages from local sign-outs; meaningless once the
+    # account is gone.
+    ("invalidated_sessions", "user_id"),
 ]
 
 # Financial data only — what POST /api/me/reset clears, keeping the account.

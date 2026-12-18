@@ -1,4 +1,5 @@
 import os
+import secrets
 import hmac
 import hashlib
 import json
@@ -90,11 +91,17 @@ def _address_tag(user_id: int, email: str) -> str:
 
 
 def create_token(user_id: int, session_version: int = 0, siat: int | None = None, *,
-                 verified_email: str | None = None) -> str:
+                 sid: str | None = None, verified_email: str | None = None) -> str:
     """Mint a signed session JWT.
 
     siat (session-issued-at) is set on first login and carried forward unchanged
     on every sliding refresh, enforcing an absolute session ceiling.
+    sid identifies the session lineage: minted fresh at login and
+    carried forward on refresh, so a local sign-out can invalidate
+    exactly this session (see invalidate_session_lineage) without
+    touching the user's other sessions. siat alone cannot do that —
+    it has second resolution, and a same-second re-login would
+    inherit the dead lineage.
     """
     now = datetime.now(timezone.utc)
     exp = now + timedelta(hours=JWT_EXPIRE_HOURS)
@@ -103,6 +110,7 @@ def create_token(user_id: int, session_version: int = 0, siat: int | None = None
         "exp": int(exp.timestamp()),
         "sv": int(session_version),
         "siat": siat if siat is not None else int(now.timestamp()),
+        "sid": sid if sid is not None else secrets.token_hex(8),
         "typ": TOKEN_TYPE_SESSION,
         **({"verified_address": _address_tag(user_id, verified_email)} if verified_email else {}),
     })
@@ -190,6 +198,39 @@ def _token_from_request(request: Request) -> str | None:
     return None
 
 
+def _aware(value: datetime) -> datetime:
+    return value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
+
+
+def invalidate_session_lineage(db: Session, user_id: int, sid: str, expires_at: datetime) -> None:
+    """Record a local sign-out of one session lineage (user + sid).
+
+    Local logout only clears cookies; this is the server-side half
+    that makes the sign-out authoritative: any later presentation of
+    a token from this lineage — a refresh still in flight in another
+    tab, a cookie rewritten after the clear — is rejected until the
+    lineage's absolute expiry. Other lineages of the same user are
+    untouched."""
+    from scaffold.models import InvalidatedSession
+    now_utc = datetime.now(timezone.utc)
+    db.query(InvalidatedSession).filter(
+        InvalidatedSession.user_id == user_id,
+        InvalidatedSession.expires_at <= now_utc,
+    ).delete(synchronize_session=False)
+    row = db.get(InvalidatedSession, (user_id, sid))
+    if row is None:
+        db.add(InvalidatedSession(user_id=user_id, sid=sid, expires_at=expires_at))
+    else:
+        row.expires_at = expires_at
+    db.commit()
+
+
+def session_lineage_invalidated(db: Session, user_id: int, sid: str) -> bool:
+    from scaffold.models import InvalidatedSession
+    row = db.get(InvalidatedSession, (user_id, sid))
+    return bool(row and _aware(row.expires_at) > datetime.now(timezone.utc))
+
+
 class SessionRejected(HTTPException):
     """A presented session credential was rejected (revoked, expired, or
     not a session at all). Distinct from a plain 401 so the app's handler
@@ -223,6 +264,13 @@ def get_session_user(request: Request, db: Session) -> User:
         raise SessionRejected(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found")
     # "Sign out everywhere" bumps session_version, invalidating older tokens.
     if token_sv != int(user.session_version):
+        raise SessionRejected(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session revoked")
+    # A local sign-out invalidates just this lineage (see
+    # invalidate_session_lineage): the same refusal, scoped to the
+    # session that was signed out. Tokens minted before the sid
+    # claim carry no lineage and skip the check.
+    sid = payload.get("sid")
+    if sid and session_lineage_invalidated(db, user_id, str(sid)):
         raise SessionRejected(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session revoked")
     if "review_pair" in payload:
         from scaffold.staging_review import check_session

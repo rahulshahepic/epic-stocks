@@ -1,3 +1,4 @@
+import AxeBuilder from '@axe-core/playwright'
 import { test, expect } from '@playwright/test'
 
 // The controlled-provider OIDC journeys: the app's own stub IdP
@@ -71,6 +72,22 @@ test.describe('OIDC sign-in through the stub provider (browser)', () => {
       expect(cookies.some(c => c.name === 'session')).toBe(false)
     })
   }
+
+  test('the exchange-failure error screen is axe-clean in both themes', async ({ page }) => {
+    await startStubSignIn(page, 'stub-axe@example.test', { fault: 'wrong-key' })
+    await expect(page).toHaveURL(/auth\/callback/, { timeout: 15_000 })
+    await expect(page.getByRole('alert')).toContainText('Unauthorized', { timeout: 15_000 })
+    const axe = async () => (await new AxeBuilder({ page })
+      .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()).violations
+    expect(await axe()).toEqual([])
+    // No reload for the dark scan: the first exchange consumed the
+    // code and cleared the stashed state, so a reload would land on
+    // the invalid-state variant instead. Emulating the scheme flips
+    // the rendered theme in place.
+    await page.emulateMedia({ colorScheme: 'dark' })
+    await expect(page.getByRole('alert')).toContainText('Unauthorized', { timeout: 15_000 })
+    expect(await axe()).toEqual([])
+  })
 
   test('cancelling at the provider lands on the callback error screen, with no session', async ({ page }) => {
     await page.goto(`${BASE}/login`)

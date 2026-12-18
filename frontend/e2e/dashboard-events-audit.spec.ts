@@ -129,7 +129,16 @@ for (const [theme, width] of [['light', 375], ['dark', 375], ['light', 1280], ['
     await expect(detail).toBeOK()
     expect(await detail.json()).toMatchObject({ gross_proceeds: 4000, net_gain: 2000, estimated_tax: 500, net_proceeds: 3500 })
     await audit(page, '.record-list')
-    await breakdown.screenshot({ path: info.outputPath(`events-sale-tax-${theme}-${width}.png`) })
+
+    // Reopen the same persisted record after reload for the guide capture,
+    // so the deliberately induced error toast cannot cover the tax totals.
+    await page.reload()
+    await page.getByRole('button', { name: 'Show tax breakdown' }).press('Enter')
+    await expect(breakdown).toContainText('$3,500')
+    await breakdown.screenshot({
+      path: info.outputPath(`events-sale-tax-${theme}-${width}.png`),
+      style: '[aria-label="Mobile navigation"] { visibility: hidden }',
+    })
   })
 }
 

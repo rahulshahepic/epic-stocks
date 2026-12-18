@@ -862,3 +862,62 @@ describe('Dashboard — trial carryover recovery', () => {
     expect(sessionStorage.getItem('trial_draft')).toBe(JSON.stringify(DRAFT))
   })
 })
+
+it('only enables Apply for a successful preview of the current date', async () => {
+  mockApi()
+  const original = vi.mocked(globalThis.fetch).getMockImplementation()!
+  const previews = new Map<string, (response: Response) => void>()
+  vi.mocked(globalThis.fetch).mockImplementation(async (input, init) => {
+    const url = new URL(String(input), 'http://localhost')
+    if (url.pathname === '/api/preview-deduction') {
+      return new Promise(resolve => previews.set(url.searchParams.get('as_of')!, resolve))
+    }
+    return original(input, init)
+  })
+  localStorage.setItem('dashboard_dateMode', 'custom')
+  localStorage.setItem('dashboard_cardDate', '2022-07-01')
+  const { container } = renderDashboard()
+  await userEvent.click(await screen.findByText('Earnings and borrowing costs', { exact: true }))
+  await userEvent.click(screen.getByRole('switch', { name: 'Investment interest deduction' }))
+  await waitFor(() => expect(previews.has('2022-07-01')).toBe(true))
+  fireEvent.change(container.querySelector('input[type="date"]')!, { target: { value: '2022-12-31' } })
+  await waitFor(() => expect(previews.has('2022-12-31')).toBe(true))
+  const finish = (date: string, savings: number) => previews.get(date)!(new Response(JSON.stringify({
+    tax_savings_from_deduction: savings, interest_deduction_total: 2000,
+  })))
+  await act(async () => finish('2022-12-31', 500))
+  expect(screen.getByRole('button', { name: 'Apply' })).toBeEnabled()
+  await act(async () => finish('2022-07-01', 999))
+  expect(screen.getByText('+$500')).toBeVisible()
+  expect(screen.queryByText('+$999')).not.toBeInTheDocument()
+})
+
+it('keeps a rejected lot selection tip and records acceptance only after a successful retry', async () => {
+  mockApi()
+  const original = vi.mocked(globalThis.fetch).getMockImplementation()!
+  let saves = 0
+  let accepted = 0
+  vi.mocked(globalThis.fetch).mockImplementation(async (input, init) => {
+    const url = String(input)
+    if (url.endsWith('/api/tips/accept')) {
+      accepted++
+      return new Response(null, { status: 204 })
+    }
+    if (url.endsWith('/api/tips')) return new Response(JSON.stringify([
+      { type: 'method', title: 'Lot selection tip', description: 'Review your lot method', savings: 1000, apply: { lot_selection_method: 'lifo' } },
+    ]))
+    if (url.endsWith('/api/tax-settings') && init?.method === 'PUT') {
+      saves++
+      return saves === 1 ? new Response('{"detail":"Unavailable"}', { status: 503 }) : new Response('{}')
+    }
+    return original(input, init)
+  })
+  renderDashboard()
+  await userEvent.click(await screen.findByRole('button', { name: 'Apply' }))
+  expect(await screen.findByText('Could not apply the tip. Try again.')).toBeVisible()
+  expect(accepted).toBe(0)
+  await userEvent.click(screen.getByRole('button', { name: 'Apply' }))
+  await waitFor(() => expect(screen.queryByText('Lot selection tip')).not.toBeInTheDocument())
+  expect(saves).toBe(2)
+  expect(accepted).toBe(1)
+})

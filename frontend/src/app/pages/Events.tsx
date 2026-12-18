@@ -57,6 +57,10 @@ function TaxRow({ label, value, bold }: { label: string; value: string; bold?: b
   )
 }
 
+function SaleTaxError() {
+  return <p role="alert" className="mt-2 text-xs text-red-700 dark:text-red-300">Could not load the sale tax breakdown. Open it again to retry.</p>
+}
+
 function VestingTaxCard({ e, ts }: { e: TimelineEvent; ts: TaxSettings }) {
   const today = useToday()
   const incomeRate = ts.federal_income_rate + ts.state_income_rate
@@ -134,7 +138,7 @@ function InterestDeductionCard({ e }: { e: TimelineEvent }) {
           />
         )}
       </div>
-      <p className="mt-2 text-[10px] text-purple-600 dark:text-purple-700">
+      <p className="mt-2 text-[10px] text-purple-700 dark:text-purple-300">
         Interest you paid on investment loans can reduce the tax on these capital gains. Leftover interest rolls over to future years. (IRS Form 4952.)
       </p>
     </div>
@@ -144,12 +148,24 @@ function InterestDeductionCard({ e }: { e: TimelineEvent }) {
 export default function Events() {
   const { viewing } = useViewing()
   const vid = viewing?.invitationId
+  return <EventsAccount key={vid ?? 'own'} vid={vid} />
+}
+
+function EventsAccount({ vid }: { vid?: number }) {
   const [searchParams] = useSearchParams()
   const { hash } = useLocation()
   const showAnnualSummary = hash === '#annual-summary'
   const fetchEvents = useCallback(() => vid ? api.getSharedEvents(vid) : api.getEvents(), [vid])
   const fetchTaxSettings = useCallback(() => vid ? api.getSharedTaxSettings(vid) : api.getTaxSettings(), [vid])
-  const { data: events, loading, reload } = useApiData<TimelineEvent[]>(fetchEvents)
+  const { data: events, loading, error, reload } = useApiData<TimelineEvent[]>(fetchEvents)
+  const headingRef = useRef<HTMLHeadingElement>(null)
+  const retryingTimeline = useRef(false)
+  useEffect(() => {
+    if (!loading && !error && retryingTimeline.current) {
+      retryingTimeline.current = false
+      headingRef.current?.focus()
+    }
+  }, [loading, error])
   const hasVesting = !loading && (events?.some(event => event.event_type === 'Vesting') ?? false)
   useEffect(() => {
     if (!vid && hasVesting) accountUsage('vesting')
@@ -228,10 +244,10 @@ export default function Events() {
   const [breakdowns, setBreakdowns] = useState<Map<number, TaxBreakdown>>(new Map())
   const [expandedSales, setExpandedSales] = useState<Set<number>>(new Set())
   const [loadingTaxIds, setLoadingTaxIds] = useState<Set<number>>(new Set())
+  const [failedTaxIds, setFailedTaxIds] = useState<Set<number>>(new Set())
 
-  // Per-vesting-row expansion state (keyed by row index in filtered list)
-  const [expandedVesting, setExpandedVesting] = useState<Set<number>>(new Set())
-  const [expandedMobileRows, setExpandedMobileRows] = useState<Set<number>>(new Set())
+  const [expandedVesting, setExpandedVesting] = useState<Set<TimelineEvent>>(new Set())
+  const [expandedMobileRows, setExpandedMobileRows] = useState<Set<TimelineEvent>>(new Set())
 
   const ts = taxSettings ?? WI_TAX_DEFAULTS
 
@@ -242,16 +258,17 @@ export default function Events() {
     highlightAndScroll(new Set([nextIndex >= 0 ? nextIndex : filtered.length - 1]))
   }
 
-  function toggleVestingTax(idx: number) {
+  function toggleVestingTax(event: TimelineEvent) {
     setExpandedVesting(prev => {
       const next = new Set(prev)
-      if (next.has(idx)) next.delete(idx)
-      else next.add(idx)
+      if (next.has(event)) next.delete(event)
+      else next.add(event)
       return next
     })
   }
 
   async function toggleSaleTax(saleId: number) {
+    if (loadingTaxIds.has(saleId)) return
     if (breakdowns.has(saleId)) {
       setExpandedSales(prev => {
         const next = new Set(prev)
@@ -262,19 +279,25 @@ export default function Events() {
       return
     }
     setLoadingTaxIds(prev => new Set(prev).add(saleId))
+    setFailedTaxIds(prev => { const next = new Set(prev); next.delete(saleId); return next })
     try {
       const tax = await (vid ? api.getSharedSaleTax(vid, saleId) : api.getSaleTax(saleId))
       setBreakdowns(prev => new Map(prev).set(saleId, tax))
       setExpandedSales(prev => new Set(prev).add(saleId))
     } catch {
-      // silently ignore
+      setFailedTaxIds(prev => new Set(prev).add(saleId))
     } finally {
       setLoadingTaxIds(prev => { const next = new Set(prev); next.delete(saleId); return next })
     }
   }
 
   if (loading) return <p className="p-6 text-center text-sm text-cs-text-2">Loading...</p>
-  if (!events) return <p className="p-6 text-center text-sm text-red-500">Failed to load events</p>
+  if (error || !events) return (
+    <p role="alert" className="p-6 text-center text-sm text-red-700 dark:text-red-300">
+      Failed to load events.{' '}
+      <button type="button" className="min-h-11 underline" onClick={() => { retryingTimeline.current = true; reload() }}>Retry loading events</button>
+    </p>
+  )
 
   const yearStart = `${today.slice(0, 4)}-01-01`
   const hasPastRecords = events.some(e => e.event_type !== 'Share Price' && e.date < yearStart)
@@ -285,7 +308,7 @@ export default function Events() {
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <p className="text-xs font-semibold uppercase tracking-[0.14em] text-cs-text-2">The archive</p>
-          <h1 className="mt-1 font-serif text-2xl font-semibold text-cs-text">Events Timeline</h1>
+          <h1 ref={headingRef} tabIndex={-1} className="mt-1 font-serif text-2xl font-semibold text-cs-text">Events Timeline</h1>
         </div>
         <div className="relative" ref={typeDropdownRef}>
           <button
@@ -354,12 +377,12 @@ export default function Events() {
           const saleId = e.sale_id ?? null
           const bd = saleId != null ? breakdowns.get(saleId) : undefined
           const isSaleExpanded = saleId != null && expandedSales.has(saleId)
-          const isVestingExpanded = expandedVesting.has(i)
+          const isVestingExpanded = expandedVesting.has(e)
           const isLoadingSale = saleId != null && loadingTaxIds.has(saleId)
           const hasST = (e.st_shares ?? 0) > 0
           const is83b = e.event_type === 'Vesting' && e.income > 0 && !!e.election_83b
           const hasVestingTax = e.event_type === 'Vesting' && e.income > 0 && !e.election_83b
-          const isMobileExpanded = expandedMobileRows.has(i)
+          const isMobileExpanded = expandedMobileRows.has(e)
 
           const sharesDisplay = e.event_type === 'Early Loan Payment'
             ? (e.amount != null ? fmt$(e.amount) : null)
@@ -376,19 +399,24 @@ export default function Events() {
             capGainsValue = <span className="text-green-700 dark:text-green-300">{fmt$(e.gross_proceeds)}</span>
           } else if (e.adjusted_total_cap_gains != null && e.adjusted_total_cap_gains !== e.total_cap_gains) {
             capGainsLabel = 'Capital gains'
-            capGainsValue = <span className="text-purple-600 dark:text-purple-700">{fmt$(e.adjusted_total_cap_gains)} <span className="text-[9px] text-purple-700 dark:text-purple-500">adj.</span></span>
+            capGainsValue = <span className="text-purple-700 dark:text-purple-300">{fmt$(e.adjusted_total_cap_gains)} <span className="text-[9px] text-purple-700 dark:text-purple-300">adj.</span></span>
           } else if (e.total_cap_gains) {
             capGainsLabel = 'Capital gains'
-            capGainsValue = <span className="text-purple-600 dark:text-purple-700">{fmt$(e.total_cap_gains)}</span>
+            capGainsValue = <span className="text-purple-700 dark:text-purple-300">{fmt$(e.total_cap_gains)}</span>
           }
 
           // Tax display
           let taxNode: React.ReactNode = null
-          // Helper: ensure card is expanded when tapping interactive tax indicators
-          const ensureExpanded = () => setExpandedMobileRows(prev => prev.has(i) ? prev : new Set(prev).add(i))
           if (e.event_type === 'Sale' && saleId != null) {
             taxNode = (
-              <button onClick={(ev) => { ev.stopPropagation(); ensureExpanded(); toggleSaleTax(saleId) }} className="inline-flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => toggleSaleTax(saleId)}
+                aria-expanded={isSaleExpanded}
+                aria-disabled={isLoadingSale}
+                aria-label={isSaleExpanded ? 'Hide tax breakdown' : 'Show tax breakdown'}
+                className="inline-flex items-center gap-1"
+              >
                 {isLoadingSale ? <span className="text-cs-text-2">...</span> : (
                   <>
                     {hasST && <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">Short-term</span>}
@@ -398,9 +426,9 @@ export default function Events() {
               </button>
             )
           } else if (is83b) {
-            taxNode = <button onClick={(ev) => { ev.stopPropagation(); ensureExpanded(); toggleVestingTax(i) }}><span className="text-violet-700 underline decoration-dotted dark:text-violet-300">~{fmt$(est83bTax(e, ts))}</span></button>
+            taxNode = <button type="button" onClick={() => toggleVestingTax(e)} aria-expanded={isVestingExpanded} aria-label={isVestingExpanded ? 'Hide 83(b) details' : 'Show 83(b) details'}><span className="text-violet-700 underline decoration-dotted dark:text-violet-300">~{fmt$(est83bTax(e, ts))}</span></button>
           } else if (hasVestingTax) {
-            taxNode = <button onClick={(ev) => { ev.stopPropagation(); ensureExpanded(); toggleVestingTax(i) }}><span className="text-orange-700 underline decoration-dotted dark:text-orange-300">{fmt$(estTaxForVesting(e, ts))}</span></button>
+            taxNode = <button type="button" onClick={() => toggleVestingTax(e)} aria-expanded={isVestingExpanded} aria-label={isVestingExpanded ? 'Hide vesting tax' : 'Show vesting tax'}><span className="text-orange-700 underline decoration-dotted dark:text-orange-300">{fmt$(estTaxForVesting(e, ts))}</span></button>
           }
 
           const autoShowInterestDed = e.event_type === 'Share Price' && (e.interest_deduction_applied ?? 0) > 0
@@ -412,7 +440,7 @@ export default function Events() {
                 data-event-type={e.event_type}
                 className={[
                   'campus-event-card rounded-lg border border-cs-border p-3 text-xs bg-cs-surface',
-                  highlightedRows.has(i) ? 'ring-2 ring-inset ring-blue-400 animate-pulse' : '',
+                  highlightedRows.has(i) ? 'ring-2 ring-inset ring-blue-400' : '',
                 ].join(' ')}
               >
                 {/* Line 1: Date + Type badge */}
@@ -422,8 +450,8 @@ export default function Events() {
                   aria-label={`Event details: ${e.event_type} on ${fmtFullDate(e.date)}`}
                   onClick={() => setExpandedMobileRows(prev => {
                     const next = new Set(prev)
-                    if (next.has(i)) next.delete(i)
-                    else next.add(i)
+                    if (next.has(e)) next.delete(e)
+                    else next.add(e)
                     return next
                   })}
                   className="flex min-h-11 w-full items-center justify-between gap-2 text-left"
@@ -483,13 +511,14 @@ export default function Events() {
                       <span className="text-cs-muted">Shares held</span>
                       <span className="tabular-nums font-medium text-cs-text">{fmtNum(e.cum_shares)}</span>
                     </div>
-                    {isSaleExpanded && bd && <div className="mt-2"><TaxCard breakdown={bd} /></div>}
-                    {isVestingExpanded && hasVestingTax && <div className="mt-2"><VestingTaxCard e={e} ts={ts} /></div>}
-                    {isVestingExpanded && is83b && <div className="mt-2"><Unrealized83bCard e={e} ts={ts} /></div>}
-                    {(isVestingExpanded || autoShowInterestDed) && (e.interest_deduction_applied ?? 0) > 0 && (
-                      <div className="mt-2"><InterestDeductionCard e={e} /></div>
-                    )}
                   </div>
+                )}
+                {saleId != null && failedTaxIds.has(saleId) && <SaleTaxError />}
+                {isSaleExpanded && bd && <div className="mt-2"><TaxCard breakdown={bd} /></div>}
+                {isVestingExpanded && hasVestingTax && <div className="mt-2"><VestingTaxCard e={e} ts={ts} /></div>}
+                {isVestingExpanded && is83b && <div className="mt-2"><Unrealized83bCard e={e} ts={ts} /></div>}
+                {(isVestingExpanded || (isMobileExpanded && autoShowInterestDed)) && (e.interest_deduction_applied ?? 0) > 0 && (
+                  <div className="mt-2"><InterestDeductionCard e={e} /></div>
                 )}
               </div>
             </React.Fragment>
@@ -516,7 +545,7 @@ export default function Events() {
                 const saleId = e.sale_id ?? null
                 const bd = saleId != null ? breakdowns.get(saleId) : undefined
                 const isSaleExpanded = saleId != null && expandedSales.has(saleId)
-                const isVestingExpanded = expandedVesting.has(i)
+                const isVestingExpanded = expandedVesting.has(e)
                 const isLoadingSale = saleId != null && loadingTaxIds.has(saleId)
                 const hasST = (e.st_shares ?? 0) > 0
                 const is83b = e.event_type === 'Vesting' && e.income > 0 && !!e.election_83b
@@ -531,7 +560,7 @@ export default function Events() {
                       }}
                       className={[
                         'bg-cs-surface',
-                        highlightedRows.has(i) ? 'ring-2 ring-inset ring-blue-400 animate-pulse' : '',
+                        highlightedRows.has(i) ? 'ring-2 ring-inset ring-blue-400' : '',
                       ].join(' ')}
                     >
                       <td className="whitespace-nowrap px-3 py-2 text-cs-text-2">{fmtFullDate(e.date)}</td>
@@ -559,7 +588,7 @@ export default function Events() {
                             ? <span className="text-emerald-700 dark:text-emerald-300">{fmt$(e.income)}</span>
                             : '—'}
                       </td>
-                      <td className="px-3 py-2 text-right text-purple-600 dark:text-purple-700">
+                      <td className="px-3 py-2 text-right text-purple-700 dark:text-purple-300">
                         {e.event_type === 'Loan Payoff' && e.cash_due != null
                           ? <span className="text-yellow-700 dark:text-yellow-400">
                             {fmt$(e.cash_due)}
@@ -573,7 +602,7 @@ export default function Events() {
                             : e.adjusted_total_cap_gains != null && e.adjusted_total_cap_gains !== e.total_cap_gains
                               ? <span title={`Gross: ${fmt$(e.total_cap_gains)} − ${fmt$(e.interest_deduction_applied ?? 0)} loan interest`}>
                                 {fmt$(e.adjusted_total_cap_gains)}
-                                <span className="ml-1 text-[9px] text-purple-700 dark:text-purple-500">adj.</span>
+                                <span className="ml-1 text-[9px] text-purple-700 dark:text-purple-300">adj.</span>
                               </span>
                               : e.total_cap_gains ? fmt$(e.total_cap_gains) : '—'}
                       </td>
@@ -582,6 +611,7 @@ export default function Events() {
                           <button
                             onClick={() => toggleSaleTax(saleId)}
                             aria-expanded={isSaleExpanded}
+                            aria-disabled={isLoadingSale}
                             aria-label={`${isSaleExpanded ? 'Hide' : 'Show'} tax breakdown`}
                             className="inline-flex items-center gap-1"
                           >
@@ -601,13 +631,13 @@ export default function Events() {
                             )}
                           </button>
                         ) : is83b ? (
-                          <button onClick={() => toggleVestingTax(i)}>
+                          <button type="button" onClick={() => toggleVestingTax(e)} aria-expanded={isVestingExpanded} aria-label={isVestingExpanded ? 'Hide 83(b) details' : 'Show 83(b) details'}>
                             <span className="text-violet-700 underline decoration-dotted dark:text-violet-300">
                               ~{fmt$(est83bTax(e, ts))}
                             </span>
                           </button>
                         ) : hasVestingTax ? (
-                          <button onClick={() => toggleVestingTax(i)}>
+                          <button type="button" onClick={() => toggleVestingTax(e)} aria-expanded={isVestingExpanded} aria-label={isVestingExpanded ? 'Hide vesting tax' : 'Show vesting tax'}>
                             <span className="text-orange-700 underline decoration-dotted dark:text-orange-300">
                               {fmt$(estTaxForVesting(e, ts))}
                             </span>
@@ -618,6 +648,9 @@ export default function Events() {
                       </td>
                       <td className="px-3 py-2 text-right font-medium text-cs-text">{fmtNum(e.cum_shares)}</td>
                     </tr>
+                    {saleId != null && failedTaxIds.has(saleId) && (
+                      <tr className="bg-cs-surface"><td colSpan={9} className="px-3 pb-3 pt-0"><SaleTaxError /></td></tr>
+                    )}
                     {isSaleExpanded && bd && (
                       <tr className="bg-cs-surface">
                         <td colSpan={9} className="px-3 pb-3 pt-0">

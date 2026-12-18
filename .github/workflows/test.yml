@@ -403,6 +403,11 @@ jobs:
             frontend/test-results/**/content-tax-duplicate-*.png
             frontend/test-results/**/content-program-saved-*.png
             frontend/test-results/**/content-downstream-loan-*.png
+            frontend/test-results/**/deduction-preview-*.png
+            frontend/test-results/**/deduction-saved-*.png
+            frontend/test-results/**/lot-tip-save-retry-*.png
+            frontend/test-results/**/events-sale-tax-*.png
+            frontend/test-results/**/events-vesting-tax-*.png
             frontend/test-results/**/growth-retry-*.png
             frontend/test-results/**/price-recovery-*.png
             frontend/test-results/**/expense-save-failed-*.png

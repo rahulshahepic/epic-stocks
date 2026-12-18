@@ -65,7 +65,9 @@
   "epic-mode.spec.ts": {
     "capture_kind": "feature spec capture; verify assertions separately",
     "pngs": [
-      "grant-sale-preview-light-mobile.png"
+      "grant-sale-preview-light-mobile.png",
+      "grant-linked-sale-preview-light-mobile.png",
+      "grant-linked-sale-saved-light-mobile.png"
     ]
   },
   "first-use-cleanup.spec.ts": {
@@ -80,7 +82,8 @@
     "capture_kind": "feature spec capture; verify assertions separately",
     "pngs": [
       "grant-create-light-mobile.png",
-      "grant-edit-retry-light-mobile.png"
+      "grant-edit-retry-light-mobile.png",
+      "grant-custom-vesting-light-mobile.png"
     ]
   },
   "import-backups.spec.ts": {

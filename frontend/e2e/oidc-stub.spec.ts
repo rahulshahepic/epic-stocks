@@ -75,29 +75,30 @@ test.describe('OIDC sign-in through the stub provider (browser)', () => {
     expect(second.id).toBe(first.id)
   })
 
-  test('a refresh in flight when the user signs out cannot restore the session', async ({ browser }) => {
-    // The race, controlled deterministically: the mount refresh's
-    // REAL server response (fetched through the route, Set-Cookie
-    // and all) is held back from the page while the user signs out
-    // through the normal control. Sign-out must order itself after
-    // the in-flight refresh; a logout that completes first is undone
-    // when the held response is finally delivered, because it
-    // re-issues the session cookie.
+  test('a refresh held in a second tab cannot restore the shared session after sign-out', async ({ browser }) => {
+    // Two pages, one cookie jar — the boundary the race actually
+    // lives on. Tab B's mount refresh is held at a route gate with
+    // its REAL re-issuing response; tab A signs out through the
+    // normal control; only after tab A's clearing response has
+    // verifiably emptied the jar is tab B's held response delivered.
+    // Tab B's document stays alive throughout, so a cookie in that
+    // late delivery can still land. Sign-out broadcasts its hold,
+    // so tab B's refresh is cancelled by tab A's sign-out; without
+    // that coordination the late delivery restores the session.
     const context = await browser.newContext({ serviceWorkers: 'block' })
-    const page = await context.newPage()
+    const tabA = await context.newPage()
+    const tabB = await context.newPage()
     try {
-      const first = await signInThroughStub(page, 'stub-race@example.test')
+      const first = await signInThroughStub(tabA, 'stub-tabs@example.test')
 
       let release!: () => void
       const gate = new Promise<void>((resolve) => { release = resolve })
       let refreshInFlight!: () => void
       const inFlight = new Promise<void>((resolve) => { refreshInFlight = resolve })
-      let logoutArrived!: () => void
-      const logoutSeen = new Promise<void>((resolve) => { logoutArrived = resolve })
       let refreshSettled!: () => void
       const refreshDone = new Promise<void>((resolve) => { refreshSettled = resolve })
       let heldReissuance = false
-      await page.route('**/api/auth/refresh', async (route) => {
+      await tabB.route('**/api/auth/refresh', async (route) => {
         const response = await route.fetch()
         // The held response must be a REAL re-issuance: a successful
         // refresh carrying a fresh session cookie. A failed or
@@ -107,45 +108,53 @@ test.describe('OIDC sign-in through the stub provider (browser)', () => {
         heldReissuance = response.status() === 200 && /(?:^|, )session=/.test(setCookie)
         refreshInFlight()
         await gate
-        // Sign-out cancels the in-flight refresh, so by the time the
-        // gate opens the request is usually already dead and there
-        // is nothing to deliver to. On code without the barrier the
-        // request is alive and this delivery is the resurrection.
+        // With the broadcast barrier, tab A's sign-out has already
+        // cancelled this request in tab B, so there is nothing live
+        // to deliver to. Without it, the request is alive and this
+        // delivery is the resurrection.
         await route.fulfill({ response }).catch(() => {})
         refreshSettled()
       })
-      await page.route('**/api/auth/logout', async (route) => {
-        logoutArrived()
-        await route.continue()
-      })
 
-      // A fresh mount fires a fresh refresh; it is now provably in
-      // flight, its real re-issuing response held at the gate.
-      await page.reload()
+      // Tab B opens the app on the shared session; its mount
+      // refresh is now provably in flight and held.
+      await tabB.goto(`${BASE}/`)
       await inFlight
       expect(heldReissuance).toBe(true)
 
-      await page.getByRole('button', { name: 'Sign out of your account' }).click()
-      // The logout request goes out (sign-out cancels the in-flight
-      // refresh rather than waiting for it). The instant it does,
-      // deliver the held re-issuing response — while the document
-      // that issued the refresh is still alive, so a cookie it
-      // carries can still land in the jar. That is the resurrection
-      // window; on code without the barrier it restores the session.
-      await logoutSeen
+      // Tab A signs out. Wait for the clearing itself: the logout
+      // response, and a jar with no session cookie.
+      const clearing = tabA.waitForResponse(
+        r => r.url().includes('/api/auth/logout') && r.status() === 200,
+        { timeout: 15_000 },
+      )
+      await tabA.getByRole('button', { name: 'Sign out of your account' }).click()
+      await clearing
+      await expect.poll(async () => (await context.cookies()).find(c => c.name === 'session'),
+        { timeout: 10_000 }).toBeUndefined()
+      await expect(tabA).toHaveURL(/\/login/, { timeout: 15_000 })
+
+      // Only now deliver tab B's held re-issuing response. Wait
+      // for the page itself to receive it (on code without the
+      // barrier the request is alive and the response reaches tab
+      // B, cookie and all; with the barrier the request was
+      // cancelled and no response ever arrives).
+      const delivered = tabB.waitForResponse(
+        r => r.url().includes('/api/auth/refresh'),
+        { timeout: 10_000 },
+      ).catch(() => null)
       release()
       await refreshDone
-      await expect(page).toHaveURL(/\/login/, { timeout: 15_000 })
+      await delivered
       await expect.poll(async () => (await context.cookies()).find(c => c.name === 'session'),
         { timeout: 10_000 }).toBeUndefined()
       await expect.poll(async () => (await context.cookies()).find(c => c.name === 'auth_hint'),
         { timeout: 10_000 }).toBeUndefined()
-      expect((await page.request.get(`${API}/api/me`)).status()).toBe(401)
-      await expect(page.getByRole('button', { name: 'Sign in with Stub IdP' })).toBeVisible({ timeout: 15_000 })
+      expect((await tabB.request.get(`${API}/api/me`)).status()).toBe(401)
 
-      await providerSignIn(page, 'stub-race@example.test')
-      await expect(page).not.toHaveURL(/auth\/callback/, { timeout: 15_000 })
-      const secondResponse = await page.request.get(`${API}/api/me`)
+      await providerSignIn(tabA, 'stub-tabs@example.test')
+      await expect(tabA).not.toHaveURL(/auth\/callback/, { timeout: 15_000 })
+      const secondResponse = await tabA.request.get(`${API}/api/me`)
       expect(secondResponse.ok(), `GET /api/me → ${secondResponse.status()}`).toBeTruthy()
       expect((await secondResponse.json() as { id: number }).id).toBe(first.id)
     } finally {

@@ -18,6 +18,14 @@ vi.mock('../api.ts', () => ({
   isLoggedIn: () => loggedIn,
 }))
 
+// Inert cross-tab channel for the unit environment (see
+// useSignOutBarrier.test.ts); two-tab behavior is browser-tested.
+vi.stubGlobal('BroadcastChannel', class {
+  onmessage: ((event: MessageEvent) => void) | null = null
+  postMessage() {}
+  close() {}
+})
+
 import { useSessionRefresh, beginSignOut, endSignOut } from '../scaffold/hooks/useSessionRefresh.ts'
 
 function setVisibility(state: string) {

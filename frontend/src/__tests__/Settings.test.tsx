@@ -64,6 +64,20 @@ function renderPage(hash = '#notifications') {
 }
 
 describe('Settings', () => {
+  it('shows the existing invitation code when resending without email delivery', async () => {
+    const invite = { id: 12, status: 'pending', short_code: 'ABCD-EFGH', invitee_email: 'reader@example.com' }
+    mockFetch({
+      '/api/sharing/sent': [invite],
+      '/api/sharing/received': [],
+      '/api/sharing/invite/12/resend': { ...invite, email_sent: false },
+    })
+    renderPage('#sharing')
+
+    await userEvent.click(await screen.findByRole('button', { name: /^resend$/ }))
+
+    expect(await screen.findByText('Email could not be sent. Share this code instead: ABCD-EFGH')).toHaveAttribute('role', 'status')
+  })
+
   it('opens one category at a time and returns to the list', async () => {
     mockFetch({ '/api/config': { ai_connections: true } })
     renderPage('')
@@ -152,6 +166,50 @@ describe('Settings', () => {
       expect(screen.getByText('Disable')).toBeInTheDocument()
       expect(screen.getByText('On this device')).toBeInTheDocument()
     })
+  })
+
+  it('does not register a device just because it still grants permission', async () => {
+    mockPushSupport('granted')
+    mockFetch({
+      '/api/config': { vapid_public_key: 'AA', email_notifications_available: false },
+      '/api/push/status': STATUS({ intent: true }),
+    })
+    renderPage()
+
+    expect(await screen.findByRole('button', { name: 'Enable' })).toBeVisible()
+    expect(navigator.serviceWorker.register).not.toHaveBeenCalled()
+  })
+
+  it('restores the existing subscription when this device is missing on the server', async () => {
+    mockPushSupport('granted')
+    const registration = { endpoint: 'https://push.example.test/device', keys: { p256dh: 'fixture', auth: 'fixture' } }
+    vi.mocked(navigator.serviceWorker.getRegistration).mockResolvedValue({
+      pushManager: { getSubscription: async () => ({ toJSON: () => registration }) },
+    } as unknown as ServiceWorkerRegistration)
+    mockFetch({ '/api/config': { vapid_public_key: 'AA', email_notifications_available: false } })
+    const subscribe = vi.spyOn(api, 'pushSubscribe').mockResolvedValue({ id: 1, endpoint: registration.endpoint })
+    const status = vi.spyOn(api, 'pushStatus').mockImplementation(async () =>
+      subscribe.mock.calls.length ? STATUS({ registered_here: true, total_devices: 1, intent: true }) : STATUS(),
+    )
+    renderPage()
+
+    expect(await screen.findByText('On this device')).toBeVisible()
+    expect(status).toHaveBeenCalledWith(registration.endpoint)
+    expect(subscribe).toHaveBeenCalledExactlyOnceWith(registration)
+    expect(navigator.serviceWorker.register).not.toHaveBeenCalled()
+  })
+
+  it('reports a test push failure when zero deliveries succeeded', async () => {
+    mockPushSupport('granted')
+    mockFetch({
+      '/api/config': { vapid_public_key: 'AA', email_notifications_available: false },
+      '/api/push/status': STATUS({ registered_here: true, total_devices: 1 }),
+      '/api/push/test': { sent: 0 },
+    })
+    renderPage()
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Send test' }))
+    expect(await screen.findByText('No test notification was delivered. Try again.')).toBeVisible()
   })
 
   it("does not claim push is on because another device has it", async () => {

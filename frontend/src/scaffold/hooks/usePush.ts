@@ -41,7 +41,7 @@ export function usePush(vapidPublicKey: string, enabled = true) {
     setIntentState(status.intent)
     setOfferDismissed(!!status.offer_dismissed)
     setPermission(platform.push.permission())
-    return status
+    return { status, registration }
   }, [supported])
 
   useEffect(() => {
@@ -49,22 +49,20 @@ export function usePush(vapidPublicKey: string, enabled = true) {
     let cancelled = false
     ;(async () => {
       try {
-        const status = await refresh()
+        const { status, registration } = await refresh()
         if (cancelled) return
 
-        // Self-heal: permission is already granted, so resubscribing needs no
-        // prompt and no gesture. This recovers a device whose subscription the
-        // server dropped or the browser rotated, which otherwise leaves push
-        // silently dead with the UI showing it as on.
+        // Reconcile an existing browser subscription if the server lost it or
+        // the browser rotated it. Permission remains granted after Disable,
+        // so permission alone cannot opt the device back in.
         if (
           !healedRef.current
-          && supported
+          && registration
           && vapidPublicKey
           && platform.push.permission() === 'granted'
           && !status.registered_here
         ) {
           healedRef.current = true
-          const registration = await platform.push.register(vapidPublicKey)
           await api.pushSubscribe(registration)
           if (!cancelled) await refresh()
         }
@@ -75,7 +73,7 @@ export function usePush(vapidPublicKey: string, enabled = true) {
       }
     })()
     return () => { cancelled = true }
-  }, [refresh, supported, vapidPublicKey, enabled])
+  }, [refresh, vapidPublicKey, enabled])
 
   const enable = useCallback(async () => {
     if (!enabled || !supported || !vapidPublicKey) return

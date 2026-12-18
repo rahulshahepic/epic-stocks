@@ -99,7 +99,7 @@ export default function Settings() {
     setPushTestResult(null)
     try {
       const { sent } = await api.pushTest()
-      setPushTestResult(sent > 0 ? 'Test notification sent!' : 'No subscriptions found — enable push first.')
+      setPushTestResult(sent > 0 ? 'Test notification sent!' : 'No test notification was delivered. Try again.')
     } catch (e: unknown) {
       setPushTestResult(e instanceof Error ? e.message : 'Failed to send test notification')
     } finally { setPushTestLoading(false) }
@@ -552,7 +552,7 @@ function SharingSection() {
       setSuccess(result.email_sent
         ? 'Invitation resent!'
         : result.short_code
-          ? `Email could not be sent. Share the new code: ${result.short_code}`
+          ? `Email could not be sent. Share this code instead: ${result.short_code}`
           : 'Email could not be sent. Revoke this invitation and send a new one.')
     } catch { setError('Could not resend the invitation. Try again.') }
   }

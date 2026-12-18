@@ -577,15 +577,18 @@ class TestAcceptanceNotification:
 
 
 def test_expired_invite_blocks_access_until_resend(client, make_client, db_session):
-    from datetime import datetime, timedelta, timezone
-    from scaffold.models import Invitation
+    from scaffold.models import Invitation, User
 
     register_user(client, "alice@test.com")
     invite = _invite(client, "bob@test.com").json()
-    row = db_session.get(Invitation, invite["id"])
-    row.expires_at = datetime.now(timezone.utc) - timedelta(days=1)
-    row.last_sent_at = row.expires_at - timedelta(days=1)
+    expire_path = f"/api/sharing/test-expire/{invite['id']}"
+    inviter = db_session.get(User, db_session.get(Invitation, invite["id"]).inviter_id)
+    inviter.provider_name = "google"
     db_session.commit()
+    assert client.post(expire_path).status_code == 404
+    inviter.provider_name = "test"
+    db_session.commit()
+    assert client.post(expire_path).status_code == 204
     old = invite["short_code"]
     info = client.get("/api/sharing/invite-info", params={"code": old}).json()
     assert not info["valid"] and "expired" in info["reason"]

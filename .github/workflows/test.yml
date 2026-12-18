@@ -373,6 +373,12 @@ jobs:
             frontend/test-results/**/tax-confirm-*.png
             frontend/test-results/**/invite-landing-*.png
             frontend/test-results/**/system-wide-notice-unsubscribe-*.png
+            frontend/test-results/**/notification-preferences-*.png
+            frontend/test-results/**/push-test-failed-*.png
+            frontend/test-results/**/received-sharing-*.png
+            frontend/test-results/**/readonly-sharing-*.png
+            frontend/test-results/**/invitation-expired-*.png
+            frontend/test-results/**/invitation-resent-*.png
           if-no-files-found: error
           retention-days: 14
 

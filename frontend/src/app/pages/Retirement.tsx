@@ -1099,7 +1099,7 @@ function RetirementAccount() {
       </div>
 
       {!vid && (showExpenses ? expenseSaveStatus : saveStatus) === 'error' && (
-        <p role="alert" className="rounded-lg border border-red-500 p-3 text-sm text-red-600">
+        <p role="alert" className="rounded-lg border border-red-500 p-3 text-sm text-red-700 dark:text-red-300">
           {showExpenses ? 'Planned expenses could not be saved.' : 'Retirement inputs could not be saved.'} {showExpenses ? expenseSaveError : saveError}{' '}
           <button type="button" className="font-semibold underline" onClick={() => {
             if (showExpenses) saveExpenses(params.plannedEvents ?? [])

@@ -150,6 +150,14 @@
       "growth-retry-light.png"
     ]
   },
+  "retirement-expenses.spec.ts": {
+    "capture_kind": "feature spec capture; verify assertions separately",
+    "pngs": [
+      "expense-funding-schedule-light-375.png",
+      "expense-save-failed-light-375.png",
+      "retirement-recalculated-comparison-light-375.png"
+    ]
+  },
   "retirement-social-security.spec.ts": {
     "capture_kind": "feature spec capture; verify assertions separately",
     "pngs": [

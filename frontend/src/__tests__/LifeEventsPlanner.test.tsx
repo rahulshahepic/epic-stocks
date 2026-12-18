@@ -56,6 +56,19 @@ describe('life event editor saves backend-compatible shapes', () => {
     expect(event.amountM).toBeGreaterThan(0.1)
   })
 
+  it('rejects a negative price and saves the corrected amount', () => {
+    const onChange = mount()
+    const price = screen.getByLabelText('Purchase price (2032 $)')
+    fireEvent.change(price, { target: { value: '-25000' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Add event' }))
+    expect(screen.getByRole('alert')).toHaveTextContent('Enter valid nonnegative costs')
+    expect(onChange).not.toHaveBeenCalled()
+
+    fireEvent.change(price, { target: { value: '25000' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Add event' }))
+    expect(onChange).toHaveBeenCalledWith([expect.objectContaining({ amountM: 0.025 })])
+  })
+
   it('shows an explicitly hypothetical Epic sale target without posting a transaction', () => {
     const event: PlannedEvent = {
       id: 'car', title: 'Future car', kind: 'vehicle', date: '2030-01-01',

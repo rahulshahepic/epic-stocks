@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { api, type ExpenseFundingOptions, type ExpenseFundingPlan } from '../../api.ts'
 import { fmt$, fmtFullDate, fmtNum, fmtPrice } from '../format.ts'
 
@@ -21,6 +21,7 @@ export default function ExpenseFunding({ expenseId, title, ready, canReview, ini
 }) {
   const panelId = useId()
   const toggleButton = useRef<HTMLButtonElement>(null)
+  const restoreFocus = useRef(false)
   const [open, setOpen] = useState(initiallyOpen)
   const [options, setOptions] = useState<ExpenseFundingOptions | null>(null)
   const [error, setError] = useState('')
@@ -39,6 +40,12 @@ export default function ExpenseFunding({ expenseId, title, ready, canReview, ini
     return () => request.abort()
   }, [expenseId, open, ready, canReview, attempt])
 
+  useLayoutEffect(() => {
+    if (open || busy || !restoreFocus.current) return
+    restoreFocus.current = false
+    toggleButton.current?.focus()
+  }, [open, busy])
+
   function toggle() {
     setOptions(null)
     setError('')
@@ -52,8 +59,8 @@ export default function ExpenseFunding({ expenseId, title, ready, canReview, ini
     try {
       onPlan(expenseId, await api.confirmExpenseFunding(expenseId, method, options.confirmation))
       setSavedNotice(method === 'epic' ? 'Tentative sale added to Sales.' : 'Savings plan saved.')
+      restoreFocus.current = true
       setOpen(false)
-      requestAnimationFrame(() => toggleButton.current?.focus())
     } catch (err) {
       setError(err instanceof Error ? err.message : 'The funding plan could not be saved.')
       setOptions(null)

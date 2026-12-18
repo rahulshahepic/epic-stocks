@@ -59,14 +59,14 @@ describe('targetRequestId', () => {
 
 describe('AiConnections deep link (#825)', () => {
   it('gives every pending request a stable anchor id', async () => {
-    render(<AiConnections onError={() => {}} />)
+    render(<AiConnections />)
     await screen.findByText('Requests from AI assistants')
     expect(document.getElementById('admin-request-7')).not.toBeNull()
   })
 
   it('scrolls to and highlights the request named by ?request=', async () => {
     window.history.pushState({}, '', '/admin?request=7#ai-connections')
-    render(<AiConnections onError={() => {}} />)
+    render(<AiConnections />)
     const el = await waitFor(() => {
       const found = document.getElementById('admin-request-7')
       expect(found).not.toBeNull()
@@ -78,13 +78,13 @@ describe('AiConnections deep link (#825)', () => {
 
   it('says so when the linked request is no longer pending', async () => {
     window.history.pushState({}, '', '/admin?request=99#ai-connections')
-    render(<AiConnections onError={() => {}} />)
+    render(<AiConnections />)
     expect(await screen.findByText(/no longer pending/)).toBeTruthy()
     expect(document.getElementById('admin-request-99')).toBeNull()
   })
 
   it('does not highlight when arrived at without a request id', async () => {
-    render(<AiConnections onError={() => {}} />)
+    render(<AiConnections />)
     const el = await waitFor(() => {
       const found = document.getElementById('admin-request-7')
       expect(found).not.toBeNull()

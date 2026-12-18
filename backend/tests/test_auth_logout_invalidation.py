@@ -469,30 +469,38 @@ def live_server(request, tmp_path):
     }
     env.pop("DOMAIN", None)
     engine = create_engine(url)
-    if request.param == "postgresql":
-        subprocess.run(
-            [sys.executable, "-m", "alembic", "upgrade", "head"],
-            cwd=backend_dir, env=env, check=True,
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    try:
+        if request.param == "postgresql":
+            subprocess.run(
+                [sys.executable, "-m", "alembic", "upgrade", "head"],
+                cwd=backend_dir, env=env, check=True,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
+        else:
+            Base.metadata.drop_all(engine)
+            Base.metadata.create_all(engine)
+        seed = subprocess.run(
+            [sys.executable, "-c", (
+                "from database import SessionLocal\n"
+                "from scaffold.crypto import initialize_master_key\n"
+                "from scaffold.models import User\n"
+                "db = SessionLocal()\n"
+                "initialize_master_key(db)\n"
+                "owner = User(email='live@test.com', name='Live',"
+                " provider_name='test', google_id='live-owner')\n"
+                "db.add(owner)\n"
+                "db.commit()\n"
+                "print(owner.id)\n"
+            )],
+            cwd=backend_dir, env=env, check=True, capture_output=True, text=True,
         )
-    else:
+    except Exception:
         Base.metadata.drop_all(engine)
-        Base.metadata.create_all(engine)
-    seed = subprocess.run(
-        [sys.executable, "-c", (
-            "from database import SessionLocal\n"
-            "from scaffold.crypto import initialize_master_key\n"
-            "from scaffold.models import User\n"
-            "db = SessionLocal()\n"
-            "initialize_master_key(db)\n"
-            "owner = User(email='live@test.com', name='Live',"
-            " provider_name='test', google_id='live-owner')\n"
-            "db.add(owner)\n"
-            "db.commit()\n"
-            "print(owner.id)\n"
-        )],
-        cwd=backend_dir, env=env, check=True, capture_output=True, text=True,
-    )
+        if request.param == "postgresql":
+            with engine.begin() as conn:
+                conn.execute(text("DROP TABLE IF EXISTS alembic_version"))
+        engine.dispose()
+        raise
     owner_id = int(seed.stdout.strip().splitlines()[-1])
     factory = sessionmaker(bind=engine)
     with socket.socket() as sock:

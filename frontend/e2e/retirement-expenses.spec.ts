@@ -145,6 +145,7 @@ for (const [theme, width] of [['light', 375], ['dark', 375], ['light', 1280], ['
 
     await planner.getByRole('button', { name: 'Compare retirement with these events' }).press('Enter')
     await expect(page.getByText('Typical ending wealth', { exact: true })).toBeVisible()
+    await expect(page.getByText('All inputs saved', { exact: true })).toBeVisible()
     const baseline = await savedPlan(page)
     await page.getByRole('button', { name: 'Compare retiring one year later' }).press('Enter')
     const comparison = page.locator('#retirement-comparison')
@@ -227,6 +228,7 @@ for (const [theme, width] of [['light', 375], ['dark', 1280]] as const) {
     await run.press('Enter')
     await expect(page.getByRole('status').filter({ hasText: 'Inputs changed. Re-run' })).toHaveCount(0)
     await expect(page.getByText('Typical ending wealth', { exact: true })).toBeVisible()
+    await expect(page.getByText('All inputs saved', { exact: true })).toBeVisible()
     const baseline = await savedPlan(page)
     const compare = page.getByRole('button', { name: 'Compare retiring one year later' })
     await compare.press('Enter')

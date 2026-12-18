@@ -284,3 +284,34 @@ def test_manage_http_preview_confirm_and_rejections(client, db_session, monkeypa
     replay = client.post(f'/api/admin/test-users/{test_user_id}/manage',
                          json={'action': 'reset', 'confirm': body['confirm']})
     assert replay.status_code == 400
+
+
+def _test_user_login_attempt(client, login, password):
+    page = client.get('/test-user-login')
+    csrf = page.text.split('name="csrf" value="')[1].split('"')[0]
+    return client.post('/test-user-login', data={'login': login, 'password': password, 'csrf': csrf}, follow_redirects=False)
+
+
+def test_expired_and_revoked_test_user_logins_match_the_wrong_password_refusal(client, db_session):
+    info, raw = provision(db_session, scenario='empty')
+    wrong = _test_user_login_attempt(client, info['login'], 'not-the-password')
+    assert wrong.status_code == 401
+    assert wrong.json()['detail'] == 'Test user credentials are invalid or expired'
+
+    row = db_session.get(InternalTestAccount, info['id'])
+    row.expires_at = test_users.now() - timedelta(seconds=1)
+    db_session.commit()
+    expired = _test_user_login_attempt(client, info['login'], raw)
+    assert expired.status_code == 401
+    # Byte-identical to the wrong-password answer: the door does not
+    # disclose that this credential exists but has lapsed.
+    assert expired.text == wrong.text
+    assert 'session=' not in (expired.headers.get('set-cookie') or '')
+
+    row.expires_at = test_users.now() + timedelta(days=1)
+    row.revoked_at = test_users.now()
+    db_session.commit()
+    revoked = _test_user_login_attempt(client, info['login'], raw)
+    assert revoked.status_code == 401
+    assert revoked.text == wrong.text
+    assert 'session=' not in (revoked.headers.get('set-cookie') or '')

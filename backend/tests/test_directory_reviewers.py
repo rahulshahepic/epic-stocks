@@ -455,3 +455,34 @@ def test_expired_reviewer_mcp_preserves_oauth_discovery_challenge(client, db_ses
     response = rpc(client, tokens['access_token'], 'get_dashboard')
     assert response.status_code == 401
     assert 'resource_metadata=' in response.headers['www-authenticate']
+
+
+def _login_attempt(client, login, password):
+    page = client.get('/reviewer-login')
+    csrf = page.text.split('name="csrf" value="')[1].split('"')[0]
+    return client.post('/reviewer-login', data={'login': login, 'password': password, 'csrf': csrf}, follow_redirects=False)
+
+
+def test_expired_and_revoked_reviewer_logins_match_the_wrong_password_refusal(client, db_session):
+    info, raw = provision(db_session, scenario='empty')
+    wrong = _login_attempt(client, info['login'], 'not-the-password')
+    assert wrong.status_code == 401
+    assert wrong.json()['detail'] == 'Reviewer credentials are invalid or expired'
+
+    row = db_session.get(ReviewerAccount, info['id'])
+    row.expires_at = reviewers.now() - timedelta(seconds=1)
+    db_session.commit()
+    expired = _login_attempt(client, info['login'], raw)
+    assert expired.status_code == 401
+    # Byte-identical to the wrong-password answer: the door does not
+    # disclose that this credential exists but has lapsed.
+    assert expired.text == wrong.text
+    assert 'session=' not in (expired.headers.get('set-cookie') or '')
+
+    row.expires_at = reviewers.now() + timedelta(days=1)
+    row.revoked_at = reviewers.now()
+    db_session.commit()
+    revoked = _login_attempt(client, info['login'], raw)
+    assert revoked.status_code == 401
+    assert revoked.text == wrong.text
+    assert 'session=' not in (revoked.headers.get('set-cookie') or '')

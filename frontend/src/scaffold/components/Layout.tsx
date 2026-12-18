@@ -15,6 +15,7 @@ import TaskOutcome from '../../app/components/TaskOutcome.tsx'
 
 export default function Layout() {
   const { logout } = useAuth()
+  const [signOutError, setSignOutError] = useState('')
   const me = useMe()
   const maintenance = useMaintenance()
   const config = useConfig()
@@ -161,6 +162,7 @@ export default function Layout() {
       }}>Skip to main content</a>
       <div ref={chromeRef} className="sticky top-0 z-40 bg-cs-surface/90 pt-[env(safe-area-inset-top)] backdrop-blur supports-[backdrop-filter]:bg-cs-surface/75">
         {staging && <div role="status" className="flex items-center justify-center gap-2 bg-amber-100 px-4 py-1.5 text-xs font-semibold text-amber-950 dark:bg-amber-950 dark:text-amber-100">Staging environment — fictional test data</div>}
+        {signOutError && <div role="alert" className="flex items-center justify-center gap-2 bg-red-100 px-4 py-1.5 text-xs font-medium text-red-900 dark:bg-red-950 dark:text-red-100">{signOutError}</div>}
         {maintenance && <div className="flex items-center justify-center gap-2 bg-amber-400 px-4 py-1.5 text-xs font-medium text-amber-950"><span className="h-2 w-2 animate-pulse rounded-full bg-amber-800" />Maintenance in progress — financial data is temporarily unavailable</div>}
         {viewing && <div className="flex items-center justify-center gap-2 bg-blue-100 px-4 py-1.5 text-xs font-medium text-blue-900 dark:bg-blue-900/30 dark:text-blue-300">Viewing {viewing.name}&rsquo;s data (read-only)<button onClick={clearViewing} className="ml-2 rounded bg-blue-200 px-2 py-0.5 text-xs font-medium hover:bg-blue-300 dark:bg-blue-800 dark:hover:bg-blue-700">Back to my data</button></div>}
         <header className="border-b border-cs-border">
@@ -172,7 +174,7 @@ export default function Layout() {
             <div className="flex min-w-0 shrink items-center gap-2">
               {sharedAccounts.length > 0 && <select value={viewing?.invitationId ?? ''} onChange={e => { const val = e.target.value; if (!val) clearViewing(); else { const acct = sharedAccounts.find(a => a.invitation_id === Number(val)); if (acct) setViewing(acct.invitation_id, acct.inviter_name) } }} className="min-w-0 max-w-[6.5rem] shrink rounded border border-cs-border-strong bg-cs-surface px-2 py-1 text-xs text-cs-text" aria-label="Switch between your data and shared accounts"><option value="">My Data</option>{sharedAccounts.map(a => <option key={a.invitation_id} value={a.invitation_id}>{a.inviter_name}&rsquo;s Data</option>)}</select>}
               {me && <span className="min-w-0 break-words text-xs text-cs-muted">{me.name || me.email}</span>}
-              <button onClick={logout} aria-label="Sign out of your account" className="shrink-0 whitespace-nowrap text-xs text-cs-text-2 hover:text-cs-text">Sign Out</button>
+              <button onClick={() => { setSignOutError(''); void logout().catch(() => setSignOutError('Could not sign out. You are still signed in — try again.')) }} aria-label="Sign out of your account" className="shrink-0 whitespace-nowrap text-xs text-cs-text-2 hover:text-cs-text">Sign Out</button>
             </div>
           </div>
           <nav aria-label="Main navigation" className="mx-auto hidden w-full max-w-[90rem] gap-1 px-6 pb-2.5 lg:px-8 md:flex">

@@ -258,22 +258,33 @@ test('a provider sign-in that fails to start is announced and the button recover
 })
 
 test('the auth callback error screens are announced, axe-clean and link back to sign-in', async ({ page }) => {
+  const axe = async () => (await new AxeBuilder({ page })
+    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()).violations
+
   // An IdP error is shown verbatim, without any exchange attempt.
   await page.goto('/auth/callback?error=access_denied&error_description=The%20user%20denied%20access')
   await expect(page.getByRole('alert')).toContainText('The user denied access')
   await expect(page.getByRole('link', { name: 'Back to sign-in' })).toBeVisible()
-  expect((await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()).violations).toEqual([])
+  expect(await axe()).toEqual([])
+  // The same screen in the dark theme.
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await page.reload()
+  await expect(page.getByRole('alert')).toContainText('The user denied access')
+  expect(await axe()).toEqual([])
+  await page.emulateMedia({ colorScheme: 'light' })
 
   // A callback with no code at all names the missing code.
   await page.goto('/auth/callback')
   await expect(page.getByRole('alert')).toContainText('No authorization code received.')
   await expect(page.getByRole('link', { name: 'Back to sign-in' })).toBeVisible()
+  expect(await axe()).toEqual([])
 
   // A code whose state matches nothing stashed is refused as a
   // possible CSRF attempt, and no session is established.
   await page.goto('/auth/callback?code=fixture&state=not-the-stashed-state')
   await expect(page.getByRole('alert')).toContainText('Invalid state')
   await expect(page.getByRole('link', { name: 'Back to sign-in' })).toBeVisible()
+  expect(await axe()).toEqual([])
   const me = await page.request.get(`${API_BASE}/api/me`)
   expect(me.status()).toBe(401)
 })

@@ -5,6 +5,7 @@ from urllib.parse import urlparse
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from database import get_db
@@ -216,8 +217,74 @@ def auth_callback(body: CallbackRequest, request: Request, response: Response, d
 
 
 @router.post("/logout")
-def logout(response: Response):
-    """Clear the session cookie."""
+def logout(request: Request, response: Response, db: Session = Depends(get_db)):
+    """Clear the session cookie, and invalidate the presented session
+    lineage server-side. The clear alone is not authoritative: a
+    refresh in flight in another tab of this browser can rewrite the
+    shared cookie after it, and a tab opened mid-sign-out can start
+    one. With the lineage recorded, any later presentation of this
+    session is refused until its absolute expiry. Other sessions of
+    the same user (other devices) are unaffected. A request without
+    a readable session simply clears; a request whose invalidation
+    cannot be committed fails with a 500 and clears nothing, so the
+    caller keeps its live session and can retry."""
+    from scaffold.auth import _decode_token, _token_from_request, invalidate_session_lineage, session_lineage, token_type, TOKEN_TYPE_SESSION, ABSOLUTE_SESSION_HOURS
+    token = _token_from_request(request)
+    lineage = None
+    user_id = None
+    ceiling = None
+    if token:
+        try:
+            payload = _decode_token(token)
+        except Exception:
+            payload = None
+        if payload is not None and token_type(payload) == TOKEN_TYPE_SESSION and "review_pair" not in payload:
+            lineage = session_lineage(payload)
+            if lineage is not None:
+                user_id = int(payload["sub"])
+                siat = int(payload.get("siat", 0))
+                # The lineage can be presented until the session's
+                # absolute ceiling (or this token's own expiry when
+                # it carries no siat).
+                ceiling = siat + ABSOLUTE_SESSION_HOURS * 3600 if siat else int(payload["exp"])
+    if lineage is not None:
+        # The account behind a signed token may already be gone:
+        # its sessions die with it, so there is nothing to record
+        # and the sign-out simply completes. (Checked explicitly so
+        # the behavior does not depend on the database enforcing
+        # the foreign key.)
+        from scaffold.models import User as UserModel
+        if db.get(UserModel, user_id) is None:
+            lineage = None
+    if lineage is not None:
+        # A real session's sign-out is only complete once the
+        # invalidation is committed. A failure here must not be
+        # masked as success: the caller keeps its (still valid)
+        # session and can retry, rather than being told it signed
+        # out while its cookie can still be rewritten back to life.
+        try:
+            invalidate_session_lineage(
+                db, user_id, lineage,
+                datetime.fromtimestamp(ceiling, tz=timezone.utc),
+            )
+        except IntegrityError:
+            db.rollback()
+            # The account was erased between the check above and
+            # the write: same conclusion — nothing left to
+            # invalidate. Any other integrity failure is a real
+            # persistence failure, handled below.
+            from scaffold.models import User as UserModel
+            if db.get(UserModel, user_id) is not None:
+                raise HTTPException(
+                    status_code=500,
+                    detail="Sign-out could not be completed. Please try again.",
+                ) from None
+        except Exception:
+            db.rollback()
+            raise HTTPException(
+                status_code=500,
+                detail="Sign-out could not be completed. Please try again.",
+            ) from None
     clear_session_cookies(response)
     return {"ok": True}
 
@@ -231,22 +298,23 @@ def refresh(request: Request, response: Response, user: User = Depends(get_curre
 
     siat (session-issued-at) is carried forward unchanged so the absolute
     session ceiling is enforced regardless of how many times the token is refreshed.
+
+    Everything about the presented session — its lineage, its
+    absolute start, and whether it is a fixed-duration review-pair
+    cookie — comes from the single decode authentication already
+    performed (request.state), never from a second decode here: a
+    second read could disagree with the validated one, and a failed
+    one would silently mint a different lineage.
     """
-    from scaffold.auth import _decode_token, _token_from_request
-    existing_siat = None
-    try:
-        token = _token_from_request(request)
-        if token:
-            payload = _decode_token(token)
-            # A paired review cookie has a fixed short lifetime and live grant
-            # check. Never turn it into an ordinary sliding session.
-            if "review_pair" in payload:
-                return {"ok": True}
-            existing_siat = int(payload.get("siat", 0)) or None
-    except Exception:
-        pass
+    # A paired review cookie has a fixed short lifetime and live grant
+    # check. Never turn it into an ordinary sliding session.
+    if getattr(request.state, "session_review_pair", False):
+        return {"ok": True}
     set_session_cookies(response, create_token(
-        user.id, user.session_version, siat=existing_siat, verified_email=request.state.verified_email,
+        user.id, user.session_version,
+        siat=getattr(request.state, "session_siat", None),
+        sid=getattr(request.state, "session_lineage", None),
+        verified_email=request.state.verified_email,
     ))
     return {"ok": True}
 

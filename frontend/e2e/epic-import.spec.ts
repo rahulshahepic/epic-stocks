@@ -10,6 +10,9 @@ import zlib from 'zlib'
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const CSV = path.resolve(__dirname, '../../test_data/epic_share_summary.csv')
 const PDF = path.resolve(__dirname, '../../test_data/epic_loan_statement.pdf')
+/** The fixture statement minus loan 100002, its figures removed from the
+ * subtotal and totals so the statement still reconciles with itself. */
+const PDF_MISSING_LOAN = path.resolve(__dirname, '../../test_data/epic_loan_statement_missing_loan.pdf')
 // Same origin derivation as e2e/helpers.ts: CI serves the app and the API
 // from one origin (E2E_BASE_URL/E2E_API_URL on 127.0.0.1:8000); the local
 // harness splits them (Vite on 5173 proxying /api to the backend).
@@ -338,6 +341,42 @@ test.describe('Epic file import (browser)', () => {
     await expect(page.getByText('Nothing to change — your account already matches these files.')).toBeVisible({ timeout: 20_000 })
     await expectPersisted(page, FULL)
     await expectGeneratedSales(page, ALL_LOAN_NUMBERS)
+  })
+
+  test('a re-import whose statement omits a loan offers its removal, unselected', async ({ page }, info) => {
+    await loginAs(page, `epic-loanoffer-${info.retry}-${Date.now()}@e2e.test`, 'Epic Loan Offer')
+    await readFixtureFiles(page)
+    await reachConfirm(page)
+    await page.getByRole('button', { name: `Save ${EXPECTED.changes} changes` }).click()
+    await expectPersisted(page, FULL)
+    await expectGeneratedSales(page, ALL_LOAN_NUMBERS)
+
+    // The same workbook with a statement that no longer lists loan
+    // 100002: the review offers that loan's removal — and nothing
+    // else. The offer is not preselected, and the account is untouched
+    // until the person accepts it.
+    await navigateTo(page, 'Import')
+    await page.getByLabel(/Data for Stock Workbook/).setInputFiles(CSV)
+    await page.getByLabel('Stock Loan Statement (.pdf)', { exact: true }).setInputFiles(PDF_MISSING_LOAN)
+    await page.getByRole('button', { name: 'Read my files', exact: true }).click()
+    await expect(page.getByRole('heading', { name: 'What we found' })).toBeVisible({ timeout: 20_000 })
+    await expect(page.getByText(/1 removed loan/)).toBeVisible()
+    await page.getByText('Review individual records').click()
+    const offer = page.locator('label').filter({ hasText: 'loan 100002' })
+    await expect(offer.getByRole('checkbox')).not.toBeChecked()
+    await expectPersisted(page, FULL)
+
+    // Accepting the offer removes exactly that loan and its generated
+    // payoff sale.
+    await offer.getByRole('checkbox').check()
+    await reachConfirm(page)
+    await page.getByRole('button', { name: 'Save 1 change' }).click()
+    await expectPersisted(page, {
+      grants: EXPECTED_GRANT_ROWS,
+      loans: EXPECTED_LOAN_ROWS.filter(l => l.loan_number !== '100002'),
+      prices: EXPECTED_PRICE_ROWS, sales: [],
+    })
+    await expectGeneratedSales(page, ALL_LOAN_NUMBERS.filter(n => n !== '100002'))
   })
 
   test('shares that left a grant are asked about, and leaving them unanswered invents no sale', async ({ page }, info) => {
@@ -861,6 +900,77 @@ test.describe('Epic file import (browser)', () => {
     await expectGeneratedSales(page, ALL_LOAN_NUMBERS, [9000])
     // The generated sales survive the correction row for row.
     expect((await persisted(page)).sales).toEqual(before.sales)
+  })
+
+  test('the workbook alone saves its grants and prices, and invents no loans', async ({ page }, info) => {
+    await loginAs(page, `epic-csvonly-${info.retry}-${Date.now()}@e2e.test`, 'Epic CSV Only')
+    await page.goto('/')
+    await expect(page.getByRole('heading', { name: 'Get your stock in' })).toBeVisible()
+    // The guide promises either file can be uploaded alone. With no
+    // statement there is nothing to attach loans to, so the review
+    // offers exactly the workbook's own rows: 8 grants and 3 prices.
+    await page.getByLabel(/Data for Stock Workbook/).setInputFiles(CSV)
+    await page.getByRole('button', { name: 'Read my files', exact: true }).click()
+    await expect(page.getByRole('heading', { name: 'What we found' })).toBeVisible({ timeout: 20_000 })
+    await expect(page.getByText(/8 new grants/)).toBeVisible()
+    await reachConfirm(page)
+    await page.getByRole('button', { name: 'Save 11 changes', exact: true }).click()
+    await expectPersisted(page, {
+      grants: EXPECTED_GRANT_ROWS, loans: [], prices: EXPECTED_PRICE_ROWS, sales: [],
+    })
+    // No loans were saved, so no payoff sales are generated either.
+    await expectGeneratedSales(page, [])
+  })
+
+  test('a statement alone is stopped, and nothing is saved', async ({ page }, info) => {
+    await loginAs(page, `epic-pdfonly-${info.retry}-${Date.now()}@e2e.test`, 'Epic PDF Only')
+    await page.goto('/')
+    await expect(page.getByRole('heading', { name: 'Get your stock in' })).toBeVisible()
+    // A statement can be previewed alone, but its loans attach to
+    // grants from the workbook: with no workbook the import stops
+    // before saving and says why, by name.
+    await page.getByLabel('Stock Loan Statement (.pdf)', { exact: true }).setInputFiles(PDF)
+    await page.getByRole('button', { name: 'Read my files', exact: true }).click()
+    await expect(page.getByText('Import stopped before saving any changes.')).toBeVisible({ timeout: 20_000 })
+    // The reason shown is the statement's own totals failing to
+    // verify: with no grants read, none of its loans could be
+    // derived, so its printed subtotals add up to nothing.
+    await expect(page.getByText(/couldn’t verify the totals in your document/)).toBeVisible()
+    await expect(page.getByText(/The statement's own subtotal for 2029 is 545,000\.00/)).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Review and save' })).toBeHidden()
+    expect(await persisted(page)).toEqual(EMPTY)
+  })
+
+  test('a blocked read on a populated account leaves every saved row standing', async ({ page }, info) => {
+    await loginAs(page, `epic-blocked-full-${info.retry}-${Date.now()}@e2e.test`, 'Epic Blocked Full')
+    // Seed the full fixture through the API path the UI uses.
+    const analyze = await page.request.post(`${API}/api/epic-import/analyze`, {
+      multipart: {
+        share_csv: { name: 'epic_share_summary.csv', mimeType: 'text/csv', buffer: fs.readFileSync(CSV) },
+        statement_pdf: { name: 'epic_loan_statement.pdf', mimeType: 'application/pdf', buffer: fs.readFileSync(PDF) },
+      },
+    })
+    expect(analyze.ok(), `analyze → ${analyze.status()}`).toBeTruthy()
+    const changes = (await analyze.json()).changes
+    const preview = await (await page.request.post(`${API}/api/changes/preview`, { data: { changes } })).json()
+    const applied = await page.request.post(`${API}/api/changes/apply`, { data: { changes, confirm: preview.confirm } })
+    expect(applied.ok(), `apply → ${applied.status()}`).toBeTruthy()
+    await expectPersisted(page, FULL)
+    const before = await persisted(page)
+    expect(before.sales.length).toBe(9)
+
+    // The renamed-column workbook blocks the read. On a populated
+    // account the rejection must leave every saved row exactly as it
+    // was — the blocked tests on empty accounts cannot prove that.
+    const renamed = fs.readFileSync(CSV, 'utf8').replace('Cost Basis of Shares', 'Total Cost Basis')
+    const renamedPath = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'epic-blocked-')), 'shares.csv')
+    fs.writeFileSync(renamedPath, renamed)
+    await navigateTo(page, 'Import')
+    await page.getByLabel(/Data for Stock Workbook/).setInputFiles(renamedPath)
+    await page.getByLabel('Stock Loan Statement (.pdf)', { exact: true }).setInputFiles(PDF)
+    await page.getByRole('button', { name: 'Read my files', exact: true }).click()
+    await expect(page.getByText('Import stopped before saving any changes.')).toBeVisible({ timeout: 20_000 })
+    expect(await persisted(page)).toEqual(before)
   })
 })
 

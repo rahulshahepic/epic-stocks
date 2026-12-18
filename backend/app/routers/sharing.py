@@ -1,5 +1,6 @@
 """Invitation & sharing endpoints — invite users by email, accept invites, view shared data."""
 import logging
+import os
 import secrets
 from datetime import date, datetime, timedelta, timezone
 
@@ -29,6 +30,24 @@ INVITE_DAILY_LIMIT = 10
 _INVITE_WINDOW = timedelta(hours=24)
 # Namespace for the per-user advisory lock; xor'd with the user id.
 _INVITE_LOCK_NS = 0x1E5E4D00
+
+
+if os.getenv("E2E_TEST") == "1":
+    @router.post("/test-expire/{invitation_id}", status_code=204, include_in_schema=False)
+    def expire_e2e_invitation(
+        invitation_id: int,
+        user: User = Depends(get_current_user),
+        db: Session = Depends(get_db),
+    ):
+        """Age a test user's pending invitation past expiry and resend cooldown."""
+        invitation = db.query(Invitation).filter_by(
+            id=invitation_id, inviter_id=user.id, status="pending",
+        ).one_or_none()
+        if user.provider_name != "test" or invitation is None:
+            raise HTTPException(404, "Invitation not found")
+        invitation.expires_at = datetime.now(timezone.utc) - timedelta(days=1)
+        invitation.last_sent_at = invitation.expires_at - timedelta(days=INVITE_EXPIRY_DAYS)
+        db.commit()
 
 
 def _reserve_invite_send(db: Session, user_id: int) -> None:

@@ -64,6 +64,20 @@ function renderPage(hash = '#notifications') {
 }
 
 describe('Settings', () => {
+  it('shows the existing invitation code when resending without email delivery', async () => {
+    const invite = { id: 12, status: 'pending', short_code: 'ABCD-EFGH', invitee_email: 'reader@example.com' }
+    mockFetch({
+      '/api/sharing/sent': [invite],
+      '/api/sharing/received': [],
+      '/api/sharing/invite/12/resend': { ...invite, email_sent: false },
+    })
+    renderPage('#sharing')
+
+    await userEvent.click(await screen.findByRole('button', { name: /^resend$/ }))
+
+    expect(await screen.findByText('Email could not be sent. Share this code instead: ABCD-EFGH')).toHaveAttribute('role', 'status')
+  })
+
   it('opens one category at a time and returns to the list', async () => {
     mockFetch({ '/api/config': { ai_connections: true } })
     renderPage('')

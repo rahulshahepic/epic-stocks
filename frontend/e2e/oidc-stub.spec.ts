@@ -9,18 +9,29 @@ import { test, expect } from '@playwright/test'
 const BASE = process.env.E2E_BASE_URL ?? 'http://localhost:5173'
 const API = process.env.E2E_API_URL ?? BASE
 
-async function startStubSignIn(
+/** The provider half of the journey, starting from the app's login
+ *  page already on screen: choose the stub provider, complete its
+ *  authorize form, and submit. */
+async function providerSignIn(
   page: import('@playwright/test').Page,
   email: string,
-  options: { startPath?: string, fault?: string } = {},
+  options: { fault?: string } = {},
 ) {
-  await page.goto(`${BASE}${options.startPath ?? '/login'}`)
   await page.getByRole('button', { name: 'Sign in with Stub IdP' }).click()
   // The browser leaves the app for the stub's authorize page.
   await expect(page.getByRole('heading', { name: 'Stub identity provider' })).toBeVisible({ timeout: 15_000 })
   await page.getByLabel(/Email/).fill(email)
   if (options.fault) await page.getByLabel(/Fault/).selectOption(options.fault)
   await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+}
+
+async function startStubSignIn(
+  page: import('@playwright/test').Page,
+  email: string,
+  options: { startPath?: string, fault?: string } = {},
+) {
+  await page.goto(`${BASE}${options.startPath ?? '/login'}`)
+  await providerSignIn(page, email, options)
 }
 
 async function signInThroughStub(
@@ -52,7 +63,20 @@ test.describe('OIDC sign-in through the stub provider (browser)', () => {
     const out = await page.request.post(`${API}/api/auth/logout`)
     expect(out.ok(), `logout → ${out.status()}`).toBeTruthy()
     expect((await page.request.get(`${API}/api/me`)).status()).toBe(401)
-    const second = await signInThroughStub(page, 'stub-return@example.test')
+    // The still-open signed-in shell notices its dead session and
+    // sends the browser to sign-in itself. Wait for that handoff
+    // rather than racing it with a goto: in the Compose runner the
+    // app's redirect aborted the test's goto('/login') on both
+    // attempts. If the shell has not reacted, navigate directly.
+    const handedOff = await page.waitForURL(url => url.pathname === '/login', { timeout: 10_000 })
+      .then(() => true, () => false)
+    if (!handedOff) await page.goto(`${BASE}/login`).catch(() => {})
+    await expect(page.getByRole('button', { name: 'Sign in with Stub IdP' })).toBeVisible({ timeout: 15_000 })
+    await providerSignIn(page, 'stub-return@example.test')
+    await expect(page).not.toHaveURL(/auth\/callback/, { timeout: 15_000 })
+    const secondResponse = await page.request.get(`${API}/api/me`)
+    expect(secondResponse.ok(), `GET /api/me → ${secondResponse.status()}`).toBeTruthy()
+    const second = await secondResponse.json() as { id: number }
     expect(second.id).toBe(first.id)
   })
 

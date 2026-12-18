@@ -309,17 +309,22 @@ def isolated_auth_db(request, tmp_path):
         def _fk_on(dbapi_conn, _record):
             dbapi_conn.execute("PRAGMA foreign_keys=ON")
 
-    tables = [User.__table__, InvalidatedSession.__table__]
-    Base.metadata.drop_all(engine, tables=tables)
-    Base.metadata.create_all(engine, tables=tables)
+    # The full schema: provisioning a user initializes the master
+    # key in system_settings, so a two-table schema cannot seed one
+    # (the PostgreSQL CI run proved it). Same shape as
+    # test_mcp_test_account_concurrency's fixture.
+    from scaffold.crypto import initialize_master_key
+    Base.metadata.drop_all(engine)
+    Base.metadata.create_all(engine)
     factory = sessionmaker(bind=engine)
     with factory() as db:
+        initialize_master_key(db)
         owner = User(email="isolated@test.com", name="Isolated", provider_name="test", google_id="isolated-owner")
         db.add(owner)
         db.commit()
         owner_id = owner.id
     yield factory, owner_id
-    Base.metadata.drop_all(engine, tables=tables)
+    Base.metadata.drop_all(engine)
     engine.dispose()
 
 
@@ -365,8 +370,7 @@ def test_erasing_the_account_erases_its_invalidations(isolated_auth_db):
         )
     with factory() as db:
         # A Core delete, so the database's own FK cascade does the
-        # work (an ORM delete would walk relationships whose tables
-        # this isolated schema does not create).
+        # work rather than the ORM's relationship cascade.
         from sqlalchemy import delete
         db.execute(delete(User).where(User.id == owner_id))
         db.commit()
@@ -444,9 +448,8 @@ def live_server(request, tmp_path):
     else:
         url = f"sqlite:///{tmp_path}/live.db"
     engine = create_engine(url)
-    tables = [User.__table__, InvalidatedSession.__table__]
-    Base.metadata.drop_all(engine, tables=tables)
-    Base.metadata.create_all(engine, tables=tables)
+    Base.metadata.drop_all(engine)
+    Base.metadata.create_all(engine)
     factory = sessionmaker(bind=engine)
     with factory() as db:
         owner = User(email="live@test.com", name="Live",
@@ -495,7 +498,7 @@ def live_server(request, tmp_path):
             proc.wait(timeout=10)
         except Exception:
             proc.kill()
-        Base.metadata.drop_all(engine, tables=tables)
+        Base.metadata.drop_all(engine)
         engine.dispose()
 
 

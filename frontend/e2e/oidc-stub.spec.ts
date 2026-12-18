@@ -94,7 +94,8 @@ test.describe('OIDC sign-in through the stub provider (browser)', () => {
       const inFlight = new Promise<void>((resolve) => { refreshInFlight = resolve })
       let logoutArrived!: () => void
       const logoutSeen = new Promise<void>((resolve) => { logoutArrived = resolve })
-      const order: string[] = []
+      let refreshSettled!: () => void
+      const refreshDone = new Promise<void>((resolve) => { refreshSettled = resolve })
       let heldReissuance = false
       await page.route('**/api/auth/refresh', async (route) => {
         const response = await route.fetch()
@@ -106,11 +107,14 @@ test.describe('OIDC sign-in through the stub provider (browser)', () => {
         heldReissuance = response.status() === 200 && /(?:^|, )session=/.test(setCookie)
         refreshInFlight()
         await gate
-        order.push('refresh-delivered')
-        await route.fulfill({ response })
+        // Sign-out cancels the in-flight refresh, so by the time the
+        // gate opens the request is usually already dead and there
+        // is nothing to deliver to. On code without the barrier the
+        // request is alive and this delivery is the resurrection.
+        await route.fulfill({ response }).catch(() => {})
+        refreshSettled()
       })
       await page.route('**/api/auth/logout', async (route) => {
-        order.push('logout-sent')
         logoutArrived()
         await route.continue()
       })
@@ -122,21 +126,16 @@ test.describe('OIDC sign-in through the stub provider (browser)', () => {
       expect(heldReissuance).toBe(true)
 
       await page.getByRole('button', { name: 'Sign out of your account' }).click()
-      // While the refresh is held, the logout request must not be
-      // sent at all: sign-out owns the refresh lifecycle. (On the
-      // pre-barrier code the logout is sent immediately and this
-      // race resolves the other way.)
-      const sentWhileHeld = await Promise.race([
-        logoutSeen.then(() => true),
-        new Promise<false>((resolve) => { setTimeout(() => resolve(false), 3_000) }),
-      ])
-      expect(sentWhileHeld).toBe(false)
+      // The logout request goes out (sign-out cancels the in-flight
+      // refresh rather than waiting for it). The instant it does,
+      // deliver the held re-issuing response — while the document
+      // that issued the refresh is still alive, so a cookie it
+      // carries can still land in the jar. That is the resurrection
+      // window; on code without the barrier it restores the session.
+      await logoutSeen
       release()
-
+      await refreshDone
       await expect(page).toHaveURL(/\/login/, { timeout: 15_000 })
-      // The refresh was delivered before the logout was sent: the
-      // clearing is the last word.
-      expect(order).toEqual(['refresh-delivered', 'logout-sent'])
       await expect.poll(async () => (await context.cookies()).find(c => c.name === 'session'),
         { timeout: 10_000 }).toBeUndefined()
       await expect.poll(async () => (await context.cookies()).find(c => c.name === 'auth_hint'),

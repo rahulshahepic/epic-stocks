@@ -43,7 +43,7 @@ describe('AI usage table', () => {
       tools: [], calls_24h: 1, calls_7d: 3, calls_30d: 5,
       errors_7d: 0, denied_7d: 0, audit_rows: 5,
     })
-    render(<AiConnections onError={() => {}} />)
+    render(<AiConnections />)
     const region = await screen.findByRole('region', { name: 'AI connection usage by account' })
     expect(region).toHaveAttribute('tabindex', '0')
     expect(region).toContainElement(screen.getByRole('table'))
@@ -54,7 +54,7 @@ describe('AI usage table', () => {
 describe('AiConnections requester attribution (#826)', () => {
   it('shows the server-recorded connection and the authorizing account', async () => {
     vi.spyOn(api, 'adminGetMcp').mockResolvedValue(settingsWith(BASE))
-    render(<AiConnections onError={() => {}} />)
+    render(<AiConnections />)
     const text = await screen.findByText(/server-recorded as/)
     expect(text.textContent).toContain('ChatGPT diagnostics')
     expect(text.textContent).toContain('admin@example.com')
@@ -66,7 +66,7 @@ describe('AiConnections requester attribution (#826)', () => {
     vi.spyOn(api, 'adminGetMcp').mockResolvedValue(settingsWith({
       ...BASE, client_name: 'Definitely The Real Claude', filed_by_client: 'Unknown app',
     }))
-    render(<AiConnections onError={() => {}} />)
+    render(<AiConnections />)
     const text = await screen.findByText(/claims the name/)
     expect(text.textContent).toContain('Definitely The Real Claude')
     expect(text.textContent).toContain('unverified')
@@ -76,7 +76,7 @@ describe('AiConnections requester attribution (#826)', () => {
     vi.spyOn(api, 'adminGetMcp').mockResolvedValue(settingsWith({
       ...BASE, filed_by_client: null, filed_by_account: null, filed_connection_active: false,
     }))
-    render(<AiConnections onError={() => {}} />)
+    render(<AiConnections />)
     expect(await screen.findByText(/no longer active/)).toBeTruthy()
   })
 })

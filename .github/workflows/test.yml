@@ -384,6 +384,7 @@ jobs:
           path: |
             frontend/test-results/**/loan-payoff-*.png
             frontend/test-results/**/admin-report-retry-*.png
+            frontend/test-results/**/admin-ai-rule-retry-*.png
             frontend/test-results/**/loan-entry-*.png
             frontend/test-results/**/grant-sale-*.png
             frontend/test-results/**/grant-create-*.png

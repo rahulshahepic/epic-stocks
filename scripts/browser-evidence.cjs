@@ -16,7 +16,7 @@ const expected = {
     'compensation-ordinary-light',
     ...mobile('sale-sizing', 'sale-target', 'sale-outcome', 'reviewer-reset-confirm',
       'invite-landing', 'invite-landing-admin', 'system-wide-notice-unsubscribe'),
-    ...both('admin-active-pauses', 'admin-usage', 'admin-blocked-sender',
+    ...both('admin-active-pauses', 'admin-usage', 'admin-blocked-sender', 'admin-ai-rule-retry',
       'invite-landing-request', 'invite-landing-sent', 'invite-landing-decision', 'invite-landing-outcome',
       'retirement-social-security', 'sales-loss-offset', 'sale-sizing-manual', 'sale-sizing-recorded',
       'grant-sale-preview', 'grant-sale-error', 'grant-create', 'grant-edit-retry',

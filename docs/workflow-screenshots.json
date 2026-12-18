@@ -131,6 +131,12 @@
       "planning-expenses-light-mobile.png"
     ]
   },
+  "oauth-lifecycle.spec.ts": {
+    "capture_kind": "feature spec capture; verify assertions separately",
+    "pngs": [
+      "admin-ai-rule-retry-light-mobile.png"
+    ]
+  },
   "missing-price.spec.ts": {
     "capture_kind": "feature spec capture; verify assertions separately",
     "pngs": [

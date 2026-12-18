@@ -345,6 +345,7 @@ def test_concurrent_duplicate_invalidation_commits_once_per_lineage(isolated_aut
         t.start()
     for t in threads:
         t.join(timeout=30)
+    assert all(not t.is_alive() for t in threads), "both writers completed"
     assert errors == []
     with factory() as db:
         rows = db.query(InvalidatedSession).filter_by(user_id=owner_id).all()
@@ -400,3 +401,133 @@ def test_a_token_predating_both_claims_joins_at_its_first_refresh(client, db_ses
     assert client.post("/api/auth/logout", cookies={"session": descendant}).status_code == 200
     assert db_session.query(InvalidatedSession).count() == 1
     assert client.get("/api/me", cookies={"session": descendant}).status_code == 401
+
+
+# ── concurrent HTTP against a live server (real transactions) ───────
+
+_LIVE_SECRET = "live-server-test-secret-value-0123456789abcdef"
+
+
+def _live_token(user_id: int) -> str:
+    header = base64.urlsafe_b64encode(json.dumps(
+        {"alg": "HS256", "typ": "JWT"}, separators=(",", ":")).encode()).rstrip(b"=").decode()
+    now = int(time.time())
+    payload = base64.urlsafe_b64encode(json.dumps({
+        "sub": str(user_id), "exp": now + 3600, "sv": 0, "siat": now - 60,
+        "typ": "session", "sid": "live-race-sid",
+    }, separators=(",", ":")).encode()).rstrip(b"=").decode()
+    import hashlib
+    import hmac as hmac_mod
+    sig = base64.urlsafe_b64encode(hmac_mod.new(
+        _LIVE_SECRET.encode(), f"{header}.{payload}".encode(), hashlib.sha256,
+    ).digest()).rstrip(b"=").decode()
+    return f"{header}.{payload}.{sig}"
+
+
+@pytest.fixture(params=["sqlite", "postgresql"])
+def live_server(request, tmp_path):
+    """The real app under uvicorn against an isolated database, so
+    concurrent HTTP requests run in genuinely independent
+    transactions (the shared client fixture cannot). PostgreSQL
+    comes from TEST_POSTGRES_URL in CI and skips locally."""
+    import os
+    import socket
+    import subprocess
+    import sys
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from database import Base
+    if request.param == "postgresql":
+        url = os.getenv("TEST_POSTGRES_URL")
+        if not url:
+            pytest.skip("TEST_POSTGRES_URL is supplied by the PostgreSQL CI service")
+    else:
+        url = f"sqlite:///{tmp_path}/live.db"
+    engine = create_engine(url)
+    tables = [User.__table__, InvalidatedSession.__table__]
+    Base.metadata.drop_all(engine, tables=tables)
+    Base.metadata.create_all(engine, tables=tables)
+    factory = sessionmaker(bind=engine)
+    with factory() as db:
+        owner = User(email="live@test.com", name="Live",
+                     provider_name="test", google_id="live-owner")
+        db.add(owner)
+        db.commit()
+        owner_id = owner.id
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    import secrets as secrets_mod
+    env = {
+        **os.environ,
+        "DATABASE_URL": url,
+        "E2E_TEST": "1",
+        "APP_ENV": "test",
+        "JWT_SECRET": _LIVE_SECRET,
+        "KEY_ENCRYPTION_KEY": secrets_mod.token_hex(32),
+        "ADMIN_EMAIL": "admin@e2e.test",
+        "OIDC_PROVIDERS": "[]",
+    }
+    env.pop("DOMAIN", None)
+    backend_dir = os.path.join(os.path.dirname(__file__), "..")
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "uvicorn", "main:app", "--app-dir", backend_dir,
+         "--host", "127.0.0.1", "--port", str(port)],
+        env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    base = f"http://127.0.0.1:{port}"
+    try:
+        import httpx
+        deadline = time.time() + 60
+        while True:
+            try:
+                if httpx.get(f"{base}/api/me", timeout=2, trust_env=False).status_code in (401, 403):
+                    break
+            except Exception:
+                pass
+            if time.time() > deadline:
+                raise RuntimeError("live test server did not come up")
+            time.sleep(0.25)
+        yield base, factory, owner_id
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=10)
+        except Exception:
+            proc.kill()
+        Base.metadata.drop_all(engine, tables=tables)
+        engine.dispose()
+
+
+def test_concurrent_duplicate_sign_outs_over_http_commit_once(live_server):
+    import threading
+    import httpx
+    base, factory, owner_id = live_server
+    token = _live_token(owner_id)
+    barrier = threading.Barrier(2)
+    results: list[int] = []
+    errors: list[Exception] = []
+
+    def sign_out():
+        try:
+            with httpx.Client(base_url=base, timeout=15, trust_env=False) as http:
+                barrier.wait(timeout=15)
+                results.append(http.post(
+                    "/api/auth/logout", cookies={"session": token}).status_code)
+        except Exception as exc:  # collected, asserted below
+            errors.append(exc)
+
+    threads = [threading.Thread(target=sign_out) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=60)
+    assert all(not t.is_alive() for t in threads), "both sign-outs completed"
+    assert errors == []
+    assert sorted(results) == [200, 200]
+    with factory() as db:
+        rows = db.query(InvalidatedSession).filter_by(user_id=owner_id).all()
+    assert len(rows) == 1
+    assert rows[0].sid == "live-race-sid"
+    with httpx.Client(base_url=base, timeout=15, trust_env=False) as http:
+        assert http.get("/api/me", cookies={"session": token}).status_code == 401

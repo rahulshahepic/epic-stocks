@@ -310,7 +310,7 @@ export default function Settings() {
 }
 
 function AccountSettings({ epicMode }: { epicMode: boolean }) {
-  const { logout, logoutEverywhere } = useAuth()
+  const { logout, logoutEverywhere, forceLocalSignOut } = useAuth()
   const [logoutEverywhereConfirm, setLogoutEverywhereConfirm] = useState(false)
   const [resetConfirm, setResetConfirm] = useState(false)
   const [deleteConfirm, setDeleteConfirm] = useState(false)
@@ -325,7 +325,10 @@ function AccountSettings({ epicMode }: { epicMode: boolean }) {
       </p>
       <div className="mt-3 flex flex-wrap gap-2">
         <button
-          onClick={logout}
+          onClick={async () => {
+            setActionError('')
+            try { await logout() } catch { setActionError('Could not sign out. You are still signed in — try again.') }
+          }}
           className="rounded-md bg-gray-600 min-h-11 px-3 text-sm font-medium text-white hover:bg-gray-700"
         >
           Sign Out
@@ -429,7 +432,10 @@ function AccountSettings({ epicMode }: { epicMode: boolean }) {
                   setActionLoading(true)
                   try {
                     await api.deleteMyAccount()
-                    logout()
+                    // Erasure is committed; the local cleanup follows
+                    // it unconditionally, even if a follow-up
+                    // sign-out request would fail.
+                    await forceLocalSignOut()
                   } catch { setActionError('Could not delete your account. Try again.') } finally { setActionLoading(false) }
                 }}
                 disabled={actionLoading}

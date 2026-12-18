@@ -72,6 +72,13 @@ describe('useAuth sign-out barrier', () => {
     ])
   })
 
+  it('forceLocalSignOut cleans up locally with no server call', async () => {
+    const { result } = renderHook(() => useAuth())
+    await act(async () => { await result.current.forceLocalSignOut() })
+    expect(result.current.isAuthenticated).toBe(false)
+    expect(calls).toEqual(['beginSignOut', 'endSignOut'])
+  })
+
   it('releases the barrier when sign-out-everywhere is refused, so the kept session can refresh again', async () => {
     everywhereStatus = 500
     const { result } = renderHook(() => useAuth())

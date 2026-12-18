@@ -290,8 +290,9 @@ test('a sign-out the server refuses keeps the session, and a retry signs out', a
     await page.route('**/api/auth/logout', route =>
       route.fulfill({ status: 500, contentType: 'application/json', body: '{"detail":"Sign-out could not be completed. Please try again."}' }))
     await page.getByRole('button', { name: 'Sign out of your account' }).click()
-    await expect(page.getByRole('button', { name: 'Sign out of your account' })).toBeVisible({ timeout: 15_000 })
-    await expect(page).not.toHaveURL(/\/login/, { timeout: 3_000 }).catch(() => {})
+    // The failure is announced accessibly, not swallowed.
+    await expect(page.getByRole('alert')).toContainText('Could not sign out. You are still signed in', { timeout: 15_000 })
+    await expect(page.getByRole('button', { name: 'Sign out of your account' })).toBeVisible()
     expect(page.url()).not.toContain('/login')
     const stillMe = await page.request.get(`${API_BASE}/api/me`)
     expect(stillMe.status()).toBe(200)
@@ -335,6 +336,26 @@ test('a session cookie that no longer validates lands on a stable sign-in with t
       { timeout: 10_000 }).toBeUndefined()
     await expect.poll(async () => (await context.cookies()).find(c => c.name === 'auth_hint'),
       { timeout: 10_000 }).toBeUndefined()
+  } finally {
+    await context.close()
+  }
+})
+
+test('a refused sign-out at the Settings entry point is announced and retryable', async ({ browser }) => {
+  const context = await browser.newContext({ serviceWorkers: 'block' })
+  const page = await context.newPage()
+  try {
+    await loginAs(page, 'logout-failure-settings@e2e.test', 'Logout Failure Settings')
+    await page.goto(`${API_BASE}/settings#account`)
+    await page.route('**/api/auth/logout', route =>
+      route.fulfill({ status: 500, contentType: 'application/json', body: '{"detail":"Sign-out could not be completed. Please try again."}' }))
+    await page.getByRole('button', { name: 'Sign Out', exact: true }).click()
+    await expect(page.getByRole('alert')).toContainText('Could not sign out. You are still signed in', { timeout: 15_000 })
+    const stillMe = await page.request.get(`${API_BASE}/api/me`)
+    expect(stillMe.status()).toBe(200)
+    await page.unroute('**/api/auth/logout')
+    await page.getByRole('button', { name: 'Sign Out', exact: true }).click()
+    await expect(page).toHaveURL(/\/login/, { timeout: 15_000 })
   } finally {
     await context.close()
   }

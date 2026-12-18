@@ -34,15 +34,35 @@ export function useAuth() {
       // retry from the still-signed-in page.
       const response = await apiFetchRaw('/api/auth/logout', { method: 'POST' })
       if (!response.ok) throw new Error('Could not sign out')
-      await resetMeasurement()
-      clearLocalSessionState()
-      // A retained trial preview belongs to this account's journey;
-      // signing out discards it so the next account on this tab never
-      // inherits it.
-      await discardTrialPreview().catch(() => {})
-      await platform.auth.clearSession()
-      setAuthenticated(false)
-      platform.auth.onUnauthorized()
+      await completeLocalSignOut()
+    } finally {
+      endSignOut()
+    }
+  }, [])
+
+  // The local half of signing out, shared by logout (after the
+  // server confirms) and by the post-erasure path below.
+  async function completeLocalSignOut() {
+    await resetMeasurement()
+    clearLocalSessionState()
+    // A retained trial preview belongs to this account's journey;
+    // signing out discards it so the next account on this tab never
+    // inherits it.
+    await discardTrialPreview().catch(() => {})
+    await platform.auth.clearSession()
+    setAuthenticated(false)
+    platform.auth.onUnauthorized()
+  }
+
+  // For flows where the server-side end is already committed by
+  // another call — account erasure deletes the account and its
+  // sessions with it — the local cleanup must follow that committed
+  // result even if a follow-up sign-out request would fail. There
+  // is no server call here to refuse.
+  const forceLocalSignOut = useCallback(async () => {
+    await beginSignOut()
+    try {
+      await completeLocalSignOut()
     } finally {
       endSignOut()
     }
@@ -69,5 +89,5 @@ export function useAuth() {
     }
   }, [])
 
-  return { isAuthenticated: authenticated, logout, logoutEverywhere }
+  return { isAuthenticated: authenticated, logout, logoutEverywhere, forceLocalSignOut }
 }

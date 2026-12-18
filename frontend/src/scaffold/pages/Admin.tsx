@@ -211,7 +211,7 @@ export default function Admin() {
         {active?.hash === '#email' && <EmailAnnouncements />}
 
         {active?.hash === '#ai-connections' && <>
-          <AiConnections onError={setError} />
+          <AiConnections />
           <Reviewers />
           <TestUsers />
         </>}

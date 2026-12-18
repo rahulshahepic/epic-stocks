@@ -29,7 +29,7 @@ function setup(t, phase) {
   return { reporter, capture, attempt, dir, log, seed }
 }
 
-for (const [phase, count] of Object.entries({ normal: 119, cards: 9, staging: 21, reporting: 0 })) {
+for (const [phase, count] of Object.entries({ normal: 123, cards: 9, staging: 21, reporting: 0 })) {
   test(phase + ' validates fresh outputs and retains sanitized retry history', t => {
     const { reporter, capture, attempt, log } = setup(t, phase)
     reporter.onBegin()

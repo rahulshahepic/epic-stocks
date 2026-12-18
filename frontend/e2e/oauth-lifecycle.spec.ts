@@ -17,7 +17,7 @@
  */
 import { createHash, randomUUID } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
-import { test, expect, type APIRequestContext, type Page } from '@playwright/test'
+import { test, expect, type APIRequestContext, type Locator, type Page } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
 import { loginAs } from './helpers'
 
@@ -222,6 +222,7 @@ async function adminJournal(request: APIRequestContext, action: string) {
   expect(response.ok(), await response.text()).toBeTruthy()
   return response.json() as Promise<{
     action: string; outcome: string; target_id: number | null; request_id: number | null
+    before?: { label?: string } | null; after?: { label?: string } | null
   }[]>
 }
 
@@ -478,6 +479,142 @@ test.describe('AI authorization lifecycle (browser)', () => {
 })
 
 test.describe('Admin AI controls (browser)', () => {
+  for (const theme of ['light', 'dark'] as const) {
+    for (const layout of ['mobile', 'desktop'] as const) {
+      test(`provider rule draft and failed changes recover — ${theme} ${layout}`, async ({ browser }, info) => {
+        test.setTimeout(90_000)
+        const context = await browser.newContext({
+          serviceWorkers: 'block', colorScheme: theme, viewport: { width: 375, height: 812 },
+        })
+        const page = await context.newPage()
+        const label = 'Example Provider'
+        const hostname = `provider-${randomUUID().slice(0, 8)}.example`
+        const pattern = `https://${hostname}/callback`
+        const hostsPath = '/api/admin/mcp/hosts'
+        const readSettings = async () => {
+          const response = await page.request.get(`${API}/api/admin/mcp`)
+          expect(response.ok()).toBeTruthy()
+          return await response.json() as {
+            hosts: { id: number; pattern: string; enabled: boolean }[]
+            rejected: { id: number; redirect_uri: string }[]
+          }
+        }
+
+        try {
+          await loginAs(page, ADMIN_EMAIL, 'Admin User')
+          if (layout === 'desktop') await page.setViewportSize({ width: 1280, height: 800 })
+          const registration = await page.request.post(`${API}/oauth/register`, {
+            data: { client_name: label, redirect_uris: [pattern], token_endpoint_auth_method: 'none' },
+          })
+          expect(registration.status()).toBe(400)
+          const refused = (await readSettings()).rejected.find(row => row.redirect_uri === pattern)!
+          expect(refused).toBeDefined()
+          await page.goto(`${BASE}/admin#ai-connections`)
+          const refusal = page.getByRole('listitem').filter({ has: page.getByText(pattern, { exact: true }) })
+          const name = page.getByRole('textbox', { name: 'Name', exact: true })
+          const callback = page.getByRole('textbox', { name: 'Callback URL or hostname' })
+          const match = page.getByLabel('Match')
+          const add = page.getByRole('button', { name: 'Add', exact: true })
+          const alert = page.getByRole('alert').filter({ hasText: 'Example provider change temporarily unavailable' })
+          const saved = async () => (await readSettings()).hosts.find(row => row.pattern === pattern)
+
+          await refusal.getByRole('button', { name: 'Edit as rule' }).press('Enter')
+          await expect(callback).toHaveValue(pattern)
+          await expect(match).toHaveValue('prefix')
+          await page.reload()
+          await expect(callback).toHaveValue('')
+          await expect(refusal).toBeVisible()
+          expect(await saved()).toBeUndefined()
+          expect((await axe(page)).violations).toEqual([])
+
+          const attempt = async (path: string, method: string, button: Locator, status: number) => {
+            const response = page.waitForResponse(result =>
+              new URL(result.url()).pathname === path && result.request().method() === method)
+            await button.press('Enter')
+            expect((await response).status()).toBe(status)
+          }
+          const failOnce = (path: string) => page.route(`**${path}`, route => route.fulfill({
+            status: 503, json: { detail: 'Example provider change temporarily unavailable' },
+          }), { times: 1 })
+
+          await name.fill(label)
+          await callback.fill(pattern)
+          await match.selectOption('exact')
+          await name.focus()
+          for (const field of [callback, match, add]) {
+            await page.keyboard.press('Tab')
+            await expect(field).toBeFocused()
+          }
+          await failOnce(hostsPath)
+          await attempt(hostsPath, 'POST', add, 503)
+          await expect(alert).toBeVisible()
+          await expect(callback).toHaveValue(pattern)
+          await expect(match).toHaveValue('exact')
+          expect(await saved()).toBeUndefined()
+          expect((await axe(page)).violations).toEqual([])
+          await alert.scrollIntoViewIfNeeded()
+          await page.screenshot({ path: info.outputPath(`admin-ai-rule-retry-${theme}-${layout}.png`) })
+
+          await attempt(hostsPath, 'POST', add, 201)
+          await expect(alert).toHaveCount(0)
+          await expect(callback).toHaveValue('')
+          const host = await saved()
+          expect(host).toMatchObject({ pattern, enabled: true })
+          const hostPath = `${hostsPath}/${host!.id}`
+          const provider = page.getByRole('listitem').filter({ has: page.getByText(pattern, { exact: true }) })
+          const disable = provider.getByRole('button', { name: 'Disable', exact: true })
+          await failOnce(hostPath)
+          await attempt(hostPath, 'PATCH', disable, 503)
+          await expect(alert).toBeVisible()
+          expect((await saved())?.enabled).toBe(true)
+          await attempt(hostPath, 'PATCH', disable, 200)
+          await expect(provider.getByRole('button', { name: 'Enable', exact: true })).toBeVisible()
+          await expect(alert).toHaveCount(0)
+          expect((await saved())?.enabled).toBe(false)
+
+          const remove = provider.getByRole('button', { name: 'Remove', exact: true })
+          await failOnce(hostPath)
+          await attempt(hostPath, 'DELETE', remove, 503)
+          await expect(alert).toBeVisible()
+          expect((await saved())?.id).toBe(host!.id)
+          await attempt(hostPath, 'DELETE', remove, 200)
+          await expect(provider).toHaveCount(0)
+          await expect(alert).toHaveCount(0)
+          expect(await saved()).toBeUndefined()
+
+          expect((await page.request.post(`${API}/oauth/register`, {
+            data: { client_name: label, redirect_uris: [pattern], token_endpoint_auth_method: 'none' },
+          })).status()).toBe(400)
+          const rediscovered = (await readSettings()).rejected.find(row => row.redirect_uri === pattern)!
+          expect(rediscovered).toBeDefined()
+          const refusedPath = `/api/admin/mcp/rejected/${rediscovered.id}`
+          await page.reload()
+          const dismiss = refusal.getByRole('button', { name: 'Dismiss', exact: true })
+          await failOnce(refusedPath)
+          await attempt(refusedPath, 'DELETE', dismiss, 503)
+          await expect(alert).toBeVisible()
+          expect((await readSettings()).rejected).toContainEqual(expect.objectContaining({ id: rediscovered.id }))
+          await attempt(refusedPath, 'DELETE', dismiss, 200)
+          await expect(refusal).toHaveCount(0)
+          await expect(alert).toHaveCount(0)
+          expect((await readSettings()).rejected.some(row => row.redirect_uri === pattern)).toBe(false)
+        } finally {
+          try {
+            const { hosts, rejected } = await readSettings()
+            for (const host of hosts.filter(row => row.pattern === pattern)) {
+              expect((await page.request.delete(`${API}${hostsPath}/${host.id}`)).ok()).toBeTruthy()
+            }
+            for (const row of rejected.filter(entry => entry.redirect_uri === pattern)) {
+              expect((await page.request.delete(`${API}/api/admin/mcp/rejected/${row.id}`)).ok()).toBeTruthy()
+            }
+          } finally {
+            await context.close()
+          }
+        }
+      })
+    }
+  }
+
   test('redirect rule add, duplicate refusal, disable/enable and remove read back in the UI and API', async ({ page }) => {
     await loginAs(page, ADMIN_EMAIL, 'Admin User')
     // Unique per run: a failed attempt or a retry can never collide with a
@@ -599,14 +736,17 @@ test.describe('Admin AI controls (browser)', () => {
       await page.goto(`${BASE}/admin#ai-connections`)
       await expect(nameField).toBeVisible()
 
-      // The journal holds the whole rule lifecycle for this rule.
+      // SQLite can reuse IDs after deletion, so match the unique fixture label too.
       const journal = await adminJournal(page.request, 'add_redirect_rule')
       expect(journal).toEqual(expect.arrayContaining([
-        expect.objectContaining({ target_id: ruleId, outcome: 'ok' }),
+        expect.objectContaining({
+          target_id: ruleId, outcome: 'ok', after: expect.objectContaining({ label }),
+        }),
       ]))
       for (const action of ['disable_redirect_rule', 'enable_redirect_rule']) {
         const entries = await adminJournal(page.request, action)
-        expect(entries.filter(entry => entry.target_id === ruleId && entry.outcome === 'ok'))
+        expect(entries.filter(entry =>
+          entry.target_id === ruleId && entry.outcome === 'ok' && entry.before?.label === label))
           .toHaveLength(1)
       }
 
@@ -615,7 +755,9 @@ test.describe('Admin AI controls (browser)', () => {
       expect((await readHosts()).some(host => host.pattern === pattern)).toBe(false)
       const deletions = await adminJournal(page.request, 'delete_redirect_rule')
       expect(deletions).toEqual(expect.arrayContaining([
-        expect.objectContaining({ target_id: ruleId, outcome: 'ok' }),
+        expect.objectContaining({
+          target_id: ruleId, outcome: 'ok', before: expect.objectContaining({ label }),
+        }),
       ]))
       expect((await axe(page)).violations).toEqual([])
     } finally {
@@ -856,17 +998,16 @@ test.describe('Admin AI controls (browser)', () => {
           })
         }
         return route.continue()
-      })
+      }, { times: 1 })
       await page.goto(`${BASE}/admin#ai-connections`)
-      // The page-level alert is a live region (role=alert): it announces
-      // itself to assistive technology, and the full axe gate runs while
-      // the alert is actually on screen, not after a recovery.
-      await expect(page.getByRole('alert')
-        .filter({ hasText: 'Failed to load AI connection settings' }))
-        .toBeVisible({ timeout: 15000 })
-      expect(stubbedLoads).toBeGreaterThan(0)
+      const alert = page.getByRole('alert').filter({ hasText: 'Failed to load AI connection settings' })
+      await expect(alert).toBeVisible({ timeout: 15000 })
+      expect(stubbedLoads).toBe(1)
       expect((await axe(page)).violations).toEqual([])
       await page.screenshot({ path: info.outputPath('admin-settings-load-failed-light-mobile.png') })
+      await page.reload()
+      await expect(page.getByRole('button', { name: 'Turn off', exact: true })).toBeEnabled()
+      await expect(alert).toHaveCount(0)
     } finally {
       await context.close()
     }

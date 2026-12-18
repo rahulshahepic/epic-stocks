@@ -115,7 +115,7 @@ describe('AI connections accessibility', () => {
   it('the admin panel is clean', async () => {
     vi.spyOn(api, 'adminGetMcp').mockResolvedValue(SETTINGS)
     vi.spyOn(api, 'adminGetMcpUsage').mockResolvedValue(USAGE)
-    const { container } = render(<AiConnections onError={() => {}} />)
+    const { container } = render(<AiConnections />)
     await screen.findByText('a@example.com')
 
     const found = await violations(container)
@@ -136,7 +136,7 @@ describe('AI connections accessibility', () => {
       request_history: [{ ...pending, id: 3, status: 'rejected' as const, decided_by: 'admin@example.com' }],
     })
     vi.spyOn(api, 'adminGetMcpUsage').mockResolvedValue(USAGE)
-    const { container } = render(<AiConnections onError={() => {}} />)
+    const { container } = render(<AiConnections />)
     await screen.findByText(/2 waiting/)
     expect(summarise(await violations(container))).toBe('')
   })

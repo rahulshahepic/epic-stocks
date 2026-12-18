@@ -81,4 +81,55 @@ describe('Grant sale quotes', () => {
     expect(write).not.toHaveBeenCalled()
   })
 
+  it('makes a matching loan explicit, ignores unrelated/refinanced loans, and requotes before saving', async () => {
+    const old = deferred<SaleEstimate>()
+    const loan = { id: 12, grant_year: 2021, grant_type: 'Purchase', loan_type: 'Purchase',
+      loan_year: 2021, amount: 80, interest_rate: 0, due_date: '2040-01-01',
+      loan_number: 'FIXTURE-12', refinances_loan_id: 11, version: 1 }
+    vi.spyOn(api, 'getLoans').mockResolvedValue([
+      { ...loan, id: 11, loan_number: 'OLD', refinances_loan_id: null },
+      loan,
+      { ...loan, id: 13, grant_year: 2022, loan_number: 'OTHER', refinances_loan_id: null },
+    ])
+    const linkedEstimate = { ...estimate(8), loan_balance: 80, covers_loan: true }
+    const quote = vi.spyOn(api, 'previewSale').mockResolvedValueOnce(linkedEstimate)
+      .mockReturnValueOnce(old.promise).mockResolvedValueOnce(linkedEstimate)
+    const write = vi.spyOn(api, 'createSale').mockRejectedValue(new Error('Fixture submission stopped'))
+    const { cash, save } = await open()
+    const picker = await screen.findByRole('combobox', { name: 'Loan to repay' })
+    expect(picker).toHaveValue('12')
+    expect(screen.getByRole('option', { name: /FIXTURE-12/ })).toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: /OLD|OTHER/ })).not.toBeInTheDocument()
+    await waitFor(() => expect(save).toBeEnabled())
+    await userEvent.selectOptions(picker, '')
+    expect(cash).toHaveValue(null)
+    expect(save).toBeDisabled()
+    fireEvent.change(cash, { target: { value: '60' } })
+    await waitFor(() => expect(quote).toHaveBeenCalledTimes(2))
+    await userEvent.selectOptions(picker, '12')
+    expect(cash).toHaveValue(80)
+    expect(save).toBeDisabled()
+    await waitFor(() => expect(save).toBeEnabled())
+    await act(async () => old.resolve(estimate(6)))
+    expect(quote.mock.calls.map(([body]) => [body.loan_id, body.target_net_cash])).toEqual([
+      [12, 80], [null, 60], [12, 80],
+    ])
+    await userEvent.click(save)
+    expect(write).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ loan_id: 12, shares: 8 }))
+  })
+
+  it('does not open a sale with unknown loan data', async () => {
+    const pending = deferred<Awaited<ReturnType<typeof api.getLoans>>>()
+    vi.spyOn(api, 'getLoans').mockReturnValue(pending.promise)
+    render(<MemoryRouter><Grants /></MemoryRouter>)
+    const opener = await screen.findByRole('button', { name: 'Record a sale' })
+    expect(opener).toBeDisabled()
+    await userEvent.click(opener)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    await act(async () => pending.resolve([]))
+    await waitFor(() => expect(opener).toBeEnabled())
+    await userEvent.click(opener)
+    expect(screen.getByRole('dialog')).toBeVisible()
+  })
+
 })

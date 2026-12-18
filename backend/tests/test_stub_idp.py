@@ -123,6 +123,12 @@ def test_token_exchange_enforces_pkce_single_use_and_binding(client):
     r = exchange(code=code2, redirect_uri="http://testserver/other")
     assert r.status_code == 400
 
+    # And a fresh code presented by a different client is refused too.
+    code2b = parse_qs(urlsplit(_decide(client).headers["location"]).query)["code"][0]
+    r = exchange(code=code2b, client_id="some-other-client")
+    assert r.status_code == 400
+    assert r.json()["error"] == "invalid_grant"
+
     # The happy path returns a signed id_token for the chosen identity.
     code3 = parse_qs(urlsplit(
         _decide(client, email="chosen@example.test").headers["location"]).query)["code"][0]

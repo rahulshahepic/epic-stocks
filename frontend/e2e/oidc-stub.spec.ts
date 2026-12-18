@@ -171,12 +171,15 @@ test.describe('OIDC sign-in through the stub provider (browser)', () => {
     // opens while the sign-out is in flight — after tab A's
     // broadcast, so no client-side coordination reaches it — and
     // its mount refresh is admitted and held with its real
-    // re-issuing response. Only after tab A's clearing response has
-    // verifiably emptied the jar is the joiner's held response
-    // delivered, and the delivery is awaited at the page. The
-    // delivered token belongs to the lineage the server invalidated
-    // at logout: presented on its own it is refused, and the
-    // joiner's next load lands on sign-in with the jar cleared.
+    // re-issuing response; the held route's completion is observed
+    // explicitly before the test goes on. What a held response
+    // cannot model in this harness is the network delivery into
+    // the jar AFTER the clearing (the fetch applied its cookies
+    // before it), so the presentation steps stock the exact
+    // delivered token into the jar, as detailed below. The token
+    // belongs to the lineage the server invalidated at logout:
+    // presented on its own and from the browser it is refused,
+    // and the joiner's next load lands on sign-in.
     const context = await browser.newContext({ serviceWorkers: 'block' })
     const tabA = await context.newPage()
     const tabC = await context.newPage()
@@ -199,6 +202,8 @@ test.describe('OIDC sign-in through the stub provider (browser)', () => {
       const refreshGate = new Promise<void>((resolve) => { releaseRefresh = resolve })
       let refreshHeld!: () => void
       const refreshInFlight = new Promise<void>((resolve) => { refreshHeld = resolve })
+      let refreshSettled!: () => void
+      const refreshDelivered = new Promise<void>((resolve) => { refreshSettled = resolve })
       let heldReissuance = false
       let heldToken: string | undefined
       await tabC.route('**/api/auth/refresh', async (route) => {
@@ -209,6 +214,7 @@ test.describe('OIDC sign-in through the stub provider (browser)', () => {
         refreshHeld()
         await refreshGate
         await route.fulfill({ response })
+        refreshSettled()
       })
       await tabC.goto(`${BASE}/`)
       await refreshInFlight
@@ -238,6 +244,7 @@ test.describe('OIDC sign-in through the stub provider (browser)', () => {
       // racily for an observer.
       expect(heldToken, 'the held response carries the re-issued session cookie').toBeTruthy()
       releaseRefresh()
+      await refreshDelivered
       // Place the delivered token in the jar for the reload
       // below. A held response cannot model a post-clearing
       // delivery in this harness: route.fetch applies the
@@ -249,9 +256,8 @@ test.describe('OIDC sign-in through the stub provider (browser)', () => {
       // exact late-delivered token after the sign-out presents it,
       // is refused (the 401 is observed on the page itself), and
       // the refusal clears the jar.
-      const clearedJar = await context.cookies()
-      const hintCookie = clearedJar.find(c => c.name === 'auth_hint')
-      expect(hintCookie).toBeUndefined()
+      await expect.poll(async () => (await context.cookies()).find(c => c.name === 'auth_hint'),
+        { timeout: 10_000 }).toBeUndefined()
       // A real re-issuance sets both cookies; the hint is what
       // makes the app present the session on its next load at all.
       await context.addCookies([

@@ -11,6 +11,8 @@ absolute expiry. Other sessions of the same user keep working.
 import sys
 import os
 import time
+
+import pytest
 import json
 import base64
 from datetime import datetime, timedelta, timezone
@@ -212,35 +214,6 @@ def test_prune_removes_only_expired_rows(client, db_session):
 # ── concurrency, dead accounts, boundaries ───────────────────────────
 
 
-def test_concurrent_duplicate_sign_outs_are_idempotent(client, db_session):
-    import threading
-    from starlette.testclient import TestClient
-    import main as main_module
-    register_user(client, email="race@test.com")
-    user = db_session.query(User).filter_by(email="race@test.com").first()
-    session_cookie = client.cookies["session"]
-
-    barrier = threading.Barrier(2)
-    results: list[int] = []
-
-    def sign_out():
-        with TestClient(main_module.app) as other:
-            barrier.wait(timeout=10)
-            results.append(other.post(
-                "/api/auth/logout", cookies={"session": session_cookie},
-            ).status_code)
-
-    threads = [threading.Thread(target=sign_out) for _ in range(2)]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join(timeout=30)
-    assert sorted(results) == [200, 200]
-    rows = db_session.query(InvalidatedSession).filter_by(user_id=user.id).all()
-    assert len(rows) == 1
-    assert client.get("/api/me", cookies={"session": session_cookie}).status_code == 401
-
-
 def test_sign_out_for_a_deleted_account_is_complete_not_a_failure(client, db_session):
     from scaffold.user_deletion import delete_user
     register_user(client, email="gone@test.com")
@@ -307,3 +280,123 @@ def test_prune_keeps_live_rows_refusing_across_users(client, db_session):
             "siat": int(time.time()) - 60, "typ": "session", "sid": sid,
         })
         assert client.get("/api/me", cookies={"session": forged}).status_code == 401
+
+
+# ── independent-transaction concurrency (isolated engine) ────────────
+
+
+@pytest.fixture(params=["sqlite", "postgresql"])
+def isolated_auth_db(request, tmp_path):
+    """An engine of our own, following test_mcp_test_account_concurrency:
+    file-backed SQLite locally, the CI PostgreSQL service when
+    TEST_POSTGRES_URL is set. Each thread gets its own session and
+    transaction — nothing like the shared client fixture."""
+    import os
+    from sqlalchemy import create_engine, event
+    from sqlalchemy.orm import sessionmaker
+    from database import Base
+    if request.param == "postgresql":
+        url = os.getenv("TEST_POSTGRES_URL")
+        if not url:
+            pytest.skip("TEST_POSTGRES_URL is supplied by the PostgreSQL CI service")
+        engine = create_engine(url)
+    else:
+        engine = create_engine(
+            f"sqlite:///{tmp_path}/auth.db", connect_args={"check_same_thread": False},
+        )
+
+        @event.listens_for(engine, "connect")
+        def _fk_on(dbapi_conn, _record):
+            dbapi_conn.execute("PRAGMA foreign_keys=ON")
+
+    tables = [User.__table__, InvalidatedSession.__table__]
+    Base.metadata.drop_all(engine, tables=tables)
+    Base.metadata.create_all(engine, tables=tables)
+    factory = sessionmaker(bind=engine)
+    with factory() as db:
+        owner = User(email="isolated@test.com", name="Isolated", provider_name="test", google_id="isolated-owner")
+        db.add(owner)
+        db.commit()
+        owner_id = owner.id
+    yield factory, owner_id
+    Base.metadata.drop_all(engine, tables=tables)
+    engine.dispose()
+
+
+def test_concurrent_duplicate_invalidation_commits_once_per_lineage(isolated_auth_db):
+    import threading
+    from scaffold.auth import invalidate_session_lineage
+    factory, owner_id = isolated_auth_db
+    barrier = threading.Barrier(2)
+    errors: list[Exception] = []
+    sooner = datetime.now(timezone.utc) + timedelta(days=30)
+    later = datetime.now(timezone.utc) + timedelta(days=60)
+
+    def record(expiry):
+        try:
+            with factory() as db:
+                barrier.wait(timeout=10)
+                invalidate_session_lineage(db, owner_id, "race-sid", expiry)
+        except Exception as exc:  # collected, asserted below
+            errors.append(exc)
+
+    threads = [threading.Thread(target=record, args=(e,)) for e in (sooner, later)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=30)
+    assert errors == []
+    with factory() as db:
+        rows = db.query(InvalidatedSession).filter_by(user_id=owner_id).all()
+    assert len(rows) == 1
+    # The row keeps the later expiry: a replayed older sign-out
+    # cannot shorten an invalidation.
+    from scaffold.auth import _aware
+    assert abs((_aware(rows[0].expires_at) - later).total_seconds()) < 2
+
+
+def test_erasing_the_account_erases_its_invalidations(isolated_auth_db):
+    from scaffold.auth import invalidate_session_lineage
+    factory, owner_id = isolated_auth_db
+    with factory() as db:
+        invalidate_session_lineage(
+            db, owner_id, "doomed-sid", datetime.now(timezone.utc) + timedelta(days=30),
+        )
+    with factory() as db:
+        # A Core delete, so the database's own FK cascade does the
+        # work (an ORM delete would walk relationships whose tables
+        # this isolated schema does not create).
+        from sqlalchemy import delete
+        db.execute(delete(User).where(User.id == owner_id))
+        db.commit()
+    with factory() as db:
+        assert db.query(InvalidatedSession).count() == 0
+
+
+def test_a_token_predating_both_claims_joins_at_its_first_refresh(client, db_session):
+    """The documented compatibility boundary (see the getting-started
+    guide): a token with neither sid nor siat predates the lineage
+    mechanism entirely. Its sign-out is the historical cookie clear
+    and records nothing; its first refresh mints a lineage, and from
+    then on the family is protected like any other."""
+    from scaffold.auth import sign_jwt
+    register_user(client, email="ancient@test.com")
+    user = db_session.query(User).filter_by(email="ancient@test.com").first()
+    ancient = sign_jwt({
+        "sub": str(user.id), "exp": int(time.time()) + 3600,
+        "sv": 0, "typ": "session",
+    })
+    resp = client.post("/api/auth/logout", cookies={"session": ancient})
+    assert resp.status_code == 200
+    assert db_session.query(InvalidatedSession).count() == 0
+    # First refresh: the descendant carries a lineage.
+    resp = client.post("/api/auth/refresh", cookies={"session": ancient})
+    assert resp.status_code == 200
+    descendant = resp.cookies["session"]
+    # No siat means nothing to derive from, so the descendant mints
+    # a fresh modern lineage of its own.
+    assert _decode_payload(descendant)["sid"]
+    # And the family is protected from there.
+    assert client.post("/api/auth/logout", cookies={"session": descendant}).status_code == 200
+    assert db_session.query(InvalidatedSession).count() == 1
+    assert client.get("/api/me", cookies={"session": descendant}).status_code == 401

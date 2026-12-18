@@ -6,6 +6,8 @@
  * Requires the E2E backend (E2E_TEST=1, ADMIN_EMAIL=admin@e2e.test).
  */
 import { createHmac } from 'node:crypto'
+import { mkdirSync } from 'node:fs'
+import AxeBuilder from '@axe-core/playwright'
 import { test, expect, request as playwrightRequest, type Browser, type BrowserContext, type Page } from '@playwright/test'
 import { loginAs, navigateTo, postRetryingBusy, type PostOutcome } from './helpers'
 
@@ -275,33 +277,84 @@ test('a genuinely time-expired session is rejected by the server and lands on a 
   }
 })
 
-test('a sign-out the server refuses keeps the session, and a retry signs out', async ({ browser }) => {
+const AXE_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']
+const EVIDENCE_DIR = process.env.E2E_EVIDENCE_DIR
+
+async function captureEvidence(page: Page, name: string) {
+  if (!EVIDENCE_DIR) return
+  mkdirSync(EVIDENCE_DIR, { recursive: true })
+  await page.screenshot({ path: `${EVIDENCE_DIR}/${name}.png` })
+}
+
+async function tabUntilFocused(page: Page, locator: ReturnType<Page['getByRole']>, maxTabs = 60) {
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+  for (let i = 0; i < maxTabs; i++) {
+    if (await locator.evaluate(el => el === document.activeElement).catch(() => false)) return
+    await page.keyboard.press('Tab')
+  }
+  throw new Error('control not reachable by keyboard')
+}
+
+for (const theme of ['light', 'dark'] as const) {
+  test(`a sign-out the server refuses keeps the session, and a retry signs out (${theme})`, async ({ browser }) => {
+    const context = await browser.newContext({ serviceWorkers: 'block' })
+    const page = await context.newPage()
+    try {
+      await page.emulateMedia({ colorScheme: theme })
+      await loginAs(page, `logout-failure-${theme}@e2e.test`, 'Logout Failure')
+      await navigateTo(page, 'Planning')
+      await expect(page).toHaveURL(/\/planning$/)
+
+      // The server cannot commit the sign-out (the invalidation write
+      // failed): the entry point must not announce a sign-out that did
+      // not happen. The session stays live and the control stays
+      // available for a retry.
+      await page.route('**/api/auth/logout', route =>
+        route.fulfill({ status: 500, contentType: 'application/json', body: '{"detail":"Sign-out could not be completed. Please try again."}' }))
+      const signOut = page.getByRole('button', { name: 'Sign out of your account' })
+      // Keyboard operation: reach the control by Tab and trigger it
+      // with Enter; the failure is announced accessibly, focus stays
+      // on the control, and the error state is axe-clean.
+      await tabUntilFocused(page, signOut)
+      await page.keyboard.press('Enter')
+      await expect(page.getByRole('alert')).toContainText('Could not sign out. You are still signed in', { timeout: 15_000 })
+      await expect(signOut).toBeVisible()
+      expect(await signOut.evaluate(el => el === document.activeElement)).toBe(true)
+      expect(page.url()).not.toContain('/login')
+      const stillMe = await page.request.get(`${API_BASE}/api/me`)
+      expect(stillMe.status()).toBe(200)
+      expect((await new AxeBuilder({ page }).withTags(AXE_TAGS).analyze()).violations).toEqual([])
+      await captureEvidence(page, `signout-failure-header-${theme}-mobile`)
+
+      // Retry by keyboard from the retained focus.
+      await page.unroute('**/api/auth/logout')
+      await page.keyboard.press('Enter')
+      await expect(page).toHaveURL(/\/login/, { timeout: 15_000 })
+      const gone = await page.request.get(`${API_BASE}/api/me`)
+      expect(gone.status()).toBe(401)
+    } finally {
+      await context.close()
+    }
+  })
+}
+
+test('the refused sign-out error state holds up on the desktop layout', async ({ browser }) => {
   const context = await browser.newContext({ serviceWorkers: 'block' })
   const page = await context.newPage()
   try {
-    await loginAs(page, 'logout-failure@e2e.test', 'Logout Failure')
+    // loginAs asserts the mobile shell; widen after sign-in.
+    await loginAs(page, 'logout-failure-desktop@e2e.test', 'Logout Failure Desktop')
+    await page.setViewportSize({ width: 1280, height: 900 })
     await navigateTo(page, 'Planning')
-    await expect(page).toHaveURL(/\/planning$/)
-
-    // The server cannot commit the sign-out (the invalidation write
-    // failed): the entry point must not announce a sign-out that did
-    // not happen. The session stays live and the control stays
-    // available for a retry.
     await page.route('**/api/auth/logout', route =>
       route.fulfill({ status: 500, contentType: 'application/json', body: '{"detail":"Sign-out could not be completed. Please try again."}' }))
     await page.getByRole('button', { name: 'Sign out of your account' }).click()
-    // The failure is announced accessibly, not swallowed.
     await expect(page.getByRole('alert')).toContainText('Could not sign out. You are still signed in', { timeout: 15_000 })
-    await expect(page.getByRole('button', { name: 'Sign out of your account' })).toBeVisible()
-    expect(page.url()).not.toContain('/login')
-    const stillMe = await page.request.get(`${API_BASE}/api/me`)
-    expect(stillMe.status()).toBe(200)
-
+    expect((await new AxeBuilder({ page }).withTags(AXE_TAGS).analyze()).violations).toEqual([])
+    await captureEvidence(page, 'signout-failure-header-light-desktop')
     await page.unroute('**/api/auth/logout')
     await page.getByRole('button', { name: 'Sign out of your account' }).click()
     await expect(page).toHaveURL(/\/login/, { timeout: 15_000 })
-    const gone = await page.request.get(`${API_BASE}/api/me`)
-    expect(gone.status()).toBe(401)
   } finally {
     await context.close()
   }
@@ -341,22 +394,30 @@ test('a session cookie that no longer validates lands on a stable sign-in with t
   }
 })
 
-test('a refused sign-out at the Settings entry point is announced and retryable', async ({ browser }) => {
-  const context = await browser.newContext({ serviceWorkers: 'block' })
-  const page = await context.newPage()
-  try {
-    await loginAs(page, 'logout-failure-settings@e2e.test', 'Logout Failure Settings')
-    await page.goto(`${API_BASE}/settings#account`)
-    await page.route('**/api/auth/logout', route =>
-      route.fulfill({ status: 500, contentType: 'application/json', body: '{"detail":"Sign-out could not be completed. Please try again."}' }))
-    await page.getByRole('button', { name: 'Sign Out', exact: true }).click()
-    await expect(page.getByRole('alert')).toContainText('Could not sign out. You are still signed in', { timeout: 15_000 })
-    const stillMe = await page.request.get(`${API_BASE}/api/me`)
-    expect(stillMe.status()).toBe(200)
-    await page.unroute('**/api/auth/logout')
-    await page.getByRole('button', { name: 'Sign Out', exact: true }).click()
-    await expect(page).toHaveURL(/\/login/, { timeout: 15_000 })
-  } finally {
-    await context.close()
-  }
-})
+for (const theme of ['light', 'dark'] as const) {
+  test(`a refused sign-out at the Settings entry point is announced and retryable (${theme})`, async ({ browser }) => {
+    const context = await browser.newContext({ serviceWorkers: 'block' })
+    const page = await context.newPage()
+    try {
+      await page.emulateMedia({ colorScheme: theme })
+      await loginAs(page, `logout-failure-settings-${theme}@e2e.test`, 'Logout Failure Settings')
+      await page.goto(`${API_BASE}/settings#account`)
+      await page.route('**/api/auth/logout', route =>
+        route.fulfill({ status: 500, contentType: 'application/json', body: '{"detail":"Sign-out could not be completed. Please try again."}' }))
+      const signOut = page.getByRole('button', { name: 'Sign Out', exact: true })
+      await tabUntilFocused(page, signOut)
+      await page.keyboard.press('Enter')
+      await expect(page.getByRole('alert')).toContainText('Could not sign out. You are still signed in', { timeout: 15_000 })
+      expect(await signOut.evaluate(el => el === document.activeElement)).toBe(true)
+      const stillMe = await page.request.get(`${API_BASE}/api/me`)
+      expect(stillMe.status()).toBe(200)
+      expect((await new AxeBuilder({ page }).withTags(AXE_TAGS).analyze()).violations).toEqual([])
+      await captureEvidence(page, `signout-failure-settings-${theme}-mobile`)
+      await page.unroute('**/api/auth/logout')
+      await page.keyboard.press('Enter')
+      await expect(page).toHaveURL(/\/login/, { timeout: 15_000 })
+    } finally {
+      await context.close()
+    }
+  })
+}

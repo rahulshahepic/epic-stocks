@@ -318,6 +318,10 @@ jobs:
           EVIDENCE_PHASE: normal
           E2E_BASE_URL: http://127.0.0.1:8000
           E2E_API_URL: http://127.0.0.1:8000
+          # The Compose app's disposable signing secret (see
+          # docker-compose.e2e.yml), so the expired-session spec can
+          # mint a correctly signed but time-expired session cookie.
+          E2E_JWT_SECRET: e2e-test-secret
         run: cd frontend && time npx playwright test --reporter=dot,../scripts/browser-evidence.cjs
       - name: Upload retirement Social Security screenshots
         if: ${{ !cancelled() }}

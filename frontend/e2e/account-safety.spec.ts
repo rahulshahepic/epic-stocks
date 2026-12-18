@@ -72,3 +72,19 @@ for (const theme of ['light', 'dark'] as const) {
     })
   }
 }
+
+test('account erasure completes its local cleanup even when the follow-up sign-out fails', async ({ page }, info) => {
+  test.setTimeout(60_000)
+  const email = `account-erasure-logout-fails-${info.retry}@e2e.test`
+  await loginAs(page, email)
+  await page.goto('/settings#account')
+  // The deletion itself will succeed; the follow-up sign-out
+  // request fails. Erasure is already committed at that point, so
+  // the local cleanup must follow it, not the failed request.
+  await page.route('**/api/auth/logout', route =>
+    route.fulfill({ status: 503, json: { detail: 'Fictional outage' } }))
+  await page.getByRole('button', { name: 'Delete Account', exact: true }).click()
+  await page.getByRole('button', { name: 'Yes, delete my account' }).click()
+  await expect(page).toHaveURL(/\/login/, { timeout: 15_000 })
+  expect((await page.request.get('/api/me')).status()).toBe(401)
+})

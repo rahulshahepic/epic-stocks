@@ -345,7 +345,13 @@ The **Email Lookup** tool searches any email address across all relevant systems
 
 Works for non-users too — useful for clearing opt-outs set by people who received an invitation email but never created an account.
 
-### Blocked Email System
+### Signed-out sessions
+
+Signing a user out on one device ends that session on the server: the session's lineage is recorded in the `invalidated_sessions` table and refused wherever it is presented afterwards, so a background refresh already under way in another tab of the same browser cannot restore it. Sessions on other devices are separate lineages and stay signed in; "sign out everywhere" remains the account-wide control.
+
+Retention is expiry-based, by the owner's decision (December 2026) as the approved alternative to a hard per-account row ceiling. A record lives only until the session it kills would have expired anyway, at most 90 days after that session began. Expired records are removed automatically: opportunistically when the same user signs out again, and globally by the nightly maintenance cleanup, which logs how many records it removed. A live record is never deleted early to make room — that would resurrect the session it ended. The registered review figure is 500 live records per account, which corresponds to 500 distinct sign-ins inside one 90-day window.
+
+## Blocked Email System
 
 Blocked emails are checked at login time (case-insensitive). A blocked user cannot log in or create a new account. The blocklist is managed via the admin panel.
 

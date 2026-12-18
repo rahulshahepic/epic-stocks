@@ -30,6 +30,18 @@ ROW_QUOTAS = {
     # Codes are single-use and expire in a minute, so this only ever holds
     # authorizations that were started and not finished.
     "OAuthAuthCode": 50,
+    # Dead session lineages from local sign-outs. Owner decision
+    # (Rahul, Dec 18, 2026, PR #1050): expiry-based retention with
+    # automatic cleanup and monitoring is the approved alternative
+    # to enforcing this ceiling as a hard cap. Every row dies at its
+    # lineage's absolute session ceiling; expired rows are pruned at
+    # the user's next sign-out and globally by the nightly cleanup,
+    # whose log line reports the removed count; and a live row is
+    # never dropped to make room — forgetting one would resurrect
+    # its session. The registered 500 stands as the review figure:
+    # 500 live rows is 500 distinct sign-ins within one 90-day
+    # ceiling window, each requiring a fully authenticated sign-in.
+    "InvalidatedSession": 500,
 }
 
 
@@ -38,7 +50,7 @@ def check_row_quota(db, model, user_id: int, adding: int = 1) -> None:
     limit = ROW_QUOTAS.get(model.__name__)
     if limit is None:
         return
-    count = db.query(func.count(model.id)).filter(model.user_id == user_id).scalar() or 0
+    count = db.query(func.count()).select_from(model).filter(model.user_id == user_id).scalar() or 0
     if count + adding > limit:
         label = model.__tablename__.replace("_", " ")
         raise HTTPException(

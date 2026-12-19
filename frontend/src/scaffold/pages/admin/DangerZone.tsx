@@ -139,10 +139,10 @@ export function DangerZone({
   // stream ended without a terminal step. A placement the admin
   // deliberately made on an enabled control is never stolen
   // (focusWasLost), and one effect owns every transition.
-  const rotationFocusTrackRef = useRef({ confirm: false, running: false })
+  const rotationFocusTrackRef = useRef({ confirm: false, running: false, logLength: 0 })
   useEffect(() => {
     const prev = rotationFocusTrackRef.current
-    rotationFocusTrackRef.current = { confirm: rotationConfirm, running: rotationRunning }
+    rotationFocusTrackRef.current = { confirm: rotationConfirm, running: rotationRunning, logLength: rotationLog.length }
     if (rotationConfirm && !prev.confirm) {
       cancelRotateRef.current?.focus()
     } else if (prev.running && !rotationRunning) {
@@ -153,6 +153,12 @@ export function DangerZone({
         else rotateStartRef.current?.focus()
       }
     } else if (!rotationConfirm && prev.confirm && !rotationRunning) {
+      if (focusWasLost()) rotateStartRef.current?.focus()
+    } else if (prev.logLength > 0 && rotationLog.length === 0 && !rotationRunning && !rotationConfirm) {
+      // Try Again clears the log and unmounts itself: hand focus to
+      // the opener it resets to when the click dropped it. (A run
+      // starting also clears the log, but it flips running in the
+      // same batch, so this branch never fires for it.)
       if (focusWasLost()) rotateStartRef.current?.focus()
     }
   }, [rotationConfirm, rotationRunning, rotationLog])
@@ -190,7 +196,7 @@ export function DangerZone({
                   : 'Enable Maintenance'}
           </button>
         </div>
-        <p role="status" className={`mt-1.5 text-xs ${maintenanceActive ? 'text-amber-700 dark:text-amber-300' : 'text-cs-muted'}`}>
+        <p role="status" className={`mt-1.5 text-xs ${maintenanceActive ? 'text-amber-800 dark:text-amber-300' : 'text-cs-muted'}`}>
           {maintenanceActive === null
             ? 'Checking maintenance status…'
             : maintenanceActive
@@ -334,11 +340,11 @@ export function DangerZone({
                     key={i}
                     className={
                       e.step === 'error'
-                        ? 'text-red-600 dark:text-red-400'
+                        ? 'text-red-700 dark:text-red-300'
                         : e.step === 'rollback'
                           ? 'text-amber-700 dark:text-amber-300'
                           : e.step === 'done'
-                            ? 'text-green-700 dark:text-green-300 font-semibold'
+                            ? 'text-green-800 dark:text-green-300 font-semibold'
                             : 'text-cs-text-2'
                     }
                   >
@@ -367,7 +373,7 @@ export function DangerZone({
               if (lastStep === 'error') {
                 return (
                   <div className="space-y-2">
-                    <p className="text-xs text-red-600 dark:text-red-400">
+                    <p className="text-xs text-red-700 dark:text-red-300">
                       Rotation failed — all changes were rolled back, no data was modified.
                     </p>
                     <button

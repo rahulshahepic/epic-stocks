@@ -89,11 +89,32 @@ date or mode clears stale comparison results. None of these actions saves inputs
 
 For the ChatGPT package build and host-specific rollout, see [ChatGPT plugin instructions](chatgpt-plugin.md) and [portable plugin packaging](../plugins/epic-stocks/README.md). For Claude, the Connect your AI page provides its custom connector and ZIP installation paths.
 
+## Compensation calculator in chat
+
+Open the card with **Show my compensation calculator**. Both Compensation read
+and Equity read permissions are required. Change the year, exit date, interest
+deduction or annual offer, then choose **Recalculate**. The card compares the
+offer with the selected year's pretax equivalent and shows rolling averages
+when enough history is available. These inputs are what-if assumptions.
+If recalculation fails or the inputs change during a calculation, choose
+**Recalculate** again with the current inputs. If the connector reports a
+missing permission, reconnect and allow it first.
+[See the offer comparison](../screenshots/compensation-host-result-light-mobile.png)
+or the [missing-permission state](../screenshots/compensation-host-refusal-light-mobile.png).
+
+To change a saved salary or bonus, ask the assistant to preview the correction
+in the conversation. Confirm it after checking the amounts, or cancel by
+leaving the preview unapplied. A rejected or stale confirmation leaves the
+saved entries alone. Ask for a new preview after a concurrent edit. Reopen
+the card or ask the assistant to read back the pay history after saving.
+Pay corrections require Compensation write permission.
+
 ## Acceptance checklist for each host
 
 - [ ] Connect through OAuth and verify `resources/list` and `resources/read` for the authorized scopes.
 - [ ] Open the portfolio card, browse summary/grants/loans/events, filter dates, refresh, and compare values to the app.
 - [ ] Open the retirement card; verify funded-path, liquidity-shortfall and exhaustion metrics, the percentile chart, date and spending overrides, and the two-date comparison.
+- [ ] Open the compensation card, change its what-if assumptions, recalculate, and compare the selected-year and rolling results to the web calculator. Verify scope refusal and that corrections through the conversation require confirmation.
 - [ ] Confirm **Run** and **Compare** do not persist changes; confirm **Save** requires `comp:write` and saves only the selected named fields.
 - [ ] Test read-only permissions, revoked connections, wrong-account isolation and an unavailable simulation.
 - [ ] Check keyboard operation, mobile layout, dark mode, loading/error states and optional fullscreen behavior on that host.

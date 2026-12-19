@@ -45,8 +45,13 @@ def check_delivery(db, address, expected):
         assert (price.announcement_notified_at is not None) == expected
 
 
-@pytest.mark.parametrize("provider,failure", [("smtp", "timeout"), ("resend", "timeout"), ("resend", "throttled")])
+@pytest.mark.parametrize("provider,failure", [
+    ("smtp", "timeout"), ("smtp", "temporary_reply"),
+    ("resend", "timeout"), ("resend", "throttled"),
+])
 def test_retry_only_undelivered_recipients(client, db_session, monkeypatch, provider, failure):
+    from smtplib import SMTPRecipientsRefused
+
     for name in ("one", "two", "three"):
         account(client, f"{name}@example.com")
     attempts = []
@@ -56,6 +61,8 @@ def test_retry_only_undelivered_recipients(client, db_session, monkeypatch, prov
         failed = len(attempts) == 2
         if failed and failure == "timeout":
             raise TimeoutError("simulated outage")
+        if failed and failure == "temporary_reply":
+            raise SMTPRecipientsRefused({address: (450, b"mailbox temporarily unavailable")})
         return failed
 
     monkeypatch.setenv("EMAIL_PROVIDER", provider)

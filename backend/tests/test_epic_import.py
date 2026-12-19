@@ -947,6 +947,37 @@ def test_the_draft_is_applied_as_a_change_set(client):
     assert len(client.get("/api/loans").json()) == 9
     assert len(client.get("/api/prices").json()) == 3
 
+
+def test_import_repreviews_after_an_intervening_edit(client):
+    register_user(client)
+    initial = analyze(client)["draft"]
+    draft = analyze(client, data={"revised_json": json.dumps(initial)})["draft"]
+    derived = client.post("/api/epic-import/changes", json={"draft": draft})
+    assert derived.status_code == 200, derived.text
+    changes = derived.json()["changes"]
+    preview = client.post("/api/changes/preview", json={"changes": changes})
+    assert preview.status_code == 200, preview.text
+
+    saved = client.post("/api/prices", json={"effective_date": "2042-01-01", "price": 40})
+    assert saved.status_code in (200, 201), saved.text
+    prices_before_retry = client.get("/api/prices").json()
+    stale = client.post("/api/changes/apply", json={
+        "changes": changes, "confirm": preview.json()["confirm"],
+    })
+    assert stale.status_code == 422, stale.text
+    assert "preview again" in stale.json()["detail"]["message"]
+    assert client.get("/api/grants").json() == []
+    assert client.get("/api/loans").json() == []
+    assert client.get("/api/prices").json() == prices_before_retry
+
+    applied = submit(client, draft)
+    assert applied.status_code == 200, applied.text
+    assert len(client.get("/api/grants").json()) == 8
+    assert len(client.get("/api/loans").json()) == 9
+    prices = client.get("/api/prices").json()
+    assert len(prices) == 4
+    assert prices_before_retry[0] in prices
+
 def test_an_answered_sale_is_saved(client):
     """The file said how many shares went, the person says when and for how much."""
     register_user(client)

@@ -25,6 +25,33 @@ for (const theme of ['light', 'dark'] as const) {
     test.describe(`${theme} / ${width}`, () => {
       test.use({ colorScheme: theme, serviceWorkers: 'block' })
 
+      test('page-level admin data failure and keyboard retry', async ({ page }) => {
+        await loginAs(page, 'admin@e2e.test', 'Fictional Admin')
+        await page.setViewportSize({ width, height: 812 })
+        let failStats = true
+        await page.route('**/api/admin/stats', route => failStats
+          ? route.fulfill({ status: 503, json: { detail: 'Unavailable' } }) : route.continue())
+        await page.goto('/admin')
+        const failure = page.getByRole('heading', { name: 'Site Admin', exact: true }).locator('..')
+        const categories = page.getByRole('navigation', { name: 'Site Admin categories' })
+        await expect(failure.getByRole('alert')).toContainText('Failed to load admin data')
+        await expect(categories).toHaveCount(0)
+        const retry = failure.getByRole('button', { name: 'Retry admin data' })
+        await expect(retry).toBeVisible()
+        await scan(page, failure)
+        failStats = false
+        const read = page.waitForResponse(r => r.url().endsWith('/api/admin/stats') && r.ok())
+        await enter(retry, page)
+        const stats = await (await read).json()
+        expect(typeof stats.total_users).toBe('number')
+        await expect(categories).toBeVisible()
+        await expect(page.getByRole('button', { name: 'Retry admin data' })).toHaveCount(0)
+        await expect(page.getByText(/Failed to load admin data/)).toHaveCount(0)
+        await scan(page, categories)
+        await enter(categories.getByRole('link', { name: /System Health/ }), page)
+        await expect(panel(page, 'System Health')).toBeVisible()
+      })
+
       test('independent health and usage reads, stale windows, outage and retry', async ({ page }) => {
         await loginAs(page, 'admin@e2e.test', 'Fictional Admin')
         await page.setViewportSize({ width, height: 812 })

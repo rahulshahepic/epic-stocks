@@ -112,6 +112,20 @@ function renderPage(hash = '') {
 }
 
 describe('Admin', () => {
+  it('recovers the admin index when the initial required data batch fails', async () => {
+    mockFetch({ '/api/admin/stats': STATS, '/api/admin/users': USERS_RESPONSE, '/api/admin/blocked': [] })
+    const stats = vi.spyOn(api, 'adminStats').mockRejectedValueOnce(new Error('Unavailable'))
+    renderPage()
+    expect(await screen.findByRole('alert')).toHaveTextContent('Failed to load admin data')
+    expect(screen.queryByRole('navigation', { name: 'Site Admin categories' })).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Retry admin data' }))
+    const categories = await screen.findByRole('navigation', { name: 'Site Admin categories' })
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(stats).toHaveBeenCalledTimes(2)
+    await userEvent.click(within(categories).getByRole('link', { name: /System Health/ }))
+    expect(await screen.findByRole('heading', { name: 'System Health', level: 3 })).toBeInTheDocument()
+  })
+
   it('shows UTC due times on the correct local date across daylight saving time', () => {
     expect(formatDueLocal('03:00', '2026-10-17', 'America/Chicago'))
       .toMatch(/Oct 16, 10:00 PM CDT/)

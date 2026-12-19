@@ -1,4 +1,5 @@
 name: Deploy
+run-name: Deploy ${{ github.ref_name }} · ${{ github.sha }}
 on:
   push:
     branches: [main, staging]
@@ -6,7 +7,33 @@ on:
 permissions:
   contents: read
 jobs:
+  staging-evidence:
+    name: Verify prior staging tests and deploy
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      reuse: ${{ steps.evidence.outputs.reuse }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: evidence
+        name: Verify exact staging deployment evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/staging_deploy_evidence.py
+
   test-deploy-commit:
+    permissions:
+      actions: read
+      contents: read
+    # The called Test workflow's PR-only evidence job declares actions: read.
+    needs: staging-evidence
+    if: ${{ !cancelled() && needs.staging-evidence.outputs.reuse != 'true' }}
     # The same-repository workflow and its checkouts use this run's commit.
     uses: ./.github/workflows/test.yml
 
@@ -27,7 +54,13 @@ jobs:
             caddy:2 caddy validate --config /etc/caddy/Caddyfile
 
   deploy:
-    needs: [caddy-validate, test-deploy-commit]
+    needs: [caddy-validate, staging-evidence, test-deploy-commit]
+    if: >-
+      ${{ !cancelled() && needs.caddy-validate.result == 'success' &&
+          (needs.test-deploy-commit.result == 'success' ||
+           (needs.test-deploy-commit.result == 'skipped' &&
+            needs.staging-evidence.result == 'success' &&
+            needs.staging-evidence.outputs.reuse == 'true')) }}
     # Distinct production commits must be able to await approval independently.
     # The checkout lock serializes them after approval.
     concurrency:
@@ -308,7 +341,7 @@ jobs:
 
   record-deployment:
     needs: deploy
-    if: success() && github.ref_type == 'branch'
+    if: ${{ !cancelled() && needs.deploy.result == 'success' && github.ref_type == 'branch' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write

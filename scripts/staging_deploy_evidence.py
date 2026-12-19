@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 from pathlib import Path
+from time import monotonic, sleep
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
@@ -20,6 +21,14 @@ REQUIRED_STAGING_JOBS = {
 }
 
 
+class EvidencePending(Exception):
+    """The matching staging push run is missing or has not finished yet."""
+
+    def __init__(self, *, missing=False):
+        super().__init__()
+        self.missing = missing
+
+
 def promotion_parent(before, commit, git):
     parents = git("show", "-s", "--format=%P", commit).split()
     if len(parents) != 2 or parents[0] != before:
@@ -30,10 +39,12 @@ def promotion_parent(before, commit, git):
     return staging
 
 
-def find_evidence(staging, repository, get):
+def find_evidence(staging, repository, get, *, wait=False):
     query = urlencode({"branch": "staging", "event": "push", "head_sha": staging, "per_page": 1})
     runs = get(f"actions/workflows/deploy.yml/runs?{query}")["workflow_runs"]
     if not runs:
+        if wait:
+            raise EvidencePending(missing=True)
         return None
 
     run = runs[0]
@@ -43,9 +54,11 @@ def find_evidence(staging, repository, get):
         or run["head_repository"]["full_name"] != repository
         or run["event"] != "push"
         or run["path"] != ".github/workflows/deploy.yml"
-        or run["status"] != "completed"
-        or run["conclusion"] != "success"
     ):
+        return None
+    if wait and run["status"] != "completed":
+        raise EvidencePending
+    if run["status"] != "completed" or run["conclusion"] != "success":
         return None
 
     run_id, attempt = int(run["id"]), int(run["run_attempt"])
@@ -60,6 +73,19 @@ def find_evidence(staging, repository, get):
     if not REQUIRED_STAGING_JOBS <= successful:
         return None
     return run_id
+
+
+def wait_for_evidence(staging, repository, get):
+    started = monotonic()
+    while True:
+        try:
+            return find_evidence(staging, repository, get, wait=True)
+        except EvidencePending as pending:
+            budget = 45 if pending.missing else 18 * 60
+            remaining = started + budget - monotonic()
+            if remaining <= 0:
+                return None
+            sleep(min(remaining, 15))
 
 
 def git(*args):
@@ -80,10 +106,20 @@ def main():
             return json.load(response)
 
     evidence = None
-    fallback = "the push was not a normal promotion merge"
+    fallback = "the candidate was not a tree-preserving promotion"
     try:
         event = json.loads(Path(env["GITHUB_EVENT_PATH"]).read_text())
-        if event.get("forced") is False and event.get("after") == env["GITHUB_SHA"]:
+        if env["GITHUB_EVENT_NAME"] == "pull_request":
+            pr = event["pull_request"]
+            if (
+                pr["base"]["ref"] == "main"
+                and pr["head"]["ref"] == "staging"
+                and pr["head"]["repo"]["full_name"] == repository
+                and promotion_parent(pr["base"]["sha"], env["GITHUB_SHA"], git) == pr["head"]["sha"]
+            ):
+                fallback = "matching staging Deploy evidence did not become available"
+                evidence = wait_for_evidence(pr["head"]["sha"], repository, get)
+        elif event.get("forced") is False and event.get("after") == env["GITHUB_SHA"]:
             staging = promotion_parent(event["before"], env["GITHUB_SHA"], git)
             if staging:
                 fallback = "no successful staging Deploy with every required job was found"
@@ -95,7 +131,7 @@ def main():
 
     if evidence:
         url = f"{env['GITHUB_SERVER_URL']}/{repository}/actions/runs/{evidence}"
-        summary = f"Reusing [staging Deploy evidence]({url}) for the matching production tree."
+        summary = f"Reusing [staging Deploy evidence]({url}) for the matching promotion tree."
     else:
         summary = f"Run the full test suite because {fallback}."
     print(summary)

@@ -28,6 +28,10 @@ jobs:
         run: python3 scripts/staging_deploy_evidence.py
 
   test-deploy-commit:
+    permissions:
+      actions: read
+      contents: read
+    # The called Test workflow's PR-only evidence job declares actions: read.
     needs: staging-evidence
     if: ${{ !cancelled() && needs.staging-evidence.outputs.reuse != 'true' }}
     # The same-repository workflow and its checkouts use this run's commit.

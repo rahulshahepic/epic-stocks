@@ -2,12 +2,39 @@ name: Test
 on:
   pull_request:
   workflow_call:
+concurrency:
+  group: test-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 # Deploy calls this workflow on the exact commit it will deploy. Keep direct
 # PR runs so branch protection still receives the existing check names.
 # warm-cache.yml populates caches on pushes to staging/main. Keep cache keys
 # byte-identical to the keys below so PR runs can restore base-branch caches.
 jobs:
+  promotion-evidence:
+    name: Verify staging tests for promotion
+    if: >-
+      ${{ github.event_name == 'pull_request' && github.base_ref == 'main' &&
+          github.head_ref == 'staging' && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      reuse: ${{ steps.evidence.outputs.reuse }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: evidence
+        name: Verify the proposed merge matches deployed staging
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/staging_deploy_evidence.py
+
   backend:
+    needs: promotion-evidence
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -22,28 +49,38 @@ jobs:
           --health-cmd "pg_isready -U postgres -d mcp_isolation"
           --health-interval 5s --health-timeout 5s --health-retries 10
     env:
+      REUSE_STAGING_TESTS: ${{ needs.promotion-evidence.result == 'success' && needs.promotion-evidence.outputs.reuse == 'true' }}
       TEST_POSTGRES_URL: postgresql://postgres:postgres@localhost:5432/mcp_isolation
     steps:
+      - name: Record verification from staging Deploy
+        if: ${{ env.REUSE_STAGING_TESTS == 'true' }}
+        run: echo "Covered by the verified staging Deploy linked in the evidence job."
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        if: ${{ env.REUSE_STAGING_TESTS != 'true' }}
       - id: setup-python
+        if: ${{ env.REUSE_STAGING_TESTS != 'true' }}
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
         with:
           python-version: "3.12"
           cache: "pip"
           cache-dependency-path: backend/requirements.txt
       - name: Cache status
+        if: ${{ env.REUSE_STAGING_TESTS != 'true' }}
         run: echo "pip cache-hit=${{ steps.setup-python.outputs.cache-hit }}"
       - name: Install deps
+        if: ${{ env.REUSE_STAGING_TESTS != 'true' }}
         run: |
           echo "::group::pip install"
           time pip install -r backend/requirements.txt pytest pytest-asyncio pytest-cov httpx PyYAML==6.0.3 ruff==0.16.6
           echo "::endgroup::"
       - name: Check import boundaries
+        if: ${{ env.REUSE_STAGING_TESTS != 'true' }}
         run: |
           echo "::group::import-linter"
           cd backend && time lint-imports
           echo "::endgroup::"
       - name: Lint
+        if: ${{ env.REUSE_STAGING_TESTS != 'true' }}
         # The backend had no linter until this step, only the import contracts
         # above — which is how 68 unused imports and variables, two tests that
         # asserted nothing, and three `assert False` in the security suite
@@ -54,11 +91,13 @@ jobs:
           time ruff check .
           echo "::endgroup::"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4.4.0
+        if: ${{ env.REUSE_STAGING_TESTS != 'true' }}
         with:
           node-version: "20"
           cache: "npm"
           cache-dependency-path: frontend/package-lock.json
       - name: Build runtimes for backend integration tests
+        if: ${{ env.REUSE_STAGING_TESTS != 'true' }}
         working-directory: frontend
         run: |
           npm install -g npm@11.19.1
@@ -67,12 +106,15 @@ jobs:
           mv "$RUNNER_TEMP/retirement-runtime/Retirement.math.js" ../backend/app/retirement.math.mjs
           ./node_modules/.bin/rolldown compensation-runner.ts --platform node --format esm --file ../backend/app/compensation.mjs
       - name: Install age for backup tests
+        if: ${{ env.REUSE_STAGING_TESTS != 'true' }}
         run: |
           sudo apt-get update
           sudo apt-get install -y age
       - name: Test staging deployment evidence selection
+        if: ${{ env.REUSE_STAGING_TESTS != 'true' }}
         run: python3 scripts/test_staging_deploy_evidence.py
       - name: Run tests and collect backend coverage
+        if: ${{ env.REUSE_STAGING_TESTS != 'true' }}
         run: |
           echo "::group::pytest"
           time pytest backend/tests/ -v -rsx --durations=20 --fail-on-skips \
@@ -80,25 +122,36 @@ jobs:
             --cov-report=term-missing --cov-report=xml:backend-coverage.xml
           echo "::endgroup::"
       - name: Upload backend coverage
-        if: ${{ !cancelled() }}
+        if: ${{ env.REUSE_STAGING_TESTS != 'true' && (!cancelled()) }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: backend-coverage
           path: backend-coverage.xml
 
   frontend:
+    needs: promotion-evidence
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
+    env:
+      REUSE_STAGING_TESTS: ${{ needs.promotion-evidence.result == 'success' && needs.promotion-evidence.outputs.reuse == 'true' }}
     steps:
+      - name: Record verification from staging Deploy
+        if: ${{ env.REUSE_STAGING_TESTS == 'true' }}
+        run: echo "Covered by the verified staging Deploy linked in the evidence job."
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        if: ${{ env.REUSE_STAGING_TESTS != 'true' }}
       - id: setup-node
+        if: ${{ env.REUSE_STAGING_TESTS != 'true' }}
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4.4.0
         with:
           node-version: "20"
           cache: "npm"
           cache-dependency-path: frontend/package-lock.json
       - name: Cache status
+        if: ${{ env.REUSE_STAGING_TESTS != 'true' }}
         run: echo "npm cache-hit=${{ steps.setup-node.outputs.cache-hit }}"
       - name: Update npm
+        if: ${{ env.REUSE_STAGING_TESTS != 'true' }}
         # Node 20's bundled npm is 10.x, which still falls back to the retired
         # /-/npm/v1/security/audits/quick endpoint (see --no-audit below). npm
         # 11.0.0 removed that fallback entirely (npm/cli#7911); 11.19.1 is the
@@ -106,19 +159,23 @@ jobs:
         # (^20.17.0 || >=22.9.0) so nothing else about the toolchain changes.
         run: npm install -g npm@11.19.1
       - name: Install deps
+        if: ${{ env.REUSE_STAGING_TESTS != 'true' }}
         # --no-audit: even on npm 11, ci's own built-in audit report duplicates
         # the check the next step already makes against the bulk endpoint —
         # this just skips the redundant network round trip.
         run: cd frontend && time npm ci --no-audit
       - name: Type-check
+        if: ${{ env.REUSE_STAGING_TESTS != 'true' }}
         # tsc -b walks all three projects, tests included (tsconfig.test.json).
         run: cd frontend && time npx tsc -b --noEmit
       - name: Lint
+        if: ${{ env.REUSE_STAGING_TESTS != 'true' }}
         # The suite was never gated here, which is how 55 findings accumulated —
         # among them a component rebuilt on every render and an effect that ran
         # on every render. Zero at the time this step was added; keep it there.
         run: cd frontend && time npm run lint
       - name: Audit production dependencies
+        if: ${{ env.REUSE_STAGING_TESTS != 'true' }}
         # Scope: production packages only (--omit=dev), so build-tool CVEs (vite,
         # babel, playwright) cannot block an unrelated PR — this app is a browser
         # SPA and dev-only packages never reach a user.
@@ -189,11 +246,13 @@ jobs:
           fi
           echo "No unaddressed high/critical advisories (allowlisted: $ALLOWED)"
       - name: Validate published documentation and screenshot links
+        if: ${{ env.REUSE_STAGING_TESTS != 'true' }}
         run: python3 scripts/test_check_documentation.py && python3 scripts/check_documentation.py
       - name: Run tests and collect frontend coverage
+        if: ${{ env.REUSE_STAGING_TESTS != 'true' }}
         run: cd frontend && time npm run test:coverage
       - name: Upload frontend coverage
-        if: ${{ !cancelled() }}
+        if: ${{ env.REUSE_STAGING_TESTS != 'true' && (!cancelled()) }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: frontend-coverage
@@ -237,6 +296,8 @@ jobs:
             caddy:2 caddy validate --config /etc/caddy/Caddyfile
 
   e2e:
+    needs: promotion-evidence
+    if: ${{ !cancelled() }}
     # Pinned: ubuntu-latest is moving to 26.04, where the locked Playwright
     # cannot install chromium ("does not support chromium on ubuntu26.04-x64").
     # Move with a Playwright upgrade that supports the newer image.
@@ -246,32 +307,44 @@ jobs:
     # dominated e2e wall clock because the GHA layer cache does not round-trip
     # multi-GB base images reliably. Runner-based Playwright with a cached
     # ~/.cache/ms-playwright directory avoids that entirely.
+    env:
+      REUSE_STAGING_TESTS: ${{ needs.promotion-evidence.result == 'success' && needs.promotion-evidence.outputs.reuse == 'true' }}
     steps:
+      - name: Record verification from staging Deploy
+        if: ${{ env.REUSE_STAGING_TESTS == 'true' }}
+        run: echo "Covered by the verified staging Deploy linked in the evidence job."
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        if: ${{ env.REUSE_STAGING_TESTS != 'true' }}
       - name: Start e2e-db (parallel with npm / buildx / image build)
+        if: ${{ env.REUSE_STAGING_TESTS != 'true' }}
         # Postgres has no dependency on the e2e-app image, so start it immediately.
         # By the time the e2e-app image finishes building, the db healthcheck has
         # already passed and `docker compose up e2e-app` doesn't wait on it.
         run: docker compose -f docker-compose.e2e.yml up -d e2e-db
       - id: setup-node
+        if: ${{ env.REUSE_STAGING_TESTS != 'true' }}
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4.4.0
         with:
           node-version: "20"
           cache: "npm"
           cache-dependency-path: frontend/package-lock.json
       - name: Update npm
+        if: ${{ env.REUSE_STAGING_TESTS != 'true' }}
         # See the frontend job's Update npm step for why.
         run: npm install -g npm@11.19.1
       - name: Install frontend deps
+        if: ${{ env.REUSE_STAGING_TESTS != 'true' }}
         # See the frontend job's Install deps step for why --no-audit.
         run: cd frontend && time npm ci --no-audit
       - name: Cache playwright browsers
+        if: ${{ env.REUSE_STAGING_TESTS != 'true' }}
         id: pw-cache
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
           path: ~/.cache/ms-playwright
           key: pw-${{ runner.os }}-${{ hashFiles('frontend/package-lock.json') }}
       - name: Install playwright browsers
+        if: ${{ env.REUSE_STAGING_TESTS != 'true' }}
         # No --with-deps: the ubuntu-24.04 runner ships libnss3 / libxkbcommon /
         # libatk etc. already. `--with-deps` costs ~16 s of `sudo apt update` +
         # "already the newest version" for every lib on every run. If Playwright
@@ -280,7 +353,9 @@ jobs:
           echo "pw browser cache-hit=${{ steps.pw-cache.outputs.cache-hit }}"
           cd frontend && time npx playwright install chromium
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f  # v3.12.0
+        if: ${{ env.REUSE_STAGING_TESTS != 'true' }}
       - name: Build e2e-app image (cached)
+        if: ${{ env.REUSE_STAGING_TESTS != 'true' }}
         uses: docker/build-push-action@ca052bb54ab0790a636c9b5f226502c73d547a25  # v5.4.0
         with:
           context: .
@@ -290,6 +365,7 @@ jobs:
           cache-from: type=gha,scope=e2e-app
           cache-to: type=gha,mode=max,scope=e2e-app
       - name: Start backend
+        if: ${{ env.REUSE_STAGING_TESTS != 'true' }}
         run: |
           docker compose -f docker-compose.e2e.yml up -d e2e-app
           # Wait for the container's own internal healthcheck to reach "healthy".
@@ -314,8 +390,10 @@ jobs:
             sleep 2
           done
       - name: Test browser evidence checks
+        if: ${{ env.REUSE_STAGING_TESTS != 'true' }}
         run: node --test scripts/browser-evidence.test.cjs
       - name: Run e2e tests
+        if: ${{ env.REUSE_STAGING_TESTS != 'true' }}
         env:
           EVIDENCE_PHASE: normal
           E2E_BASE_URL: http://127.0.0.1:8000
@@ -326,7 +404,7 @@ jobs:
           E2E_JWT_SECRET: e2e-test-secret
         run: cd frontend && time npx playwright test --reporter=dot,../scripts/browser-evidence.cjs
       - name: Upload retirement Social Security screenshots
-        if: ${{ !cancelled() }}
+        if: ${{ env.REUSE_STAGING_TESTS != 'true' && (!cancelled()) }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: retirement-social-security-pr-${{ github.event.pull_request.number }}
@@ -335,7 +413,7 @@ jobs:
           retention-days: 14
 
       - name: Upload compensation card screenshots
-        if: ${{ !cancelled() }}
+        if: ${{ env.REUSE_STAGING_TESTS != 'true' && (!cancelled()) }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: mcp-apps-compensation-pr-${{ github.event.pull_request.number }}
@@ -344,7 +422,7 @@ jobs:
           retention-days: 14
 
       - name: Upload sale sizing and reviewer management screenshots
-        if: ${{ !cancelled() }}
+        if: ${{ env.REUSE_STAGING_TESTS != 'true' && (!cancelled()) }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: sale-sizing-reviewer-pr-${{ github.event.pull_request.number }}
@@ -358,7 +436,7 @@ jobs:
           retention-days: 14
 
       - name: Upload test-user focus screenshots
-        if: ${{ !cancelled() }}
+        if: ${{ env.REUSE_STAGING_TESTS != 'true' && (!cancelled()) }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: test-user-focus-pr-${{ github.event.pull_request.number }}
@@ -367,7 +445,7 @@ jobs:
           retention-days: 14
 
       - name: Upload sales loss-offset screenshots
-        if: ${{ !cancelled() }}
+        if: ${{ env.REUSE_STAGING_TESTS != 'true' && (!cancelled()) }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: sales-loss-offset-pr-${{ github.event.pull_request.number }}
@@ -376,7 +454,7 @@ jobs:
           retention-days: 14
 
       - name: Upload tax and account workflow screenshots
-        if: ${{ !cancelled() }}
+        if: ${{ env.REUSE_STAGING_TESTS != 'true' && (!cancelled()) }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: tax-account-workflows-pr-${{ github.event.pull_request.number }}
@@ -394,7 +472,7 @@ jobs:
           retention-days: 14
 
       - name: Upload workflow and recovery screenshots
-        if: ${{ !cancelled() }}
+        if: ${{ env.REUSE_STAGING_TESTS != 'true' && (!cancelled()) }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: workflow-recovery-pr-${{ github.event.pull_request.number }}
@@ -434,6 +512,7 @@ jobs:
           retention-days: 14
 
       - name: Capture MCP Apps retirement screenshots
+        if: ${{ env.REUSE_STAGING_TESTS != 'true' }}
         # Uses the same synthetic Playwright MCP host as the E2E tests. This
         # produces visual evidence on GitHub runners without a local browser,
         # a live Claude/ChatGPT session, or real customer account data.
@@ -448,7 +527,7 @@ jobs:
             --grep 'MCP Apps retirement card|settings page - (light|dark) - mobile' --workers=1
 
       - name: Upload MCP Apps retirement screenshots
-        if: success()
+        if: ${{ env.REUSE_STAGING_TESTS != 'true' && (success()) }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: mcp-apps-retirement-pr-${{ github.event.pull_request.number }}
@@ -461,6 +540,7 @@ jobs:
           retention-days: 14
 
       - name: Test isolated staging browser workspaces
+        if: ${{ env.REUSE_STAGING_TESTS != 'true' }}
         env:
           EVIDENCE_PHASE: staging
           E2E_APP_ENV: staging
@@ -477,7 +557,7 @@ jobs:
           cd frontend
           npx playwright test --reporter=dot,../scripts/browser-evidence.cjs --project=main e2e/staging-mcp.spec.ts --workers=1
       - name: Upload staging workspace screenshots
-        if: success()
+        if: ${{ env.REUSE_STAGING_TESTS != 'true' && (success()) }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: staging-workspaces-pr-${{ github.event.pull_request.number }}
@@ -495,6 +575,7 @@ jobs:
           retention-days: 14
 
       - name: Test encrypted problem reporting
+        if: ${{ env.REUSE_STAGING_TESTS != 'true' }}
         # Exercise the report with production-style encryption and a fictional
         # staging account. Leave the full browser suite's test setup unchanged.
         env:
@@ -509,7 +590,7 @@ jobs:
           npx playwright test --reporter=dot,../scripts/browser-evidence.cjs --project=main e2e/reporting.spec.ts --workers=1
 
       - name: Preserve browser attempts across suites
-        if: ${{ !cancelled() }}
+        if: ${{ env.REUSE_STAGING_TESTS != 'true' && (!cancelled()) }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: browser-attempts-${{ github.sha }}
@@ -518,7 +599,7 @@ jobs:
           retention-days: 14
 
       - name: Dump backend logs on failure
-        if: failure()
+        if: ${{ env.REUSE_STAGING_TESTS != 'true' && (failure()) }}
         run: |
           docker compose -f docker-compose.e2e.yml logs --tail 200 e2e-app e2e-db
           # This database contains synthetic E2E accounts only. Capture blocking
@@ -527,24 +608,34 @@ jobs:
             psql -U postgres -d vesting_e2e -c \
             "SELECT pid, state, wait_event_type, wait_event, pg_blocking_pids(pid) AS blocked_by, left(query, 200) AS query FROM pg_stat_activity WHERE datname = current_database();" || true
       - name: Teardown
-        if: always()
+        if: ${{ env.REUSE_STAGING_TESTS != 'true' && (always()) }}
         run: docker compose -f docker-compose.e2e.yml down -v
 
   e2e-compose:
+    needs: promotion-evidence
+    if: ${{ !cancelled() }}
     # The default ./e2e.sh entry point runs Playwright inside the Compose
     # playwright service, which shares the app's network namespace. The host
     # e2e job above cannot exercise that topology, so the stub-IdP journeys
     # (whose provider endpoints are loopback addresses) also run here,
     # through the Compose service itself.
     runs-on: ubuntu-24.04
+    env:
+      REUSE_STAGING_TESTS: ${{ needs.promotion-evidence.result == 'success' && needs.promotion-evidence.outputs.reuse == 'true' }}
     steps:
+      - name: Record verification from staging Deploy
+        if: ${{ env.REUSE_STAGING_TESTS == 'true' }}
+        run: echo "Covered by the verified staging Deploy linked in the evidence job."
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        if: ${{ env.REUSE_STAGING_TESTS != 'true' }}
       - name: Build the e2e images
+        if: ${{ env.REUSE_STAGING_TESTS != 'true' }}
         run: docker compose -f docker-compose.e2e.yml build e2e-app playwright
       - name: Run the stub-IdP journeys in the Compose Playwright service
+        if: ${{ env.REUSE_STAGING_TESTS != 'true' }}
         run: |
           docker compose -f docker-compose.e2e.yml run --rm playwright \
             npx playwright test e2e/oidc-stub.spec.ts --project=main
       - name: Teardown
-        if: always()
+        if: ${{ env.REUSE_STAGING_TESTS != 'true' && (always()) }}
         run: docker compose -f docker-compose.e2e.yml down -v

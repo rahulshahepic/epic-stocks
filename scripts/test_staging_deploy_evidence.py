@@ -1,7 +1,8 @@
 import unittest
 from copy import deepcopy
+from unittest.mock import patch
 
-from staging_deploy_evidence import REQUIRED_STAGING_JOBS, find_evidence, promotion_parent
+from staging_deploy_evidence import REQUIRED_STAGING_JOBS, find_evidence, promotion_parent, wait_for_evidence
 
 
 class PromotionParentTest(unittest.TestCase):
@@ -62,6 +63,23 @@ class StagingEvidenceTest(unittest.TestCase):
     def test_absent_run(self):
         self.runs = []
         self.assertIsNone(self.evidence())
+
+    def test_missing_run_times_out_without_claiming_evidence(self):
+        self.runs = []
+        with patch("staging_deploy_evidence.monotonic", side_effect=[0, 0, 45]), \
+                patch("staging_deploy_evidence.sleep") as sleep:
+            self.assertIsNone(wait_for_evidence("staging-sha", "owner/repo", self.get))
+        sleep.assert_called_once_with(15)
+
+    def test_promotion_waits_for_the_same_candidate(self):
+        self.run["status"] = "in_progress"
+
+        def finish(_):
+            self.run["status"] = "completed"
+
+        with patch("staging_deploy_evidence.sleep", side_effect=finish) as sleep:
+            self.assertEqual(wait_for_evidence("staging-sha", "owner/repo", self.get), 23)
+        sleep.assert_called_once()
 
     def test_wrong_run_provenance(self):
         original = deepcopy(self.run)

@@ -144,6 +144,10 @@ If no channel accepts a personal reminder, the service retries temporary failure
 
 **Your annual stock summary** on Events uses the server’s last completed calendar year, avoiding browser time-zone rollover errors, and compares December 31 positions reconstructed through the canonical dated dashboard service. It labels estimates, tentative prices, missing figures, and historical changes caused by corrected records. The optional **annual stock summary** checkbox in Settings is off by default, independent of email/push channel opt-in. When selected, the scheduler offers a January reminder through enabled channels, marks the year only after delivery succeeds, and catches up later in January. Prior statements are never treated as proof of current accrued-interest balances; year-end reconciliation keeps using the existing checkpoint/reminder service.
 
+If the summary fails to load, choose **Retry summary**. Focus returns to the disclosure, so keyboard users can tab directly into the comparison table when it loads.
+
+![Fictional annual stock summary comparing December 31 holdings, debt and cash across two years](../screenshots/annual-stock-summary-light-mobile.png)
+
 Implementation: `app/annual_summary.py`, the existing event/notification routers and scheduler, `ReminderOffer` and `AnnualStockSummary`. No new notification loop or server LLM is introduced.
 
 | Import evidence | Dashboard and reminders |

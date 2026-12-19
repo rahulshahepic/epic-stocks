@@ -198,10 +198,13 @@ def test_compare_returns_card_data_and_unchanged_text_without_saving(mcp, client
         "saved": False,
     }
 
-    def fake_run(owner, **kwargs):
-        return {"retirementDate": kwargs["overrides"]["retirementDate"], **run_result}
+    def fake_comparison(owner, scenarios):
+        return [
+            {"retirementDate": scenario["overrides"]["retirementDate"], **run_result}
+            for scenario in scenarios
+        ]
 
-    monkeypatch.setattr(retirement_tools, "run", fake_run)
+    monkeypatch.setattr(retirement_tools, "run_comparison", fake_comparison)
     before = client.get("/api/retirement/params").json()["params"]
     scenarios = [
         {"name": name, "overrides": {"retirementDate": day}}
@@ -829,12 +832,45 @@ def test_simulation_path_bounds_are_discoverable_and_errors_explain_them(mcp):
 ])
 def test_invalid_comparison_stops_before_simulation(mcp, client, monkeypatch, scenarios, message):
     from unittest.mock import Mock
-    simulate = Mock(return_value={})
-    monkeypatch.setattr("app.mcp.retirement_tools.run", simulate)
+    simulate = Mock()
+    monkeypatch.setattr("app.mcp.retirement_tools.run_comparison", simulate)
     before = client.get("/api/retirement/params").json()
     assert message in mcp.error("compare_retirement_scenarios", scenarios=scenarios)
     simulate.assert_not_called()
     assert client.get("/api/retirement/params").json() == before
+
+
+@pytest.mark.parametrize("overrides, message", [
+    ({"stockPct": 0.9}, "Stocks and bonds"),
+    ({"additionalBasis": 0.5}, "basis cannot exceed"),
+    ({"endAge": 48}, "End age must be later"),
+    ({"retirementDate": "2032-02-30"}, "retirementDate"),
+])
+def test_invalid_later_scenario_never_starts_simulation(
+    mcp, client, monkeypatch, tmp_path, overrides, message,
+):
+    from unittest.mock import Mock
+    from app import retirement_simulation
+
+    runner = tmp_path / "retirement_runner.mjs"
+    runner.touch()
+    runner.with_name("retirement.math.mjs").touch()
+    simulate = Mock()
+    simulate.return_value.returncode = 0
+    simulate.return_value.stdout = "{}"
+    monkeypatch.setattr(retirement_simulation, "RUNNER", runner)
+    monkeypatch.setattr(retirement_simulation.subprocess, "run", simulate)
+    saved = {"epicExit": 1, "stockPct": 0.6, "bondPct": 0.3,
+             "taxableAdditional": 0.4, "currentAge": 50, "paths": 100}
+    assert client.put("/api/retirement/params", json={"params": saved}).status_code == 200
+    scenarios = [
+        {"name": "Baseline", "recalculate_exit": False},
+        {"name": "Invalid", "recalculate_exit": False, "overrides": overrides},
+    ]
+
+    assert message in mcp.error("compare_retirement_scenarios", scenarios=scenarios)
+    simulate.assert_not_called()
+    assert client.get("/api/retirement/params").json()["params"] == saved
 
 
 @pytest.mark.parametrize("options, message", [

@@ -2,6 +2,10 @@
 import sys
 import os
 from unittest.mock import patch
+
+import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from tests.conftest import register_user
@@ -345,3 +349,47 @@ def test_sample_metrics_recovers_after_failure(setup_db):
         assert db.query(SystemMetric).count() == before + 1
     finally:
         db.close()
+
+
+# ============================================================
+# DB TABLES — POSTGRESQL CATALOG PATH
+# ============================================================
+
+@pytest.fixture()
+def pg_engine():
+    """A real PostgreSQL engine from the CI service (TEST_POSTGRES_URL);
+    skips everywhere else, including local SQLite runs."""
+    url = os.getenv("TEST_POSTGRES_URL")
+    if not url:
+        pytest.skip("TEST_POSTGRES_URL is supplied by the PostgreSQL CI service")
+    from database import Base
+    engine = create_engine(url)
+    Base.metadata.create_all(engine)
+    yield engine
+    Base.metadata.drop_all(engine)
+    engine.dispose()
+
+
+def test_db_tables_reads_the_postgres_catalog(pg_engine, monkeypatch):
+    """On PostgreSQL the endpoint reports real catalog rows: the app's
+    own tables appear with positive sizes, ordered largest first. The
+    SQLite shortcut is bypassed by pointing the module flag at the PG
+    engine's session, exactly as a PG deployment runs it."""
+    import database
+    from scaffold.models import User
+    from scaffold.routers.admin import admin_db_tables
+
+    monkeypatch.setattr(database, "_is_sqlite", False)
+    factory = sessionmaker(bind=pg_engine)
+    admin = User(email="catalog-admin@example.invalid", provider_name="test",
+                 google_id="catalog-admin")
+    with factory() as db:
+        rows = admin_db_tables(admin=admin, db=db)
+    names = {r.table_name for r in rows}
+    assert "users" in names
+    assert "invalidated_sessions" in names
+    users_row = next(r for r in rows if r.table_name == "users")
+    assert users_row.size_bytes > 0
+    assert users_row.row_estimate >= 0
+    sizes = [r.size_bytes for r in rows]
+    assert sizes == sorted(sizes, reverse=True)

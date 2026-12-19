@@ -3,6 +3,8 @@ import AxeBuilder from '@axe-core/playwright'
 import { resolve } from 'node:path'
 import { loginAs } from './helpers.ts'
 
+const accessibilityTags = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']
+
 for (const theme of ['light', 'dark'] as const) for (const device of ['mobile', 'desktop'] as const) {
   test(`money and explanations ${theme} ${device}`, async ({page}, testInfo) => {
     test.setTimeout(90000)
@@ -23,9 +25,11 @@ for (const theme of ['light', 'dark'] as const) for (const device of ['mobile', 
     await tour.getByRole('button', {name: 'Dismiss tour'}).click()
     await expect(tour).toHaveCount(0)
     const basis = page.locator('[data-equity-card="basis"]').first()
-    await basis.getByText('Cost basis · explain', {exact: true}).click()
-    await expect(basis).toContainText('On this card:')
-    expect((await new AxeBuilder({page}).analyze()).violations.filter(v => v.impact === 'critical' || v.impact === 'serious')).toEqual([])
+    const explainer = basis.locator('summary').filter({hasText: /^Cost basis · explain$/})
+    await explainer.press('Enter')
+    await expect(explainer).toBeFocused()
+    await expect(basis.getByText('On this card:', {exact: false})).toBeVisible()
+    expect((await new AxeBuilder({page}).withTags(accessibilityTags).analyze()).violations).toEqual([])
     await page.evaluate(() => window.scrollTo(0, 0))
     await page.screenshot({path: `../screenshots/teaching-position-${theme}-${device}.png`, fullPage: true, style: '[aria-label="Mobile navigation"]{visibility:hidden!important}'})
     await page.reload()
@@ -57,7 +61,7 @@ for (const theme of ['light', 'dark'] as const) for (const device of ['mobile', 
     await expect(brokerage).toHaveValue('400000')
     await expect(brokerage).toHaveAttribute('aria-invalid', 'false')
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-    expect((await new AxeBuilder({page}).analyze()).violations.filter(v => v.impact === 'critical' || v.impact === 'serious')).toEqual([])
+    expect((await new AxeBuilder({page}).withTags(accessibilityTags).analyze()).violations).toEqual([])
     await page.evaluate(() => window.scrollTo(0, 0))
     await page.screenshot({path: `../screenshots/teaching-money-${theme}-${device}.png`, fullPage: true, style: '[aria-label="Mobile navigation"]{visibility:hidden!important}'})
     await page.goto('/settings#tax')
@@ -69,7 +73,7 @@ for (const theme of ['light', 'dark'] as const) for (const device of ['mobile', 
     expect((await (await page.request.get('/api/tax-settings')).json()).federal_income_rate).not.toBe(0.30)
     await settings.getByRole('button', {name: 'Confirm and save assumptions'}).click()
     await expect(settings.getByRole('button', {name: 'Edit', exact: true})).toBeVisible()
-    expect((await new AxeBuilder({page}).include('#tax').analyze()).violations.filter(v => v.impact === 'critical' || v.impact === 'serious')).toEqual([])
+    expect((await new AxeBuilder({page}).include('#tax').withTags(accessibilityTags).analyze()).violations).toEqual([])
     await settings.screenshot({path: `../screenshots/teaching-settings-${theme}-${device}.png`})
   })
 }

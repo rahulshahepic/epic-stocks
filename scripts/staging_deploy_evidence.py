@@ -80,20 +80,24 @@ def main():
             return json.load(response)
 
     evidence = None
+    fallback = "the push was not a normal promotion merge"
     try:
         event = json.loads(Path(env["GITHUB_EVENT_PATH"]).read_text())
         if event.get("forced") is False and event.get("after") == env["GITHUB_SHA"]:
             staging = promotion_parent(event["before"], env["GITHUB_SHA"], git)
             if staging:
+                fallback = "no successful staging Deploy with every required job was found"
                 evidence = find_evidence(staging, repository, get)
+            else:
+                fallback = "the promotion parents or file tree did not match"
     except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError) as exc:
-        print(f"Staging evidence unavailable ({type(exc).__name__}).")
+        fallback = f"staging evidence was unavailable ({type(exc).__name__})"
 
     if evidence:
         url = f"{env['GITHUB_SERVER_URL']}/{repository}/actions/runs/{evidence}"
         summary = f"Reusing [staging Deploy evidence]({url}) for the matching production tree."
     else:
-        summary = "No eligible staging evidence. Run the full test suite."
+        summary = f"Run the full test suite because {fallback}."
     print(summary)
     with open(env["GITHUB_STEP_SUMMARY"], "a") as output:
         print(summary, file=output)

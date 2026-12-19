@@ -360,3 +360,193 @@ test.describe('Admin package 11 remainders', () => {
     await expect(page.getByText('collecting…')).toHaveCount(0)
   })
 })
+
+test.describe('Admin package 11 remainders, second pass', () => {
+  test.use({ serviceWorkers: 'block' })
+
+  const scanSection = async (page: import('@playwright/test').Page) => {
+    await expect.poll(async () => {
+      await page.evaluate(() => {
+        const heading = [...document.querySelectorAll('h2, h3')].find(h => h.textContent?.includes('Internal test users'))
+        heading?.closest('section')?.setAttribute('id', 'test-users-under-test')
+      })
+      const scan = await new AxeBuilder({ page }).include('#test-users-under-test').withTags(AXE_TAGS).analyze()
+      return scan.violations.length
+    }, { timeout: 15_000 }).toBe(0)
+  }
+
+  /** The focused control must show a visible focus indicator. */
+  const expectVisibleFocus = async (locator: import('@playwright/test').Locator) => {
+    await expect(locator).toBeFocused()
+    const indicator = await locator.evaluate(el => {
+      const style = getComputedStyle(el)
+      return (style.outlineStyle !== 'none' && style.outlineWidth !== '0px') || style.boxShadow !== 'none'
+    })
+    expect(indicator, 'focused control shows an outline or focus ring').toBeTruthy()
+  }
+
+  /** Tab forward, one real keypress at a time, until the target
+   * control holds focus. Bounded so a missing control fails here
+   * instead of looping; preceding rows add four stops each. */
+  const tabUntilFocused = async (page: import('@playwright/test').Page, locator: import('@playwright/test').Locator, bound = 80) => {
+    for (let i = 0; i < bound && !(await locator.evaluate(el => el === document.activeElement).catch(() => false)); i++) {
+      await page.keyboard.press('Tab')
+    }
+    await expectVisibleFocus(locator)
+  }
+
+  for (const run of [{ theme: 'light', width: 375 }, { theme: 'dark', width: 375 }, { theme: 'light', width: 1280 }, { theme: 'dark', width: 1280 }] as const) {
+    test(`test-user confirmations move focus in on open and back out on close — ${run.theme}, ${run.width}px`, async ({ page }) => {
+      await page.setViewportSize({ width: run.width, height: 800 })
+      await page.emulateMedia({ colorScheme: run.theme })
+      // API login: loginAs waits for the mobile navigation landmark,
+      // which the 1280px run never renders.
+      const adminLogin = await page.request.post(`${API_BASE}/api/auth/test-login`, {
+        data: { email: ADMIN_EMAIL, name: 'Admin User' },
+      })
+      expect(adminLogin.ok(), `admin test-login → ${adminLogin.status()}`).toBeTruthy()
+      await page.goto('/')
+      const created = await page.request.post(`${API_BASE}/api/admin/test-users/access`, {
+        data: { label: `Pkg11 focus ${run.theme} ${Date.now()}`, scenario: 'empty', days: 7 },
+      })
+      expect(created.ok()).toBeTruthy()
+      const { id, login } = await created.json() as { id: number, login: string }
+      const cleanup = async () => { await deleteOwnedFixture(page.request, API_BASE, 'test-users', id) }
+      await withOwnedFixture(cleanup, async () => {
+        await navigateTo(page, 'Site Admin')
+        await page.getByRole('link', { name: /^AI Connections/ }).click()
+        const loadButton = page.getByRole('button', { name: 'Load test users' })
+        await loadButton.click()
+        const row = page.locator('li', { hasText: login })
+        await expect(row).toBeVisible()
+        const resetButton = row.getByRole('button', { name: 'reset' })
+        const revokeButton = row.getByRole('button', { name: 'revoke' })
+        const deleteButton = row.getByRole('button', { name: 'delete' })
+
+        // Keyboard only from here. Seed focus on the section's Load
+        // control (the panel's natural entry), then traverse forward
+        // by real Tab presses to this row's reset action.
+        await loadButton.focus()
+        await tabUntilFocused(page, resetButton)
+        await page.keyboard.press('Enter')
+        const confirmReset = page.getByRole('button', { name: 'Confirm reset' })
+        const cancel = page.getByRole('button', { name: 'Cancel' })
+        await expect(confirmReset).toBeVisible()
+        await expectVisibleFocus(confirmReset)
+        // Traversal inside the panel reaches Cancel and comes back.
+        await page.keyboard.press('Tab')
+        await expectVisibleFocus(cancel)
+        await page.keyboard.press('Shift+Tab')
+        await expectVisibleFocus(confirmReset)
+        await scanSection(page)
+        await page.screenshot({ path: `${process.env.EVIDENCE_DIR ?? 'test-results'}/test-user-confirm-focus-${run.theme}-${run.width}.png` })
+
+        // Cancel by keyboard returns focus to the row action, and
+        // the restored focus is live: Enter reopens the panel, and a
+        // second Enter confirms the reset and restores focus again.
+        await page.keyboard.press('Tab')
+        await expectVisibleFocus(cancel)
+        await page.keyboard.press('Enter')
+        await expect(confirmReset).not.toBeVisible()
+        await expectVisibleFocus(resetButton)
+        await page.screenshot({ path: `${process.env.EVIDENCE_DIR ?? 'test-results'}/test-user-restored-focus-${run.theme}-${run.width}.png` })
+        await page.keyboard.press('Enter')
+        await expect(confirmReset).toBeVisible()
+        await expectVisibleFocus(confirmReset)
+        await page.keyboard.press('Enter')
+        await expect(confirmReset).not.toBeVisible()
+        await expectVisibleFocus(resetButton)
+
+        // Revoke: one Tab forward from reset, confirm by keyboard,
+        // focus restores to the revoke action.
+        await tabUntilFocused(page, revokeButton)
+        await page.keyboard.press('Enter')
+        const confirmRevoke = page.getByRole('button', { name: 'Confirm revoke' })
+        await expectVisibleFocus(confirmRevoke)
+        await page.keyboard.press('Enter')
+        await expect(confirmRevoke).not.toBeVisible()
+        await expectVisibleFocus(revokeButton)
+        await expect(row).toContainText('revoked')
+
+        // Delete: one more Tab forward; the Confirm takes focus on
+        // open and is activated by keyboard. The row is gone after,
+        // so focus falls back to the Load control.
+        await tabUntilFocused(page, deleteButton)
+        await page.keyboard.press('Enter')
+        const confirmDelete = page.getByRole('button', { name: 'Confirm delete' })
+        await expectVisibleFocus(confirmDelete)
+        await page.keyboard.press('Enter')
+        await expect(page.locator('li', { hasText: login })).toHaveCount(0)
+        await expectVisibleFocus(loadButton)
+        await page.screenshot({ path: `${process.env.EVIDENCE_DIR ?? 'test-results'}/test-user-fallback-focus-${run.theme}-${run.width}.png` })
+      })
+    })
+  }
+
+  test('email lookup shows the no-account and blocked-address shapes', async ({ page }) => {
+    await loginAs(page, ADMIN_EMAIL, 'Admin User')
+    const ghost = `pkg11-ghost-${Date.now()}@e2e.test`
+    const blocked = `pkg11-blocked-${Date.now()}@e2e.test`
+    const blockResp = await page.request.post(`${API_BASE}/api/admin/blocked`, {
+      data: { email: blocked, reason: 'Pkg11 shape check' },
+    })
+    expect(blockResp.ok()).toBeTruthy()
+    const blockedId = (await blockResp.json() as { id: number }).id
+    try {
+      await navigateTo(page, 'Site Admin')
+      await page.getByRole('link', { name: /^Users & Access/ }).click()
+      const lookupFor = async (email: string) => {
+        await page.getByPlaceholder('Search by exact email...').fill(email)
+        await page.getByRole('button', { name: 'Lookup' }).click()
+      }
+      // No account: the account line says so, notifications read N/A,
+      // and the account-only block (sending state, invitation counts)
+      // is absent.
+      await lookupFor(ghost)
+      await expect(page.getByText('Account:')).toBeVisible()
+      await expect(page.getByText('No account')).toBeVisible()
+      await expect(page.getByText('Email notifications:')).toContainText('N/A')
+      await expect(page.getByText('Sending blocked:')).toHaveCount(0)
+      await expect(page.getByText(/Invitations sent:/)).toHaveCount(0)
+      // Blocked address, still no account: the block reads back with
+      // its reason, and the account-only block stays absent.
+      await lookupFor(blocked)
+      await expect(page.getByText('No account')).toBeVisible()
+      await expect(page.getByText('Blocked from receiving:')).toContainText('Yes — Pkg11 shape check')
+      await expect(page.getByText('Sending blocked:')).toHaveCount(0)
+    } finally {
+      await page.request.delete(`${API_BASE}/api/admin/blocked/${blockedId}`)
+    }
+  })
+
+  test('content admin can be granted and removed from the user modal, read back both ways', async ({ page, browser }) => {
+    const target = `pkg11-role-${Date.now()}@e2e.test`
+    const targetCtx = await browser.newContext({ serviceWorkers: 'block' })
+    const targetPage = await targetCtx.newPage()
+    try {
+      await loginAs(targetPage, target, 'Role Target')
+      await loginAs(page, ADMIN_EMAIL, 'Admin User')
+      await navigateTo(page, 'Site Admin')
+      await page.getByRole('link', { name: /^Users & Access/ }).click()
+      await page.getByPlaceholder('Search by email or name...').fill(target)
+      await expect(page.getByText(target).first()).toBeVisible()
+      await page.getByText(target).first().click()
+      await expect(page.getByText('Actions')).toBeVisible()
+
+      // Grant: the modal flips to the revoke form and the target's own
+      // /api/me picks the role up.
+      await page.getByRole('button', { name: 'Make Content Admin' }).click()
+      await expect(page.getByRole('button', { name: 'Revoke Content Admin' })).toBeVisible()
+      const granted = await targetPage.request.get(`${API_BASE}/api/me`)
+      expect((await granted.json()).is_content_admin).toBe(true)
+
+      // Remove: the modal flips back and the role is gone on readback.
+      await page.getByRole('button', { name: 'Revoke Content Admin' }).click()
+      await expect(page.getByRole('button', { name: 'Make Content Admin' })).toBeVisible()
+      const removed = await targetPage.request.get(`${API_BASE}/api/me`)
+      expect((await removed.json()).is_content_admin).toBe(false)
+    } finally {
+      await targetCtx.close()
+    }
+  })
+})

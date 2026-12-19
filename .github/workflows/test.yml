@@ -355,6 +355,15 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      - name: Upload test-user focus screenshots
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: test-user-focus-pr-${{ github.event.pull_request.number }}
+          path: frontend/test-results/**/test-user-*-focus-*.png
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Upload sales loss-offset screenshots
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
@@ -414,6 +423,7 @@ jobs:
             frontend/test-results/**/expense-funding-schedule-*.png
             frontend/test-results/**/retirement-expense-comparison-*.png
             frontend/test-results/**/retirement-recalculated-comparison-*.png
+            frontend/test-results/**/mcp-card-recovery-*.png
             frontend/test-results/**/admin-active-pauses-*.png
             frontend/test-results/**/admin-usage-*.png
             frontend/test-results/**/admin-blocked-sender-*.png

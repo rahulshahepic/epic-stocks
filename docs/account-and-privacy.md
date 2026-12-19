@@ -62,6 +62,8 @@ Invite someone (a financial advisor, accountant, or family member) to view your 
 
 The recipient can open the emailed link or enter the invitation code in **Settings → Sharing**. A verified sign-in with the invited email gives immediate access, including on a first visit.
 
+When the recipient accepts directly, the app attempts to notify the sender by email and on the sender’s registered push devices. A failed email leaves the push attempt and the saved invitation acceptance intact.
+
 If the address differs or we cannot verify a match, the recipient can select **Request access** to show the sender their account email. Canceling leaves the invitation unused. A request alone grants no access.
 
 In **Settings → Sharing**, compare the requesting account with the address you invited. Check with the recipient if you are unsure. **Approve access** lets that account view and export your data. **Deny access** cancels the invitation. If the request expires, deny it and send a new invitation.
@@ -75,6 +77,10 @@ In **Settings → Sharing**, compare the requesting account with the address you
 **What a viewer cannot do:** Create or modify any data, see your Smart Tips, or use What If scenarios (enforced on the backend).
 
 Open the **account switcher** in the header and choose the sender to see their records. The read-only banner identifies the account you are viewing. Choose **Back to my data** to return to your own records.
+
+In **Settings → Sharing**, select **revoke** next to an invitation you sent to end the recipient’s access. If they open the old link, they’ll see that the invitation was revoked.
+
+![A previously accepted invitation after the sender revoked access](../screenshots/invite-revoked-light-mobile.png)
 
 In **Settings → Sharing → Data shared with me**, use **notify** to choose whether to receive event notifications for that account. Use **remove** to end your access. The sender can grant access again with a new invitation.
 

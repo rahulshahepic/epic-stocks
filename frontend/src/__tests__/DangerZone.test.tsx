@@ -335,6 +335,101 @@ describe('DangerZone master-key rotation', () => {
     expect(screen.getByRole('button', { name: 'Rotate Master Key' })).toBeInTheDocument()
   })
 
+  it('the confirmation takes focus on its safe action and returns it to the opener on cancel', async () => {
+    mockRotationStatus()
+    renderZone(false)
+    await userEvent.click(screen.getByRole('button', { name: 'Rotate Encryption Master Key' }))
+    const opener = screen.getByRole('button', { name: 'Rotate Master Key' })
+    await userEvent.click(opener)
+    // Focus enters on Cancel, never on the destructive Yes.
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Cancel' })).toHaveFocus())
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Rotate Master Key' })).toHaveFocus())
+  })
+
+  it('a failed rotation lands focus on Try Again; a successful one lands it on the section toggle', async () => {
+    mockRotationStatus()
+    vi.spyOn(api, 'adminRotateKey').mockImplementation(
+      async (onEvent: (e: { step: 'error'; msg: string }) => void) => {
+        onEvent({ step: 'error', msg: 'A user key could not be re-wrapped' })
+      })
+    renderZone(false)
+    await userEvent.click(screen.getByRole('button', { name: 'Rotate Encryption Master Key' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Rotate Master Key' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Yes, Rotate' }))
+    const tryAgain = await screen.findByRole('button', { name: 'Try Again' })
+    await waitFor(() => expect(tryAgain).toHaveFocus())
+  })
+
+  it('a successful rotation moves focus to the section toggle once the run settles', async () => {
+    mockRotationStatus()
+    vi.spyOn(api, 'adminRotateKey').mockImplementation(
+      async (onEvent: (e: { step: 'done'; msg: string }) => void) => {
+        onEvent({ step: 'done', msg: 'New master key is live' })
+      })
+    renderZone(false)
+    const toggle = screen.getByRole('button', { name: 'Rotate Encryption Master Key' })
+    await userEvent.click(toggle)
+    await userEvent.click(screen.getByRole('button', { name: 'Rotate Master Key' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Yes, Rotate' }))
+    expect(await screen.findByText('Rotation complete. New key is live — no deploy needed.')).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Hide' })).toHaveFocus())
+  })
+
+  it('Try Again hands focus to the opener it resets to', async () => {
+    mockRotationStatus()
+    vi.spyOn(api, 'adminRotateKey').mockImplementation(
+      async (onEvent: (e: { step: 'error'; msg: string }) => void) => {
+        onEvent({ step: 'error', msg: 'A user key could not be re-wrapped' })
+      })
+    renderZone(false)
+    await userEvent.click(screen.getByRole('button', { name: 'Rotate Encryption Master Key' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Rotate Master Key' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Yes, Rotate' }))
+    const tryAgain = await screen.findByRole('button', { name: 'Try Again' })
+    await waitFor(() => expect(tryAgain).toHaveFocus())
+    await userEvent.click(tryAgain)
+    // The click unmounts Try Again; focus must land on the opener,
+    // not drop to the page body.
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Rotate Master Key' })).toHaveFocus())
+  })
+
+  it('a stream ending without a terminal step returns focus to the opener', async () => {
+    mockRotationStatus()
+    vi.spyOn(api, 'adminRotateKey').mockImplementation(
+      async (onEvent: (e: { step: 'rotating'; msg: string }) => void) => {
+        onEvent({ step: 'rotating', msg: 'Re-wrapping user keys' })
+      })
+    renderZone(false)
+    await userEvent.click(screen.getByRole('button', { name: 'Rotate Encryption Master Key' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Rotate Master Key' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Yes, Rotate' }))
+    expect(await screen.findByText(/Re-wrapping user keys/)).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Rotate Master Key' })).toHaveFocus())
+  })
+
+  it('focus the admin deliberately moved during a run is not stolen at settle', async () => {
+    mockRotationStatus()
+    let finish: () => void = () => {}
+    vi.spyOn(api, 'adminRotateKey').mockImplementation(
+      (onEvent: (e: { step: 'done'; msg: string }) => void) => new Promise<void>(resolve => {
+        finish = () => { onEvent({ step: 'done', msg: 'New master key is live' }); resolve() }
+      }))
+    renderZone(false)
+    await userEvent.click(screen.getByRole('button', { name: 'Rotate Encryption Master Key' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Rotate Master Key' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Yes, Rotate' }))
+    // While the run is in flight the admin tabs to the maintenance
+    // toggle and stays there; the settle must not pull focus back.
+    const maintenanceToggle = screen.getByRole('button', { name: 'Enable Maintenance' })
+    maintenanceToggle.focus()
+    expect(maintenanceToggle).toHaveFocus()
+    finish()
+    expect(await screen.findByText('Rotation complete. New key is live — no deploy needed.')).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Hide' })).toBeInTheDocument())
+    expect(maintenanceToggle).toHaveFocus()
+  })
+
   it('Hide resets an open confirmation', async () => {
     const rotate = vi.spyOn(api, 'adminRotateKey')
     mockRotationStatus()

@@ -194,4 +194,57 @@ describe('Internal test users admin section', () => {
     await waitFor(() => expect(manageCalls()).toHaveLength(2))
     expect(JSON.parse(manageCalls()[1].body!)).toEqual({ action: 'revoke', confirm: 'confirm-token' })
   })
+  it('reset confirmation takes focus on open and returns it to the row action on cancel', async () => {
+    render(<TestUsers />)
+    await userEvent.click(screen.getByRole('button', { name: 'Load test users' }))
+    await screen.findByText('test-abc123')
+    const resetButton = screen.getByRole('button', { name: 'reset' })
+    await userEvent.click(resetButton)
+    const confirm = await screen.findByRole('button', { name: 'Confirm reset' })
+    await waitFor(() => expect(confirm).toHaveFocus())
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(resetButton).toHaveFocus())
+    // Cancel applied nothing: only the preview call was made.
+    const manage = calls.filter(c => c.url.includes('/manage'))
+    expect(manage).toHaveLength(1)
+    expect(JSON.parse(manage[0].body!)).not.toHaveProperty('confirm')
+  })
+
+  it('a confirmed revoke returns focus to the row revoke action after completion', async () => {
+    render(<TestUsers />)
+    await userEvent.click(screen.getByRole('button', { name: 'Load test users' }))
+    await screen.findByText('test-abc123')
+    const revokeButton = screen.getByRole('button', { name: 'revoke' })
+    await userEvent.click(revokeButton)
+    await userEvent.click(await screen.findByRole('button', { name: 'Confirm revoke' }))
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Confirm revoke' })).toBeNull())
+    await waitFor(() => expect(revokeButton).toHaveFocus())
+    const manage = calls.filter(c => c.url.includes('/manage'))
+    expect(manage).toHaveLength(2)
+    expect(JSON.parse(manage[1].body!)).toMatchObject({ action: 'revoke', confirm: 'confirm-token' })
+  })
+
+  it('a confirmed delete returns focus to the Load control when the row is gone', async () => {
+    let deleted = false
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : (input as Request).url
+      calls.push({ url, method: init?.method ?? 'GET', body: typeof init?.body === 'string' ? init.body : undefined })
+      const json = (data: unknown) => new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      if (url.includes('/api/admin/test-users/3/manage')) {
+        const body = JSON.parse((init?.body as string) ?? '{}')
+        if (body.confirm) { deleted = true; return json({ applied: true, id: 3, action: body.action }) }
+        return json({ applied: false, test_user: ROW, confirm: 'confirm-token', warning: 'preview' })
+      }
+      if (url.includes('/api/admin/test-users')) return json(deleted ? [] : [ROW])
+      return json({})
+    })
+    render(<TestUsers />)
+    const loadButton = screen.getByRole('button', { name: 'Load test users' })
+    await userEvent.click(loadButton)
+    await screen.findByText('test-abc123')
+    await userEvent.click(screen.getByRole('button', { name: 'delete' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Confirm delete' }))
+    await waitFor(() => expect(screen.queryByText('test-abc123')).toBeNull())
+    await waitFor(() => expect(loadButton).toHaveFocus())
+  })
 })

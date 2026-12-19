@@ -78,6 +78,8 @@ Site admins are designated via the `ADMIN_EMAIL` environment variable (semicolon
 - Searchable and paginated user list, sorted by last active
 - **Problem Reports** — triage, resolve, reopen or delete incoming reports. Choose **Open private details** on a report with consented material to see its workflow information, preview extracted text or download original documents. **Delete sensitive material** erases the diagnostics and attachments together. Retrieval is audited. Email notices contain the report number and a link to **Reports & Errors**. The daily digest counts open reports.
 
+New signup and user-count milestone emails are best-effort notices. Each configured admin receives an independent delivery attempt, even if another recipient's delivery fails. A failed notice does not block signup or the milestone notice, and signing in again does not replay notices. The daily digest remains the scheduled, per-recipient retried summary.
+
 ![Investigating a private import report in Admin](../screenshots/admin-private-report-light-mobile.png)
 
 Failed report updates, deletions and error-log clears show an error without removing the still-open report or log. Retry the action after the service recovers. Expand an error entry using its named disclosure button.
@@ -117,7 +119,7 @@ Enabling maintenance always asks first, and the toggle stays disabled while the 
 
 ![The maintenance confirmation prompt on a phone](../screenshots/admin-maintenance-confirm-light-mobile.png)
 
-Master-key rotation asks first too, in place: **Rotate Master Key** opens the confirmation, and only **Yes, Rotate** starts the streamed rotation. (This is the site's encryption key — not the directory-reviewer credential rotation further down.)
+Master-key rotation asks first too, in place: **Rotate Master Key** opens the confirmation, and only **Yes, Rotate** starts the streamed rotation. The confirmation takes keyboard focus on its **Cancel** action and returns focus when it closes — to the **Rotate Master Key** button after a cancel, to **Try Again** after a failed run, and to the section toggle after a successful one. (This is the site's encryption key — not the directory-reviewer credential rotation further down.)
 
 ![The master-key rotation confirmation on a phone](../screenshots/admin-master-key-rotation-confirm-light-mobile.png)
 

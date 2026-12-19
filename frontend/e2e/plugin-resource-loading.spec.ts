@@ -4,7 +4,7 @@ import { test, expect, type Page } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
 import { loginAs } from './helpers'
 import { compensationHost } from './compensation-card-fixture'
-import { comparisonSnapshot, retirementHost } from './plugin-host'
+import { comparisonSnapshot, pluginHost, retirementHost } from './plugin-host'
 
 const API = process.env.E2E_API_URL ?? `${REVIEW_TEST_BACKEND}`
 
@@ -63,6 +63,99 @@ async function retirementRpc(page: Page) {
     expect(body.error).toBeUndefined()
     return body.result
   }
+}
+
+for (const [theme, width] of [['light', 375], ['dark', 1280]] as const) {
+  test(`scoped portfolio host retains its snapshot after a real refusal and retries — ${theme}`, async ({ page }, info) => {
+    await loginAs(page, `portfolio-scope-${theme}-${info.retry}@e2e.test`)
+    await page.setViewportSize({ width, height: 900 })
+    const grant = await page.request.post('/api/grants', { data: {
+      year: 2020, type: 'Purchase', shares: 1000, price: 10,
+      exercise_date: '2020-01-01', vest_start: '2021-01-01', periods: 4,
+    } })
+    await expect(grant).toBeOK()
+    const equity = await connector(page, 'equity:read')
+    const limited = await connector(page, 'comp:read')
+    const { result: { tools } } = await equity('tools/list')
+    const uri = tools.find((tool: { name: string }) => tool.name === 'show_equity')._meta.ui.resourceUri
+    expect((await limited('resources/read', { uri })).error).toBeDefined()
+    const { result: { contents: [resource] } } = await equity('resources/read', { uri })
+    const { result: initial } = await equity('tools/call', { name: 'show_equity', arguments: {} })
+    let connection = limited
+    const widget = await pluginHost(page, {
+      theme, resourceHtml: resource.text, initial: initial.structuredContent,
+      toolCallback: async params => (await connection('tools/call', params)).result,
+    })
+    const overview = widget.getByRole('button', { name: 'Overview', exact: true })
+    const grants = widget.getByRole('button', { name: 'Grants', exact: true })
+    const status = widget.getByRole('status')
+    await expect(overview).toHaveAttribute('aria-pressed', 'true')
+    await grants.press('Enter')
+    await expect(status).toContainText(/displayed data was not refreshed.*permission/i)
+    await expect(overview).toHaveAttribute('aria-pressed', 'true')
+    await expect(widget.getByText('2020 · Purchase', { exact: true })).toBeHidden()
+    const axe = () => new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
+    expect((await axe()).violations).toEqual([])
+
+    connection = equity
+    await grants.press('Enter')
+    await expect(grants).toHaveAttribute('aria-pressed', 'true')
+    await expect(widget.getByText('2020 · Purchase', { exact: true })).toBeVisible()
+    await expect(status).toBeEmpty()
+    expect((await axe()).violations).toEqual([])
+  })
+
+  test(`scoped retirement host requires an explicit fixed-input retry after a real refusal — ${theme}`, async ({ page }, info) => {
+    await loginAs(page, `retirement-scope-${theme}-${info.retry}@e2e.test`)
+    await page.setViewportSize({ width, height: 900 })
+    await expect(await page.request.patch('/api/me/profile', { data: { date_of_birth: '1980-06-15' } })).toBeOK()
+    const full = await connector(page, 'equity:read comp:read')
+    const limited = await connector(page, 'comp:read')
+    const { result: { tools } } = await full('tools/list')
+    const uri = tools.find((tool: { name: string }) => tool.name === 'show_retirement')._meta.ui.resourceUri
+    const { result: { contents: [resource] } } = await limited('resources/read', { uri })
+    const { result: initial } = await full('tools/call', {
+      name: 'show_retirement', arguments: { recalculate_exit: false, overrides: { retirementDate: '2032-01-02', epicExit: 1, paths: 100 } },
+    })
+    expect(initial.isError, initial.content[0]?.text).toBeFalsy()
+    const savedPlan = async () => {
+      const response = await page.request.get('/api/retirement/params')
+      await expect(response).toBeOK()
+      return response.json()
+    }
+    const before = await savedPlan()
+    const responses: unknown[] = []
+    const widget = await retirementHost(page, theme, {
+      resourceHtml: resource.text, initial: initial.structuredContent,
+      readyText: 'Simulation complete. Changes are not saved.',
+      toolCallback: async params => {
+        const { result } = await limited('tools/call', params)
+        responses.push(result)
+        return result
+      },
+    })
+    await widget.getByRole('button', { name: 'Compare dates', exact: true }).press('Enter')
+    const project = widget.getByRole('checkbox', { name: 'Project Epic exit separately for each date' })
+    const compare = widget.getByRole('button', { name: 'Compare retirement dates', exact: true })
+    await expect(project).toBeChecked()
+    await compare.press('Enter')
+    const error = widget.getByRole('alert')
+    await expect(error).toContainText('require equity:read')
+    await expect(widget.locator('#compare')).toBeHidden()
+    expect(responses).toEqual([expect.objectContaining({ isError: true })])
+    const axe = () => new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
+    expect((await axe()).violations).toEqual([])
+
+    await project.press('Space')
+    await expect(project).not.toBeChecked()
+    await compare.press('Enter')
+    await expect(widget.getByRole('status')).toContainText('Neither scenario was saved')
+    await expect(widget.locator('#compare').getByText(/fixed input/)).toHaveCount(2)
+    await expect(error).toBeHidden()
+    expect(responses).toHaveLength(2)
+    expect(await savedPlan()).toEqual(before)
+    expect((await axe()).violations).toEqual([])
+  })
 }
 
 test('cached retirement metadata loads through authenticated MCP resource reads', async ({ page }) => {

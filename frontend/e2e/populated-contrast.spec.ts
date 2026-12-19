@@ -122,43 +122,44 @@ for (const theme of ['light', 'dark'] as const) {
       await expectChartAxisContrast(page.locator('main'))
       await expectTextContrast(page, 'Compensation Calculator with annual chart and breakdown')
     })
+
+    test(`Retirement assumptions, warning and results contrast — ${theme} / ${size}`, async ({ page }, info) => {
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' })
+      await loginAs(page, `contrast-retirement-${theme}-${size}-${info.retry}@e2e.test`)
+      await page.setViewportSize(viewport)
+      await resetUserData(page)
+      const grant = await page.request.post('/api/grants', { data: {
+        year: 2023, type: 'Purchase', shares: 1000, price: 0,
+        exercise_date: '2023-01-01', vest_start: '2023-12-31',
+        periods: 2, dp_shares: 0, election_83b: true,
+      } })
+      await expect(grant).toBeOK()
+      const profile = await page.request.patch('/api/me/profile', { data: { date_of_birth: '1976-04-15' } })
+      await expect(profile).toBeOK()
+      const plan = await page.request.put('/api/retirement/params', { data: { params: {
+        epicExitMode: 'auto', taxableAdditional: 1, defaultSpend: 90, minSpend: 60,
+        retirementDate: '2032-01-01', paths: 50, seed: 1729,
+      } } })
+      await expect(plan).toBeOK()
+
+      await page.goto('/retirement#money')
+      await expect(page.locator('html')).toHaveCSS('color-scheme', theme)
+      await expect(page.getByText(/Add a share price to project your exit/)).toBeVisible()
+      await expectTextContrast(page, 'Retirement assumptions with a missing-price warning')
+      await page.getByRole('tab', { name: /^Spending/ }).click()
+      await expect(page.getByLabel(/^Default spend/)).toHaveValue('90000')
+      await expectTextContrast(page, 'Populated retirement spending assumptions')
+
+      const price = await page.request.post('/api/prices', { data: {
+        effective_date: '2025-12-31', price: 40, is_estimate: false,
+      } })
+      await expect(price).toBeOK()
+      await page.reload()
+      await expect(page.getByText('Ended richer than you started')).toBeVisible({ timeout: 15_000 })
+      await page.locator('summary').filter({ hasText: /^Funding risk details$/ }).press('Enter')
+      await expect(page.getByText('Shortfall with assets remaining', { exact: true })).toBeVisible()
+      await expectChartAxisContrast(page.locator('main'))
+      await expectTextContrast(page, 'Retirement results with funding risk details')
+    })
   }
-
-  test(`Retirement assumptions, warning and results contrast — ${theme} / mobile`, async ({ page }) => {
-    await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' })
-    await loginAs(page, `contrast-retirement-${theme}@e2e.test`)
-    await resetUserData(page)
-    const grant = await page.request.post('/api/grants', { data: {
-      year: 2023, type: 'Purchase', shares: 1000, price: 0,
-      exercise_date: '2023-01-01', vest_start: '2023-12-31',
-      periods: 2, dp_shares: 0, election_83b: true,
-    } })
-    await expect(grant).toBeOK()
-    const profile = await page.request.patch('/api/me/profile', { data: { date_of_birth: '1976-04-15' } })
-    await expect(profile).toBeOK()
-    const plan = await page.request.put('/api/retirement/params', { data: { params: {
-      epicExitMode: 'auto', taxableAdditional: 1, defaultSpend: 90, minSpend: 60,
-      retirementDate: '2032-01-01', paths: 50, seed: 1729,
-    } } })
-    await expect(plan).toBeOK()
-
-    await page.goto('/retirement#money')
-    await expect(page.locator('html')).toHaveCSS('color-scheme', theme)
-    await expect(page.getByText(/Add a share price to project your exit/)).toBeVisible()
-    await expectTextContrast(page, 'Retirement assumptions with a missing-price warning')
-    await page.getByRole('tab', { name: /^Spending/ }).click()
-    await expect(page.getByLabel(/^Default spend/)).toHaveValue('90000')
-    await expectTextContrast(page, 'Populated retirement spending assumptions')
-
-    const price = await page.request.post('/api/prices', { data: {
-      effective_date: '2025-12-31', price: 40, is_estimate: false,
-    } })
-    await expect(price).toBeOK()
-    await page.reload()
-    await expect(page.getByText('Ended richer than you started')).toBeVisible({ timeout: 15_000 })
-    await page.locator('summary').filter({ hasText: /^Funding risk details$/ }).press('Enter')
-    await expect(page.getByText('Shortfall with assets remaining', { exact: true })).toBeVisible()
-    await expectChartAxisContrast(page.locator('main'))
-    await expectTextContrast(page, 'Retirement results with funding risk details')
-  })
 }

@@ -45,16 +45,18 @@ def check_delivery(db, address, expected):
         assert (price.announcement_notified_at is not None) == expected
 
 
-@pytest.mark.parametrize("provider", ["smtp", "resend"])
-def test_retry_only_undelivered_recipients(client, db_session, monkeypatch, provider):
+@pytest.mark.parametrize("provider,failure", [("smtp", "timeout"), ("resend", "timeout"), ("resend", "throttled")])
+def test_retry_only_undelivered_recipients(client, db_session, monkeypatch, provider, failure):
     for name in ("one", "two", "three"):
         account(client, f"{name}@example.com")
     attempts = []
 
-    def deliver(address):
+    def record_attempt(address):
         attempts.append(address)
-        if len(attempts) == 2:
+        failed = len(attempts) == 2
+        if failed and failure == "timeout":
             raise TimeoutError("simulated outage")
+        return failed
 
     monkeypatch.setenv("EMAIL_PROVIDER", provider)
     if provider == "smtp":
@@ -63,15 +65,15 @@ def test_retry_only_undelivered_recipients(client, db_session, monkeypatch, prov
         smtp = MagicMock()
         monkeypatch.setattr("smtplib.SMTP", smtp)
         smtp.return_value.__enter__.return_value.sendmail.side_effect = (
-            lambda sender, recipients, message: deliver(recipients[0])
+            lambda sender, recipients, message: record_attempt(recipients[0])
         )
     else:
         monkeypatch.setenv("RESEND_API_KEY", "test")
         monkeypatch.setenv("RESEND_FROM", "test@example.com")
 
         def post(url, *, json, **kwargs):
-            deliver(json["to"][0])
-            return httpx.Response(200, request=httpx.Request("POST", url))
+            status = 429 if record_attempt(json["to"][0]) else 200
+            return httpx.Response(status, request=httpx.Request("POST", url))
 
         monkeypatch.setattr(httpx, "post", post)
 

@@ -699,15 +699,10 @@ test.describe('Screenshots', () => {
 
   test('admin error log expanded - light - mobile', async ({ page }) => {
     await authedPage(page, MOBILE, 'light')
-    // The populated error list is a controlled fictional response, the
-    // same approach as admin-recovery.spec.ts: seeding or clearing real
-    // rows would fight the other suites for the shared log table.
-    await page.route('**/api/admin/errors?*', route => route.fulfill({ json: [
-      { id: 901, method: 'POST', path: '/api/import/excel', error_type: 'ValueError', error_message: 'Workbook date 2026-13-40 is not a real date', traceback: 'Traceback (most recent call last):\n  File "import_export.py", line 412, in import_excel\nValueError: Workbook date 2026-13-40 is not a real date', timestamp: '2026-12-15T14:03:00Z', user_id: null },
-      { id: 900, method: 'GET', path: '/api/grants', error_type: 'TimeoutError', error_message: 'Price service did not answer in time', traceback: 'Traceback (most recent call last):\nTimeoutError: Price service did not answer in time', timestamp: '2026-12-15T11:47:00Z', user_id: null },
-    ] }))
+    // The isolated screenshot database contains fictional error rows. Read
+    // through the actual server rather than supplying a browser response.
     await page.goto('/admin#support')
-    const errorRow = page.getByRole('button', { name: /Workbook date 2026-13-40/ })
+    const errorRow = page.getByRole('button', { name: /Workbook date is invalid/ })
     await expect(errorRow).toBeVisible()
     await errorRow.click()
     await expect(page.getByText('import_export.py', { exact: false }).first()).toBeVisible()
@@ -717,18 +712,25 @@ test.describe('Screenshots', () => {
 
   test('admin error log expanded - dark - mobile', async ({ page }) => {
     await authedPage(page, MOBILE, 'dark')
-    // Same controlled fictional response as the light capture.
-    await page.route('**/api/admin/errors?*', route => route.fulfill({ json: [
-      { id: 901, method: 'POST', path: '/api/import/excel', error_type: 'ValueError', error_message: 'Workbook date 2026-13-40 is not a real date', traceback: 'Traceback (most recent call last):\n  File "import_export.py", line 412, in import_excel\nValueError: Workbook date 2026-13-40 is not a real date', timestamp: '2026-12-15T14:03:00Z', user_id: null },
-      { id: 900, method: 'GET', path: '/api/grants', error_type: 'TimeoutError', error_message: 'Price service did not answer in time', traceback: 'Traceback (most recent call last):\nTimeoutError: Price service did not answer in time', timestamp: '2026-12-15T11:47:00Z', user_id: null },
-    ] }))
+    // The isolated screenshot database contains fictional error rows. Read
+    // through the actual server rather than supplying a browser response.
     await page.goto('/admin#support')
-    const errorRow = page.getByRole('button', { name: /Workbook date 2026-13-40/ })
+    const errorRow = page.getByRole('button', { name: /Workbook date is invalid/ })
     await expect(errorRow).toBeVisible()
     await errorRow.click()
     await expect(page.getByText('import_export.py', { exact: false }).first()).toBeVisible()
     await expect(errorRow).toHaveAttribute('aria-expanded', 'true')
     await shoot(page, 'admin-error-log-expanded-dark-mobile', { fullPage: true })
+  })
+
+  test('admin report reads unavailable - light - mobile', async ({ page }) => {
+    await page.route('**/api/admin/errors?*', route => route.fulfill({ status: 503, json: { detail: 'Unavailable' } }))
+    await page.route('**/api/admin/reports?*', route => route.fulfill({ status: 503, json: { detail: 'Unavailable' } }))
+    await authedPage(page, MOBILE, 'light')
+    await page.goto('/admin#support')
+    await expect(page.getByText('Error Logs unavailable.')).toBeVisible()
+    await expect(page.getByText('Problem Reports unavailable.')).toBeVisible()
+    await shoot(page, 'admin-report-reads-unavailable-light-mobile', { fullPage: true })
   })
 
   test('admin cloudflare edge unavailable - light - mobile', async ({ page }) => {
@@ -744,6 +746,51 @@ test.describe('Screenshots', () => {
     await panel.scrollIntoViewIfNeeded()
     await panel.screenshot({ path: `${OUT}/admin-edge-unavailable-light-mobile.png`,
       style: '.sticky.top-0, nav[aria-label="Mobile navigation"] { visibility: hidden !important; }' })
+  })
+
+  test('admin health unavailable - light - mobile', async ({ page }) => {
+    await page.route('**/api/admin/metrics?*', route => route.fulfill({ status: 503, json: { detail: 'Unavailable' } }))
+    await page.route('**/api/admin/db-tables', route => route.fulfill({ status: 503, json: { detail: 'Unavailable' } }))
+    await authedPage(page, MOBILE, 'light')
+    await page.goto('/admin#health')
+    await expect(page.getByText('Metric history unavailable for this window.')).toBeVisible()
+    await expect(page.getByText('Database Tables unavailable.')).toBeVisible()
+    await page.waitForLoadState('networkidle')
+    await expect(page.getByText('Loading sender settings...')).toHaveCount(0)
+    await shoot(page, 'admin-health-unavailable-light-mobile', { fullPage: true })
+  })
+
+  test('admin usage populated and unavailable - light - mobile', async ({ page }) => {
+    await authedPage(page, MOBILE, 'light')
+    await page.goto('/admin#usage')
+    await expect(page.getByText('$2,000', { exact: true })).toBeVisible()
+    await shoot(page, 'admin-usage-populated-light-mobile', { fullPage: true })
+    await page.route('**/api/admin/tips-report', route => route.fulfill({ status: 503, json: { detail: 'Unavailable' } }))
+    await page.route('**/api/admin/trial-funnel?*', route => route.fulfill({ status: 503, json: { detail: 'Unavailable' } }))
+    await page.reload()
+    await expect(page.getByText('Smart Tips unavailable.')).toBeVisible()
+    await expect(page.getByText('Onboarding attempts unavailable.')).toBeVisible()
+    await shoot(page, 'admin-usage-unavailable-light-mobile', { fullPage: true })
+  })
+
+  test('admin notification failed and skipped - light - mobile', async ({ page }) => {
+    await authedPage(page, MOBILE, 'light')
+    await page.goto('/admin#users')
+    await page.getByPlaceholder('Search by email or name...').fill('notification-demo@example.invalid')
+    await page.getByRole('button', { name: /notification-demo@example.invalid/ }).click()
+    await page.getByRole('button', { name: 'Send Notification' }).click()
+    const dialog = page.getByRole('dialog', { name: /Notify —/ })
+    await dialog.getByLabel('Title').fill('Fictional notification')
+    await dialog.getByLabel('Body').fill('Illustrative delivery outcome only.')
+    await page.route('**/api/admin/test-notify', route => route.fulfill({ status: 503, json: { detail: 'Notification service unavailable' } }))
+    await dialog.getByRole('button', { name: 'Send' }).click()
+    await expect(dialog.getByRole('alert')).toContainText('Notification service unavailable')
+    await dialog.screenshot({ path: `${OUT}/admin-notification-failure-light-mobile.png` })
+    await page.unroute('**/api/admin/test-notify')
+    // No push subscriptions and disabled email on this disposable account.
+    await dialog.getByRole('button', { name: 'Send' }).click()
+    await expect(dialog.getByRole('status')).toContainText('user has email notifications disabled')
+    await dialog.screenshot({ path: `${OUT}/admin-notification-skipped-light-mobile.png` })
   })
 
   test('admin health - light - mobile', async ({ page }) => {
@@ -2006,6 +2053,30 @@ test.describe('Internal test user screenshots', () => {
     await page.goto('/test-user-login')
     await expect(page.getByRole('heading', { name: 'Internal test user sign-in' })).toBeVisible()
     await page.screenshot({ path: `${OUT}/internal-test-user-login-light-mobile.png`, fullPage: true })
+  })
+
+  test('internal test user revoked readback - light - mobile', async ({ page }) => {
+    await authedPage(page, MOBILE, 'light')
+    const created = await page.request.post('/api/admin/test-users/access', {
+      data: { label: 'Guide access check', scenario: 'empty', days: 7 },
+    })
+    expect(created.ok()).toBeTruthy()
+    const { id, login } = await created.json() as { id: number; login: string }
+    await page.goto('/admin#ai-connections')
+    const panel = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Internal test users', exact: true }) })
+    await panel.getByRole('button', { name: 'Load test users' }).click()
+    const row = panel.locator('li', { hasText: login })
+    await row.getByRole('button', { name: 'revoke', exact: true }).click()
+    await panel.getByRole('button', { name: 'Confirm revoke' }).click()
+    await expect(row).toContainText('revoked')
+    const listed = await page.request.get('/api/admin/test-users')
+    expect((await listed.json() as Array<{ id: number; status: string }>).find(r => r.id === id)?.status).toBe('revoked')
+    await panel.screenshot({ path: `${OUT}/internal-test-user-revoked-light-mobile.png`,
+      mask: [row.getByText(login, { exact: true })], maskColor: '#a3a3a3',
+      style: '[aria-label="Mobile navigation"], .sticky.top-0{visibility:hidden!important}' })
+    await row.getByRole('button', { name: 'delete', exact: true }).click()
+    await panel.getByRole('button', { name: 'Confirm delete' }).click()
+    await expect(row).toHaveCount(0)
   })
 
   test('internal test user admin - light - mobile', async ({ page }) => {

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api } from '../../../api.ts'
 import type { TestNotifyResult } from '../../../api.ts'
 import { useAppContext } from '../../contexts/AppContext.tsx'
@@ -10,12 +10,11 @@ import { useDialogKeyboard } from './useDialogKeyboard.ts'
  * title and body, the in-flight flag and the result — belongs to the dialog and
  * lives here rather than in the page around it.
  */
-export function NotifyModal({ user, onClose, onSent, onError }: {
+export function NotifyModal({ user, onClose, onSent }: {
   user: { userId: number; userName: string }
   onClose: () => void
   /** A send writes an error_logs row on failure, so the log wants a refresh. */
   onSent: () => void
-  onError: (message: string) => void
 }) {
   const keyboard = useDialogKeyboard(onClose)
   const [sender, setSender] = useState<string | null>(null)
@@ -33,19 +32,26 @@ export function NotifyModal({ user, onClose, onSent, onError }: {
   const [template, setTemplate] = useState(firstKey)
   const [title, setTitle] = useState(notifyTemplates[firstKey]?.title ?? '')
   const [body, setBody] = useState(notifyTemplates[firstKey]?.body ?? '')
+  const [sendError, setSendError] = useState('')
   const [sending, setSending] = useState(false)
+  const inFlight = useRef(false)
   const [result, setResult] = useState<TestNotifyResult | null>(null)
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
+    if (inFlight.current) return
+    inFlight.current = true
     setSending(true)
     setResult(null)
+    setSendError('')
     try {
       setResult(await api.adminTestNotify(user.userId, title, body))
       onSent()
     } catch (err) {
-      onError(err instanceof Error ? err.message : 'Failed to send notification')
+      const message = err instanceof Error ? err.message : 'Failed to send notification'
+      setSendError(message)
     } finally {
+      inFlight.current = false
       setSending(false)
     }
   }
@@ -109,8 +115,8 @@ export function NotifyModal({ user, onClose, onSent, onError }: {
           <div className="flex items-center gap-2">
             <button
               type="submit"
-              disabled={sending}
-              className="rounded-md bg-cs-brand px-3 py-1.5 text-xs font-medium text-white hover:bg-cs-brand-hover disabled:opacity-50"
+              aria-disabled={sending}
+              className="rounded-md bg-cs-brand px-3 py-1.5 text-xs font-medium text-white hover:bg-cs-brand-hover aria-disabled:opacity-50"
             >
               {sending ? 'Sending…' : 'Send'}
             </button>
@@ -122,9 +128,10 @@ export function NotifyModal({ user, onClose, onSent, onError }: {
               Close
             </button>
           </div>
+          {sendError && <p role="alert" className="text-xs text-red-700 dark:text-red-300">{sendError}</p>}
           {result && (
-            <p className="text-xs text-green-700 dark:text-green-300">
-              Push: {result.push_sent} sent{result.push_failed > 0 ? `, ${result.push_failed} expired` : ''}.{' '}
+            <p role="status" className="text-xs text-cs-text-2">
+              Push: {result.push_sent} sent{result.push_failed > 0 ? `, ${result.push_failed} failed` : ''}.{' '}
               Email: {result.email_sent ? 'sent' : `not sent${result.email_skipped_reason ? ` — ${result.email_skipped_reason}` : ''}`}.
             </p>
           )}

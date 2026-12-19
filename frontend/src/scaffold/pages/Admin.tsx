@@ -25,9 +25,10 @@ import { ReportsSection } from './admin/ReportsSection.tsx'
 import { ErrorLogSection } from './admin/ErrorLogSection.tsx'
 import { RotationBanner } from './admin/RotationBanner.tsx'
 import { DangerZone } from './admin/DangerZone.tsx'
+import { useAdminRead } from './admin/useAdminRead.ts'
+import { AdminReadStatus } from './admin/AdminReadStatus.tsx'
 import type {
-  AdminStats, AdminUser, BlockedEmailEntry, ErrorLogEntry, UserReportEntry,
-  SystemMetricPoint, DbTableInfo, TipsReport, TrialFunnelReport,
+  AdminStats, AdminUser, BlockedEmailEntry,
 } from '../../api.ts'
 
 const categories = [
@@ -47,8 +48,6 @@ export default function Admin() {
   const [users, setUsers] = useState<AdminUser[]>([])
   const [totalUsers, setTotalUsers] = useState(0)
   const [blocked, setBlocked] = useState<BlockedEmailEntry[]>([])
-  const [errorLogs, setErrorLogs] = useState<ErrorLogEntry[]>([])
-  const [reports, setReports] = useState<UserReportEntry[]>([])
   const [error, setError] = useState('')
   const [search, setSearch] = useState('')
   const [searchInput, setSearchInput] = useState('')
@@ -56,11 +55,14 @@ export default function Admin() {
 
   const [selectedUser, setSelectedUser] = useState<AdminUser | null>(null)
 
-  const [metrics, setMetrics] = useState<SystemMetricPoint[]>([])
   const [metricHours, setMetricHours] = useState(72)
-  const [dbTables, setDbTables] = useState<DbTableInfo[]>([])
-  const [tipsReport, setTipsReport] = useState<TipsReport | null>(null)
-  const [funnel, setFunnel] = useState<TrialFunnelReport | null>(null)
+  const metricsRequest = useCallback(() => api.adminMetrics(metricHours), [metricHours])
+  const metrics = useAdminRead(metricsRequest)
+  const dbTables = useAdminRead(api.adminDbTables)
+  const tips = useAdminRead(api.adminTipsReport)
+  const funnel = useAdminRead(api.adminTrialFunnel)
+  const logs = useAdminRead(api.adminErrors)
+  const reports = useAdminRead(api.adminReports)
 
   // Danger Zone state
   const [maintenanceActive, setMaintenanceActive] = useState<boolean | null>(null)
@@ -78,39 +80,15 @@ export default function Admin() {
     }
   }, [])
 
-  const loadErrors = useCallback(async () => {
-    try {
-      const logs = await api.adminErrors()
-      setErrorLogs(Array.isArray(logs) ? logs : [])
-    } catch { /* ignore */ }
-  }, [])
-
-  const loadReports = useCallback(async () => {
-    try {
-      const rs = await api.adminReports()
-      setReports(Array.isArray(rs) ? rs : [])
-    } catch { /* ignore */ }
-  }, [])
-
-  const loadMetrics = useCallback(async (hours: number) => {
-    try {
-      const [m, t] = await Promise.all([api.adminMetrics(hours), api.adminDbTables()])
-      setMetrics(m)
-      setDbTables(t)
-    } catch { /* ignore */ }
-  }, [])
-
   const load = useCallback(async () => {
     try {
-      const [s, b, m, rs, em, fp, tr, tf] = await Promise.all([
+      const [s, b, m, rs, em, fp] = await Promise.all([
         api.adminStats(),
         api.adminListBlocked(),
         api.adminGetMaintenance(),
         api.adminRotationStatus(),
         api.adminGetEpicMode(),
         api.adminGetFlexiblePayoff(),
-        api.adminTipsReport(),
-        api.adminTrialFunnel(),
       ])
       setStats(s)
       setBlocked(b)
@@ -118,15 +96,12 @@ export default function Admin() {
       setSnapshotExists(rs.snapshot_exists)
       setEpicModeActive(em.active)
       setFlexiblePayoffActive(fp.active)
-      setTipsReport(tr)
-      setFunnel(tf)
       setError('')
       loadUsers()
-      loadErrors()
     } catch {
       setError('Failed to load admin data. You may not have admin access.')
     }
-  }, [loadUsers, loadErrors])
+  }, [loadUsers])
 
   // Each loader is async and its first statement is an await, so nothing here
   // sets state before the effect returns. The rule cannot see past the async
@@ -134,8 +109,6 @@ export default function Admin() {
   // to be analysed at all — the 1,500-line version was skipped.
   /* eslint-disable react-hooks/set-state-in-effect */
   useEffect(() => { load() }, [load])
-  useEffect(() => { loadReports() }, [loadReports])
-  useEffect(() => { loadMetrics(metricHours) }, [metricHours, loadMetrics])
 
   useEffect(() => {
     const timer = setTimeout(() => { setSearch(searchInput) }, 300)
@@ -169,6 +142,7 @@ export default function Admin() {
       <div className="space-y-6">
         <h1 className="text-lg font-semibold text-cs-text">Site Admin</h1>
         <p role="alert" className="text-sm text-red-700 dark:text-red-300">{error}</p>
+        <button type="button" onClick={load} className="rounded border border-cs-border-strong px-3 py-2 text-sm text-cs-text">Retry admin data</button>
       </div>
     )
   }
@@ -190,14 +164,20 @@ export default function Admin() {
         {active?.hash === '#health' && <>
           <DeploymentHealth />
           <EmailSender />
-          <SystemHealth stats={stats} metrics={metrics} metricHours={metricHours} onWindowChange={setMetricHours} />
+          <SystemHealth stats={stats} metrics={metrics.result.status === 'ready' ? metrics.result.data : []} metricStatus={metrics.result.status} onRetry={metrics.refresh} metricHours={metricHours} onWindowChange={setMetricHours} />
           <EdgeTraffic />
-          <DatabaseTables dbTables={dbTables} />
+          {dbTables.result.status === 'ready'
+            ? <DatabaseTables dbTables={dbTables.result.data} />
+            : <AdminReadStatus title="Database Tables" status={dbTables.result.status} onRetry={dbTables.refresh} />}
         </>}
 
         {active?.hash === '#support' && <>
-          <ReportsSection reports={reports} onReportsChanged={setReports} />
-          <ErrorLogSection errorLogs={errorLogs} onCleared={setErrorLogs} />
+          {reports.result.status === 'ready'
+            ? <ReportsSection reports={Array.isArray(reports.result.data) ? reports.result.data : []} onReportsChanged={reports.setData} />
+            : <AdminReadStatus title="Problem Reports" status={reports.result.status} onRetry={reports.refresh} />}
+          {logs.result.status === 'ready'
+            ? <ErrorLogSection errorLogs={Array.isArray(logs.result.data) ? logs.result.data : []} onCleared={logs.setData} />
+            : <AdminReadStatus title="Error Logs" status={logs.result.status} onRetry={logs.refresh} />}
           <ToolsSection />
         </>}
 
@@ -218,8 +198,12 @@ export default function Admin() {
 
         {active?.hash === '#usage' && <>
           {stats && <OverviewSection stats={stats} />}
-          {funnel && <TrialFunnel funnel={funnel} />}
-          {tipsReport && <SmartTips tipsReport={tipsReport} />}
+          {funnel.result.status === 'ready'
+            ? <TrialFunnel funnel={funnel.result.data} />
+            : <AdminReadStatus title="Onboarding attempts" status={funnel.result.status} onRetry={funnel.refresh} />}
+          {tips.result.status === 'ready'
+            ? <SmartTips tipsReport={tips.result.data} />
+            : <AdminReadStatus title="Smart Tips" status={tips.result.status} onRetry={tips.refresh} />}
         </>}
 
         {active?.hash === '#maintenance' && <Backups />}
@@ -249,8 +233,7 @@ export default function Admin() {
         <NotifyModal
           user={notifyModal}
           onClose={() => setNotifyModal(null)}
-          onSent={loadErrors}
-          onError={setError}
+          onSent={logs.refresh}
         />
       )}
     </div>

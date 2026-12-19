@@ -121,6 +121,8 @@ export function UserDetailModal({ user, onClose, onChanged, onNotify, onError }:
                       try {
                         await api.adminReenableEmail(detail.id)
                         await reload()
+                        // The re-enable control disappears after successful readback.
+                        closeButton.current?.focus()
                       } catch (err) {
                         fail(err instanceof Error ? err.message : 'Failed to re-enable email')
                       } finally {

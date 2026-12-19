@@ -601,7 +601,8 @@ def admin_db_tables(admin: User = Depends(get_admin_user), db: Session = Depends
             for r in rows
         ]
     except Exception:
-        return []
+        logger.exception("Database table catalog read failed")
+        raise HTTPException(503, "Database table breakdown unavailable") from None
 
 
 class TestNotifyRequest(BaseModel):

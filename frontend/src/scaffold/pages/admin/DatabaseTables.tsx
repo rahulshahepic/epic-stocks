@@ -13,13 +13,13 @@ export function DatabaseTables({ dbTables }: { dbTables: DbTableInfo[] }) {
         </p>
       ) : (
         <>
-          <div tabIndex={0} className="mt-3 overflow-x-auto">
-            <table className="w-full text-xs">
+          <div tabIndex={0} role="region" aria-label="Database table breakdown" className="mt-3 overflow-x-auto">
+            <table aria-label="Database table breakdown" className="w-full text-xs">
               <thead>
                 <tr className="border-b border-cs-border text-left text-cs-text-2 ">
-                  <th className="pb-1.5 font-medium">Table</th>
-                  <th className="pb-1.5 text-right font-medium">Size</th>
-                  <th className="pb-1.5 text-right font-medium">~Rows</th>
+                  <th scope="col" className="pb-1.5 font-medium">Table</th>
+                  <th scope="col" className="pb-1.5 text-right font-medium">Size</th>
+                  <th scope="col" className="pb-1.5 text-right font-medium">~Rows</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100 dark:divide-gray-700">

@@ -393,3 +393,17 @@ def test_db_tables_reads_the_postgres_catalog(pg_engine, monkeypatch):
     assert users_row.row_estimate >= 0
     sizes = [r.size_bytes for r in rows]
     assert sizes == sorted(sizes, reverse=True)
+
+
+def test_db_tables_catalog_failure_is_unavailable_not_an_empty_catalog(client, monkeypatch):
+    """A catalog read failure must not be presented as the SQLite empty state."""
+    import database
+
+    with _admin_env():
+        _register_admin(client)
+        # The isolated SQLite database cannot execute PostgreSQL catalog SQL.
+        # Simulate a failing catalog query without touching a live database.
+        monkeypatch.setattr(database, "_is_sqlite", False)
+        response = client.get("/api/admin/db-tables")
+        assert response.status_code == 503
+        assert response.json() == {"detail": "Database table breakdown unavailable"}

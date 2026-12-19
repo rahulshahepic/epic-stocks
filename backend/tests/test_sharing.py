@@ -1,5 +1,6 @@
 """Tests for the email invitation / sharing feature."""
 import io
+from unittest.mock import patch
 
 import openpyxl
 
@@ -534,8 +535,7 @@ class TestAcceptanceNotification:
     subscription over a single timeout.
     """
 
-    def _accepted_invite_with_push(self, client, db_session, make_client, result):
-        from unittest.mock import patch as upatch
+    def _accepted_invite_with_push(self, client, db_session, make_client, result, *, email_error=None):
         from scaffold.models import PushSubscription
 
         register_user(client, "alice@test.com", "Alice")
@@ -546,12 +546,32 @@ class TestAcceptanceNotification:
         ))
         db_session.commit()
 
-        inv = _invite(client, "bob@test.com").json()
+        with patch("scaffold.email_sender.email_configured", return_value=False):
+            invite_response = _invite(client, "bob@test.com")
+        assert invite_response.status_code == 200, invite_response.text
+        inv = invite_response.json()
         code = inv["short_code"]
-        with make_client("bob@test.com") as bob:
-            with upatch("scaffold.notifications.send_push", return_value=result):
+        with make_client("bob@test.com", "Bob Smith") as bob:
+            with (
+                patch("scaffold.email_sender.email_configured", return_value=True),
+                patch("scaffold.email_sender.send_email", return_value=True, side_effect=email_error) as email,
+                patch("scaffold.notifications.send_push", return_value=result) as push,
+            ):
                 resp = bob.post("/api/sharing/accept", json={"code": code})
-        assert resp.status_code == 200, resp.text
+            assert resp.status_code == 200, resp.text
+            assert resp.json()["status"] == "accepted"
+            assert bob.get("/api/sharing/received").json()[0]["id"] == inv["id"]
+
+        email.assert_called_once()
+        assert email.call_args.args[0] == "alice@test.com"
+        push.assert_called_once()
+        subscription, payload = push.call_args.args
+        assert subscription.endpoint == "https://example.com/push/alice"
+        assert payload == {
+            "title": "Invitation Accepted",
+            "body": "Bob Smith accepted your invitation",
+            "data": {"url": "/settings"},
+        }
 
         return db_session.query(PushSubscription).filter(
             PushSubscription.user_id == alice_id
@@ -573,6 +593,12 @@ class TestAcceptanceNotification:
         from scaffold.notifications import PushResult
         remaining = self._accepted_invite_with_push(
             client, db_session, make_client, PushResult.SENT)
+        assert remaining == 1
+
+    def test_email_timeout_does_not_skip_push(self, client, db_session, make_client):
+        from scaffold.notifications import PushResult
+        remaining = self._accepted_invite_with_push(
+            client, db_session, make_client, PushResult.SENT, email_error=TimeoutError())
         assert remaining == 1
 
 

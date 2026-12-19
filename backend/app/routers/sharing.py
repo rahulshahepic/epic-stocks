@@ -879,8 +879,11 @@ def _notify_inviter_accepted(inv: Invitation, db: Session):
 </div>"""
 
         from scaffold.email_sender import send_email, email_configured
-        if email_configured():
-            send_email(inviter.email, subject, text, html)
+        try:
+            if email_configured():
+                send_email(inviter.email, subject, text, html)
+        except Exception:
+            logger.warning("Could not email the inviter about acceptance")
 
         # Push notification with deep link to settings (sharing section)
         from scaffold.models import PushSubscription

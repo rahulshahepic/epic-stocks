@@ -445,9 +445,9 @@ test('the key rotation confirmation is keyboard operable and cancelling sends no
       if (request.method() === 'POST' && request.url().includes('/api/admin/rotate-key')) rotatePosts++
     })
     // Keyboard only from here: open the rotation section, open the
-    // confirmation, and cancel it. (Focus entry/restoration is not
-    // asserted: unlike maintenance, the rotation prompt implements
-    // no focus management — recorded on #955.)
+    // confirmation, and cancel it. The prompt manages focus like the
+    // maintenance one: entry lands on the safe action (Cancel) by
+    // itself, and cancelling returns focus to the opener.
     const toggle = zone.getByRole('button', { name: 'Rotate Encryption Master Key' })
     await toggle.focus()
     await page.keyboard.press('Enter')
@@ -456,11 +456,11 @@ test('the key rotation confirmation is keyboard operable and cancelling sends no
     await page.keyboard.press('Enter')
     await expect(zone.getByText('Are you sure?')).toBeVisible()
     const cancel = zone.getByRole('button', { name: 'Cancel' })
-    await cancel.focus()
     await expect(cancel).toBeFocused()
     await page.keyboard.press('Enter')
     await expect(zone.getByText('Are you sure?')).toHaveCount(0)
     await expect(start).toBeVisible()
+    await expect(start).toBeFocused()
     expect(rotatePosts).toBe(0)
   } finally {
     await context.close()
@@ -494,11 +494,16 @@ test('a failed rotation rolls back in the browser and Try Again can succeed', as
     await zone.getByRole('button', { name: 'Yes, Rotate' }).click()
     await expect(zone.getByText('Rotation failed — all changes were rolled back, no data was modified.')).toBeVisible()
     expect(attempt).toBe(1)
+    // The settled failure hands focus to its recovery action.
+    await expect(zone.getByRole('button', { name: 'Try Again' })).toBeFocused()
     await zone.getByRole('button', { name: 'Try Again' }).click()
     await expect(zone.getByRole('button', { name: 'Rotate Master Key' })).toBeVisible()
     await zone.getByRole('button', { name: 'Rotate Master Key' }).click()
     await zone.getByRole('button', { name: 'Yes, Rotate' }).click()
     await expect(zone.getByText('Rotation complete. New key is live — no deploy needed.')).toBeVisible()
+    // Success leaves no action in the section; focus lands on the
+    // section toggle.
+    await expect(zone.getByRole('button', { name: 'Hide' })).toBeFocused()
     await expect(zone.getByText(/Re-wrapping user keys/)).toBeVisible()
     expect(attempt).toBe(2)
   } finally {

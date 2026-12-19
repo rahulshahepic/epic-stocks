@@ -36,6 +36,10 @@ export function DangerZone({
   const enableButtonRef = useRef<HTMLButtonElement>(null)
   const cancelEnableRef = useRef<HTMLButtonElement>(null)
   const confirmEnableRef = useRef<HTMLButtonElement>(null)
+  const rotationToggleRef = useRef<HTMLButtonElement>(null)
+  const rotateStartRef = useRef<HTMLButtonElement>(null)
+  const cancelRotateRef = useRef<HTMLButtonElement>(null)
+  const tryAgainRef = useRef<HTMLButtonElement>(null)
 
   // Focus is only ever restored when it would otherwise be lost:
   // nothing focused, the page body, or a disabled control. Focus the
@@ -89,6 +93,7 @@ export function DangerZone({
     }
   }, [maintenanceConfirm, maintenanceLoading])
 
+
   /** The opener: opens the confirmation, or disables when on. */
   function handleToggleClick() {
     if (maintenanceActive) {
@@ -121,6 +126,36 @@ export function DangerZone({
   const [rotationConfirm, setRotationConfirm] = useState(false)
   const [rotationRunning, setRotationRunning] = useState(false)
   const [rotationLog, setRotationLog] = useState<RotationEvent[]>([])
+
+  // Rotation gets the same focus discipline as maintenance, adapted to
+  // its shape: the confirmation is inline (Are you sure? / Yes, Rotate /
+  // Cancel) rather than a swap of the toggle. Focus enters the prompt
+  // on its safe action (Cancel), never on the destructive Yes. When
+  // the prompt closes without a run (Cancel, or Hide resetting it),
+  // focus returns to the Rotate Master Key opener when it would
+  // otherwise be lost. When a run settles, focus goes to the state the
+  // run landed in: Try Again after a failure, the section toggle after
+  // success (no action remains in the section), the opener if the
+  // stream ended without a terminal step. A placement the admin
+  // deliberately made on an enabled control is never stolen
+  // (focusWasLost), and one effect owns every transition.
+  const rotationFocusTrackRef = useRef({ confirm: false, running: false })
+  useEffect(() => {
+    const prev = rotationFocusTrackRef.current
+    rotationFocusTrackRef.current = { confirm: rotationConfirm, running: rotationRunning }
+    if (rotationConfirm && !prev.confirm) {
+      cancelRotateRef.current?.focus()
+    } else if (prev.running && !rotationRunning) {
+      if (focusWasLost()) {
+        const lastStep = rotationLog[rotationLog.length - 1]?.step
+        if (lastStep === 'error') tryAgainRef.current?.focus()
+        else if (lastStep === 'done') rotationToggleRef.current?.focus()
+        else rotateStartRef.current?.focus()
+      }
+    } else if (!rotationConfirm && prev.confirm && !rotationRunning) {
+      if (focusWasLost()) rotateStartRef.current?.focus()
+    }
+  }, [rotationConfirm, rotationRunning, rotationLog])
   const rotationLogRef = useRef<HTMLDivElement>(null)
 
   return (
@@ -274,6 +309,7 @@ export function DangerZone({
       {/* Encryption Key Rotation */}
       <div>
         <button
+          ref={rotationToggleRef}
           onClick={() => { setRotationOpen(o => !o); setRotationConfirm(false) }}
           className="text-xs font-medium text-red-700 underline-offset-2 hover:underline dark:text-red-400"
         >
@@ -335,6 +371,7 @@ export function DangerZone({
                       Rotation failed — all changes were rolled back, no data was modified.
                     </p>
                     <button
+                      ref={tryAgainRef}
                       onClick={() => { setRotationLog([]); setRotationConfirm(false) }}
                       className="rounded-md border border-red-300 px-3 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50 dark:border-red-700 dark:text-red-400 dark:hover:bg-red-900/20"
                     >
@@ -347,6 +384,7 @@ export function DangerZone({
               if (!rotationConfirm) {
                 return (
                   <button
+                    ref={rotateStartRef}
                     onClick={() => setRotationConfirm(true)}
                     className="rounded-md bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-700"
                   >
@@ -391,6 +429,7 @@ export function DangerZone({
                     Yes, Rotate
                   </button>
                   <button
+                    ref={cancelRotateRef}
                     onClick={() => setRotationConfirm(false)}
                     className="text-xs text-cs-muted hover:text-cs-text-2 "
                   >

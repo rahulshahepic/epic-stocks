@@ -2,6 +2,10 @@
 import sys
 import os
 from unittest.mock import patch
+
+import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from tests.conftest import register_user
@@ -350,11 +354,6 @@ def test_sample_metrics_recovers_after_failure(setup_db):
 # ============================================================
 # DB TABLES — POSTGRESQL CATALOG PATH
 # ============================================================
-
-import pytest
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
-
 
 @pytest.fixture()
 def pg_engine():

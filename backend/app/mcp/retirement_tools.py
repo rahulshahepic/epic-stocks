@@ -4,7 +4,7 @@ from scaffold.oauth.scopes import COMP_READ, COMP_WRITE, EQUITY_READ
 from .accounts import ACCOUNT_PROPERTY, resolve_account
 from .tools import Tool, ToolContext, object_schema, register
 from app.changes import RETIREMENT_PARAMS, apply_changes
-from app.retirement_simulation import run, MAX_SCENARIOS, MAX_PATHS
+from app.retirement_simulation import run, run_comparison, MAX_SCENARIOS, MAX_PATHS
 from app.exit_price_scenarios import MIN_RATE, MAX_RATE, validate_annual_appreciation
 
 RETIREMENT_RESOURCE_VERSION = 9
@@ -229,7 +229,7 @@ def _compare(ctx: ToolContext, args: dict):
     if not isinstance(scenarios, list) or not 2 <= len(scenarios) <= MAX_SCENARIOS:
         raise ValueError("Provide 2 or 3 retirement scenarios")
     names = set()
-    prepared = []
+    scenarios_to_run = []
     for item in scenarios:
         if not isinstance(item, dict) or set(item) - {"name", "overrides", "recalculate_exit", "annual_appreciation"}:
             raise ValueError("Each scenario needs a name and may supply overrides, recalculate_exit and annual_appreciation")
@@ -245,13 +245,14 @@ def _compare(ctx: ToolContext, args: dict):
         appreciation = _appreciation_args(item)
         if (recalc or appreciation) and EQUITY_READ not in ctx.connector.scopes:
             raise ValueError("Date-specific Epic exit projections require equity:read")
-        prepared.append((name, item.get("overrides"), recalc, appreciation))
+        scenarios_to_run.append({
+            "overrides": item.get("overrides"), "recalculate_exit": recalc, **appreciation,
+        })
 
-    results = []
-    for name, overrides, recalc, appreciation in prepared:
-        result = run(owner, overrides=overrides, recalculate_exit=recalc, **appreciation)
-        results.append({"name": name, **result,
-                        "canProjectExit": EQUITY_READ in ctx.connector.scopes})
+    results = [
+        {"name": item["name"], **result, "canProjectExit": EQUITY_READ in ctx.connector.scopes}
+        for item, result in zip(scenarios, run_comparison(owner, scenarios_to_run), strict=True)
+    ]
     return {"scenarios": results, "saved": False,
             "note": "All scenarios use the same random seed by default. Epic exit projections use the date-specific price assumptions and are not guarantees."}
 

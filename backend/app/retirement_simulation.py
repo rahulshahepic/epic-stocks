@@ -357,9 +357,22 @@ def _prepare(owner, *, overrides=None, recalculate_exit=False, annual_appreciati
 
 
 def run(owner, *, overrides=None, recalculate_exit=False, annual_appreciation=None):
-    params, on, exit_source, quote = _prepare(
+    prepared = _prepare(
         owner, overrides=overrides, recalculate_exit=recalculate_exit, annual_appreciation=annual_appreciation,
     )
+    return _run_prepared(prepared, overrides)
+
+
+def run_comparison(owner, scenarios):
+    prepared = [_prepare(owner, **scenario) for scenario in scenarios]
+    return [
+        _run_prepared(inputs, scenario.get("overrides"))
+        for inputs, scenario in zip(prepared, scenarios, strict=True)
+    ]
+
+
+def _run_prepared(prepared, overrides):
+    params, on, exit_source, quote = prepared
     if not RUNNER.is_file() or not RUNNER.with_name("retirement.math.mjs").is_file():
         raise ValueError("Retirement simulation runtime is not installed on this server")
     if not SIM_SLOTS.acquire(timeout=5):

@@ -1,0 +1,113 @@
+name: Scheduler recovery drill
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/scheduler-drill.yml
+      - ops/systemd/epic-stocks-jobs.*
+      - ops/collect_diagnostics.py
+      - backend/scheduled_jobs.py
+
+permissions:
+  contents: read
+
+jobs:
+  scheduler-recovery:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Exercise systemd timer failure and recovery
+        shell: bash
+        run: |
+          test "$(ps -p 1 -o comm=)" = systemd
+          work=$(mktemp -d)
+          export COMMIT_SHA="$GITHUB_SHA"
+          service=epic-stocks-jobs.service
+          timer=epic-stocks-jobs.timer
+          cleanup() {
+            sudo systemctl stop "$timer" "$service" || true
+            sudo rm -f "/etc/systemd/system/$timer" "/etc/systemd/system/$service" "/etc/systemd/system/$timer.d/drill.conf"
+            sudo systemctl daemon-reload
+            docker compose --project-directory "$work" down -v || true
+            rm -rf "$work"
+          }
+          trap cleanup EXIT
+
+          docker compose -f docker-compose.e2e.yml config --format json > "$work/e2e.json"
+          python - "$work" <<'PY'
+          import json
+          import os
+          import sys
+          from pathlib import Path
+
+          root = Path(sys.argv[1])
+          services = json.loads((root / "e2e.json").read_text())["services"]
+          config = {"name": "epic-stocks-staging", "services": {
+              "app": services["e2e-app"], "e2e-db": services["e2e-db"],
+          }, "networks": {"default": {}}}
+          config["services"]["app"]["build"]["args"] = {"COMMIT_SHA": os.environ["COMMIT_SHA"]}
+          (root / "compose.yaml").write_text(json.dumps(config))
+          PY
+          compose=(docker compose --project-directory "$work")
+          "${compose[@]}" up -d --build --wait --wait-timeout 180
+
+          sed "s|@DEPLOY_PATH@|$work|g" "ops/systemd/$service" |
+            sudo tee "/etc/systemd/system/$service" >/dev/null
+          sudo install -m 0644 "ops/systemd/$timer" "/etc/systemd/system/$timer"
+          sudo install -d "/etc/systemd/system/$timer.d"
+          # Shorten only the timer schedule on this disposable VM.
+          printf '[Timer]\nOnCalendar=\nOnActiveSec=2s\nPersistent=false\n' |
+            sudo tee "/etc/systemd/system/$timer.d/drill.conf" >/dev/null
+          sudo systemctl daemon-reload
+          sudo systemd-analyze verify "$service" "$timer"
+
+          tick() {
+            local previous started state result
+            previous=$(systemctl show "$service" -p ExecMainStartTimestampMonotonic --value)
+            sudo systemctl start "$timer"
+            for attempt in {1..120}; do
+              started=$(systemctl show "$service" -p ExecMainStartTimestampMonotonic --value)
+              state=$(systemctl show "$service" -p ActiveState --value)
+              if [[ "$started" != 0 && "$started" != "$previous" && ( "$state" = inactive || "$state" = failed ) ]]; then
+                result=$(systemctl show "$service" -p Result --value)
+                printf 'Timer started a new scheduler invocation: %s, result %s\n' "$started" "$result"
+                test "$result" = "$1"
+                return
+              fi
+              sleep 1
+            done
+            sudo journalctl -u "$service" --no-pager --lines=50
+            return 1
+          }
+
+          collect() {
+            # Keep the timer loaded so systemd retains the completed oneshot state.
+            systemctl show "$service" -p Result -p ExecMainStartTimestampMonotonic -p ActiveState
+            python ops/collect_diagnostics.py --environment staging --output "$work/host.json"
+            python - "$work/host.json" "$1" "$2" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          snapshot = json.loads(Path(sys.argv[1]).read_text())
+          state, event = sys.argv[2:]
+          assert snapshot["states"]["scheduler"] == state, snapshot["states"]["scheduler"]
+          history = [item["event_code"] for item in snapshot["events"] if item["component"] == "scheduler"]
+          assert history[-1:] == [event], history
+          print(f"Host diagnostics: {state}; scheduler events: {history}")
+          PY
+          }
+
+          tick success
+          collect scheduler_succeeded scheduler_succeeded
+          sudo systemctl stop "$timer"
+          "${compose[@]}" stop e2e-db
+          tick exit-code
+          collect scheduler_failed scheduler_failed
+          sudo systemctl stop "$timer"
+          "${compose[@]}" up -d --wait --wait-timeout 120 e2e-db
+          tick success
+          collect scheduler_succeeded scheduler_recovered

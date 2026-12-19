@@ -4,7 +4,7 @@ import { test, expect, type Locator, type Page } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
 import { loginAs } from './helpers'
 import { compensationHost } from './compensation-card-fixture'
-import { comparisonSnapshot, pluginHost, retirementHost } from './plugin-host'
+import { comparisonSnapshot, pluginHost, retirementHost, snapshots } from './plugin-host'
 
 const API = process.env.E2E_API_URL ?? `${REVIEW_TEST_BACKEND}`
 
@@ -179,6 +179,112 @@ for (const [theme, width] of recoveryCases) {
     await expectRecoveryLayout(page, compare)
     await page.screenshot({ path: info.outputPath(`mcp-card-recovery-retirement-retried-${theme}-${width}.png`) })
     expect((await axe()).violations).toEqual([])
+  })
+}
+
+// Hold the normal fixture host's reply while the card remains interactive.
+function heldReply() {
+  let release!: (result: object) => void
+  const promise = new Promise<object>(resolve => { release = resolve })
+  return { promise, release }
+}
+
+async function expectPendingControl(page: Page, button: Locator, focus = button) {
+  await expect(button).toHaveAttribute('aria-disabled', 'true')
+  await expect(button).toBeDisabled()
+  // The focused trigger must not be natively disabled.
+  expect(await button.evaluate(node => (node as HTMLButtonElement).disabled)).toBe(false)
+  await expectRecoveryLayout(page, focus)
+}
+
+for (const [theme, width] of recoveryCases) {
+  test(`portfolio in-flight keyboard controls recover on completion and cancellation — ${theme} / ${width}`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: width === 375 ? 812 : 900 })
+    let reply = heldReply()
+    const calls: object[] = []
+    const widget = await pluginHost(page, {
+      theme, initial: snapshots.events,
+      toolCallback: params => { calls.push(params); return reply.promise },
+    })
+    const refresh = widget.getByRole('button', { name: 'Refresh', exact: true })
+    const apply = widget.getByRole('button', { name: 'Apply', exact: true })
+    const overview = widget.getByRole('button', { name: 'Overview', exact: true })
+    const events = widget.getByRole('button', { name: 'Events', exact: true })
+    const explain = widget.getByRole('button', { name: 'Explain this', exact: true })
+    const from = widget.getByLabel('From', { exact: true })
+    const status = widget.getByRole('status')
+    await expect(apply).toBeEnabled()
+    const audit = async () => expect((await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()).violations).toEqual([])
+    for (const [trigger, focus, cancel] of [
+      [events, events, false], [refresh, refresh, true], [apply, apply, false], [apply, from, false],
+    ] as const) {
+      reply = heldReply()
+      const before = calls.length
+      await focus.press('Enter')
+      await expect(status).toContainText('Reading your events')
+      await expect.poll(() => calls.length).toBe(before + 1)
+      await expectPendingControl(page, trigger, focus)
+      await expect(overview).toBeDisabled()
+      await expect(explain).toBeDisabled()
+      await expect(trigger === refresh ? apply : refresh).toBeDisabled()
+      // Space on the date field edits a date segment rather than clicking Apply.
+      // Exercise both keys on the buttons and implicit Enter from the date field.
+      await page.keyboard.press('Enter')
+      if (focus === trigger) await page.keyboard.press('Space')
+      await audit()
+      expect(calls).toHaveLength(before + 1)
+      if (trigger === refresh) {
+        await page.screenshot({ path: info.outputPath(`mcp-card-recovery-portfolio-pending-${theme}-${width}.png`) })
+      }
+      if (cancel) {
+        await page.evaluate(() => window.frames[0].postMessage({
+          jsonrpc: '2.0', method: 'ui/notifications/tool-cancelled',
+        }, '*'))
+        await expect(status).toContainText('request was cancelled')
+        await expect(trigger).toBeEnabled()
+        await expect(trigger).not.toHaveAttribute('aria-disabled')
+        await expectRecoveryLayout(page, focus)
+      }
+      reply.release({ structuredContent: snapshots.events })
+      await expect(status).toBeEmpty()
+      await expect(trigger).toBeEnabled()
+      await expect(trigger).not.toHaveAttribute('aria-disabled')
+      await expect(overview).toBeEnabled()
+      await expect(explain).toBeEnabled()
+      await expectRecoveryLayout(page, focus)
+      expect(calls).toHaveLength(before + 1)
+    }
+  })
+
+  test(`retirement in-flight keyboard comparison recovers on completion — ${theme} / ${width}`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: width === 375 ? 812 : 900 })
+    const reply = heldReply()
+    const calls: object[] = []
+    const widget = await retirementHost(page, theme, {
+      toolCallback: params => { calls.push(params); return reply.promise },
+    })
+    await widget.getByRole('button', { name: 'Compare dates', exact: true }).press('Enter')
+    const compare = widget.getByRole('button', { name: 'Compare retirement dates', exact: true })
+    const project = widget.getByRole('checkbox', { name: 'Project Epic exit separately for each date' })
+    await compare.press('Enter')
+    await expect(widget.getByRole('status')).toContainText('Comparing retirement dates')
+    await expect.poll(() => calls.length).toBe(1)
+    await expectPendingControl(page, compare)
+    await expect(project).toBeDisabled()
+    await expect(widget.locator('#run')).toBeDisabled()
+    await expect(widget.locator('#save')).toBeDisabled()
+    await page.keyboard.press('Enter')
+    await page.keyboard.press('Space')
+    expect((await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()).violations).toEqual([])
+    expect(calls).toHaveLength(1)
+    await page.screenshot({ path: info.outputPath(`mcp-card-recovery-retirement-pending-${theme}-${width}.png`) })
+    reply.release({ structuredContent: comparisonSnapshot })
+    await expect(widget.getByRole('status')).toContainText('Neither scenario was saved')
+    await expect(compare).toBeEnabled()
+    await expect(compare).not.toHaveAttribute('aria-disabled')
+    await expect(project).toBeEnabled()
+    await expectRecoveryLayout(page, compare)
+    expect(calls).toHaveLength(1)
   })
 }
 

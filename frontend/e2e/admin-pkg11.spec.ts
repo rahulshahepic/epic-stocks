@@ -395,7 +395,7 @@ test.describe('Admin package 11 remainders, second pass', () => {
     await expectVisibleFocus(locator)
   }
 
-  for (const run of [{ theme: 'light', width: 375 }, { theme: 'dark', width: 1280 }] as const) {
+  for (const run of [{ theme: 'light', width: 375 }, { theme: 'dark', width: 375 }, { theme: 'light', width: 1280 }, { theme: 'dark', width: 1280 }] as const) {
     test(`test-user confirmations move focus in on open and back out on close — ${run.theme}, ${run.width}px`, async ({ page }) => {
       await page.setViewportSize({ width: run.width, height: 800 })
       await page.emulateMedia({ colorScheme: run.theme })
@@ -439,7 +439,7 @@ test.describe('Admin package 11 remainders, second pass', () => {
         await page.keyboard.press('Shift+Tab')
         await expectVisibleFocus(confirmReset)
         await scanSection(page)
-        await page.screenshot({ path: `${process.env.EVIDENCE_DIR ?? 'test-results'}/test-user-confirm-focus-${run.theme}.png` })
+        await page.screenshot({ path: `${process.env.EVIDENCE_DIR ?? 'test-results'}/test-user-confirm-focus-${run.theme}-${run.width}.png` })
 
         // Cancel by keyboard returns focus to the row action, and
         // the restored focus is live: Enter reopens the panel, and a
@@ -449,7 +449,7 @@ test.describe('Admin package 11 remainders, second pass', () => {
         await page.keyboard.press('Enter')
         await expect(confirmReset).not.toBeVisible()
         await expectVisibleFocus(resetButton)
-        await page.screenshot({ path: `${process.env.EVIDENCE_DIR ?? 'test-results'}/test-user-restored-focus-${run.theme}.png` })
+        await page.screenshot({ path: `${process.env.EVIDENCE_DIR ?? 'test-results'}/test-user-restored-focus-${run.theme}-${run.width}.png` })
         await page.keyboard.press('Enter')
         await expect(confirmReset).toBeVisible()
         await expectVisibleFocus(confirmReset)
@@ -478,7 +478,7 @@ test.describe('Admin package 11 remainders, second pass', () => {
         await page.keyboard.press('Enter')
         await expect(page.locator('li', { hasText: login })).toHaveCount(0)
         await expectVisibleFocus(loadButton)
-        await page.screenshot({ path: `${process.env.EVIDENCE_DIR ?? 'test-results'}/test-user-fallback-focus-${run.theme}.png` })
+        await page.screenshot({ path: `${process.env.EVIDENCE_DIR ?? 'test-results'}/test-user-fallback-focus-${run.theme}-${run.width}.png` })
       })
     })
   }

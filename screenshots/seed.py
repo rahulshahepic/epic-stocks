@@ -4,12 +4,12 @@ import os
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'backend'))
 
 from database import Base, engine, SessionLocal
-from scaffold.models import User, Grant, Loan, Price, Sale, Invitation
+from scaffold.models import User, Grant, Loan, Price, Sale, Invitation, ErrorLog, SystemMetric, TipAcceptance, EmailPreference, OnboardingDailyStat
 from scaffold.oauth import admin_requests
 from scaffold.oauth.models import OAuthRedirectHost
 from scaffold.oauth.settings import seed_defaults
 from scaffold.auth import create_token
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timezone, timedelta
 
 Base.metadata.create_all(bind=engine)
 db = SessionLocal()
@@ -133,6 +133,33 @@ invitations = [
 ]
 db.add_all(invitations)
 
+db.commit()
+
+# Fictional diagnostics read through the real admin HTTP endpoints. No
+# account IDs, private support payloads, provider responses or real traces.
+now = datetime.now(timezone.utc)
+notification_target = User(email='notification-demo@example.invalid', google_id='notification-guide', name='Fictional recipient')
+db.add(notification_target)
+db.flush()
+db.add_all([
+    ErrorLog(method="POST", path="/api/import/excel", error_type="ValueError",
+             error_message="Workbook date is invalid (fictional example)",
+             traceback="Fictional trace: import_export.py → invalid workbook date",
+             timestamp=now - timedelta(minutes=20)),
+    ErrorLog(method="GET", path="/api/grants", error_type="TimeoutError",
+             error_message="Fictional request timeout",
+             traceback="Fictional trace: request exceeded its time limit",
+             timestamp=now - timedelta(hours=2)),
+    TipAcceptance(user_id=extra_users[0].id, tip_type="loan_payoff", savings_estimate=1200),
+    TipAcceptance(user_id=extra_users[1].id, tip_type="loan_payoff", savings_estimate=800),
+    EmailPreference(user_id=notification_target.id, enabled=0),
+])
+for metric, count in [("starts", 12), ("valid_files", 9), ("reconciled", 5)]:
+    db.add(OnboardingDailyStat(day=now.date(), entrypoint="trial", metric=metric, count=count))
+for i in range(5):
+    db.add(SystemMetric(timestamp=now - timedelta(hours=4-i), cpu_percent=20+i*4,
+                        ram_used_mb=1000+i*100, ram_total_mb=4096,
+                        db_size_bytes=2_000_000+i*1000, error_log_count=i))
 db.commit()
 
 # Requests an admin's AI assistant filed, through the same service the admin

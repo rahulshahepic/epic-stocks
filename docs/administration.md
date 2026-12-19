@@ -82,9 +82,10 @@ New signup and user-count milestone emails are best-effort notices. Each configu
 
 ![Investigating a private import report in Admin](../screenshots/admin-private-report-light-mobile.png)
 
-Failed report updates, deletions and error-log clears show an error without removing the still-open report or log. Retry the action after the service recovers. Expand an error entry using its named disclosure button.
+A failed report or error-log read is marked unavailable, not an empty list. Retry just that source. Failed report updates, deletions and error-log clears show an error without removing the still-open report or log. Retry the action after the service recovers. Expand an error entry using its named disclosure button.
 
 ![Recovering from a fictional report and error-log request failure](../screenshots/admin-report-retry-light.png)
+![Unavailable report and error-log reads](../screenshots/admin-report-reads-unavailable-light-mobile.png)
 
 ![An expanded error log entry with its traceback](../screenshots/admin-error-log-expanded-light-mobile.png)
 ![An expanded error log entry with its traceback in dark mode](../screenshots/admin-error-log-expanded-dark-mobile.png)
@@ -93,7 +94,14 @@ Failed report updates, deletions and error-log clears show an error without remo
 
 ![System Health, deployment and database state on a phone](../screenshots/admin-health-light-mobile.png)
 
-That capture shows a fresh environment before the scheduler has reported in: the deployment build is still unknown, no job check-ins have arrived, metrics are collecting their first samples and the edge is unconfigured. On a running environment the same panel shows the deployed build, recent job check-ins, metric sparklines and per-table row counts.
+The disposable guide environment has synthetic metric samples but no scheduler check-ins or configured edge service. On a running environment the same panel shows the deployed build, recent job check-ins, metric sparklines and per-table row counts. The selected metric window is announced to assistive technology; its history and the database catalog load independently. A source that fails is marked unavailable and can be retried without discarding the other source's successful result. An empty successful SQLite table read is distinct from an unavailable PostgreSQL catalog.
+
+![Independent metric and database read failures](../screenshots/admin-health-unavailable-light-mobile.png)
+
+Usage totals remain available if the onboarding or Smart Tips report cannot be fetched. Retry those reports independently; zero counts represent successful observations, not request failures. The onboarding totals are opt-in attempts, not unique accounts. Product usage and signup cohorts can be filtered by time window using the admin MCP product usage report.
+
+![Fictional populated usage totals and Smart Tips](../screenshots/admin-usage-populated-light-mobile.png)
+![Usage with two reports unavailable](../screenshots/admin-usage-unavailable-light-mobile.png)
 
 > Admins **cannot** see any user's financial data (share counts, prices, loan amounts, computed events). Only aggregate counts and account metadata are exposed.
 
@@ -122,6 +130,11 @@ Enabling maintenance always asks first, and the toggle stays disabled while the 
 Master-key rotation asks first too, in place: **Rotate Master Key** opens the confirmation, and only **Yes, Rotate** starts the streamed rotation. The confirmation takes keyboard focus on its **Cancel** action and returns focus when it closes — to the **Rotate Master Key** button after a cancel, to **Try Again** after a failed run, and to the section toggle after a successful one. (This is the site's encryption key — not the directory-reviewer credential rotation further down.)
 
 ![The master-key rotation confirmation on a phone](../screenshots/admin-master-key-rotation-confirm-light-mobile.png)
+
+A test notification shows delivery counts in its own dialog. Failed push attempts are not necessarily expired subscriptions; a transient delivery failure does not remove a subscription. An email can be skipped because notifications are disabled or the provider is unavailable. A failed request is announced inside the dialog; check whether delivery occurred before explicitly retrying. The following examples use a disposable fictional recipient with email disabled.
+
+![Test notification request failure](../screenshots/admin-notification-failure-light-mobile.png)
+![Test notification with no subscribed channels](../screenshots/admin-notification-skipped-light-mobile.png)
 
 ### Backups (admin)
 
@@ -467,6 +480,8 @@ Alembic migration. No new production environment variables.
 
 ![Internal test user sign-in](../screenshots/internal-test-user-login-light-mobile.png)
 ![Internal test user administration](../screenshots/internal-test-user-admin-light-mobile.png)
+
+![A fictional internal test account with revocation read back from the server; its generated login is masked](../screenshots/internal-test-user-revoked-light-mobile.png)
 
 ### Independent agent browser review (staging only)
 

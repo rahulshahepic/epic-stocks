@@ -161,3 +161,25 @@ def test_product_usage_does_not_take_a_financial_workspace_lock(client, db_sessi
     response = client.post('/api/product-usage/account', json={'job': 'position'})
     assert response.status_code == 204
     assert db_session.scalar(select(ProductUsageDay.user_id)) is None
+
+
+def test_admin_usage_windows_count_only_requested_days_and_respect_privacy(client, monkeypatch):
+    from tests.conftest import register_user
+
+    monkeypatch.setenv('ADMIN_EMAIL', 'admin@example.com')
+    register_user(client, 'fictional-member@example.test')
+    clock(monkeypatch, 10)
+    assert client.post('/api/product-usage/public', json={'event': 'demo_opened'}).status_code == 204
+    assert client.post('/api/product-usage/account', json={'job': 'position'}).status_code == 204
+    clock(monkeypatch, 16)
+    assert client.post('/api/product-usage/public', json={'event': 'demo_opened'}).status_code == 204
+    assert client.post('/api/product-usage/public', json={'event': 'demo_opened'}, headers={'Sec-GPC': '1'}).status_code == 204
+    assert client.post('/api/product-usage/account', json={'job': 'position'}, headers={'DNT': '1'}).status_code == 204
+    register_user(client, 'admin@example.com')
+    recent = client.get('/api/admin/product-usage?days=1').json()
+    week = client.get('/api/admin/product-usage?days=7').json()
+    assert recent['window_days'] == 1 and week['window_days'] == 7
+    assert recent['public_requests']['demo_opened'] == 1
+    assert week['public_requests']['demo_opened'] == 2
+    assert recent['jobs']['position']['accounts'] == 0
+    assert week['jobs']['position']['accounts'] == 1

@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within, act } from '@testing-library/react'
+import { api, type SystemMetricPoint } from '../api.ts'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { AppProvider } from '../app/AppProvider.tsx'
@@ -468,7 +469,7 @@ describe('Admin', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Send' }))
 
     await waitFor(() => {
-      expect(screen.getByText(/Push: 2 sent, 1 expired/)).toBeInTheDocument()
+      expect(screen.getByText(/Push: 2 sent, 1 failed/)).toBeInTheDocument()
       expect(screen.getByText(/Email: sent/)).toBeInTheDocument()
     })
   })
@@ -677,4 +678,74 @@ it('lets an admin reset an outstanding request before any access is granted', as
   await userEvent.click(reset)
   await waitFor(() => expect(result).toHaveBeenCalledWith('Revoked 1 sent, removed 0 received.'))
   await waitFor(() => expect(screen.getByRole("button", { name: "Close" })).toHaveFocus())
+})
+
+describe('independent Admin reads and notification outcomes', () => {
+  it('keeps the table data when the metrics request fails, then retries only metrics', async () => {
+    mockFetch({ '/api/admin/stats': STATS, '/api/admin/users': USERS_RESPONSE, '/api/admin/blocked': [] })
+    const metrics = vi.spyOn(api, 'adminMetrics').mockRejectedValueOnce(new Error('offline')).mockResolvedValue([])
+    const tables = vi.spyOn(api, 'adminDbTables').mockResolvedValue(DB_TABLES)
+    renderPage('#health')
+    expect(await screen.findByText('Metric history unavailable for this window.')).toBeInTheDocument()
+    expect(await screen.findByRole('table', { name: 'Database table breakdown' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '72h' })).toHaveAttribute('aria-pressed', 'true')
+    await userEvent.click(screen.getByRole('button', { name: 'Retry metric history' }))
+    await waitFor(() => expect(screen.getAllByText('collecting…')).toHaveLength(3))
+    expect(metrics).toHaveBeenCalledTimes(2)
+    expect(tables).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not let an old window overwrite a newer result and labels the selected window', async () => {
+    mockFetch({ '/api/admin/stats': STATS, '/api/admin/users': USERS_RESPONSE, '/api/admin/blocked': [] })
+    let resolveOld!: (value: SystemMetricPoint[]) => void
+    vi.spyOn(api, 'adminMetrics').mockImplementation(hours => hours === 72
+      ? new Promise(resolve => { resolveOld = resolve }) : Promise.resolve([]))
+    renderPage('#health')
+    await userEvent.click(await screen.findByRole('button', { name: '7d' }))
+    await waitFor(() => expect(screen.getAllByText('collecting…')).toHaveLength(3))
+    await act(async () => resolveOld(METRICS as SystemMetricPoint[]))
+    expect(screen.getAllByText('collecting…')).toHaveLength(3)
+    expect(screen.getByRole('button', { name: '7d' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: '72h' })).toHaveAttribute('aria-pressed', 'false')
+  })
+
+  it('distinguishes database failure from an unsupported database and recovers', async () => {
+    mockFetch({ '/api/admin/stats': STATS, '/api/admin/users': USERS_RESPONSE, '/api/admin/blocked': [] })
+    vi.spyOn(api, 'adminDbTables').mockRejectedValueOnce(new Error('offline')).mockResolvedValue([])
+    renderPage('#health')
+    expect(await screen.findByText('Database Tables unavailable.')).toBeInTheDocument()
+    expect(screen.queryByText(/only available on PostgreSQL/)).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Retry database tables' }))
+    expect(await screen.findByText(/only available on PostgreSQL/)).toBeInTheDocument()
+  })
+
+  it('keeps usage totals visible when one report is unavailable and retries the report', async () => {
+    mockFetch({ '/api/admin/stats': STATS, '/api/admin/users': USERS_RESPONSE, '/api/admin/blocked': [] })
+    vi.spyOn(api, 'adminTipsReport').mockRejectedValueOnce(new Error('offline')).mockResolvedValue({
+      unique_users_accepted: 2, total_estimated_savings: 2000, by_type: [],
+    })
+    renderPage('#usage')
+    expect(await screen.findByText('Smart Tips unavailable.')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Overview' })).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Retry smart tips' }))
+    expect(await screen.findByText('$2,000')).toBeInTheDocument()
+    expect(screen.queryByText('Smart Tips unavailable.')).not.toBeInTheDocument()
+  })
+
+  it('reports failed notification submission inside its modal and retires the error on retry', async () => {
+    mockFetch({ '/api/admin/stats': STATS, '/api/admin/users': USERS_RESPONSE, '/api/admin/blocked': [],
+      '/api/admin/users/2/detail': USER_DETAIL_REGULAR })
+    const notify = vi.spyOn(api, 'adminTestNotify').mockRejectedValueOnce(new Error('Request unavailable'))
+      .mockResolvedValue({ push_sent: 0, push_failed: 1, email_sent: false, email_skipped_reason: 'disabled' })
+    renderPage('#users')
+    await userEvent.click(await screen.findByRole('button', { name: /user@test.com/ }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Send Notification' }))
+    const dialog = within(screen.getByRole('dialog', { name: 'Notify — User' }))
+    await userEvent.click(dialog.getByRole('button', { name: 'Send' }))
+    expect(await dialog.findByRole('alert')).toHaveTextContent('Request unavailable')
+    await userEvent.click(dialog.getByRole('button', { name: 'Send' }))
+    expect(await dialog.findByRole('status')).toHaveTextContent('Push: 0 sent, 1 failed')
+    expect(dialog.queryByRole('alert')).not.toBeInTheDocument()
+    expect(notify).toHaveBeenCalledTimes(2)
+  })
 })

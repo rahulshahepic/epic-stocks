@@ -12,9 +12,11 @@ const METRIC_WINDOWS = [
 ]
 
 /** CPU, memory and disk now, plus their history over the chosen window. */
-export function SystemHealth({ stats, metrics, metricHours, onWindowChange }: {
+export function SystemHealth({ stats, metrics, metricHours, metricStatus = 'ready', onRetry, onWindowChange }: {
   stats: AdminStats | null
   metrics: SystemMetricPoint[]
+  metricStatus?: 'loading' | 'error' | 'ready'
+  onRetry?: () => void
   metricHours: number
   onWindowChange: (hours: number) => void
 }) {
@@ -28,6 +30,8 @@ export function SystemHealth({ stats, metrics, metricHours, onWindowChange }: {
           {METRIC_WINDOWS.map(w => (
             <button
               key={w.hours}
+              type="button"
+              aria-pressed={metricHours === w.hours}
               onClick={() => onWindowChange(w.hours)}
               className={`rounded px-2 py-0.5 text-xs font-medium transition-colors ${
                 metricHours === w.hours
@@ -70,7 +74,12 @@ export function SystemHealth({ stats, metrics, metricHours, onWindowChange }: {
       )}
 
       {/* Sparklines */}
-      <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-3">
+      {metricStatus === 'loading' && <p role="status" className="mt-3 text-xs text-cs-text-2">Loading metric history…</p>}
+      {metricStatus === 'error' && <>
+        <p role="alert" className="mt-3 text-xs text-red-700 dark:text-red-300">Metric history unavailable for this window.</p>
+        <button type="button" onClick={onRetry} className="mt-2 rounded border border-cs-border-strong px-3 py-2 text-xs text-cs-text">Retry metric history</button>
+      </>}
+      {metricStatus === 'ready' && <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-3">
         <div>
           <p className="mb-1 text-xs text-cs-muted">CPU %</p>
           <Sparkline
@@ -118,7 +127,7 @@ export function SystemHealth({ stats, metrics, metricHours, onWindowChange }: {
             />
           </div>
         )}
-      </div>
+      </div>}
     </AdminSection>
   )
 }

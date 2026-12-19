@@ -135,3 +135,57 @@ def test_content_role_never_allows_site_interventions(admin, make_client, db_ses
                 assert "private fixture" not in response.text
             assert lookup(admin, email) == before
             assert admin.get("/api/admin/errors").json()[0]["traceback"] == "private fixture"
+
+
+@pytest.mark.parametrize("outcome", ["sent", "refused", "disabled", "unconfigured"])
+def test_test_notification_email_outcome_uses_only_disposable_target(admin, make_client, db_session, monkeypatch, outcome):
+    """Exercise the real admin HTTP route with an isolated provider stub, never mail."""
+    from unittest.mock import Mock
+    from scaffold import email_sender
+
+    with make_client("notify-target@example.invalid") as target, make_client("notify-other@example.invalid") as other:
+        target_id = target.get("/api/me").json()["id"]
+        other_id = other.get("/api/me").json()["id"]
+        db_session.query(EmailPreference).filter_by(user_id=target_id).one().enabled = int(outcome != "disabled")
+        db_session.query(EmailPreference).filter_by(user_id=other_id).one().enabled = 1
+        db_session.commit()
+        delivery = Mock(return_value=outcome == "sent")
+        monkeypatch.setattr(email_sender, "email_configured", lambda: outcome != "unconfigured")
+        monkeypatch.setattr(email_sender, "send_email", delivery)
+        result = admin.post("/api/admin/test-notify", json={
+            "user_id": target_id, "title": "Fictional notice", "body": "Synthetic message",
+        })
+        assert result.status_code == 200
+        body = result.json()
+        assert body["push_sent"] == body["push_failed"] == 0
+        assert body["email_sent"] is (outcome == "sent")
+        if outcome in {"sent", "refused"}:
+            delivery.assert_called_once()
+            assert delivery.call_args.args[:3] == ("notify-target@example.invalid", "Fictional notice", "Synthetic message")
+        else:
+            delivery.assert_not_called()
+        if outcome == "disabled":
+            assert "disabled" in body["email_skipped_reason"]
+        if outcome == "unconfigured":
+            assert "not configured" in body["email_skipped_reason"]
+        if outcome == "refused":
+            assert "send failed" in body["email_skipped_reason"]
+        assert other.get("/api/notifications/email").json()["enabled"] is True
+        assert target.get("/api/notifications/email").json()["enabled"] is (outcome != "disabled")
+
+
+def test_content_editor_cannot_read_site_health_or_usage(admin, make_client):
+    """Content editing access does not grant site diagnostic/usage access."""
+    with make_client("content-only@example.invalid") as editor:
+        user_id = lookup(admin, "content-only@example.invalid")["user_id"]
+        assert admin.post(f"/api/admin/users/{user_id}/content-admin").status_code == 204
+        for path in (
+            "deployment-status", "metrics?hours=24", "db-tables", "edge-summary",
+            "product-usage?days=7", "trial-funnel?days=7", "tips-report", "stats",
+        ):
+            response = editor.get(f"/api/admin/{path}")
+            assert response.status_code == 403
+            assert set(response.json()) == {"detail"}
+        assert editor.post("/api/admin/test-notify", json={
+            "user_id": user_id, "title": "Fictional", "body": "Not authorized",
+        }).status_code == 403

@@ -248,4 +248,54 @@ for (const [theme, width] of [['light', 375], ['dark', 1280]] as const) {
         style: '[aria-label="Mobile navigation"]{visibility:hidden!important}',
       })
   })
+
+  test(`saved spouse employment timing changes the retirement result — ${theme} / ${width}`, async ({ page }, info) => {
+    test.setTimeout(60_000)
+    await page.emulateMedia({ colorScheme: theme })
+    await loginAs(page, `retirement-employment-${theme}-${info.retry}@example.test`)
+    await page.setViewportSize({ width, height: width === 375 ? 812 : 900 })
+    await expect(await page.request.patch('/api/me/profile', { data: { date_of_birth: '1975-01-01' } })).toBeOK()
+    await expect(await page.request.put('/api/retirement/params', { data: { params: {
+      retirementDate: '2032-01-01', epicExitMode: 'manual', epicExit: 0,
+      taxableAdditional: 2, additionalBasis: 2, traditional: 0, roth: 0,
+      endAge: 66, defaultSpend: 60, minSpend: 60, ssMonthly: 0, healthInsurance: 24,
+      includeSpouse: true, spouseDOB: '1975-01-01', spouseSsMonthly: 0,
+      spouseWorkIncome: 100, spouseStopWorkAge: 59, spouseHasEmployerHI: false,
+      paths: 100, seed: 891,
+    } } })).toBeOK()
+
+    await page.goto('/retirement')
+    const wealth = page.getByText('Typical ending wealth', { exact: true }).locator('xpath=following-sibling::p[1]')
+    await expect(wealth).toHaveText(/^\$[\d.]+M$/)
+    const earlyWealth = Number((await wealth.innerText()).slice(1, -1))
+    const edit = page.getByRole('button', { name: 'Edit plan assumptions' })
+    const advanced = page.getByRole('tab', { name: 'Advanced assumptions' })
+    const socialSecurity = page.getByRole('link', { name: 'Social Security', exact: true })
+    const stopWorkAge = page.getByRole('spinbutton', { name: /^Stops working at age/ })
+    const employerCoverage = page.getByRole('checkbox', { name: /^Spouse's employer covers health insurance/ })
+    await edit.press('Enter')
+    await advanced.press('Enter')
+    await socialSecurity.press('Enter')
+    await expect(stopWorkAge).toHaveValue('59')
+    await expect(employerCoverage).not.toBeChecked()
+    await stopWorkAge.fill('64')
+    await stopWorkAge.press('Tab')
+    await expect(employerCoverage).toBeFocused()
+    await employerCoverage.press('Space')
+    await expect.poll(async () => (await savedPlan(page)).params).toMatchObject({
+      spouseWorkIncome: 100, spouseStopWorkAge: 64, spouseHasEmployerHI: true, seed: 891,
+    })
+    await expect(page.getByText('All inputs saved', { exact: true })).toBeVisible()
+
+    await page.reload()
+    await expect(wealth).toHaveText(/^\$[\d.]+M$/)
+    expect(Number((await wealth.innerText()).slice(1, -1))).toBeGreaterThan(earlyWealth)
+    await edit.press('Enter')
+    await advanced.press('Enter')
+    await socialSecurity.press('Enter')
+    await expect(stopWorkAge).toHaveValue('64')
+    await expect(employerCoverage).toBeChecked()
+    await expect(page.getByText(/saves ~\$24K\/yr until age 64/)).toBeVisible()
+    await audit(page, '#retirement-social-security')
+  })
 }

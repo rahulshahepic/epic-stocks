@@ -364,52 +364,94 @@ test.describe('Admin package 11 remainders', () => {
 test.describe('Admin package 11 remainders, second pass', () => {
   test.use({ serviceWorkers: 'block' })
 
-  test('test-user confirmations move focus in on open and back out on close', async ({ page }) => {
-    await loginAs(page, ADMIN_EMAIL, 'Admin User')
-    const created = await page.request.post(`${API_BASE}/api/admin/test-users/access`, {
-      data: { label: `Pkg11 focus ${Date.now()}`, scenario: 'empty', days: 7 },
+  const scanSection = async (page: import('@playwright/test').Page) => {
+    await expect.poll(async () => {
+      await page.evaluate(() => {
+        const heading = [...document.querySelectorAll('h2, h3')].find(h => h.textContent?.includes('Internal test users'))
+        heading?.closest('section')?.setAttribute('id', 'test-users-under-test')
+      })
+      const scan = await new AxeBuilder({ page }).include('#test-users-under-test').withTags(AXE_TAGS).analyze()
+      return scan.violations.length
+    }, { timeout: 15_000 }).toBe(0)
+  }
+
+  for (const run of [{ theme: 'light', width: 375 }, { theme: 'dark', width: 1280 }] as const) {
+    test(`test-user confirmations move focus in on open and back out on close — ${run.theme}, ${run.width}px`, async ({ page }) => {
+      await page.setViewportSize({ width: run.width, height: 800 })
+      await page.emulateMedia({ colorScheme: run.theme })
+      // API login: loginAs waits for the mobile navigation landmark,
+      // which the 1280px run never renders.
+      const adminLogin = await page.request.post(`${API_BASE}/api/auth/test-login`, {
+        data: { email: ADMIN_EMAIL, name: 'Admin User' },
+      })
+      expect(adminLogin.ok(), `admin test-login → ${adminLogin.status()}`).toBeTruthy()
+      await page.goto('/')
+      const created = await page.request.post(`${API_BASE}/api/admin/test-users/access`, {
+        data: { label: `Pkg11 focus ${run.theme} ${Date.now()}`, scenario: 'empty', days: 7 },
+      })
+      expect(created.ok()).toBeTruthy()
+      const { id, login } = await created.json() as { id: number, login: string }
+      const cleanup = async () => { await deleteOwnedFixture(page.request, API_BASE, 'test-users', id) }
+      await withOwnedFixture(cleanup, async () => {
+        await navigateTo(page, 'Site Admin')
+        await page.getByRole('link', { name: /^AI Connections/ }).click()
+        await page.getByRole('button', { name: 'Load test users' }).click()
+        const row = page.locator('li', { hasText: login })
+        await expect(row).toBeVisible()
+
+        // Open the reset confirmation by keyboard: focus enters on
+        // the Confirm control by itself, Tab traversal inside the
+        // panel reaches Cancel and comes back, and the axe gate
+        // holds on the open panel.
+        const resetButton = row.getByRole('button', { name: 'reset' })
+        await resetButton.focus()
+        await page.keyboard.press('Enter')
+        const confirmReset = page.getByRole('button', { name: 'Confirm reset' })
+        await expect(confirmReset).toBeVisible()
+        await expect(confirmReset).toBeFocused()
+        await page.keyboard.press('Tab')
+        await expect(page.getByRole('button', { name: 'Cancel' })).toBeFocused()
+        await page.keyboard.press('Shift+Tab')
+        await expect(confirmReset).toBeFocused()
+        await scanSection(page)
+        await page.screenshot({ path: `${process.env.EVIDENCE_DIR ?? 'test-results'}/test-user-confirm-focus-${run.theme}.png` })
+
+        // Cancel by keyboard returns focus to the row action, and
+        // the restored focus is live: Enter reopens the panel.
+        await page.keyboard.press('Tab')
+        await expect(page.getByRole('button', { name: 'Cancel' })).toBeFocused()
+        await page.keyboard.press('Enter')
+        await expect(confirmReset).not.toBeVisible()
+        await expect(resetButton).toBeFocused()
+        await page.keyboard.press('Enter')
+        await expect(confirmReset).toBeVisible()
+        await expect(confirmReset).toBeFocused()
+        await page.keyboard.press('Enter')
+        await expect(confirmReset).not.toBeVisible()
+        await expect(resetButton).toBeFocused()
+
+        // Confirming a revoke by keyboard also returns focus to its
+        // row action.
+        const revokeButton = row.getByRole('button', { name: 'revoke' })
+        await revokeButton.focus()
+        await page.keyboard.press('Enter')
+        const confirmRevoke = page.getByRole('button', { name: 'Confirm revoke' })
+        await expect(confirmRevoke).toBeFocused()
+        await page.keyboard.press('Enter')
+        await expect(confirmRevoke).not.toBeVisible()
+        await expect(revokeButton).toBeFocused()
+        await expect(row).toContainText('revoked')
+
+        // After a delete the row is gone; focus lands on Load.
+        const deleteButton = row.getByRole('button', { name: 'delete' })
+        await deleteButton.focus()
+        await page.keyboard.press('Enter')
+        await page.getByRole('button', { name: 'Confirm delete' }).click()
+        await expect(page.locator('li', { hasText: login })).toHaveCount(0)
+        await expect(page.getByRole('button', { name: 'Load test users' })).toBeFocused()
+      })
     })
-    expect(created.ok()).toBeTruthy()
-    const { id, login } = await created.json() as { id: number, login: string }
-    const cleanup = async () => { await deleteOwnedFixture(page.request, API_BASE, 'test-users', id) }
-    await withOwnedFixture(cleanup, async () => {
-      await navigateTo(page, 'Site Admin')
-      await page.getByRole('link', { name: /^AI Connections/ }).click()
-      await page.getByRole('button', { name: 'Load test users' }).click()
-      const row = page.locator('li', { hasText: login })
-      await expect(row).toBeVisible()
-
-      // Open by keyboard: focus lands on the Confirm control.
-      const resetButton = row.getByRole('button', { name: 'reset' })
-      await resetButton.focus()
-      await page.keyboard.press('Enter')
-      const confirmReset = page.getByRole('button', { name: 'Confirm reset' })
-      await expect(confirmReset).toBeVisible()
-      await expect(confirmReset).toBeFocused()
-
-      // Cancel returns focus to the row action that opened it.
-      await page.getByRole('button', { name: 'Cancel' }).click()
-      await expect(confirmReset).not.toBeVisible()
-      await expect(resetButton).toBeFocused()
-
-      // Confirming a revoke also returns focus to its row action.
-      const revokeButton = row.getByRole('button', { name: 'revoke' })
-      await revokeButton.focus()
-      await page.keyboard.press('Enter')
-      await page.getByRole('button', { name: 'Confirm revoke' }).click()
-      await expect(page.getByRole('button', { name: 'Confirm revoke' })).not.toBeVisible()
-      await expect(revokeButton).toBeFocused()
-      await expect(row).toContainText('revoked')
-
-      // After a delete the row is gone; focus lands on the Load control.
-      const deleteButton = row.getByRole('button', { name: 'delete' })
-      await deleteButton.focus()
-      await page.keyboard.press('Enter')
-      await page.getByRole('button', { name: 'Confirm delete' }).click()
-      await expect(page.locator('li', { hasText: login })).toHaveCount(0)
-      await expect(page.getByRole('button', { name: 'Load test users' })).toBeFocused()
-    })
-  })
+  }
 
   test('email lookup shows the no-account and blocked-address shapes', async ({ page }) => {
     await loginAs(page, ADMIN_EMAIL, 'Admin User')

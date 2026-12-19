@@ -375,6 +375,26 @@ test.describe('Admin package 11 remainders, second pass', () => {
     }, { timeout: 15_000 }).toBe(0)
   }
 
+  /** The focused control must show a visible focus indicator. */
+  const expectVisibleFocus = async (locator: import('@playwright/test').Locator) => {
+    await expect(locator).toBeFocused()
+    const indicator = await locator.evaluate(el => {
+      const style = getComputedStyle(el)
+      return (style.outlineStyle !== 'none' && style.outlineWidth !== '0px') || style.boxShadow !== 'none'
+    })
+    expect(indicator, 'focused control shows an outline or focus ring').toBeTruthy()
+  }
+
+  /** Tab forward, one real keypress at a time, until the target
+   * control holds focus. Bounded so a missing control fails here
+   * instead of looping; preceding rows add four stops each. */
+  const tabUntilFocused = async (page: import('@playwright/test').Page, locator: import('@playwright/test').Locator, bound = 80) => {
+    for (let i = 0; i < bound && !(await locator.evaluate(el => el === document.activeElement).catch(() => false)); i++) {
+      await page.keyboard.press('Tab')
+    }
+    await expectVisibleFocus(locator)
+  }
+
   for (const run of [{ theme: 'light', width: 375 }, { theme: 'dark', width: 1280 }] as const) {
     test(`test-user confirmations move focus in on open and back out on close — ${run.theme}, ${run.width}px`, async ({ page }) => {
       await page.setViewportSize({ width: run.width, height: 800 })
@@ -395,60 +415,70 @@ test.describe('Admin package 11 remainders, second pass', () => {
       await withOwnedFixture(cleanup, async () => {
         await navigateTo(page, 'Site Admin')
         await page.getByRole('link', { name: /^AI Connections/ }).click()
-        await page.getByRole('button', { name: 'Load test users' }).click()
+        const loadButton = page.getByRole('button', { name: 'Load test users' })
+        await loadButton.click()
         const row = page.locator('li', { hasText: login })
         await expect(row).toBeVisible()
-
-        // Open the reset confirmation by keyboard: focus enters on
-        // the Confirm control by itself, Tab traversal inside the
-        // panel reaches Cancel and comes back, and the axe gate
-        // holds on the open panel.
         const resetButton = row.getByRole('button', { name: 'reset' })
-        await resetButton.focus()
+        const revokeButton = row.getByRole('button', { name: 'revoke' })
+        const deleteButton = row.getByRole('button', { name: 'delete' })
+
+        // Keyboard only from here. Seed focus on the section's Load
+        // control (the panel's natural entry), then traverse forward
+        // by real Tab presses to this row's reset action.
+        await loadButton.focus()
+        await tabUntilFocused(page, resetButton)
         await page.keyboard.press('Enter')
         const confirmReset = page.getByRole('button', { name: 'Confirm reset' })
+        const cancel = page.getByRole('button', { name: 'Cancel' })
         await expect(confirmReset).toBeVisible()
-        await expect(confirmReset).toBeFocused()
+        await expectVisibleFocus(confirmReset)
+        // Traversal inside the panel reaches Cancel and comes back.
         await page.keyboard.press('Tab')
-        await expect(page.getByRole('button', { name: 'Cancel' })).toBeFocused()
+        await expectVisibleFocus(cancel)
         await page.keyboard.press('Shift+Tab')
-        await expect(confirmReset).toBeFocused()
+        await expectVisibleFocus(confirmReset)
         await scanSection(page)
         await page.screenshot({ path: `${process.env.EVIDENCE_DIR ?? 'test-results'}/test-user-confirm-focus-${run.theme}.png` })
 
         // Cancel by keyboard returns focus to the row action, and
-        // the restored focus is live: Enter reopens the panel.
+        // the restored focus is live: Enter reopens the panel, and a
+        // second Enter confirms the reset and restores focus again.
         await page.keyboard.press('Tab')
-        await expect(page.getByRole('button', { name: 'Cancel' })).toBeFocused()
+        await expectVisibleFocus(cancel)
         await page.keyboard.press('Enter')
         await expect(confirmReset).not.toBeVisible()
-        await expect(resetButton).toBeFocused()
+        await expectVisibleFocus(resetButton)
+        await page.screenshot({ path: `${process.env.EVIDENCE_DIR ?? 'test-results'}/test-user-restored-focus-${run.theme}.png` })
         await page.keyboard.press('Enter')
         await expect(confirmReset).toBeVisible()
-        await expect(confirmReset).toBeFocused()
+        await expectVisibleFocus(confirmReset)
         await page.keyboard.press('Enter')
         await expect(confirmReset).not.toBeVisible()
-        await expect(resetButton).toBeFocused()
+        await expectVisibleFocus(resetButton)
 
-        // Confirming a revoke by keyboard also returns focus to its
-        // row action.
-        const revokeButton = row.getByRole('button', { name: 'revoke' })
-        await revokeButton.focus()
+        // Revoke: one Tab forward from reset, confirm by keyboard,
+        // focus restores to the revoke action.
+        await tabUntilFocused(page, revokeButton)
         await page.keyboard.press('Enter')
         const confirmRevoke = page.getByRole('button', { name: 'Confirm revoke' })
-        await expect(confirmRevoke).toBeFocused()
+        await expectVisibleFocus(confirmRevoke)
         await page.keyboard.press('Enter')
         await expect(confirmRevoke).not.toBeVisible()
-        await expect(revokeButton).toBeFocused()
+        await expectVisibleFocus(revokeButton)
         await expect(row).toContainText('revoked')
 
-        // After a delete the row is gone; focus lands on Load.
-        const deleteButton = row.getByRole('button', { name: 'delete' })
-        await deleteButton.focus()
+        // Delete: one more Tab forward; the Confirm takes focus on
+        // open and is activated by keyboard. The row is gone after,
+        // so focus falls back to the Load control.
+        await tabUntilFocused(page, deleteButton)
         await page.keyboard.press('Enter')
-        await page.getByRole('button', { name: 'Confirm delete' }).click()
+        const confirmDelete = page.getByRole('button', { name: 'Confirm delete' })
+        await expectVisibleFocus(confirmDelete)
+        await page.keyboard.press('Enter')
         await expect(page.locator('li', { hasText: login })).toHaveCount(0)
-        await expect(page.getByRole('button', { name: 'Load test users' })).toBeFocused()
+        await expectVisibleFocus(loadButton)
+        await page.screenshot({ path: `${process.env.EVIDENCE_DIR ?? 'test-results'}/test-user-fallback-focus-${run.theme}.png` })
       })
     })
   }

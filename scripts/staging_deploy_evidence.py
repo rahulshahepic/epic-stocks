@@ -1,0 +1,105 @@
+"""Find staging deployment evidence for a tree-preserving promotion."""
+
+import json
+import os
+import subprocess
+from pathlib import Path
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
+
+
+REQUIRED_STAGING_JOBS = {
+    "test-deploy-commit / backend",
+    "test-deploy-commit / frontend",
+    "test-deploy-commit / e2e",
+    "test-deploy-commit / e2e-compose",
+    "test-deploy-commit / caddy-validate",
+    "caddy-validate",
+    "deploy",
+    "record-deployment",
+}
+
+
+def promotion_parent(before, commit, git):
+    parents = git("show", "-s", "--format=%P", commit).split()
+    if len(parents) != 2 or parents[0] != before:
+        return None
+    staging = parents[1]
+    if git("rev-parse", f"{commit}^{{tree}}") != git("rev-parse", f"{staging}^{{tree}}"):
+        return None
+    return staging
+
+
+def find_evidence(staging, repository, get):
+    query = urlencode({"branch": "staging", "event": "push", "head_sha": staging, "per_page": 1})
+    runs = get(f"actions/workflows/deploy.yml/runs?{query}")["workflow_runs"]
+    if not runs:
+        return None
+
+    run = runs[0]
+    if (
+        run["head_sha"] != staging
+        or run["head_branch"] != "staging"
+        or run["head_repository"]["full_name"] != repository
+        or run["event"] != "push"
+        or run["path"] != ".github/workflows/deploy.yml"
+        or run["status"] != "completed"
+        or run["conclusion"] != "success"
+    ):
+        return None
+
+    run_id, attempt = int(run["id"]), int(run["run_attempt"])
+    result = get(f"actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100")
+    jobs = result["jobs"]
+    if result["total_count"] != len(jobs):
+        return None
+    successful = {
+        job["name"] for job in jobs
+        if job["status"] == "completed" and job["conclusion"] == "success"
+    }
+    if not REQUIRED_STAGING_JOBS <= successful:
+        return None
+    return run_id
+
+
+def git(*args):
+    return subprocess.check_output(("git", *args), text=True).strip()
+
+
+def main():
+    env = os.environ
+    repository = env["GITHUB_REPOSITORY"]
+
+    def get(path):
+        url = f"{env['GITHUB_API_URL']}/repos/{repository}/{path}"
+        request = Request(url, headers={
+            "Authorization": f"Bearer {env['GH_TOKEN']}",
+            "Accept": "application/vnd.github+json",
+        })
+        with urlopen(request, timeout=10) as response:
+            return json.load(response)
+
+    evidence = None
+    try:
+        event = json.loads(Path(env["GITHUB_EVENT_PATH"]).read_text())
+        if event.get("forced") is False and event.get("after") == env["GITHUB_SHA"]:
+            staging = promotion_parent(event["before"], env["GITHUB_SHA"], git)
+            if staging:
+                evidence = find_evidence(staging, repository, get)
+    except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError) as exc:
+        print(f"Staging evidence unavailable ({type(exc).__name__}).")
+
+    if evidence:
+        url = f"{env['GITHUB_SERVER_URL']}/{repository}/actions/runs/{evidence}"
+        summary = f"Reusing [staging Deploy evidence]({url}) for the matching production tree."
+    else:
+        summary = "No eligible staging evidence. Run the full test suite."
+    print(summary)
+    with open(env["GITHUB_STEP_SUMMARY"], "a") as output:
+        print(summary, file=output)
+    with open(env["GITHUB_OUTPUT"], "a") as output:
+        print(f"reuse={'true' if evidence else 'false'}", file=output)
+
+
+if __name__ == "__main__":
+    main()

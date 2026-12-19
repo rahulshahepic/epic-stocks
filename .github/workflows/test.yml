@@ -70,6 +70,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y age
+      - name: Test staging deployment evidence selection
+        run: python3 scripts/test_staging_deploy_evidence.py
       - name: Run tests and collect backend coverage
         run: |
           echo "::group::pytest"

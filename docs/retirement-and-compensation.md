@@ -55,9 +55,11 @@ Date fields use your browser’s calendar and keyboard controls. Browsers withou
 
 Use **Pay** to enter salary and bonuses, **Stock assumptions** to set the exit date and interest treatment, and **Results** to compare years. The selected year’s compensation stays visible as you change sections. [Saved salary and bonus entries (light)](../screenshots/compensation-pay-light.png) · [Dark mode](../screenshots/compensation-pay-dark.png)
 
-In MCP, `calculate_compensation` returns the same annual results and `show_compensation` opens the calculator in chat. Both can compare a pretax annual offer and try a different exit date or interest deduction without saving. Use `update_compensation` to preview and confirm a correction to a saved salary or bonus.
+In MCP, `calculate_compensation` returns the same annual results and `show_compensation` opens the calculator in chat. Both can compare a pretax annual offer and try a different exit date or interest deduction without saving. To correct saved pay, ask the assistant to show your current salary and bonus entries and preview the correction. Check the before and after values, then confirm the change or cancel and keep the original. The connection needs Compensation write permission to apply a correction. If another edit makes the preview stale, ask for a fresh preview before confirming again. Reopen the calculator to see the updated result.
 
-[Compensation MCP app screenshot](../screenshots/mcp-compensation-light-mobile.png) · [Dark mode](../screenshots/mcp-compensation-dark-mobile.png)
+[Calculator in light mode](../screenshots/mcp-compensation-light-mobile.png) · [Dark mode](../screenshots/mcp-compensation-dark-mobile.png)
+
+[Offer comparison after recalculation](../screenshots/compensation-host-result-light-mobile.png) · [Missing permission and retry](../screenshots/compensation-host-refusal-light-mobile.png)
 
 When using a fictional test account, the calculation card keeps the account notice visible after recalculation. [Light mode](../screenshots/compensation-fictional-light.png) · [Dark mode](../screenshots/compensation-fictional-dark.png)
 

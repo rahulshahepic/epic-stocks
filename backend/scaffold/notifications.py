@@ -456,10 +456,25 @@ def send_daily_notifications(today: date | None = None, *, extra_events=None) ->
         db.close()
 
 
+def _send_admin_notice(admin_emails: set[str], subject: str, text: str, html: str):
+    from scaffold.email_sender import send_email
+
+    failures = 0
+    for admin_email in sorted(admin_emails):
+        try:
+            sent = send_email(admin_email, subject, text, html)
+        except Exception:
+            sent = False
+        if not sent:
+            failures += 1
+    if failures:
+        logger.warning("Best-effort admin notice delivery failed for %d recipient(s)", failures)
+
+
 def send_admin_new_user_notification(user: User):
     """Notify admins when a new user signs up. Called from auth_router."""
     from scaffold.auth import get_admin_emails
-    from scaffold.email_sender import send_email, email_configured
+    from scaffold.email_sender import email_configured
     if not email_configured():
         return
 
@@ -480,14 +495,13 @@ def send_admin_new_user_notification(user: User):
   </table>
 </div>"""
 
-    for admin_email in admin_emails:
-        send_email(admin_email, subject, text, html)
+    _send_admin_notice(admin_emails, subject, text, html)
 
 
 def send_admin_milestone_notification(total_users: int):
     """Notify admins when user count hits a milestone (10, 25, 50, 100, 250, ...)."""
     from scaffold.auth import get_admin_emails
-    from scaffold.email_sender import send_email, email_configured
+    from scaffold.email_sender import email_configured
     if not email_configured():
         return
 
@@ -502,8 +516,7 @@ def send_admin_milestone_notification(total_users: int):
   <p>Your instance now has <strong>{total_users}</strong> registered users!</p>
 </div>"""
 
-    for admin_email in admin_emails:
-        send_email(admin_email, subject, text, html)
+    _send_admin_notice(admin_emails, subject, text, html)
 
 
 MILESTONES = {10, 25, 50, 100, 250, 500, 1000}

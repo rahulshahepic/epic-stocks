@@ -107,6 +107,67 @@ def test_admin_no_notification_without_resend(client, db_session):
         register_user(client, "newuser2@test.com")
 
 
+@pytest.mark.parametrize("provider", ["smtp", "resend"])
+@pytest.mark.parametrize("failure", ["timeout", "rejected"])
+def test_signup_and_milestone_delivery_isolated_per_admin(client, db_session, monkeypatch, provider, failure):
+    import smtplib
+    from email import message_from_string
+    import httpx
+    from scaffold.models import User
+
+    monkeypatch.setenv("EMAIL_PROVIDER", provider)
+    monkeypatch.delenv("ADMIN_EMAIL", raising=False)
+    monkeypatch.delenv("RESEND_API_KEY", raising=False)
+    monkeypatch.delenv("SMTP_HOST", raising=False)
+    for i in range(9):
+        register_user(client, f"signup-{i}@example.test")
+
+    addresses = {"first@example.test", "second@example.test", "third@example.test"}
+    monkeypatch.setenv("ADMIN_EMAIL", ";".join(sorted(addresses)))
+    attempts = {"signup": [], "milestone": []}
+
+    def deliver(address, subject):
+        kind = "milestone" if "Milestone" in subject else "signup"
+        attempts[kind].append(address)
+        return len(attempts[kind]) > 1
+
+    if provider == "smtp":
+        monkeypatch.setenv("SMTP_HOST", "smtp.example.test")
+        monkeypatch.setenv("SMTP_FROM", "sender@example.test")
+        smtp = MagicMock()
+        monkeypatch.setattr(smtplib, "SMTP", smtp)
+
+        def sendmail(sender, recipients, message):
+            if not deliver(recipients[0], message_from_string(message)["Subject"]):
+                if failure == "timeout":
+                    raise TimeoutError("simulated provider outage")
+                raise smtplib.SMTPRecipientsRefused({recipients[0]: (550, b"rejected")})
+            return {}
+
+        smtp.return_value.__enter__.return_value.sendmail.side_effect = sendmail
+    else:
+        monkeypatch.setenv("RESEND_API_KEY", "test")
+        monkeypatch.setenv("RESEND_FROM", "sender@example.test")
+
+        def post(url, *, json, **kwargs):
+            ok = deliver(json["to"][0], json["subject"])
+            if not ok and failure == "timeout":
+                raise httpx.ReadTimeout("simulated provider outage")
+            return httpx.Response(200 if ok else 422, request=httpx.Request("POST", url))
+
+        monkeypatch.setattr(httpx, "post", post)
+
+    register_user(client, "tenth@example.test")
+    db_session.expire_all()
+    assert db_session.query(User).count() == 10
+    assert len(attempts["signup"]) == len(attempts["milestone"]) == 3
+    assert set(attempts["signup"]) == set(attempts["milestone"]) == addresses
+
+    # Signing in again doesn't replay either best-effort notice.
+    register_user(client, "tenth@example.test")
+    assert len(attempts["signup"]) == len(attempts["milestone"]) == 3
+
+
 # ============================================================
 # ADMIN: milestone notifications
 # ============================================================

@@ -423,6 +423,7 @@ jobs:
             frontend/test-results/**/expense-funding-schedule-*.png
             frontend/test-results/**/retirement-expense-comparison-*.png
             frontend/test-results/**/retirement-recalculated-comparison-*.png
+            frontend/test-results/**/mcp-card-recovery-*.png
             frontend/test-results/**/admin-active-pauses-*.png
             frontend/test-results/**/admin-usage-*.png
             frontend/test-results/**/admin-blocked-sender-*.png

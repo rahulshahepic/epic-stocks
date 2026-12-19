@@ -122,6 +122,8 @@ Then name the connector when you ask a question. Both assistants do better when 
 
 **Interactive MCP Apps portfolio (ChatGPT and Claude).** Ask “Show my Epic Stocks portfolio” to open an inline card with the app's current net equity, shares, loans and upcoming events. Browse grants and loan history, narrow the event dates, refresh, or ask the assistant to explain the view. Expand, sidebar and conversation-panel entrypoints are available where the host supports them. Missing prices stay unknown and projected money is labelled. The card needs only `equity:read`; existing chat edits still require separate write permissions. After deploying this version, refresh the plugin's tools in ChatGPT or register your deployed `/mcp` URL as a custom OAuth plugin. See [MCP Apps host compatibility and acceptance checks](mcp-apps.md) and [ChatGPT-specific setup](chatgpt-plugin.md) and [portable packaging](../plugins/epic-stocks/README.md).
 
+When you use the keyboard to switch portfolio views or compare dates in the retirement card, focus stays on the action while the card loads. If the request fails, you can correct the connection or comparison option and retry from the card.
+
 **Import inside ChatGPT or Claude.** Attach your documents in the chat and ask the assistant to enter them; it previews with `apply_changes` and saves once you agree, as above. The portfolio card shows each grant's vesting dates.
 
 | Inline portfolio (synthetic, mobile) | Dark mode (synthetic, desktop) |

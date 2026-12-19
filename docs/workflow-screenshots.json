@@ -32,6 +32,7 @@
   "dashboard-events-audit.spec.ts": {
     "capture_kind": "feature spec capture; verify assertions separately",
     "pngs": [
+      "annual-stock-summary-light-mobile.png",
       "deduction-preview-light-375.png",
       "deduction-saved-light-375.png",
       "events-sale-tax-light-375.png",
@@ -121,6 +122,12 @@
       "import-review-light-mobile.png",
       "import-saved-dark-mobile.png",
       "import-saved-light-mobile.png"
+    ]
+  },
+  "interest-checkpoints.spec.ts": {
+    "capture_kind": "feature spec capture; verify assertions separately",
+    "pngs": [
+      "statement-interest-reconciled-light-mobile.png"
     ]
   },
   "loan-payoff.spec.ts": {

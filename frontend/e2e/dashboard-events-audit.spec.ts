@@ -327,27 +327,53 @@ for (const [theme, width] of [['light', 375], ['dark', 375], ['light', 1280], ['
   })
 }
 
-test('completed annual summary recovers and reports saved ledger totals', async ({ page }, info) => {
-  await seedPosition(page, `events-annual-${info.retry}@example.test`)
-  await page.route('**/api/annual-stock-summary', route => route.fulfill({ status: 503 }))
-  await page.goto('/events#annual-summary')
-  const summary = page.locator('#annual-summary')
-  await expect(summary.getByRole('alert')).toContainText('Could not load the annual summary.')
-  await page.unroute('**/api/annual-stock-summary')
-  await summary.getByRole('button', { name: 'Retry summary' }).press('Enter')
-  const table = summary.getByRole('table')
-  await expect(table.getByRole('row', { name: /Vested holdings/ })).toContainText('800')
-  await expect(table.getByRole('row', { name: /Cumulative cash received/ })).toContainText('$3,500')
-  await audit(page, '#annual-summary')
+for (const theme of ['light', 'dark'] as const) {
+  for (const width of [375, 1280]) {
+    test(`completed annual summary recovers and reports saved ledger totals — ${theme} ${width}`, async ({ page }, info) => {
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' })
+      await seedPosition(page, `events-annual-${theme}-${width}-${info.retry}@e2e.test`)
+      await page.setViewportSize({ width, height: width === 375 ? 812 : 900 })
+      await page.route('**/api/annual-stock-summary', route => route.fulfill({ status: 503 }))
+      await page.goto('/events#annual-summary')
+      const summary = page.locator('#annual-summary')
+      const disclosure = summary.locator('summary')
+      const retry = summary.getByRole('button', { name: 'Retry summary' })
+      await expect(summary.getByRole('alert')).toContainText('Could not load the annual summary.')
+      await expect(page.locator('html')).toHaveCSS('color-scheme', theme)
+      await audit(page, '#annual-summary')
+      await page.unroute('**/api/annual-stock-summary')
+      await disclosure.focus()
+      await page.keyboard.press('Tab')
+      await expect(retry).toBeFocused()
+      await page.keyboard.press('Enter')
+      const changes = summary.getByRole('region', { name: 'Annual stock changes' })
+      const table = changes.getByRole('table')
+      await expect(table.getByRole('row', { name: /Vested holdings/ })).toContainText('800')
+      await expect(table.getByRole('row', { name: /Cumulative cash received/ })).toContainText('$3,500')
+      await expect(disclosure).toBeFocused()
+      await page.keyboard.press('Tab')
+      await expect(changes).toBeFocused()
+      await expect(table.getByRole('columnheader', { name: 'Net change' })).toBeVisible()
+      await expect(table.getByRole('rowheader', { name: 'Vested holdings' })).toBeVisible()
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+      await audit(page, '#annual-summary')
 
-  const completed = await page.request.get('/api/annual-stock-summary')
-  await expect(completed).toBeOK()
-  const { year } = await completed.json()
-  await expect(summary.getByText(`Your ${year} stock summary`, { exact: true })).toBeVisible()
-  const current = await page.request.get(`/api/annual-stock-summary?year=${year + 1}`)
-  expect(current.status()).toBe(400)
-  expect(await current.json()).toEqual({ detail: 'Choose a completed calendar year from 1901 onward' })
-})
+      const completed = await page.request.get('/api/annual-stock-summary')
+      await expect(completed).toBeOK()
+      const { year } = await completed.json()
+      await expect(disclosure).toHaveText(`Your ${year} stock summary`)
+      const current = await page.request.get(`/api/annual-stock-summary?year=${year + 1}`)
+      expect(current.status()).toBe(400)
+      expect(await current.json()).toEqual({ detail: 'Choose a completed calendar year from 1901 onward' })
+      if (theme === 'light' && width === 375) {
+        await summary.screenshot({
+          path: info.outputPath('annual-stock-summary-light-mobile.png'),
+          style: '[aria-label="Mobile navigation"] { visibility: hidden }',
+        })
+      }
+    })
+  }
+}
 
 for (const [theme, width] of [['light', 375], ['dark', 1280]] as const) {
   test(`Events distinguishes vesting tax from 83(b) and loan payoff — ${theme} / ${width}`, async ({ page }, info) => {

@@ -41,6 +41,13 @@ def test_retirement_confirmation_expires_after_web_save(mcp, client):
     assert "preview again" in mcp.error(
         "update_retirement_params", changes=changes, confirm=preview["confirm"])
     assert client.get("/api/retirement/params").json()["params"] == intervening
+    fresh = mcp.call("update_retirement_params", changes=changes)
+    assert fresh["applied"] is False
+    assert client.get("/api/retirement/params").json()["params"] == intervening
+    assert mcp.call("update_retirement_params", changes=changes, confirm=fresh["confirm"])["applied"]
+    assert client.get("/api/retirement/params").json()["params"] == {
+        **intervening, "defaultSpend": 205,
+    }
 
 
 @pytest.mark.parametrize(("tool", "arguments"), [

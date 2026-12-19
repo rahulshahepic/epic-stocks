@@ -76,6 +76,10 @@ In **Settings → Sharing**, compare the requesting account with the address you
 
 Open the **account switcher** in the header and choose the sender to see their records. The read-only banner identifies the account you are viewing. Choose **Back to my data** to return to your own records.
 
+In **Settings → Sharing**, select **revoke** next to an invitation you sent to end the recipient’s access. If they open the old link, they’ll see that the invitation was revoked.
+
+![A previously accepted invitation after the sender revoked access](../screenshots/invite-revoked-light-mobile.png)
+
 In **Settings → Sharing → Data shared with me**, use **notify** to choose whether to receive event notifications for that account. Use **remove** to end your access. The sender can grant access again with a new invitation.
 
 | Received shares | Shared records |

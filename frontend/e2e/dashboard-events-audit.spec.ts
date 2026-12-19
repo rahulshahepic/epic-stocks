@@ -188,6 +188,75 @@ for (const theme of ['light', 'dark'] as const) {
   })
 }
 
+for (const [theme, width] of [['light', 375], ['dark', 375], ['light', 1280], ['dark', 1280]] as const) {
+  test(`deduction loan eligibility and applied-year labels — ${theme} / ${width}`, async ({ page }, info) => {
+    test.setTimeout(65_000)
+    await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' })
+    await seedPosition(page, `deduction-eligibility-${theme}-${width}-${info.retry}@example.test`)
+    await page.setViewportSize({ width, height: width === 375 ? 812 : 900 })
+    const read = async (path: string) => {
+      const response = await page.request.get(path)
+      await expect(response).toBeOK()
+      return response.json()
+    }
+    const loans = await read('/api/loans')
+    expect(loans.map((loan: { loan_type: string }) => loan.loan_type)).toEqual(['Interest'])
+    await expect(await page.request.delete(`/api/loans/${loans[0].id}`)).toBeOK()
+    const control = page.getByRole('group', { name: 'Investment interest deduction' })
+    const openEarnings = async () => {
+      await page.reload()
+      await page.getByLabel('As of', { exact: true }).fill('2022-12-31')
+      const summary = page.getByText('Earnings and borrowing costs', { exact: true })
+      await summary.press('Enter')
+      await expect(summary.locator('..')).toHaveAttribute('open', '')
+    }
+    expect(await read('/api/loans')).toEqual([])
+    await openEarnings()
+    await expect(control).toHaveCount(0)
+    const addLoan = async (kind: string) => {
+      const response = await page.request.post('/api/loans?generate_payoff_sale=false', { data: {
+        grant_year: 2020, grant_type: 'Purchase', loan_type: kind, loan_year: 2021,
+        amount: 3000, interest_rate: 0, due_date: '2027-01-01',
+      } })
+      await expect(response).toBeOK()
+      return response.json()
+    }
+    const tax = await addLoan('Tax')
+    expect((await read('/api/loans')).map((loan: { loan_type: string }) => loan.loan_type)).toEqual(['Tax'])
+    await openEarnings()
+    await expect(control).toHaveCount(0)
+    await expect(await page.request.delete(`/api/loans/${tax.id}`)).toBeOK()
+    const purchase = await addLoan('Purchase')
+    await openEarnings()
+    const toggle = control.getByRole('switch', { name: 'Investment interest deduction' })
+    await expect(toggle).toBeVisible()
+    await expect(toggle).not.toBeChecked()
+    await audit(page, '[aria-label="Investment interest deduction"][role="group"]')
+    await expect(await page.request.delete(`/api/loans/${purchase.id}`)).toBeOK()
+    await addLoan('Interest')
+    const settings = await read('/api/tax-settings')
+    expect(settings.taxable_years).toContain(2022)
+    await expect(await page.request.put('/api/tax-settings', { data: {
+      deduct_investment_interest: true, deduction_excluded_years: [],
+    } })).toBeOK()
+    await openEarnings()
+    await expect(toggle).toBeChecked()
+    await expect(control).toContainText('Applied to all years')
+    expect((await read('/api/dashboard?as_of=2022-12-31')).cards).toMatchObject({
+      interest_deduction_total: 2000, tax_savings_from_deduction: 500, cash_received: 3500,
+    })
+    await expect(await page.request.put('/api/tax-settings', { data: {
+      deduction_excluded_years: settings.taxable_years,
+    } })).toBeOK()
+    await openEarnings()
+    await expect(control).toContainText('No years applied.')
+    expect((await read('/api/dashboard?as_of=2022-12-31')).cards).toMatchObject({
+      interest_deduction_total: 0, tax_savings_from_deduction: 0, cash_received: 3500,
+    })
+    await audit(page, '[aria-label="Investment interest deduction"][role="group"]')
+  })
+}
+
 test('the first deduction preview and save exclude preceding years', async ({ page }, info) => {
   await seedPosition(page, `deduction-default-${info.retry}@example.test`)
   const settingsUrl = '/api/tax-settings'

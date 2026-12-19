@@ -62,6 +62,8 @@ Invite someone (a financial advisor, accountant, or family member) to view your 
 
 The recipient can open the emailed link or enter the invitation code in **Settings → Sharing**. A verified sign-in with the invited email gives immediate access, including on a first visit.
 
+When the recipient accepts directly, the app attempts to notify the sender by email and on the sender’s registered push devices. A failed email leaves the push attempt and the saved invitation acceptance intact.
+
 If the address differs or we cannot verify a match, the recipient can select **Request access** to show the sender their account email. Canceling leaves the invitation unused. A request alone grants no access.
 
 In **Settings → Sharing**, compare the requesting account with the address you invited. Check with the recipient if you are unsure. **Approve access** lets that account view and export your data. **Deny access** cancels the invitation. If the request expires, deny it and send a new invitation.

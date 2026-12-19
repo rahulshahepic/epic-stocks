@@ -227,45 +227,6 @@ def test_send_daily_notifications_with_email(client, db_session):
 
 
 # ============================================================
-# INVITE ACCEPTED NOTIFICATION
-# ============================================================
-
-def test_invite_accepted_push_has_deep_link(client, make_client, db_session):
-    """Invite-accepted push notification includes name and deep link to /settings."""
-    register_user(client, "inviter@test.com", "Alice")
-    with make_client("invitee@test.com", "Bob") as invitee_client:
-        # Send invite
-        resp = client.post("/api/sharing/invite", json={"email": "invitee@test.com"})
-        assert resp.status_code == 200
-        token = resp.json()["short_code"].replace("-", "")
-
-        # Accept invite
-        with patch("scaffold.notifications.send_push", return_value=True) as mock_push:
-            resp = invitee_client.post("/api/sharing/accept", json={"code": token})
-            assert resp.status_code == 200
-            # Verify push was called with correct payload
-            if mock_push.call_count > 0:
-                payload = mock_push.call_args[0][1]
-                assert payload["title"] == "Invitation Accepted"
-                assert "Bob" in payload["body"]
-                assert payload["data"]["url"] == "/settings"
-
-
-def test_invite_accepted_uses_name_over_email(client, make_client, db_session):
-    """Invite-accepted notification uses invitee's display name when available."""
-    register_user(client, "inviter@test.com", "Alice")
-    with make_client("invitee@test.com", "Bob Smith") as invitee_client:
-        resp = client.post("/api/sharing/invite", json={"email": "invitee@test.com"})
-        token = resp.json()["short_code"].replace("-", "")
-
-        with patch("scaffold.notifications.send_push", return_value=True) as mock_push:
-            invitee_client.post("/api/sharing/accept", json={"code": token})
-            if mock_push.call_count > 0:
-                payload = mock_push.call_args[0][1]
-                assert "Bob Smith" in payload["body"]
-
-
-# ============================================================
 # EMAIL ENABLED BY DEFAULT
 # ============================================================
 

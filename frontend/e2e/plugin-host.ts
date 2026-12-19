@@ -30,10 +30,13 @@ async function openFixtureHost(page: Page) {
   await page.setContent('<!doctype html><html lang="en"><head><title>Epic Stocks fixture host</title></head><body></body></html>')
 }
 
-export async function pluginHost(page: Page, options: { view?: keyof typeof snapshots; theme?: 'light' | 'dark'; initial?: object; failure?: boolean; importFailure?: boolean; fileHelpers?: boolean; savePermission?: boolean } = {}) {
+type ToolCallback = (params: { name: string; arguments: Record<string, unknown> }) => Promise<object>
+
+export async function pluginHost(page: Page, { resourceHtml = html, toolCallback, ...options }: { view?: keyof typeof snapshots; theme?: 'light' | 'dark'; initial?: object; failure?: boolean; importFailure?: boolean; fileHelpers?: boolean; savePermission?: boolean; resourceHtml?: string; toolCallback?: ToolCallback } = {}) {
   await openFixtureHost(page)
+  if (toolCallback) await page.exposeFunction('callPluginTool', toolCallback)
   const initial = options.initial ?? snapshots[options.view ?? 'summary']
-  await page.evaluate(({html, snapshots, initial, options}) => {
+  await page.evaluate(({html, snapshots, initial, options, useToolCallback}) => {
     document.body.innerHTML = ''
     const frame = document.createElement('iframe')
     frame.title = 'Epic Stocks plugin'
@@ -49,7 +52,9 @@ export async function pluginHost(page: Page, options: { view?: keyof typeof snap
       if (msg.method === 'ui/initialize') reply({hostContext:{theme:options.theme ?? 'light',displayMode:'inline',availableDisplayModes:['inline','fullscreen']}})
       if (msg.method === 'ui/notifications/initialized') frame.contentWindow?.postMessage({jsonrpc:'2.0',method:'ui/notifications/tool-result',params:{structuredContent:initial}},'*')
       if (msg.method === 'tools/call') {
-        if (options.failure) reply({isError:true,content:[{type:'text',text:'This connection has been disconnected.'}]})
+        if (useToolCallback) {
+          void (window as unknown as { callPluginTool: ToolCallback }).callPluginTool(msg.params).then(reply)
+        } else if (options.failure) reply({isError:true,content:[{type:'text',text:'This connection has been disconnected.'}]})
         else if(msg.params.name === 'show_import') reply({structuredContent:{...snapshots.import,data:{...snapshots.import.data,can_save:options.savePermission !== false}}})
         else if(msg.params.name === 'analyze_import_files') reply({structuredContent:{view:'import',data:{can_save:true,blocked:true,revision:'parsed',files:msg.params.arguments.files,payload:{grants:[{year:2025,type:'Retention',shares:500,price:0,vest_start:'2026-03-01',periods:2,exercise_date:'2025-12-31',dp_shares:0,custom_schedule:true,schedule_confirmed:false,basis_confirmed:false,loans:[]}],prices:[],sales:[]},findings:[{message:'Confirm the custom grant schedule and cost basis.'}]}}})
         else if(msg.params.name === 'prepare_import_review') {
@@ -68,7 +73,7 @@ export async function pluginHost(page: Page, options: { view?: keyof typeof snap
       frame.srcdoc = html.replace('<script>',helpers+'<script>')
     } else frame.srcdoc = html
     document.body.append(frame)
-  }, {html, snapshots, initial, options})
+  }, {html: resourceHtml, snapshots, initial, options, useToolCallback: Boolean(toolCallback)})
   const widget = page.frameLocator('iframe')
   await widget.getByRole('button', {name:'Refresh', exact:true}).waitFor()
   return widget
@@ -130,9 +135,10 @@ export const purchaseSnapshot = {
   },
 }
 
-export async function retirementHost(page: Page, theme: 'light' | 'dark' = 'light', options: { initial?: object; refreshed?: object; refreshResponses?: object[]; comparisonFailure?: string; resourceHtml?: string; readyText?: string } = {}) {
+export async function retirementHost(page: Page, theme: 'light' | 'dark' = 'light', options: { initial?: object; refreshed?: object; refreshResponses?: object[]; comparisonFailure?: string; resourceHtml?: string; readyText?: string; toolCallback?: ToolCallback } = {}) {
   await openFixtureHost(page)
-  await page.evaluate(({html,initial,theme,refreshed,refreshResponses,comparisonFailure}) => {
+  if (options.toolCallback) await page.exposeFunction('callPluginTool', options.toolCallback)
+  await page.evaluate(({html,initial,theme,refreshed,refreshResponses,comparisonFailure,useToolCallback}) => {
     document.body.innerHTML=''
     const frame=document.createElement('iframe')
     frame.title='Epic Stocks retirement plugin'
@@ -149,6 +155,10 @@ export async function retirementHost(page: Page, theme: 'light' | 'dark' = 'ligh
       if(msg.method==='ui/initialize')reply({hostContext:{theme,displayMode:'inline',availableDisplayModes:['inline','fullscreen']}})
       if(msg.method==='ui/notifications/initialized')frame.contentWindow?.postMessage({jsonrpc:'2.0',method:'ui/notifications/tool-result',params:{structuredContent:initial}},'*')
       if(msg.method==='tools/call'){
+        if (useToolCallback) {
+          void (window as unknown as { callPluginTool: ToolCallback }).callPluginTool(msg.params).then(reply)
+          return
+        }
         if(msg.params.name==='compare_retirement_scenarios'){if(comparisonFailure){reply({isError:true,content:[{type:'text',text:comparisonFailure}]});return}const args=msg.params.arguments as {scenarios:{name:string;overrides:{retirementDate:string;epicExit?:number};recalculate_exit:boolean}[]};reply({structuredContent:{scenarios:args.scenarios.map((s,index)=>({...initial,...s,retirementDate:s.overrides.retirementDate,exitSource:s.recalculate_exit?'projected_exit':'saved_exit',assumptions:{...initial.assumptions,...s.overrides,epicExit:s.recalculate_exit?6+index*.35:s.overrides.epicExit??6},result:index===0?initial.result:{...initial.result,pctFundingShortfall:.019,pctExhausted:.008,startingTotalM:8.05,medianFinalM:13.2}}))}})}
         else if(msg.params.name==='plan_life_events'){const args=msg.params.arguments as {events:unknown[];overrides?:Record<string,unknown>};reply({structuredContent:{baseline:initial,withEvents:{...initial,inputOverrides:{...args.overrides,plannedEvents:args.events},assumptions:{...initial.assumptions,...args.overrides,plannedEvents:args.events},result:{...initial.result,pctFundingShortfall:.04,medianFinalM:11.8,p10FinalM:2.1}},hypotheticalEpicSales:[],saved:false}})}
         else if(msg.params.name==='update_retirement_params'){
@@ -164,7 +174,7 @@ export async function retirementHost(page: Page, theme: 'light' | 'dark' = 'ligh
     })
     frame.srcdoc=html
     document.body.append(frame)
-  },{html:options.resourceHtml ?? retirementHtml,initial:options.initial ?? retirementSnapshot,theme,refreshed:options.refreshed,refreshResponses:options.refreshResponses,comparisonFailure:options.comparisonFailure})
+  },{html:options.resourceHtml ?? retirementHtml,initial:options.initial ?? retirementSnapshot,theme,refreshed:options.refreshed,refreshResponses:options.refreshResponses,comparisonFailure:options.comparisonFailure,useToolCallback:Boolean(options.toolCallback)})
   const widget=page.frameLocator('iframe')
   await widget.getByText(options.readyText ?? '97.00%', { exact: true }).waitFor()
   return widget

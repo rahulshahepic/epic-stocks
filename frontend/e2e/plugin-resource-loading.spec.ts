@@ -3,12 +3,12 @@ import { createHash } from 'node:crypto'
 import { test, expect, type Page } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
 import { loginAs } from './helpers'
+import { compensationHost } from './compensation-card-fixture'
 import { comparisonSnapshot, retirementHost } from './plugin-host'
 
 const API = process.env.E2E_API_URL ?? `${REVIEW_TEST_BACKEND}`
 
-async function connect(page: Page) {
-  await loginAs(page, `resource-loader-${Date.now()}@example.com`)
+async function connect(page: Page, scope = 'comp:read') {
   const redirect = 'https://chatgpt.com/connector_platform_oauth_redirect'
   const verifier = 'a'.repeat(64)
   const registration = await page.request.post(`${API}/oauth/register`, { data: {
@@ -17,7 +17,7 @@ async function connect(page: Page) {
   expect(registration.status()).toBe(201)
   const { client_id } = await registration.json()
   const query = new URLSearchParams({ response_type: 'code', client_id,
-    redirect_uri: redirect, scope: 'comp:read', code_challenge_method: 'S256',
+    redirect_uri: redirect, scope, code_challenge_method: 'S256',
     code_challenge: createHash('sha256').update(verifier).digest('base64url') })
   const authorization = await page.request.get(`${API}/oauth/authorize?${query}`)
   expect(authorization.ok()).toBeTruthy()
@@ -43,15 +43,23 @@ async function connect(page: Page) {
   return { Authorization: `Bearer ${tokens.access_token}` }
 }
 
-async function retirementRpc(page: Page) {
-  const headers = await connect(page)
+async function connector(page: Page, scope?: string) {
+  const headers = await connect(page, scope)
   let id = 0
   return async (method: string, params = {}) => {
     const response = await page.request.post(`${API}/mcp`, {
       headers, data: { jsonrpc: '2.0', id: ++id, method, params },
     })
     expect(response.ok()).toBeTruthy()
-    const body = await response.json()
+    return response.json()
+  }
+}
+
+async function retirementRpc(page: Page) {
+  await loginAs(page, `resource-loader-${Date.now()}@example.com`)
+  const rpc = await connector(page)
+  return async (method: string, params = {}) => {
+    const body = await rpc(method, params)
     expect(body.error).toBeUndefined()
     return body.result
   }
@@ -151,5 +159,210 @@ for (const theme of ['light', 'dark'] as const) {
     expect(await page.frames()[1].evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375)
     await page.keyboard.press('Space')
     await expect(quote).toBeHidden()
+  })
+}
+
+const compensationCases = [
+  ['light', 'mobile', 375],
+  ['dark', 'mobile', 375],
+  ['light', 'desktop', 1280],
+  ['dark', 'desktop', 1280],
+] as const
+
+for (const [theme, layout, width] of compensationCases) {
+  test(`scoped compensation runs in the browser host — ${theme} / ${layout}`, async ({ page }, info) => {
+    test.setTimeout(60_000)
+    await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' })
+    await loginAs(page, `compensation-host-${theme}-${layout}-${info.retry}@e2e.test`)
+    const write = async (path: string, data: object) => {
+      await expect(await page.request.post(path, { data })).toBeOK()
+    }
+    await write('/api/grants', {
+      year: 2020, type: 'Purchase', shares: 1000, price: 10,
+      exercise_date: '2020-01-01', vest_start: '2021-01-01', periods: 4,
+    })
+    for (const year of [2019, 2020, 2021, 2022, 2023, 2024, 2025]) {
+      await write('/api/prices', { effective_date: `${year}-01-01`, price: 10 + (year - 2020) * 2 })
+    }
+    await write('/api/loans?generate_payoff_sale=false', {
+      grant_year: 2020, grant_type: 'Purchase', loan_type: 'Purchase',
+      loan_year: 2020, amount: 9000, interest_rate: 0.03, due_date: '2028-01-01',
+    })
+    await write('/api/loans?generate_payoff_sale=false', {
+      grant_year: 2020, grant_type: 'Purchase', loan_type: 'Interest',
+      loan_year: 2024, amount: 270, interest_rate: 0, due_date: '2028-01-01',
+    })
+    const reader = await connector(page, 'equity:read comp:read')
+    const limited = await connector(page, 'comp:read')
+    const writer = await connector(page, 'comp:read comp:write')
+    const call = async (rpc: typeof reader, name: string, args = {}) => {
+      const body = await rpc('tools/call', { name, arguments: args })
+      expect(body.error).toBeUndefined()
+      return body.result
+    }
+    const added = await call(writer, 'add_compensation', {
+      entries: [
+        { type: 'salary', effective_date: '2020-01-01', amount: 120000 },
+        { type: 'bonus', date: '2024-12-01', amount: 5000 },
+      ],
+    })
+    expect(added.isError).toBeFalsy()
+    const payload = (result: { content: { text: string }[] }) => JSON.parse(result.content[0].text)
+    const pay = async () => payload(await call(reader, 'get_compensation')).entries
+    const before = await pay()
+    const bonus = before.find((entry: { type: string }) => entry.type === 'bonus')
+    const { result: { tools } } = await reader('tools/list')
+    const uri = tools.find((tool: { name: string }) => tool.name === 'show_compensation')._meta.ui.resourceUri
+    const denied = await limited('resources/read', { uri })
+    expect(denied.error).toBeDefined()
+    const { result: { contents: [resource] } } = await reader('resources/read', { uri })
+    expect(resource.mimeType).toBe('text/html;profile=mcp-app')
+
+    await page.setViewportSize({ width, height: 900 })
+    await page.goto('/comp-calculator#stock')
+    const date = page.getByLabel('Planned exit date')
+    const savedExit = async () => {
+      const response = await page.request.get('/api/retirement/params')
+      await expect(response).toBeOK()
+      return (await response.json()).params?.retirementDate
+    }
+    const paramsPath = '**/api/retirement/params'
+    await page.route(paramsPath, route => route.request().method() === 'PUT'
+      ? route.fulfill({ status: 503, json: { detail: 'Temporary save failure' } })
+      : route.continue())
+    await date.fill('2025-01-01')
+    await expect(page.getByRole('alert')).toContainText('Exit date not saved')
+    expect(await savedExit()).toBeUndefined()
+    await page.unroute(paramsPath)
+    await page.getByRole('button', { name: 'Clear', exact: true }).click()
+    await date.fill('2025-01-01')
+    await expect.poll(savedExit).toBe('2025-01-01')
+    await expect(page.getByRole('alert')).toBeHidden()
+    await page.getByLabel(/Deduct loan interest/).check()
+    await page.getByRole('tab', { name: /^Results/ }).click()
+    await page.getByRole('combobox', { name: /^Year/ }).selectOption('2024')
+    await page.getByRole('button', { name: 'Incl. salary', exact: true }).click()
+    await page.getByRole('button', { name: 'Pretax salary equivalent', exact: true }).click()
+    const args = { year: 2024, deduct_interest: true }
+    const initial = await call(reader, 'show_compensation', args)
+    expect(initial.isError).toBeFalsy()
+    const snapshot = initial.structuredContent
+    const selected = snapshot.rows.find((row: { year: number }) => row.year === 2024)
+    expect(snapshot.assumptions.exit_date).toBe('2025-01-01')
+    expect(selected).toMatchObject({ salary: 120000, bonus: 5000 })
+    expect(selected.totalTaxEquiv3y).toEqual(expect.any(Number))
+    expect(selected.totalTaxEquiv5y).toEqual(expect.any(Number))
+    const currency = new Intl.NumberFormat('en-US', {
+      style: 'currency', currency: 'USD', maximumFractionDigits: 0,
+    })
+    await expect(page.getByRole('region', { name: 'Selected year compensation' }))
+      .toContainText(currency.format(selected.totalTaxEquiv))
+    await expect(page.getByText('3-year rolling average', { exact: true }).locator('..'))
+      .toContainText(currency.format(selected.totalTaxEquiv3y))
+    await expect(page.getByText('5-year rolling average', { exact: true }).locator('..'))
+      .toContainText(currency.format(selected.totalTaxEquiv5y))
+
+    let refreshConnection = reader
+    const card = await compensationHost(page, theme, false, {
+      html: resource.text, initial,
+      refresh: args => call(refreshConnection, 'refresh_compensation', args),
+    })
+    const calculate = card.getByRole('button', { name: 'Recalculate' })
+    const offer = card.getByLabel('Annual offer ($)')
+    const audit = async () => {
+      const result = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
+      expect(result.violations).toEqual([])
+    }
+    await expect(card.locator('#equivalent')).toHaveText(currency.format(selected.totalTaxEquiv))
+    await audit()
+    await card.getByLabel('Exit date').fill('2023-01-01')
+    await offer.fill('160000')
+    await page.keyboard.press('Tab')
+    await expect(calculate).toBeFocused()
+    await expect(calculate).toHaveCSS('outline-style', 'solid')
+
+    refreshConnection = limited
+    await page.keyboard.press('Enter')
+    await expect(card.getByRole('status')).toContainText(/permission/i)
+    await expect(card.getByRole('region', { name: 'Compensation results' })).toBeHidden()
+    await expect(calculate).toBeFocused()
+    await audit()
+    await card.locator('main').screenshot({ path: info.outputPath(`compensation-host-refusal-${theme}-${layout}.png`) })
+    refreshConnection = reader
+    await expect(calculate).toBeEnabled()
+    await page.keyboard.press('Enter')
+    const revised = await call(reader, 'calculate_compensation', {
+      ...args, exit_date: '2023-01-01', offer_annual_pretax: 160000,
+    })
+    const whatIf = revised.structuredContent.rows.find((row: { year: number }) => row.year === 2024)
+    expect(whatIf.afterExit).toBe(true)
+    expect(whatIf.totalTaxEquiv).not.toBe(selected.totalTaxEquiv)
+    expect(revised.structuredContent.saved).toBe(false)
+    await expect(card.locator('#equivalent')).toHaveText(currency.format(whatIf.totalTaxEquiv))
+    await expect(card.locator('#comparison')).toContainText(currency.format(Math.abs(revised.structuredContent.offer_difference)))
+    await audit()
+    expect(await page.frames()[1].evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+    await card.locator('main').screenshot({ path: info.outputPath(`compensation-host-result-${theme}-${layout}.png`) })
+
+    let releaseRefresh: (() => void) | undefined
+    const delay = new Promise<void>(resolve => { releaseRefresh = resolve })
+    const delayed = refreshConnection
+    refreshConnection = async (method, params) => {
+      const result = await delayed(method, params)
+      await delay
+      return result
+    }
+    await calculate.press('Enter')
+    await expect(card.getByRole('status')).toHaveText('Recalculating…')
+    await expect(card.getByRole('region', { name: 'Compensation results' })).toBeHidden()
+    await offer.fill('170000')
+    releaseRefresh?.()
+    await expect(card.getByRole('status')).toContainText('Assumptions changed')
+    await expect(offer).toHaveValue('170000')
+    await expect(card.getByRole('region', { name: 'Compensation results' })).toBeHidden()
+    refreshConnection = reader
+    await expect(calculate).toBeEnabled()
+    await calculate.press('Enter')
+    await expect(card.locator('#comparison')).toContainText('$45,000')
+    let releaseCancelled: (() => void) | undefined
+    const cancelled = new Promise<void>(resolve => { releaseCancelled = resolve })
+    refreshConnection = async (method, params) => {
+      const result = await reader(method, params)
+      await cancelled
+      return result
+    }
+    await calculate.press('Enter')
+    await expect(card.getByRole('status')).toHaveText('Recalculating…')
+    await page.evaluate(() => window.frames[0].postMessage({
+      jsonrpc: '2.0', method: 'ui/notifications/tool-cancelled',
+    }, '*'))
+    await expect(card.getByRole('status')).toContainText('Calculation cancelled')
+    await expect(card.getByRole('region', { name: 'Compensation results' })).toBeHidden()
+    releaseCancelled?.()
+    refreshConnection = reader
+    await expect(calculate).toBeEnabled()
+    await calculate.press('Enter')
+    await expect(card.locator('#comparison')).toContainText('$45,000')
+
+    const correction = { id: bonus.id, changes: { amount: 7000 } }
+    const refused = await call(reader, 'update_compensation', correction)
+    expect(refused.isError).toBeTruthy()
+    const discarded = payload(await call(writer, 'update_compensation', correction))
+    expect(discarded.after.amount).toBe(7000)
+    expect(await pay()).toEqual(before)
+    const next = { id: bonus.id, changes: { amount: 6000 } }
+    const preview = payload(await call(writer, 'update_compensation', next))
+    expect(payload(await call(writer, 'update_compensation', { ...next, confirm: preview.confirm })).applied).toBe(true)
+    expect((await call(writer, 'update_compensation', { ...correction, confirm: discarded.confirm })).isError).toBeTruthy()
+    const retry = payload(await call(writer, 'update_compensation', correction))
+    expect(payload(await call(writer, 'update_compensation', { ...correction, confirm: retry.confirm })).applied).toBe(true)
+    expect(await pay()).toEqual([before[0], { ...bonus, amount: 7000 }])
+    expect((await call(reader, 'calculate_compensation', args)).structuredContent.assumptions.exit_date).toBe('2025-01-01')
+
+    await page.goto('/comp-calculator#pay')
+    const payEditor = page.getByRole('button', { name: /Salary & bonus/ })
+    await expect(payEditor).toBeVisible()
+    await payEditor.click()
+    await expect(page.getByText('$7,000', { exact: true })).toBeVisible()
   })
 }

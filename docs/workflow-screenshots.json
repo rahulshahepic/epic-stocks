@@ -159,6 +159,13 @@
       "growth-retry-light.png"
     ]
   },
+  "plugin-resource-loading.spec.ts": {
+    "capture_kind": "feature spec capture; verify assertions separately",
+    "pngs": [
+      "compensation-host-refusal-light-mobile.png",
+      "compensation-host-result-light-mobile.png"
+    ]
+  },
   "retirement-expenses.spec.ts": {
     "capture_kind": "feature spec capture; verify assertions separately",
     "pngs": [

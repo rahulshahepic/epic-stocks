@@ -310,7 +310,11 @@ lives in the conversation.
 | `Ready to merge` | The claimant cleared the current head. Merge once the remaining gates pass. |
 
 - **Request review.** After the final push and authorship check, add
-  `Needs Review` and post the exact-head request once. When handing back
+  `Needs Review` and post the exact-head request once. Before requesting review
+  or re-review of a feature PR, check the live `staging` head, synchronize the
+  feature branch if it is behind, and verify the resulting head; do not
+  repeatedly synchronize during an active review unless required for merging.
+  When handing back
   addressed findings, the implementer then removes `Waiting for Changes`
   from the verdict being answered. The implementer may also remove
   `Ready to merge` when its clearance belongs to an older head or a newer

@@ -210,6 +210,20 @@ describe('Admin', () => {
     expect(screen.getByRole('button', { name: 'Refresh Cloudflare edge summary' })).toBeInTheDocument()
   })
 
+  it('labels capped Cloudflare counts as a partial sample', async () => {
+    mockFetch({
+      '/api/admin/stats': STATS, '/api/admin/users': USERS_RESPONSE, '/api/admin/blocked': [],
+      '/api/admin/edge-summary': {
+        ...EDGE_UNCONFIGURED, state: 'available', reason: null, record_limit_reached: true,
+        records: [{ action: 'block', count: 1000 }],
+      },
+    })
+    renderPage('#health')
+
+    expect(await screen.findByText('Sample limit reached. More firewall actions may exist.')).toBeVisible()
+    expect(screen.getByText('Blocked')).toBeVisible()
+  })
+
   it('says why the Cloudflare summary is unavailable', async () => {
     mockFetch({ '/api/admin/stats': STATS, '/api/admin/users': USERS_RESPONSE, '/api/admin/blocked': [] })
     renderPage('#health')

@@ -1,6 +1,6 @@
 const REVIEW_TEST_BACKEND = process.env.VITE_BACKEND_ORIGIN ?? 'http://localhost:8000'
 import { createHash } from 'node:crypto'
-import { test, expect, type Page } from '@playwright/test'
+import { test, expect, type Locator, type Page } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
 import { loginAs } from './helpers'
 import { compensationHost } from './compensation-card-fixture'
@@ -65,10 +65,26 @@ async function retirementRpc(page: Page) {
   }
 }
 
-for (const [theme, width] of [['light', 375], ['dark', 1280]] as const) {
-  test(`scoped portfolio host retains its snapshot after a real refusal and retries — ${theme}`, async ({ page }, info) => {
-    await loginAs(page, `portfolio-scope-${theme}-${info.retry}@e2e.test`)
-    await page.setViewportSize({ width, height: 900 })
+async function expectRecoveryLayout(page: Page, control: Locator) {
+  await expect(control).toBeFocused()
+  await expect.poll(() => control.evaluate(node => {
+    const style = getComputedStyle(node)
+    return node.matches(':focus-visible') &&
+      ((style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) > 0) ||
+        style.boxShadow !== 'none')
+  })).toBe(true)
+  const cardRoot = page.frameLocator('iframe').locator('html')
+  await expect.poll(() => cardRoot.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true)
+}
+
+const recoveryCases = [
+  ['light', 375], ['dark', 375], ['light', 1280], ['dark', 1280],
+] as const
+
+for (const [theme, width] of recoveryCases) {
+  test(`scoped portfolio host retains its snapshot after a real refusal and retries — ${theme} / ${width}`, async ({ page }, info) => {
+    await loginAs(page, `portfolio-scope-${theme}-${width}-${info.retry}@e2e.test`)
+    await page.setViewportSize({ width, height: width === 375 ? 812 : 900 })
     const grant = await page.request.post('/api/grants', { data: {
       year: 2020, type: 'Purchase', shares: 1000, price: 10,
       exercise_date: '2020-01-01', vest_start: '2021-01-01', periods: 4,
@@ -94,6 +110,8 @@ for (const [theme, width] of [['light', 375], ['dark', 1280]] as const) {
     await expect(status).toContainText(/displayed data was not refreshed.*permission/i)
     await expect(overview).toHaveAttribute('aria-pressed', 'true')
     await expect(widget.getByText('2020 · Purchase', { exact: true })).toBeHidden()
+    await expectRecoveryLayout(page, grants)
+    await page.screenshot({ path: info.outputPath(`mcp-card-recovery-portfolio-refused-${theme}-${width}.png`) })
     const axe = () => new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
     expect((await axe()).violations).toEqual([])
 
@@ -102,12 +120,14 @@ for (const [theme, width] of [['light', 375], ['dark', 1280]] as const) {
     await expect(grants).toHaveAttribute('aria-pressed', 'true')
     await expect(widget.getByText('2020 · Purchase', { exact: true })).toBeVisible()
     await expect(status).toBeEmpty()
+    await expectRecoveryLayout(page, grants)
+    await page.screenshot({ path: info.outputPath(`mcp-card-recovery-portfolio-retried-${theme}-${width}.png`) })
     expect((await axe()).violations).toEqual([])
   })
 
-  test(`scoped retirement host requires an explicit fixed-input retry after a real refusal — ${theme}`, async ({ page }, info) => {
-    await loginAs(page, `retirement-scope-${theme}-${info.retry}@e2e.test`)
-    await page.setViewportSize({ width, height: 900 })
+  test(`scoped retirement host requires an explicit fixed-input retry after a real refusal — ${theme} / ${width}`, async ({ page }, info) => {
+    await loginAs(page, `retirement-scope-${theme}-${width}-${info.retry}@e2e.test`)
+    await page.setViewportSize({ width, height: width === 375 ? 812 : 900 })
     await expect(await page.request.patch('/api/me/profile', { data: { date_of_birth: '1980-06-15' } })).toBeOK()
     const full = await connector(page, 'equity:read comp:read')
     const limited = await connector(page, 'comp:read')
@@ -143,6 +163,8 @@ for (const [theme, width] of [['light', 375], ['dark', 1280]] as const) {
     await expect(error).toContainText('require equity:read')
     await expect(widget.locator('#compare')).toBeHidden()
     expect(responses).toEqual([expect.objectContaining({ isError: true })])
+    await expectRecoveryLayout(page, compare)
+    await page.screenshot({ path: info.outputPath(`mcp-card-recovery-retirement-refused-${theme}-${width}.png`) })
     const axe = () => new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
     expect((await axe()).violations).toEqual([])
 
@@ -154,6 +176,8 @@ for (const [theme, width] of [['light', 375], ['dark', 1280]] as const) {
     await expect(error).toBeHidden()
     expect(responses).toHaveLength(2)
     expect(await savedPlan()).toEqual(before)
+    await expectRecoveryLayout(page, compare)
+    await page.screenshot({ path: info.outputPath(`mcp-card-recovery-retirement-retried-${theme}-${width}.png`) })
     expect((await axe()).violations).toEqual([])
   })
 }

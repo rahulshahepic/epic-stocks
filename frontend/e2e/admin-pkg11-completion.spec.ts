@@ -156,6 +156,42 @@ for (const theme of ['light', 'dark'] as const) {
         await expect(page.getByRole('heading', { name: /^Problem Reports \(/ })).toBeVisible()
       })
 
+      test('Cloudflare edge sample limit and accessible keyboard refresh', async ({ page }, testInfo) => {
+        await loginAs(page, 'admin@e2e.test', 'Fictional Admin')
+        await page.setViewportSize({ width, height: 812 })
+        let sampleCapped = true
+        await page.route('**/api/admin/edge-summary', route =>
+          route.fulfill({ json: {
+            environment: 'staging', state: 'available', reason: null,
+            collected_at_utc: '2026-12-19T17:05:00Z',
+            window_start_utc: '2026-12-19T16:33:00Z', window_end_utc: '2026-12-19T17:03:00Z',
+            records: [{ action: 'block', count: 700 }, { action: 'skip', count: 299 }, { action: 'other', count: 1 }],
+            record_limit_reached: sampleCapped,
+          } }))
+
+        await page.goto('/admin#health')
+        const edge = panel(page, 'Cloudflare edge')
+        const warning = edge.getByText('Sample limit reached. More firewall actions may exist.')
+        const refresh = edge.getByRole('button', { name: 'Refresh Cloudflare edge summary' })
+        await expect(warning).toBeVisible()
+        await expect(edge.getByText('Blocked', { exact: true })).toBeVisible()
+        await expect(edge.getByText('Other', { exact: true })).toBeVisible()
+        await expect(edge.getByText((1000).toLocaleString(), { exact: true })).toBeVisible()
+        await scan(page, edge)
+        const capture = testInfo.outputPath(`cloudflare-edge-sample-${theme}-${width}.png`)
+        await edge.screenshot({ path: capture, animations: 'disabled' })
+        await testInfo.attach('Cloudflare edge capped sample', { path: capture, contentType: 'image/png' })
+
+        sampleCapped = false
+        const refreshed = page.waitForResponse(response => response.url().endsWith('/api/admin/edge-summary'))
+        await enter(refresh, page)
+        await refreshed
+        await expect(warning).toHaveCount(0)
+        await expect(refresh).toBeFocused()
+        await expect(edge.getByText('Blocked', { exact: true })).toBeVisible()
+        await scan(page, edge)
+      })
+
       test('notification preference readback and accessible send failure/result', async ({ page, browser }) => {
         const email = `pkg11-${width}-${theme}-${Date.now()}@example.invalid`
         const target = await browser.newContext({ serviceWorkers: 'block' })

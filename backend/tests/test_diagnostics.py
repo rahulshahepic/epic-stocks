@@ -144,6 +144,50 @@ def test_edge_hostname_filter_redaction_and_permission_errors(monkeypatch):
     assert 'private' not in json.dumps(result)
 
 
+
+@pytest.mark.parametrize("row_count", [0, 3, 1000, 1001])
+def test_edge_free_plan_fallback_is_bounded_and_hostname_scoped(monkeypatch, row_count):
+    monkeypatch.setenv("DIAGNOSTICS_CF_ZONE_ID", "c" * 32)
+    monkeypatch.setenv("DIAGNOSTICS_CF_API_TOKEN", "private-token")
+    monkeypatch.setenv("DOMAIN", "staging.epic-stocks.com")
+    rows = ([{"action": "block", "clientIP": "private-ip"}] * min(row_count, 2)
+            + [{"action": "skip"}] * max(row_count - 2, 0))
+    if rows:
+        rows[-1] = {"action": "private-unknown-action"}
+    requests = []
+
+    def response(method, url, **kwargs):
+        payload = kwargs["json"]
+        requests.append(payload)
+        assert method == "POST" and url == "https://api.cloudflare.com/client/v4/graphql"
+        assert payload["variables"]["filter"]["clientRequestHTTPHost"] == "staging.epic-stocks.com"
+        assert "clientIP" not in payload["query"]
+        if "firewallEventsAdaptiveGroups" in payload["query"]:
+            return {"errors": [{"message": "does not have access to the path",
+                                "path": ["viewer", "zones", "0", "firewallEventsAdaptiveGroups"]}]}
+        assert "firewallEventsAdaptive(limit: 1000" in payload["query"]
+        assert "FirewallEventsAdaptiveFilter_InputObject" in payload["query"]
+        assert requests[0]["variables"] == payload["variables"]
+        return {"data": {"viewer": {"zones": [{"firewallEventsAdaptive": rows}]}}}
+
+    monkeypatch.setattr(sources, "_json", response)
+    result = sources.edge_summary()
+    if row_count > 1000:
+        assert result["state"] == "unavailable" and result["reason"] == "provider_error"
+    else:
+        assert result["state"] == "available"
+        assert result["record_limit_reached"] == (row_count == 1000)
+        counts = {record["action"]: record["count"] for record in result["records"]}
+        assert sum(counts.values()) == row_count
+        if row_count:
+            assert counts.pop("block") == 2
+            assert counts.pop("other") == 1
+            assert counts.get("skip", 0) == row_count - 3
+    assert "private" not in json.dumps(result)
+    assert sources.edge_summary()["state"] == result["state"]
+    assert len(requests) == 2
+
+
 def test_edge_unavailable_reasons(monkeypatch):
     assert sources.edge_summary()['reason'] == 'not_configured'
     monkeypatch.setenv('DIAGNOSTICS_CF_ZONE_ID', 'c' * 32)

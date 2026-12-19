@@ -35,6 +35,8 @@ for (const theme of ['light', 'dark'] as const) {
       await receiver.goto(path)
       await expect(receiver.getByText(/This invitation has been revoked/)).toBeVisible()
       expect(await (await receiver.request.get('/api/sharing/received')).json()).toEqual([])
+      expect((await new AxeBuilder({ page: receiver }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()).violations).toEqual([])
+      await receiver.screenshot({ path: info.outputPath(`invite-revoked-${theme}-mobile.png`) })
     } finally { await signedIn.close() }
   })
 

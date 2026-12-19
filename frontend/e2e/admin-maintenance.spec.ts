@@ -445,9 +445,9 @@ test('the key rotation confirmation is keyboard operable and cancelling sends no
       if (request.method() === 'POST' && request.url().includes('/api/admin/rotate-key')) rotatePosts++
     })
     // Keyboard only from here: open the rotation section, open the
-    // confirmation, and cancel it. (Focus entry/restoration is not
-    // asserted: unlike maintenance, the rotation prompt implements
-    // no focus management — recorded on #955.)
+    // confirmation, and cancel it. The prompt manages focus like the
+    // maintenance one: entry lands on the safe action (Cancel) by
+    // itself, and cancelling returns focus to the opener.
     const toggle = zone.getByRole('button', { name: 'Rotate Encryption Master Key' })
     await toggle.focus()
     await page.keyboard.press('Enter')
@@ -456,11 +456,11 @@ test('the key rotation confirmation is keyboard operable and cancelling sends no
     await page.keyboard.press('Enter')
     await expect(zone.getByText('Are you sure?')).toBeVisible()
     const cancel = zone.getByRole('button', { name: 'Cancel' })
-    await cancel.focus()
     await expect(cancel).toBeFocused()
     await page.keyboard.press('Enter')
     await expect(zone.getByText('Are you sure?')).toHaveCount(0)
     await expect(start).toBeVisible()
+    await expect(start).toBeFocused()
     expect(rotatePosts).toBe(0)
   } finally {
     await context.close()
@@ -494,14 +494,125 @@ test('a failed rotation rolls back in the browser and Try Again can succeed', as
     await zone.getByRole('button', { name: 'Yes, Rotate' }).click()
     await expect(zone.getByText('Rotation failed — all changes were rolled back, no data was modified.')).toBeVisible()
     expect(attempt).toBe(1)
+    // The settled failure hands focus to its recovery action.
+    await expect(zone.getByRole('button', { name: 'Try Again' })).toBeFocused()
     await zone.getByRole('button', { name: 'Try Again' }).click()
     await expect(zone.getByRole('button', { name: 'Rotate Master Key' })).toBeVisible()
     await zone.getByRole('button', { name: 'Rotate Master Key' }).click()
     await zone.getByRole('button', { name: 'Yes, Rotate' }).click()
     await expect(zone.getByText('Rotation complete. New key is live — no deploy needed.')).toBeVisible()
+    // Success leaves no action in the section; focus lands on the
+    // section toggle.
+    await expect(zone.getByRole('button', { name: 'Hide' })).toBeFocused()
     await expect(zone.getByText(/Re-wrapping user keys/)).toBeVisible()
     expect(attempt).toBe(2)
   } finally {
     await context.close()
   }
 })
+
+for (const run of [
+  { theme: 'light', width: 1280 },
+  { theme: 'dark', width: 1280 },
+  { theme: 'light', width: 375 },
+  { theme: 'dark', width: 375 },
+] as const) {
+  test(`rotation retry and recovery are fully keyboard driven, axe-clean in the failure and success states — ${run.theme}, ${run.width}px`, async ({ browser }) => {
+    const context = await browser.newContext({ serviceWorkers: 'block', viewport: { width: run.width, height: 800 } })
+    const page = await context.newPage()
+    try {
+      await page.emulateMedia({ colorScheme: run.theme })
+      if (run.width > 600) {
+        // Desktop-width login without loginAs: its post-login
+        // landmark is the mobile navigation, which a wide viewport
+        // never renders. The API login plants the same cookie.
+        const login = await context.request.post(`${API_BASE}/api/auth/test-login`, {
+          data: { email: ADMIN_EMAIL, name: 'Admin User' },
+        })
+        expect(login.ok(), `admin test-login → ${login.status()}`).toBeTruthy()
+      } else {
+        await loginAs(page, ADMIN_EMAIL, 'Admin User')
+      }
+      let attempt = 0
+      await page.route('**/api/admin/rotate-key', route => {
+        attempt += 1
+        const events = attempt === 1
+          ? [{ step: 'snapshot', msg: 'Snapshot written' }, { step: 'error', msg: 'A user key could not be re-wrapped' }]
+          : [{ step: 'snapshot', msg: 'Snapshot written' }, { step: 'rotating', msg: 'Re-wrapping user keys' },
+            { step: 'persist', msg: 'New key saved' }, { step: 'done', msg: 'New master key is live' }]
+        return route.fulfill({
+          status: 200, contentType: 'text/event-stream',
+          body: events.map(e => `data: ${JSON.stringify(e)}\n\n`).join(''),
+        })
+      })
+      await page.goto('/admin#maintenance')
+      const zone = page.locator('section', {
+        has: page.getByRole('button', { name: /Maintenance/ }),
+      }).filter({ hasText: 'Danger Zone' })
+      await expect(zone.getByRole('button', { name: 'Enable Maintenance' })).toBeVisible({ timeout: 30_000 })
+      await zone.evaluate(el => el.setAttribute('id', 'danger-zone-under-test'))
+      const scanZone = async () => {
+        const scan = await new AxeBuilder({ page }).include('#danger-zone-under-test').withTags(AXE_TAGS).analyze()
+        expect(scan.violations, scan.violations.map(v => `${v.id}: ${v.nodes.map(n => n.target).join(', ')}`).join('; ')).toEqual([])
+      }
+      const toggle = zone.getByRole('button', { name: 'Rotate Encryption Master Key' })
+      const start = zone.getByRole('button', { name: 'Rotate Master Key' })
+      const cancel = zone.getByRole('button', { name: 'Cancel' })
+      const yes = zone.getByRole('button', { name: 'Yes, Rotate' })
+
+      // Keyboard only from here. Open the section, then traverse
+      // forward by Tab until the opener takes focus (bounded: the
+      // zone's own controls are the only stops in between).
+      await toggle.focus()
+      await page.keyboard.press('Enter')
+      await expect(start).toBeVisible()
+      for (let i = 0; i < 12 && !(await start.evaluate(el => el === document.activeElement)); i++) {
+        await page.keyboard.press('Tab')
+      }
+      await expectVisibleFocus(start)
+      await page.keyboard.press('Enter')
+      // Entry lands on the safe action by itself, with a visible
+      // indicator; traversal inside the prompt reaches the
+      // destructive action and comes back.
+      await expectVisibleFocus(cancel)
+      await page.keyboard.press('Shift+Tab')
+      await expectVisibleFocus(yes)
+      await page.keyboard.press('Tab')
+      await expectVisibleFocus(cancel)
+      // Cancel restores focus to the opener, indicator visible.
+      await page.keyboard.press('Enter')
+      await expect(zone.getByText('Are you sure?')).toHaveCount(0)
+      await expectVisibleFocus(start)
+
+      // Drive the failure entirely by keyboard.
+      await page.keyboard.press('Enter')
+      await expectVisibleFocus(cancel)
+      await page.keyboard.press('Shift+Tab')
+      await expectVisibleFocus(yes)
+      await page.keyboard.press('Enter')
+      // The terminal failure is a status region, not just paint.
+      await expect(zone.getByRole('status').filter({ hasText: 'Rotation failed' })).toBeVisible()
+      const tryAgain = zone.getByRole('button', { name: 'Try Again' })
+      await expectVisibleFocus(tryAgain)
+      await scanZone()
+      await page.screenshot({ path: `${process.env.EVIDENCE_DIR ?? 'test-results'}/rotation-failure-focus-${run.theme}-${run.width}.png` })
+      // Retry by keyboard: focus hands off to the opener, not the body.
+      await page.keyboard.press('Enter')
+      await expect(start).toBeVisible()
+      await expectVisibleFocus(start)
+      // Recover by keyboard; success is a status region too, and
+      // focus lands on the toggle.
+      await page.keyboard.press('Enter')
+      await expectVisibleFocus(cancel)
+      await page.keyboard.press('Shift+Tab')
+      await page.keyboard.press('Enter')
+      await expect(zone.getByRole('status').filter({ hasText: 'Rotation complete' })).toBeVisible()
+      await expectVisibleFocus(zone.getByRole('button', { name: 'Hide' }))
+      await scanZone()
+      await page.screenshot({ path: `${process.env.EVIDENCE_DIR ?? 'test-results'}/rotation-success-focus-${run.theme}-${run.width}.png` })
+      expect(attempt).toBe(2)
+    } finally {
+      await context.close()
+    }
+  })
+}

@@ -119,7 +119,7 @@ Enabling maintenance always asks first, and the toggle stays disabled while the 
 
 ![The maintenance confirmation prompt on a phone](../screenshots/admin-maintenance-confirm-light-mobile.png)
 
-Master-key rotation asks first too, in place: **Rotate Master Key** opens the confirmation, and only **Yes, Rotate** starts the streamed rotation. (This is the site's encryption key — not the directory-reviewer credential rotation further down.)
+Master-key rotation asks first too, in place: **Rotate Master Key** opens the confirmation, and only **Yes, Rotate** starts the streamed rotation. The confirmation takes keyboard focus on its **Cancel** action and returns focus when it closes — to the **Rotate Master Key** button after a cancel, to **Try Again** after a failed run, and to the section toggle after a successful one. (This is the site's encryption key — not the directory-reviewer credential rotation further down.)
 
 ![The master-key rotation confirmation on a phone](../screenshots/admin-master-key-rotation-confirm-light-mobile.png)
 

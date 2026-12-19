@@ -11,6 +11,7 @@ const REASONS: Record<NonNullable<EdgeSummary['reason']>, string> = {
 }
 
 const ACTIONS: Record<string, string> = {
+  other: 'Other',
   block: 'Blocked',
   managed_challenge: 'Managed challenge',
   managedChallenge: 'Managed challenge',
@@ -74,7 +75,7 @@ export function EdgeTraffic() {
               <span className="font-mono text-cs-text">{total.toLocaleString()}</span>
             </li>
           </ul>}
-        {summary.record_limit_reached && <p className="text-xs text-amber-800 dark:text-amber-200">Showing the first 20 action groups.</p>}
+        {summary.record_limit_reached && <p className="text-xs text-amber-800 dark:text-amber-200">Sample limit reached. More firewall actions may exist.</p>}
       </div>}
       {summary && !error && <p className="mt-3 text-xs text-cs-muted">
         Sampled counts for this hostname over 30 minutes, ending two minutes ago; refreshed at most every two minutes. No IPs or URLs are read. Low counts don’t prove the site is up.

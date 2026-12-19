@@ -427,6 +427,7 @@ jobs:
             frontend/test-results/**/admin-active-pauses-*.png
             frontend/test-results/**/admin-usage-*.png
             frontend/test-results/**/admin-blocked-sender-*.png
+            frontend/test-results/**/cloudflare-edge-sample-*.png
           if-no-files-found: error
           retention-days: 14
 

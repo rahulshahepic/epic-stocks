@@ -1,4 +1,5 @@
 """Bounded public deploy metadata and hostname-scoped Cloudflare summaries."""
+from collections import Counter
 import json
 import os
 import re
@@ -105,8 +106,28 @@ _EDGE_QUERY = """query Diagnostics($zone: string!, $filter: FirewallEventsAdapti
     }
   } }
 }"""
+_EDGE_SAMPLE_LIMIT = 1000
+_EDGE_SAMPLE_QUERY = """query Diagnostics($zone: string!, $filter: FirewallEventsAdaptiveFilter_InputObject!) {
+  viewer { zones(filter: {zoneTag: $zone}) {
+    firewallEventsAdaptive(limit: %d, filter: $filter, orderBy: [datetime_DESC]) {
+      action
+    }
+  } }
+}""" % _EDGE_SAMPLE_LIMIT
 _ACTIONS = {"allow", "block", "challenge", "jschallenge", "managed_challenge", "managedChallenge",
             "skip", "log", "bypass", "connectionClose", "connection_close", "forceConnectionClose"}
+
+
+def _edge_rows(data, dataset, limit):
+    if data.get("errors"):
+        raise _Rejected("Cloudflare source unavailable")
+    zones = data["data"]["viewer"]["zones"]
+    if len(zones) != 1:
+        raise _Rejected("Cloudflare zone unavailable")
+    rows = zones[0][dataset]
+    if not isinstance(rows, list) or len(rows) > limit:
+        raise ValueError("Invalid edge response")
+    return rows
 
 
 def edge_summary():
@@ -118,27 +139,41 @@ def edge_summary():
     def fetch():
         end = datetime.now(timezone.utc) - timedelta(minutes=2)
         start = end - timedelta(minutes=30)
-        data = _json("POST", "https://api.cloudflare.com/client/v4/graphql",
-                     headers={"Authorization": f"Bearer {token}"},
-                     json={"query": _EDGE_QUERY, "variables": {"zone": zone, "filter": {
-                         "datetime_geq": start.isoformat(), "datetime_leq": end.isoformat(), "clientRequestHTTPHost": host}}})
-        if data.get("errors"):
-            raise _Rejected("Cloudflare source unavailable")
-        zones = data["data"]["viewer"]["zones"]
-        if len(zones) != 1:
-            raise _Rejected("Cloudflare zone unavailable")
-        rows = zones[0]["firewallEventsAdaptiveGroups"]
-        if not isinstance(rows, list) or len(rows) > 20:
-            raise ValueError("Invalid edge response")
+        variables = {"zone": zone, "filter": {
+            "datetime_geq": start.isoformat(), "datetime_leq": end.isoformat(), "clientRequestHTTPHost": host}}
+
+        def query(document):
+            return _json("POST", "https://api.cloudflare.com/client/v4/graphql",
+                         headers={"Authorization": f"Bearer {token}"},
+                         json={"query": document, "variables": variables})
+
+        data = query(_EDGE_QUERY)
+        sampled_events = bool(data.get("errors"))
+        if sampled_events:
+            # Free zones can read the sampled events dataset. Request only the
+            # action and aggregate locally so no event details leave the source.
+            rows = _edge_rows(query(_EDGE_SAMPLE_QUERY), "firewallEventsAdaptive", _EDGE_SAMPLE_LIMIT)
+            actions = (row["action"] for row in rows)
+            counts = Counter(action if action in _ACTIONS else "other" for action in actions)
+            action_counts = sorted(counts.items(), key=lambda item: (-item[1], item[0]))
+            truncated = len(rows) == _EDGE_SAMPLE_LIMIT
+        else:
+            rows = _edge_rows(data, "firewallEventsAdaptiveGroups", 20)
+            action_counts = [(row["dimensions"]["action"], row["count"]) for row in rows]
+            truncated = len(rows) == 20
+
         records = []
-        for row in rows:
-            action, count = row["dimensions"]["action"], row["count"]
-            if action not in _ACTIONS or type(count) is not int or not 0 <= count <= 10**15:
+        for action, count in action_counts:
+            known_action = action in _ACTIONS or (sampled_events and action == "other")
+            if not known_action or type(count) is not int or not 0 <= count <= 10**15:
                 raise ValueError("Invalid edge summary")
             records.append({"action": action, "count": count})
+        coverage = "Sampled WAF events for this exact hostname; excludes IPs, cookies, URLs and raw requests. Empty counts do not prove a healthy origin."
+        if sampled_events:
+            coverage += f" Counts include up to {_EDGE_SAMPLE_LIMIT:,} of the newest sampled event actions."
         return {"window_start_utc": start.isoformat(), "window_end_utc": end.isoformat(),
-                "records": records, "max_records": 20, "record_limit_reached": len(rows) == 20,
-                "coverage": "Sampled WAF events for this exact hostname; excludes IPs, cookies, URLs and raw requests. Empty counts do not prove a healthy origin."}
+                "records": records, "max_records": 20, "record_limit_reached": truncated,
+                "coverage": coverage}
     # Include credential identity without storing its value in a returned payload.
     import hashlib
     return _cached(("cloudflare", zone, host, identity()["environment"], hashlib.sha256(token.encode()).digest()), "cloudflare_waf", fetch)

@@ -27,9 +27,22 @@ class DeployWorkflowTests(unittest.TestCase):
         self.assertEqual(workflow["permissions"], {"contents": "read"})
 
         jobs = workflow["jobs"]
-        self.assertEqual(jobs.get("test-deploy-commit"), {"uses": "./.github/workflows/test.yml"})
-        self.assertEqual(set(jobs["deploy"]["needs"]), {"caddy-validate", "test-deploy-commit"})
-        self.assertNotIn("if", jobs["deploy"])  # GitHub's default is success().
+        evidence = jobs["staging-evidence"]
+        self.assertEqual(evidence["if"], "github.event_name == 'push' && github.ref == 'refs/heads/main'")
+        self.assertEqual(evidence["outputs"], {"reuse": "${{ steps.evidence.outputs.reuse }}"})
+        tests = jobs["test-deploy-commit"]
+        self.assertEqual(tests["uses"], "./.github/workflows/test.yml")
+        self.assertEqual(tests["needs"], "staging-evidence")
+        self.assertEqual(tests["if"], "${{ !cancelled() && needs.staging-evidence.outputs.reuse != 'true' }}")
+        self.assertEqual(set(jobs["deploy"]["needs"]), {"caddy-validate", "staging-evidence", "test-deploy-commit"})
+        self.assertEqual(
+            " ".join(jobs["deploy"]["if"].split()),
+            "${{ !cancelled() && needs.caddy-validate.result == 'success' && "
+            "(needs.test-deploy-commit.result == 'success' || "
+            "(needs.test-deploy-commit.result == 'skipped' && "
+            "needs.staging-evidence.result == 'success' && "
+            "needs.staging-evidence.outputs.reuse == 'true')) }}",
+        )
         self.assertEqual(
             jobs["deploy"]["environment"],
             "${{ github.ref_name == 'main' && 'production' || 'staging' }}",
@@ -39,9 +52,8 @@ class DeployWorkflowTests(unittest.TestCase):
         workflow = read_workflow("test.yml")
         self.assertEqual(set(workflow["on"]), {"pull_request", "workflow_call"})
         jobs = workflow["jobs"]
-        for job in ("backend", "frontend", "e2e", "caddy-validate"):
+        for job in ("backend", "frontend", "e2e", "e2e-compose", "caddy-validate"):
             with self.subTest(job=job):
-                self.assertNotIn("if", jobs[job])
                 checkout = next(
                     step for step in jobs[job]["steps"]
                     if step.get("uses", "").startswith("actions/checkout@")
@@ -50,6 +62,33 @@ class DeployWorkflowTests(unittest.TestCase):
                 self.assertNotIn("repository", checkout.get("with", {}))
 
         self.assertEqual(jobs["dependency-review"]["if"], "github.event_name == 'pull_request'")
+
+    def test_pr_evidence_keeps_checks_and_runs_original_steps_on_fallback(self):
+        workflow = read_workflow("test.yml")
+        jobs = workflow["jobs"]
+        self.assertEqual(
+            " ".join(jobs["promotion-evidence"]["if"].split()),
+            "${{ github.event_name == 'pull_request' && github.base_ref == 'main' && "
+            "github.head_ref == 'staging' && github.event.pull_request.head.repo.full_name == github.repository }}",
+        )
+        for name in ("backend", "frontend", "e2e", "e2e-compose"):
+            with self.subTest(job=name):
+                job = jobs[name]
+                self.assertEqual(job["needs"], "promotion-evidence")
+                self.assertEqual(job["if"], "${{ !cancelled() }}")
+                self.assertEqual(
+                    job["env"]["REUSE_STAGING_TESTS"],
+                    "${{ needs.promotion-evidence.result == 'success' && "
+                    "needs.promotion-evidence.outputs.reuse == 'true' }}",
+                )
+                reused, *full_suite = job["steps"]
+                self.assertEqual(reused["if"], "${{ env.REUSE_STAGING_TESTS == 'true' }}")
+                self.assertTrue(full_suite)
+                for step in full_suite:
+                    self.assertIn("env.REUSE_STAGING_TESTS != 'true'", step["if"])
+        self.assertNotIn("needs", jobs["dependency-review"])
+        self.assertNotIn("needs", jobs["caddy-validate"])
+        self.assertEqual(workflow["concurrency"]["cancel-in-progress"], "${{ github.event_name == 'pull_request' }}")
 
 
 class DeploymentRecordTests(unittest.TestCase):
@@ -69,11 +108,11 @@ class DeploymentRecordTests(unittest.TestCase):
         jobs = read_workflow("deploy.yml")["jobs"]
         tag = jobs["record-deployment"]
         self.assertEqual(tag["needs"], "deploy")
-        self.assertEqual(tag["if"], "success() && github.ref_type == 'branch'")
+        self.assertEqual(tag["if"], "${{ !cancelled() && needs.deploy.result == 'success' && github.ref_type == 'branch' }}")
         self.assertEqual(tag["permissions"], {"contents": "write"})
         for name, job in jobs.items():
             if name != "record-deployment":
-                self.assertNotIn("permissions", job)
+                self.assertNotEqual(job.get("permissions", {}).get("contents"), "write")
         self.assertEqual(len(tag["steps"]), 1)
         self.assertNotIn("environment", tag)
 

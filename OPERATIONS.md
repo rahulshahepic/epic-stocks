@@ -688,6 +688,35 @@ is recorded. Start timing before step 1 and stop after the application checks.
    with a staging backup. Record the run timestamp and restore result. Keep
    the offline key and restored records out of the issue.
 
+The [Recovery drill](.github/workflows/recovery-drill.yml) automates the
+code-only scratch rollback and backup/restore checks. A pull request changing
+the drill or backup code uses a private temporary filesystem store without
+deployment credentials. The corresponding trusted push to `staging` runs the
+same checks with the staging R2 credentials in the `staging` GitHub
+environment, using the non-secret `BACKUP_R2_ACCOUNT_ID` environment variable.
+The drill never starts a VPS deployment, publishes a service port, or uses
+production credentials. The disposable hosted runner generates fictional
+accounts and a fresh age identity; the identity never reaches an app container
+and is discarded when the drill ends. All R2 operations, including retention
+and cleanup, are confined to `drills/<run-id>-<attempt>/`, outside nightly backup
+prefixes. The restore uses a separate database and exercises the explicit
+tombstone reapplication command after verifying the deleted account was in
+the archive. The job summary records the rollback elapsed time, commit SHAs,
+schema revision, exact backup run timestamp and restore outcome. It does not
+constitute verification of a permanent offline key or a production backup.
+
+The older release is the PR base for uncredentialed checks and the previous
+staging commit for trusted runs; both must be exact ancestor commits and have
+unchanged migration files and the same database revision. The older build is
+rebuilt from its own checkout before timing begins. A migration mismatch
+fails closed; do not automate an unreviewed downgrade. Use the manual,
+reviewed schema-changing procedure above when a downgrade is necessary.
+The drill uses the same Compose and backup/restore functions as the runbook,
+but uses a local E2E-only fictional login, a namespaced store adapter and a
+separate restore database on the hosted runner rather than real deployment
+credentials or a Codespace. A passing local drill is not evidence of a
+successful R2 upload: require the trusted staging run.
+
 Use the drill evidence to factor repeatable checks into the Deploy workflow.
 Keep schema-changing recovery behind the existing production approval gate.
 

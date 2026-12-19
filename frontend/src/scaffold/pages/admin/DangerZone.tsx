@@ -365,7 +365,7 @@ export function DangerZone({
               const lastStep = rotationLog[rotationLog.length - 1]?.step
               if (lastStep === 'done') {
                 return (
-                  <p className="text-xs font-medium text-green-700 dark:text-green-300">
+                  <p role="status" className="text-xs font-medium text-green-700 dark:text-green-300">
                     Rotation complete. New key is live — no deploy needed.
                   </p>
                 )
@@ -373,7 +373,7 @@ export function DangerZone({
               if (lastStep === 'error') {
                 return (
                   <div className="space-y-2">
-                    <p className="text-xs text-red-700 dark:text-red-300">
+                    <p role="status" className="text-xs text-red-700 dark:text-red-300">
                       Rotation failed — all changes were rolled back, no data was modified.
                     </p>
                     <button

@@ -360,3 +360,121 @@ test.describe('Admin package 11 remainders', () => {
     await expect(page.getByText('collecting…')).toHaveCount(0)
   })
 })
+
+test.describe('Admin package 11 remainders, second pass', () => {
+  test.use({ serviceWorkers: 'block' })
+
+  test('test-user confirmations move focus in on open and back out on close', async ({ page }) => {
+    await loginAs(page, ADMIN_EMAIL, 'Admin User')
+    const created = await page.request.post(`${API_BASE}/api/admin/test-users/access`, {
+      data: { label: `Pkg11 focus ${Date.now()}`, scenario: 'empty', days: 7 },
+    })
+    expect(created.ok()).toBeTruthy()
+    const { id, login } = await created.json() as { id: number, login: string }
+    const cleanup = async () => { await deleteOwnedFixture(page.request, API_BASE, 'test-users', id) }
+    await withOwnedFixture(cleanup, async () => {
+      await navigateTo(page, 'Site Admin')
+      await page.getByRole('link', { name: /^AI Connections/ }).click()
+      await page.getByRole('button', { name: 'Load test users' }).click()
+      const row = page.locator('li', { hasText: login })
+      await expect(row).toBeVisible()
+
+      // Open by keyboard: focus lands on the Confirm control.
+      const resetButton = row.getByRole('button', { name: 'reset' })
+      await resetButton.focus()
+      await page.keyboard.press('Enter')
+      const confirmReset = page.getByRole('button', { name: 'Confirm reset' })
+      await expect(confirmReset).toBeVisible()
+      await expect(confirmReset).toBeFocused()
+
+      // Cancel returns focus to the row action that opened it.
+      await page.getByRole('button', { name: 'Cancel' }).click()
+      await expect(confirmReset).not.toBeVisible()
+      await expect(resetButton).toBeFocused()
+
+      // Confirming a revoke also returns focus to its row action.
+      const revokeButton = row.getByRole('button', { name: 'revoke' })
+      await revokeButton.focus()
+      await page.keyboard.press('Enter')
+      await page.getByRole('button', { name: 'Confirm revoke' }).click()
+      await expect(page.getByRole('button', { name: 'Confirm revoke' })).not.toBeVisible()
+      await expect(revokeButton).toBeFocused()
+      await expect(row).toContainText('revoked')
+
+      // After a delete the row is gone; focus lands on the Load control.
+      const deleteButton = row.getByRole('button', { name: 'delete' })
+      await deleteButton.focus()
+      await page.keyboard.press('Enter')
+      await page.getByRole('button', { name: 'Confirm delete' }).click()
+      await expect(page.locator('li', { hasText: login })).toHaveCount(0)
+      await expect(page.getByRole('button', { name: 'Load test users' })).toBeFocused()
+    })
+  })
+
+  test('email lookup shows the no-account and blocked-address shapes', async ({ page }) => {
+    await loginAs(page, ADMIN_EMAIL, 'Admin User')
+    const ghost = `pkg11-ghost-${Date.now()}@e2e.test`
+    const blocked = `pkg11-blocked-${Date.now()}@e2e.test`
+    const blockResp = await page.request.post(`${API_BASE}/api/admin/blocked`, {
+      data: { email: blocked, reason: 'Pkg11 shape check' },
+    })
+    expect(blockResp.ok()).toBeTruthy()
+    const blockedId = (await blockResp.json() as { id: number }).id
+    try {
+      await navigateTo(page, 'Site Admin')
+      await page.getByRole('link', { name: /^Users & Access/ }).click()
+      const lookupFor = async (email: string) => {
+        await page.getByPlaceholder('Search by exact email...').fill(email)
+        await page.getByRole('button', { name: 'Lookup' }).click()
+      }
+      // No account: the account line says so, notifications read N/A,
+      // and the account-only block (sending state, invitation counts)
+      // is absent.
+      await lookupFor(ghost)
+      await expect(page.getByText('Account:')).toBeVisible()
+      await expect(page.getByText('No account')).toBeVisible()
+      await expect(page.getByText('Email notifications:')).toContainText('N/A')
+      await expect(page.getByText('Sending blocked:')).toHaveCount(0)
+      await expect(page.getByText(/Invitations sent:/)).toHaveCount(0)
+      // Blocked address, still no account: the block reads back with
+      // its reason, and the account-only block stays absent.
+      await lookupFor(blocked)
+      await expect(page.getByText('No account')).toBeVisible()
+      await expect(page.getByText('Blocked from receiving:')).toContainText('Yes — Pkg11 shape check')
+      await expect(page.getByText('Sending blocked:')).toHaveCount(0)
+    } finally {
+      await page.request.delete(`${API_BASE}/api/admin/blocked/${blockedId}`)
+    }
+  })
+
+  test('content admin can be granted and removed from the user modal, read back both ways', async ({ page, browser }) => {
+    const target = `pkg11-role-${Date.now()}@e2e.test`
+    const targetCtx = await browser.newContext({ serviceWorkers: 'block' })
+    const targetPage = await targetCtx.newPage()
+    try {
+      await loginAs(targetPage, target, 'Role Target')
+      await loginAs(page, ADMIN_EMAIL, 'Admin User')
+      await navigateTo(page, 'Site Admin')
+      await page.getByRole('link', { name: /^Users & Access/ }).click()
+      await page.getByPlaceholder('Search by email or name...').fill(target)
+      await expect(page.getByText(target).first()).toBeVisible()
+      await page.getByText(target).first().click()
+      await expect(page.getByText('Actions')).toBeVisible()
+
+      // Grant: the modal flips to the revoke form and the target's own
+      // /api/me picks the role up.
+      await page.getByRole('button', { name: 'Make Content Admin' }).click()
+      await expect(page.getByRole('button', { name: 'Revoke Content Admin' })).toBeVisible()
+      const granted = await targetPage.request.get(`${API_BASE}/api/me`)
+      expect((await granted.json()).is_content_admin).toBe(true)
+
+      // Remove: the modal flips back and the role is gone on readback.
+      await page.getByRole('button', { name: 'Revoke Content Admin' }).click()
+      await expect(page.getByRole('button', { name: 'Make Content Admin' })).toBeVisible()
+      const removed = await targetPage.request.get(`${API_BASE}/api/me`)
+      expect((await removed.json()).is_content_admin).toBe(false)
+    } finally {
+      await targetCtx.close()
+    }
+  })
+})

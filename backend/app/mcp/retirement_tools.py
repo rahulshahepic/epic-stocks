@@ -7,7 +7,7 @@ from app.changes import RETIREMENT_PARAMS, apply_changes
 from app.retirement_simulation import run, run_comparison, MAX_SCENARIOS, MAX_PATHS
 from app.exit_price_scenarios import MIN_RATE, MAX_RATE, validate_annual_appreciation
 
-RETIREMENT_RESOURCE_VERSION = 9
+RETIREMENT_RESOURCE_VERSION = 10
 RETIREMENT_RESOURCE_URI = f"ui://epic-stocks/retirement-v{RETIREMENT_RESOURCE_VERSION}.html"
 RETIREMENT_COMPARE_RESOURCE_URI = "ui://epic-stocks/retirement-compare-v3.html"
 RETIREMENT_COMPARE_RESOURCE_URIS = frozenset({

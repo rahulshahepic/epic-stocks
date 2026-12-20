@@ -295,6 +295,18 @@ This recovers unexpected container exits while respecting an explicit operator s
 PostgreSQL data stays on `pg_data`; the proxy's maintenance files stay on the shared
 `caddy_appdata` volume defined in the infrastructure Compose file.
 
+Redis is a cache only: it holds decrypted timelines, so Compose starts it with
+`--save ""` and `--appendonly no` and it writes nothing to disk
+(`backend/tests/test_redis_cache_only.py` pins this). Hosts that ran Redis before
+this setting may still hold a plaintext snapshot on the anonymous volume the
+`redis:7-alpine` image mounts at `/data`. One-time cleanup on each host after
+the deploy that carries the setting:
+
+```bash
+docker compose exec redis sh -c 'ls -la /data; rm -f /data/dump.rdb /data/appendonly.aof; rm -rf /data/appendonlydir'
+docker volume ls -qf dangling=true   # remove only Redis volumes you recognise
+```
+
 **Step 3 — Health polling**
 
 If `/api/health` returns `{"status": "ok"}` within 60 seconds, the deploy succeeds. If not, the job prints diagnostic information and exits 1 (fails the workflow):

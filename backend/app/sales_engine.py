@@ -272,6 +272,56 @@ def build_lots_from_overrides(timeline_events: list, overrides: list, as_of: dat
     return lots
 
 
+def resolve_manual_lots(timeline_events: list, overrides: list, as_of: date,
+                        limit: int | None = None) -> tuple[deque, list]:
+    """The real lots a manual selection names, as they stand on `as_of`.
+
+    An override identifies a lot (vest date and, when given, grant) and how
+    many of its shares to sell. Its stored basis and share count are a
+    snapshot from when the user picked it; the timeline may have moved since
+    (an earlier sale took the shares, a price edit changed a zero-basis
+    vest's basis). So each override takes at most what the matching real
+    lots still hold, at their real basis and holding start, and whatever it
+    cannot take is returned as missing: [(vest_date, grant_year, grant_type,
+    shares)]. `timeline_events` must already carry the Prior Sale Lot
+    sentinels of every earlier sale.
+
+    `limit` is the sale's share count: the selection is read in order up to
+    it, so a stored list naming more shares than the sale (rows saved before
+    selections were validated) never reports shares that were not to be sold
+    as missing. Fewer named shares than the sale is a mismatch, not a missing
+    lot: the remainder is left to the caller's oversell treatment.
+    """
+    available = build_fifo_lots(timeline_events, as_of, order='fifo')
+    lots: deque = deque()
+    missing: list = []
+    budget = limit
+    for ov in overrides:
+        want = int(ov.get("shares", 0))
+        if want <= 0:
+            continue  # names no shares; a legacy negative count must not widen the budget
+        if budget is not None:
+            want = min(want, budget)
+            budget -= want
+            if want == 0:
+                continue
+        vest_date = _to_date(ov["vest_date"])
+        gy, gt = ov.get("grant_year"), ov.get("grant_type")
+        for lot in available:
+            if want == 0:
+                break
+            if (_to_date(lot[0]) != vest_date or lot[1] <= 0
+                    or (gy is not None and lot[3] != gy) or (gt is not None and lot[4] != gt)):
+                continue
+            take = min(lot[1], want)
+            lots.append([lot[0], take, lot[2], lot[3], lot[4], lot[5]])
+            lot[1] -= take
+            want -= take
+        if want:
+            missing.append((vest_date, gy, gt, want))
+    return lots, missing
+
+
 def compute_sale_tax(timeline_events: list, sale: dict, tax_settings: dict,
                      lot_order: str = 'fifo',
                      grant_year: int | None = None,

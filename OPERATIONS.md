@@ -295,6 +295,18 @@ This recovers unexpected container exits while respecting an explicit operator s
 PostgreSQL data stays on `pg_data`; the proxy's maintenance files stay on the shared
 `caddy_appdata` volume defined in the infrastructure Compose file.
 
+Redis is a cache only: it holds decrypted timelines, so Compose starts it with
+`--save ""` and `--appendonly no` and it writes nothing to disk
+(`backend/tests/test_redis_cache_only.py` pins this). Hosts that ran Redis before
+this setting may still hold a plaintext snapshot on the anonymous volume the
+`redis:7-alpine` image mounts at `/data`. One-time cleanup on each host after
+the deploy that carries the setting:
+
+```bash
+docker compose exec redis sh -c 'ls -la /data; rm -f /data/dump.rdb /data/appendonly.aof; rm -rf /data/appendonlydir'
+docker volume ls -qf dangling=true   # remove only Redis volumes you recognise
+```
+
 **Step 3 — Health polling**
 
 If `/api/health` returns `{"status": "ok"}` within 60 seconds, the deploy succeeds. If not, the job prints diagnostic information and exits 1 (fails the workflow):
@@ -478,7 +490,7 @@ Admin saves the non-secret settings as an atomic, size-bounded `settings.json` i
 Each run:
 
 1. Streams `pg_dump -Fc` from the `db` container straight into [`age`](https://github.com/FiloSottile/age), encrypted to a **public** key. The server can create backups but cannot read them, and no plaintext touches disk.
-2. Encrypts a tar of `.secrets/` the same way, **excluding `key_encryption_key`**. The KEK lives in GitHub (`secrets.KEY_ENCRYPTION_KEY`), so the backup key alone cannot read encrypted columns. JWT, VAPID and unsubscribe secrets are included so a restore doesn't sign everyone out, break push subscriptions or invalidate email links.
+2. Encrypts a tar of `.secrets/` the same way, **including `key_encryption_key`**. A complete new backup is self-contained for financial-data decryption. The offline age identity plus access to R2 can recover the KEK and the user data, so protect that identity carefully. The KEK is never a plaintext storage object and is not logged. If the KEK is missing, blank or a symlink, the backup fails without publishing a manifest. Older backups with `kek_included: false` still require the original environment's `KEY_ENCRYPTION_KEY`. JWT, VAPID and unsubscribe secrets are included so a restore doesn't sign everyone out, break push subscriptions or invalidate email links.
 3. Uploads `<env>/<UTC stamp>/database.dump.age`, `secrets.tar.age`, then `manifest.json` (time, commit, sizes, SHA-256s). Each upload is checked by size; a run without its manifest is incomplete and is never restored from.
 4. Prunes runs older than the Admin retention setting (default 30 days), always keeping the newest 7 complete runs, so a timer that stopped for months cannot empty the bucket. Incomplete runs are removed after 2 days.
 5. Writes `/var/lib/epic-stocks-backup/status.json` with credential readiness (a boolean), settings revision, attempt/success times, encrypted sizes and duration. Success metadata survives failed attempts. A retention failure leaves the backup successful and records a separate `prune_error`; `pruned_runs` is `null` because cleanup may be partial. The collector copies only bounded, allowlisted metadata into its read-only snapshot. Admin shows these details, warns when no successful upload occurred in 26 hours, and refuses to treat a stale collector snapshot as current. The diagnostic MCP retains its coarse backup state and now includes retention failure/recovery events, with no raw errors or secret values.
@@ -554,7 +566,7 @@ Use a new or empty directory for each fetch. The default is now `./restore`. The
    It re-deletes every restored account that was deleted after the backup was taken and prints how many; a non-zero exit means the marker file could not be read — fix that before opening the service, do not skip the step. (The app also applies the markers at startup, so step 5 is a backstop, not a substitute.)
    Off-site backups omit signed-in product usage markers. Before re-opening the site, restart signup-cohort coverage in the restored database with `UPDATE system_settings SET value = to_char(clock_timestamp() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS') || '+00:00' WHERE key = 'product_usage_started_at';` (using `psql` against the restored database). This keeps pre-restore signups out of the new cohort denominators. A report will still include restored anonymous request totals.
    Scheduled off-site backups exclude announcement drafts and delivery rows. After migrations finish, reset the notice preference with `UPDATE users SET announcement_email_enabled = false;` before restarting the app or the scheduler. A stale snapshot could otherwise restore a preference withdrawn after the backup.
-5. **Re-run the Deploy workflow.** It keeps the restored `.secrets/` files, rewrites `.env` from them, runs `alembic upgrade head` (in case the backup predates a migration) and starts the app. The KEK comes from GitHub as always.
+5. **Re-run the Deploy workflow.** It keeps the restored `.secrets/` files, rewrites `.env` from them, runs `alembic upgrade head` (in case the backup predates a migration) and starts the app. Before redeploying, reconcile the environment's GitHub `KEY_ENCRYPTION_KEY` with the recovered original KEK; an old backup without the KEK requires the original key from GitHub or the surviving host. Never generate a replacement KEK for a restored encrypted database. Keep the recovered key in secure owner custody; do not print it or paste it into a workflow input or issue.
 6. **Verify:** `curl https://<domain>/api/health`, sign in, and check that a dashboard shows the expected figures (decryption works only if the KEK matches).
 
 For a **scratch test restore**, restore into a separate database instead (`createdb -U postgres restore_test` inside the `db` container, then `-d restore_test` in step 3) and compare `select count(*) from users;` with production. Drop it afterwards.

@@ -15,7 +15,7 @@ from schemas import (
 from scaffold.auth import get_current_user
 from scaffold.quota import check_row_quota
 from app.sales_engine import compute_sale_tax, build_fifo_lots, compute_grossup_shares, is_long_term_holding
-from app.sale_tax import effective_tax, compute_all_sale_taxes, resolve_ordinary_sale_lot_order
+from app.sale_tax import effective_tax, compute_all_sale_taxes, resolve_ordinary_sale_lot_order, sale_order
 from app.tax_settings import tax_settings_or_defaults
 from scaffold.crud import apply_update, get_owned, version_conflict
 from services.vesting import core_grant, vest_years
@@ -111,7 +111,7 @@ def _sale_specs_for_user(user: User, db: Session):
     before closing the DB session for CPU-heavy work."""
     ts = tax_settings_or_defaults(user, db)
     flexible_enabled = _flexible_payoff_enabled(db)
-    sales_db = db.query(Sale).filter(Sale.user_id == user.id).order_by(Sale.date).all()
+    sales_db = db.query(Sale).filter(Sale.user_id == user.id).order_by(Sale.date, Sale.id).all()
     loans_db = db.query(Loan).filter(Loan.user_id == user.id).all()
     loan_grant_by_id = {ln.id: (ln.grant_year, ln.grant_type) for ln in loans_db}
     specs = [{
@@ -156,7 +156,10 @@ def get_all_sale_taxes(user: User = Depends(get_current_user), db: Session = Dep
 def sale_projection(user: User, db: Session, as_of: date, exclude_sale_id=None, *, tentative_sales=()):
     """Tax breakdowns and remaining lots, optionally including scenario sales."""
     specs, grants, settings, flexible = _sale_specs_for_user(user, db)
-    specs = [s for s in specs if s["date"] <= as_of and s["id"] != exclude_sale_id]
+    # An edited sale keeps its recorded place among same-day sales: only the
+    # sales before it in that order have drawn on the lots it sees.
+    place = sale_order({"date": as_of, "id": exclude_sale_id})
+    specs = [s for s in specs if s["id"] != exclude_sale_id and sale_order(s) < place]
     if tentative_sales:
         from app.routers.loans import _get_lot_selection_method
         method = _get_lot_selection_method(user, db)
@@ -212,6 +215,76 @@ def get_remaining_holdings(
     return _remaining_holdings(user, db, as_of)
 
 
+def _candidate_sale_tax(
+    user: User, db: Session, sale_values: dict, loan_id: int | None, exclude_sale_id: int | None = None,
+) -> dict:
+    """Tax a sale as it would be saved, against every other sale on record."""
+    specs, loan_grants, settings, flexible = _sale_specs_for_user(user, db)
+    specs = [spec for spec in specs if spec["id"] != exclude_sale_id]
+    rates = {
+        field: sale_values.get(field)
+        if sale_values.get(field) is not None else getattr(settings, field)
+        for field in (
+            "federal_income_rate", "federal_lt_cg_rate", "federal_st_cg_rate",
+            "niit_rate", "state_income_rate", "state_lt_cg_rate",
+            "state_st_cg_rate", "lt_holding_days",
+        )
+    }
+    rates.update({
+        "niit_filing_status": sale_values.get("niit_filing_status"),
+        "niit_pre_sale_magi": sale_values.get("niit_pre_sale_magi"),
+        "niit_income_source": sale_values.get("niit_income_source"),
+    })
+    # Validating an edit: the row keeps its own id, and so its place among
+    # same-day sales. A new sale goes after every recorded sale of its day.
+    candidate_id = exclude_sale_id if exclude_sale_id is not None else "candidate"
+    specs.append({
+        "id": candidate_id,
+        "date": sale_values["date"],
+        "shares": sale_values["shares"],
+        "price_per_share": sale_values["price_per_share"],
+        "loan_id": loan_id,
+        "lot_selection_method": sale_values.get("lot_selection_method"),
+        "actual_tax_paid": sale_values.get("actual_tax_paid"),
+        "lot_overrides": sale_values.get("lot_overrides"),
+        "rates": rates,
+    })
+    results, _ = compute_all_sale_taxes(
+        _build_timeline(user, db), specs, loan_grants,
+        settings.loan_payoff_method, settings.lot_selection_method, flexible,
+    )
+    return results[candidate_id]
+
+
+def _validate_manual_lots(
+    user: User, db: Session, sale_values: dict, exclude_sale_id: int | None = None,
+) -> None:
+    """A manual selection must name exactly the sale's shares, from lots that
+    still hold them once every other sale has taken its own (#1101)."""
+    overrides = sale_values.get("lot_overrides")
+    if not overrides:
+        return
+    picked = sum(int(o["shares"]) for o in overrides)
+    shares = int(sale_values["shares"])
+    if picked != shares:
+        raise HTTPException(
+            status_code=422,
+            detail=f"The selected lots add up to {picked:,} shares but the sale is for {shares:,}. Choose the lots again.",
+        )
+    candidate = _candidate_sale_tax(user, db, sale_values, sale_values.get("loan_id"), exclude_sale_id)
+    missing = candidate.get("manual_lot_missing") or []
+    if missing:
+        named = "; ".join(
+            f"{m['shares']:,} from the {m['vest_date']} lot"
+            + (f" ({m['grant_year']} {m['grant_type']})" if m["grant_year"] is not None and m["grant_type"] else "")
+            for m in missing[:3]
+        )
+        raise HTTPException(
+            status_code=422,
+            detail=f"The selected lots no longer hold these shares: {named}. Choose the lots again.",
+        )
+
+
 def _validate_payoff_coverage(
     user: User,
     db: Session,
@@ -239,41 +312,10 @@ def _validate_payoff_coverage(
     if balance <= 0:
         return
 
-    specs, loan_grants, settings, flexible = _sale_specs_for_user(user, db)
-    specs = [spec for spec in specs if spec["id"] != exclude_sale_id]
-    rates = {
-        field: sale_values.get(field)
-        if sale_values.get(field) is not None else getattr(settings, field)
-        for field in (
-            "federal_income_rate", "federal_lt_cg_rate", "federal_st_cg_rate",
-            "niit_rate", "state_income_rate", "state_lt_cg_rate",
-            "state_st_cg_rate", "lt_holding_days",
-        )
-    }
-    rates.update({
-        "niit_filing_status": sale_values.get("niit_filing_status"),
-        "niit_pre_sale_magi": sale_values.get("niit_pre_sale_magi"),
-        "niit_income_source": sale_values.get("niit_income_source"),
-    })
-    candidate_id = -1
-    specs.append({
-        "id": candidate_id,
-        "date": sale_date,
-        "shares": sale_values["shares"],
-        "price_per_share": sale_values["price_per_share"],
-        "loan_id": loan.id,
-        "lot_selection_method": sale_values.get("lot_selection_method"),
-        "actual_tax_paid": sale_values.get("actual_tax_paid"),
-        "lot_overrides": sale_values.get("lot_overrides"),
-        "rates": rates,
-    })
-    results, _ = compute_all_sale_taxes(
-        _build_timeline(user, db), specs, loan_grants,
-        settings.loan_payoff_method, settings.lot_selection_method, flexible,
-    )
+    candidate = _candidate_sale_tax(user, db, sale_values, loan.id, exclude_sale_id)
     net = round(
         sale_values["shares"] * sale_values["price_per_share"]
-        - effective_tax(results[candidate_id]),
+        - effective_tax(candidate),
         2,
     )
     if net < balance:
@@ -312,6 +354,7 @@ def create_sale(body: SaleCreate, user: User = Depends(get_current_user), db: Se
         # Cash-out sale: enforce loan repayment rule
         _check_cash_out_allowed(user, body.date, db)
 
+    _validate_manual_lots(user, db, body.model_dump())
     check_row_quota(db, Sale, user.id)
     values = body.model_dump()
     if body.loan_id is None and not body.lot_overrides and not body.lot_selection_method:
@@ -356,6 +399,13 @@ def update_sale(sale_id: int, body: SaleUpdate, user: User = Depends(get_current
         _validate_payoff_coverage(
             user, db, loan=loan, sale_values=values, exclude_sale_id=sale.id,
         )
+    if any(field in body.model_fields_set for field in ("date", "shares", "lot_overrides")):
+        merged = {field: getattr(sale, field) for field in (
+            "date", "shares", "price_per_share", "loan_id", "lot_overrides", "lot_selection_method",
+            "actual_tax_paid",
+        )}
+        merged.update(body.model_dump(exclude_unset=True))
+        _validate_manual_lots(user, db, merged, exclude_sale_id=sale.id)
     # Once the user changes what the sale says, it is theirs — the regenerator
     # must stop rewriting it. Rate overrides and notes are not part of the
     # computed figure, so they do not claim the row.
@@ -565,7 +615,7 @@ def estimate_sale(
 def preview_sale(body: SalePreview, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     """Preview the editor's full set of choices without putting lots or rates in the URL."""
     from app.sale_tax import resolve_sale_lot_order
-    from app.sales_engine import build_lots_from_overrides
+    from app.sales_engine import resolve_manual_lots
 
     if (body.shares is None) == (body.target_net_cash is None):
         raise HTTPException(422, "Choose shares or target cash")
@@ -597,7 +647,8 @@ def preview_sale(body: SalePreview, user: User = Depends(get_current_user), db: 
     timeline = sale_aware_timeline(user, db, body.date, body.exclude_sale_id)
     manual = None
     if body.lot_overrides:
-        manual = build_lots_from_overrides(timeline, body.model_dump()["lot_overrides"], body.date)
+        manual, _ = resolve_manual_lots(timeline, body.model_dump()["lot_overrides"], body.date,
+                                        limit=body.shares)
     return estimate_sale_from_timeline(
         timeline, body.date, {**rates, "lot_selection_method": order},
         price_per_share=body.price_per_share, shares=body.shares, target_net_cash=body.target_net_cash,

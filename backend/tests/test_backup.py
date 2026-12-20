@@ -160,7 +160,7 @@ def test_signature_matches_aws_published_example():
     assert headers["authorization"].endswith("Signature=f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41")
 
 
-def test_run_uploads_encrypted_dump_and_secrets_without_kek_manifest_last(host):
+def test_run_uploads_encrypted_dump_and_secrets_with_kek_manifest_last(host):
     deploy, env, status_path = host
     assert backup.run("staging", deploy, status_path, env=env, now=NOW, cmd=dump_cmd()) == 0
     prefix = "staging/20261107T032000Z"
@@ -170,15 +170,35 @@ def test_run_uploads_encrypted_dump_and_secrets_without_kek_manifest_last(host):
     secrets = FakeS3.objects[f"{prefix}/secrets.tar.age"]
     assert secrets.startswith(b"FAKEAGE")
     with tarfile.open(fileobj=io.BytesIO(secrets[7:])) as tar:
-        assert sorted(tar.getnames()) == ["jwt_secret", "vapid_private_key"]
+        assert sorted(tar.getnames()) == ["jwt_secret", "key_encryption_key", "vapid_private_key"]
+        assert tar.extractfile("key_encryption_key").read() == b"THE-KEK"
     manifest = json.loads(FakeS3.objects[f"{prefix}/manifest.json"])
-    assert manifest["kek_included"] is False and manifest["commit"] == "a" * 40
+    assert manifest["kek_included"] is True and manifest["commit"] == "a" * 40
+    assert "key_encryption_key" in manifest["secret_files"]
     assert manifest["database_encrypted_sha256"] == hashlib.sha256(FakeS3.objects[f"{prefix}/database.dump.age"]).hexdigest()
-    assert b"THE-KEK" not in b"".join(FakeS3.objects.values())
+    assert b"THE-KEK" not in FakeS3.objects[f"{prefix}/manifest.json"]
+    assert b"THE-KEK" not in status_path.read_bytes()
     status = json.loads(status_path.read_text())
     assert status["last_result"] == "success" and status["last_success_utc"] == NOW.isoformat()
     assert oct(status_path.stat().st_mode & 0o777) == "0o644"
     assert "TOP-SECRET-VALUE" not in status_path.read_text() and "AKID" not in status_path.read_text()
+
+
+@pytest.mark.parametrize("kind", ["missing", "blank", "symlink"])
+def test_incomplete_kek_never_publishes_manifest(host, kind, tmp_path):
+    deploy, env, status_path = host
+    path = deploy / ".secrets" / "key_encryption_key"
+    path.unlink()
+    if kind == "blank":
+        path.write_text("  ")
+    elif kind == "symlink":
+        target = tmp_path / "untrusted-key"
+        target.write_text("fictional-key")
+        path.symlink_to(target)
+    with pytest.raises(backup.BackupError, match="database encryption key"):
+        backup.run("staging", deploy, status_path, env=env, now=NOW, cmd=dump_cmd())
+    assert FakeS3.objects == {}
+    assert json.loads(status_path.read_text())["last_result"] == "failed"
 
 
 @pytest.mark.parametrize("cmd, message", [
@@ -542,6 +562,7 @@ def test_real_age_round_trip(tmp_path, s3):
     deploy = tmp_path / "deploy"
     (deploy / ".secrets").mkdir(parents=True)
     (deploy / ".secrets" / "jwt_secret").write_text("jwt")
+    (deploy / ".secrets" / "key_encryption_key").write_text("synthetic-recovery-kek")
     expression = 'b"PGDMP" + b"secret-figure-12345" * 1000'
     payload = eval(expression)
     env = {"BACKUP_S3_ENDPOINT": s3, "BACKUP_BUCKET": "bkt", "BACKUP_ACCESS_KEY_ID": "AKID",
@@ -551,6 +572,12 @@ def test_real_age_round_trip(tmp_path, s3):
     assert b"secret-figure" not in blob
     plain = subprocess.run(["age", "-d", "-i", str(key)], input=blob, capture_output=True, check=True).stdout
     assert plain == payload
+    encrypted_secrets = FakeS3.objects["production/20261107T032000Z/secrets.tar.age"]
+    assert b"synthetic-recovery-kek" not in encrypted_secrets
+    recovered = subprocess.run(["age", "-d", "-i", str(key)], input=encrypted_secrets,
+                               capture_output=True, check=True).stdout
+    with tarfile.open(fileobj=io.BytesIO(recovered)) as archive:
+        assert archive.extractfile("key_encryption_key").read() == b"synthetic-recovery-kek"
 
 
 # ── Collector integration ───────────────────────────────────────────────────

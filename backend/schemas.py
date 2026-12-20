@@ -632,6 +632,13 @@ class LotSummary(InputModel):
     st_shares: int
 
 
+class MissingManualLot(InputModel):
+    vest_date: str
+    grant_year: int | None = None
+    grant_type: str | None = None
+    shares: int
+
+
 class TaxBreakdown(InputModel):
     gross_proceeds: float
     cost_basis: float
@@ -657,6 +664,10 @@ class TaxBreakdown(InputModel):
     unvested_proceeds: float
     unvested_rate: float
     unvested_tax: float
+    # Shares a manual lot selection names that its lots no longer hold; they
+    # are taxed with unvested_shares rather than as sold from those lots.
+    manual_lot_shortfall: int = 0
+    manual_lot_missing: list[MissingManualLot] = []
     estimated_tax: float
     actual_tax_paid: float | None = None
     net_proceeds: float

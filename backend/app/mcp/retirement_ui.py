@@ -3,11 +3,12 @@ from pathlib import Path
 
 from .retirement_tools import RETIREMENT_COMPARE_RESOURCE_URIS, RETIREMENT_RESOURCE_URI, RETIREMENT_RESOURCE_URIS
 from .ui_tools import MIME_TYPE, resource_contents
+from scaffold.errors import PublicValidationError
 
 
 def retirement_resource_descriptor(uri: str = RETIREMENT_RESOURCE_URI):
     if uri not in RETIREMENT_RESOURCE_URIS:
-        raise ValueError("Unknown retirement resource")
+        raise PublicValidationError("Unknown retirement resource")
     comparison = uri in RETIREMENT_COMPARE_RESOURCE_URIS
     return {
         "uri": uri,

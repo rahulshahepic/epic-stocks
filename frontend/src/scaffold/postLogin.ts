@@ -15,18 +15,32 @@ import { platform } from '../platform/index.ts'
 const NEXT_KEY = 'post_login_next'
 
 /**
- * A same-origin path, or null.
+ * The same-origin destination a browser would resolve `raw` to, or null.
  *
  * Anything else is an open redirect wearing a query parameter: `//evil.com`
  * and `https://evil.com` are both valid values of `next` that a browser would
- * happily follow off this origin.
+ * happily follow off this origin. Checking the raw string is not enough —
+ * browsers strip tabs and newlines and treat backslashes as slashes while
+ * resolving, so a string that merely looks like a path can still resolve
+ * off-origin. Resolve the value exactly the way the browser will, require
+ * the resolved origin to be this one, and hand back the resolved path: the
+ * caller navigates to the validated destination, never to the raw input.
  */
 export function safeNext(raw: string | null | undefined): string | null {
   if (!raw) return null
   if (!raw.startsWith('/')) return null
-  if (raw.startsWith('//')) return null
-  if (raw.includes('\\')) return null
-  return raw
+  let url: URL
+  try {
+    url = new URL(raw, window.location.origin)
+  } catch {
+    return null
+  }
+  if (url.origin !== window.location.origin) return null
+  const destination = url.pathname + url.search + url.hash
+  // A resolved path can still begin with `//` (from `///evil.com`), which a
+  // navigation would re-read as protocol-relative and follow off-origin.
+  if (!destination.startsWith('/') || destination.startsWith('//')) return null
+  return destination
 }
 
 export async function stashNext(raw: string | null | undefined): Promise<void> {

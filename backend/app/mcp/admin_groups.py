@@ -8,6 +8,7 @@ one advertised entry. No account tools or staging-only tools are grouped.
 from dataclasses import replace
 
 from scaffold.oauth.scopes import ADMIN_OPERATE, ADMIN_READ, ADMIN_WRITE
+from scaffold.errors import PublicValidationError
 
 from .tools import REGISTRY, Tool, object_schema, register
 
@@ -113,8 +114,8 @@ def _register_group(name, summary, selectors):
         # The transport resolves the allowlisted operation before auditing and
         # invoking it. This handler is only reachable on invalid group input.
         if set(args) - {"operation", "parameters"}:
-            raise ValueError("Unexpected argument; use operation and parameters only.")
-        raise ValueError("Select a listed operation and provide only its required and optional parameters.")
+            raise PublicValidationError("Unexpected argument; use operation and parameters only.")
+        raise PublicValidationError("Select a listed operation and provide only its required and optional parameters.")
 
     register(Tool(
         name=name, title=name.removeprefix("admin_").replace("_", " ").capitalize(),

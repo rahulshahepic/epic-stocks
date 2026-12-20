@@ -20,6 +20,7 @@ from sqlalchemy import delete
 
 from scaffold.models import InternalTestAccount, User
 from scaffold.oauth.models import OAuthAuthCode, OAuthGrant
+from scaffold.errors import PublicValidationError
 
 PROVIDER = 'internal-test'
 EMAIL_DOMAIN = '@test-users.example.invalid'
@@ -69,23 +70,23 @@ def validate_access(db, args):
     label, scenario, days = args.get('label'), args.get('scenario', 'established'), args.get('days', 30)
     if not isinstance(label, str) or not label.strip() or len(label) > MAX_LABEL_LEN \
             or any(not c.isprintable() for c in label):
-        raise ValueError('A short purpose label is required')
+        raise PublicValidationError('A short purpose label is required')
     if scenario not in (*scenarios, 'empty'):
-        raise ValueError('Choose an early, established, exit or empty scenario.')
+        raise PublicValidationError('Choose an early, established, exit or empty scenario.')
     if isinstance(days, bool) or not isinstance(days, int) or not 1 <= days <= 90:
-        raise ValueError('days must be an integer from 1 to 90')
+        raise PublicValidationError('days must be an integer from 1 to 90')
     tid = args.get('test_user_id')
     if tid is not None:
         if isinstance(tid, bool) or not isinstance(tid, int):
-            raise ValueError('test_user_id must be an integer')
+            raise PublicValidationError('test_user_id must be an integer')
         row = db.get(InternalTestAccount, tid)
         if not row or row.scenario != scenario:
-            raise ValueError('Test user not found or scenario differs. Reset separately.')
+            raise PublicValidationError('Test user not found or scenario differs. Reset separately.')
     elif db.query(InternalTestAccount).count() >= MAX_ACCOUNTS:
-        raise ValueError('Internal test user limit reached. Delete obsolete test users first.')
+        raise PublicValidationError('Internal test user limit reached. Delete obsolete test users first.')
     digest = args.get('credential_hash')
     if not isinstance(digest, str) or not re.fullmatch('[0-9a-f]{64}', digest):
-        raise ValueError('A generated credential verifier is required')
+        raise PublicValidationError('A generated credential verifier is required')
     return {'label': label.strip(), 'scenario': scenario, 'days': days,
             'test_user_id': tid, 'credential_hash': digest}
 
@@ -105,7 +106,7 @@ def grant_access(db, args):
     if row:
         user = db.get(User, row.user_id)
         if not identity(user):
-            raise ValueError('Test user identity boundary failed')
+            raise PublicValidationError('Test user identity boundary failed')
         from scaffold.synthetic_accounts import deletion_lock
         with deletion_lock(db, user.id):
             invalidate(db, user)
@@ -171,7 +172,7 @@ def audit_login(db, user_id, outcome):
     """
     from scaffold.models import InternalTestLoginAudit
     if outcome not in ('attempt', 'success', 'failure'):
-        raise ValueError('Unknown test user authentication outcome')
+        raise PublicValidationError('Unknown test user authentication outcome')
     at = now()
     bucket = f"{user_id if user_id is not None else 'unknown'}:{at.date().isoformat()}:{outcome}"
     if db.get_bind().dialect.name == 'postgresql':

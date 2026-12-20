@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from database import SessionLocal
 from scaffold.models import SystemSettings
+from scaffold.errors import PublicValidationError
 
 KEY = "email:resend_from"
 MAX_DISPLAY_NAME = 80
@@ -72,17 +73,17 @@ def sender_status(db: Session) -> dict:
 
 def validate_sender(display_name: str, email_address: str) -> str:
     if provider_name() != "resend":
-        raise ValueError("Sender editing is available when Resend is the active email provider.")
+        raise PublicValidationError("Sender editing is available when Resend is the active email provider.")
     if (not isinstance(display_name, str) or len(display_name) > MAX_DISPLAY_NAME
             or any(not char.isprintable() or char in '<>"\\' for char in display_name)):
-        raise ValueError("Enter a display name of up to 80 characters without angle brackets, quotes, or backslashes.")
+        raise PublicValidationError("Enter a display name of up to 80 characters without angle brackets, quotes, or backslashes.")
     if (not isinstance(email_address, str) or len(email_address) > MAX_EMAIL_ADDRESS
             or not email_address.isprintable()):
-        raise ValueError("Enter one valid sender email address.")
+        raise PublicValidationError("Enter one valid sender email address.")
     try:
         address = validate_email(email_address.strip(), check_deliverability=False, allow_smtputf8=False).ascii_email
     except EmailNotValidError:
-        raise ValueError("Enter one valid sender email address.") from None
+        raise PublicValidationError("Enter one valid sender email address.") from None
     name = display_name.strip()
     return str(Address(display_name=name, addr_spec=address))
 

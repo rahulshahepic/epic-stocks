@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from scaffold.models import SystemSettings
+from scaffold.errors import PublicValidationError
 
 MAX_BYTES = 262_144
 MAX_EVENTS = 96
@@ -45,10 +46,10 @@ CODES = {
 
 def utc(value):
     if not isinstance(value, str) or len(value) > 40:
-        raise ValueError("Invalid diagnostic timestamp")
+        raise PublicValidationError("Invalid diagnostic timestamp")
     parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
     if parsed.tzinfo is None:
-        raise ValueError("Diagnostic timestamp must include timezone")
+        raise PublicValidationError("Diagnostic timestamp must include timezone")
     return parsed.astimezone(timezone.utc)
 
 
@@ -72,14 +73,14 @@ def event(code, *, now=None, api_build=None, reference=None):
 
 def safe_events(rows, environment, now):
     if not isinstance(rows, list) or len(rows) > MAX_EVENTS:
-        raise ValueError("Invalid diagnostic history")
+        raise PublicValidationError("Invalid diagnostic history")
     output = []
     for row in rows:
         if not isinstance(row, dict) or row.get("event_code") not in CODES:
-            raise ValueError("Invalid diagnostic event")
+            raise PublicValidationError("Invalid diagnostic event")
         stamp = utc(row.get("timestamp_utc"))
         if row.get("environment") != environment:
-            raise ValueError("Diagnostic environment mismatch")
+            raise PublicValidationError("Diagnostic environment mismatch")
         if now - timedelta(hours=RETENTION_HOURS) <= stamp <= now + timedelta(seconds=30):
             clean = event(row["event_code"], now=stamp, api_build=row.get("api_build"), reference=row.get("reference"))
             clean["environment"] = environment
@@ -96,19 +97,19 @@ def host_snapshot(limit=20):
         with Path(os.getenv("DIAGNOSTICS_HOST_FILE", "/run/epic-stocks-diagnostics/host.json")).open("rb") as stream:
             raw = stream.read(MAX_BYTES + 1)
         if len(raw) > MAX_BYTES:
-            raise ValueError("Diagnostic snapshot too large")
+            raise PublicValidationError("Diagnostic snapshot too large")
         data = json.loads(raw)
         if data["environment"] != result["environment"]:
-            raise ValueError("Diagnostic environment mismatch")
+            raise PublicValidationError("Diagnostic environment mismatch")
         collected = utc(data["collected_at_utc"])
         age = (now - collected).total_seconds()
         if age < -30:
-            raise ValueError("Diagnostic clock mismatch")
+            raise PublicValidationError("Diagnostic clock mismatch")
         records = safe_events(data["events"], result["environment"], now)
         states = data.get("states", {})
         if not isinstance(states, dict) or any(value not in CODES or CODES[value][0] != {"disk": "host"}.get(component, component)
                                               for component, value in states.items()):
-            raise ValueError("Invalid collector state")
+            raise PublicValidationError("Invalid collector state")
         result.update(state="stale" if age > HOST_STALE_SECONDS else "available",
                       collected_at_utc=collected.isoformat(), age_seconds=max(0, int(age)),
                       current_states=states, records=records[:limit], record_limit_reached=len(records) > limit,
@@ -150,7 +151,7 @@ def scheduler_history(db, limit=20):
         now = datetime.now(timezone.utc)
         age = (now - utc(heartbeat.value)).total_seconds()
         if age < -30:
-            raise ValueError("Diagnostic clock mismatch")
+            raise PublicValidationError("Diagnostic clock mismatch")
         records = safe_events(json.loads(row.value), result["environment"], now)
         result.update(state="stale" if age > 2100 else "available", age_seconds=max(0, int(age)),
                       collected_at_utc=utc(heartbeat.value).isoformat(), records=records[:limit],

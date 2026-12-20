@@ -22,6 +22,7 @@ from app.changes import confirmation, consume_confirmation
 from app.financial_literacy import MAX_PORTFOLIO_MILLIONS
 
 from scaffold.oauth.scopes import COMP_READ, COMP_WRITE
+from scaffold.errors import PublicValidationError
 from .accounts import ACCOUNT_PROPERTY, resolve_account
 from .retirement_tools import RETIREMENT_CONFIRM_PROPERTY, apply_retirement_patch
 from .tools import Tool, ToolContext, object_schema, register
@@ -53,7 +54,7 @@ MAX_COMP_YEAR = 2100
 # ── argument handling ───────────────────────────────────────────────────────
 #
 # Same contract as the read tools: arguments come from a language model, so a
-# bad one raises ValueError and becomes a readable tool error, never a 500.
+# bad one raises PublicValidationError and becomes a readable tool error, never a 500.
 
 def _account(ctx: ToolContext, args: dict):
     return resolve_account(ctx.user, args.get("account"), ctx.db)
@@ -61,13 +62,13 @@ def _account(ctx: ToolContext, args: dict):
 
 def _entry_date(raw, label: str) -> str:
     if not isinstance(raw, str) or not raw.strip():
-        raise ValueError(f"{label} is required, as a date like 2026-04-01")
+        raise PublicValidationError(f"{label} is required, as a date like 2026-04-01")
     try:
         parsed = date.fromisoformat(raw.strip())
     except ValueError:
-        raise ValueError(f"'{raw}' is not a valid {label} — use YYYY-MM-DD") from None
+        raise PublicValidationError(f"'{raw}' is not a valid {label} — use YYYY-MM-DD") from None
     if not MIN_COMP_YEAR <= parsed.year <= MAX_COMP_YEAR:
-        raise ValueError(
+        raise PublicValidationError(
             f"{label} '{raw}' is outside {MIN_COMP_YEAR}-{MAX_COMP_YEAR}"
         )
     return parsed.isoformat()
@@ -75,17 +76,17 @@ def _entry_date(raw, label: str) -> str:
 
 def _amount(raw, label: str) -> float:
     if isinstance(raw, bool) or not isinstance(raw, (int, float, str)):
-        raise ValueError(f"{label} must be a number of dollars")
+        raise PublicValidationError(f"{label} must be a number of dollars")
     try:
         value = float(str(raw).strip().replace(",", "").lstrip("$"))
     except ValueError:
-        raise ValueError(f"'{raw}' is not a number") from None
+        raise PublicValidationError(f"'{raw}' is not a number") from None
     if value != value or value in (float("inf"), float("-inf")):
-        raise ValueError(f"{label} must be a real number")
+        raise PublicValidationError(f"{label} must be a real number")
     if value < 0:
-        raise ValueError(f"{label} cannot be negative")
+        raise PublicValidationError(f"{label} cannot be negative")
     if value > MAX_COMP_AMOUNT:
-        raise ValueError(
+        raise PublicValidationError(
             f"{label} of {value:,.0f} is implausibly large — these are annual "
             f"dollars, so a salary is a figure like 185000"
         )
@@ -94,18 +95,18 @@ def _amount(raw, label: str) -> float:
 
 def _millions(raw, label: str) -> float:
     if isinstance(raw, bool) or not isinstance(raw, (int, float, str)):
-        raise ValueError(f"'{label}' must be a number of millions of dollars")
+        raise PublicValidationError(f"'{label}' must be a number of millions of dollars")
     try:
         value = float(str(raw).strip().replace(",", "").lstrip("$"))
     except ValueError:
-        raise ValueError(f"'{raw}' is not a number") from None
+        raise PublicValidationError(f"'{raw}' is not a number") from None
     if value != value or value in (float("inf"), float("-inf")):
-        raise ValueError(f"'{label}' must be a real number")
+        raise PublicValidationError(f"'{label}' must be a real number")
     if value < 0:
-        raise ValueError(f"'{label}' cannot be negative")
+        raise PublicValidationError(f"'{label}' cannot be negative")
     if value > MAX_PORTFOLIO_MILLIONS:
         # Almost always dollars typed into a field that wanted millions.
-        raise ValueError(
+        raise PublicValidationError(
             f"'{label}' is in millions of dollars, so {value:,.0f} would be "
             f"${value:,.0f} million. For a balance of ${value:,.0f} pass "
             f"{value / 1_000_000:g}."
@@ -116,11 +117,11 @@ def _millions(raw, label: str) -> float:
 def _entry_list(args: dict):
     entries = args.get("entries")
     if not isinstance(entries, list) or not entries:
-        raise ValueError(
+        raise PublicValidationError(
             "'entries' must be a non-empty list of salary and bonus records"
         )
     if len(entries) > MAX_ENTRIES_PER_CALL:
-        raise ValueError(
+        raise PublicValidationError(
             f"That is more than {MAX_ENTRIES_PER_CALL} entries in one call — "
             f"send them in smaller batches"
         )
@@ -160,11 +161,11 @@ def _same_entry(a: dict, b: dict) -> bool:
 
 def _normalise(raw, existing: list) -> dict:
     if not isinstance(raw, dict):
-        raise ValueError("Each entry must be an object with 'type', a date and 'amount'")
+        raise PublicValidationError("Each entry must be an object with 'type', a date and 'amount'")
 
     kind = raw.get("type")
     if not isinstance(kind, str) or kind.strip().lower() not in ("salary", "bonus"):
-        raise ValueError("Each entry needs \"type\": \"salary\" or \"bonus\"")
+        raise PublicValidationError("Each entry needs \"type\": \"salary\" or \"bonus\"")
     kind = kind.strip().lower()
 
     # The stored shapes differ by one key — a salary rate takes effect on a
@@ -193,7 +194,7 @@ def _normalise(raw, existing: list) -> dict:
         note = raw.get("note")
         if note not in (None, ""):
             if not isinstance(note, str):
-                raise ValueError("'note' must be text")
+                raise PublicValidationError("'note' must be text")
             note = note.strip()[:MAX_NOTE_LEN]
             if note:
                 entry["note"] = note
@@ -214,7 +215,7 @@ def _add_compensation(ctx: ToolContext, args: dict):
         added.append(entry)
 
     if len(held) + len(added) > MAX_COMP_ENTRIES:
-        raise ValueError(
+        raise PublicValidationError(
             f"That would take the history past {MAX_COMP_ENTRIES} entries. "
             f"Remove some with remove_compensation first."
         )
@@ -302,11 +303,11 @@ def _remove_compensation(ctx: ToolContext, args: dict):
 
     ids = args.get("ids")
     if not isinstance(ids, list) or not ids:
-        raise ValueError(
+        raise PublicValidationError(
             "'ids' must be a non-empty list of entry ids, from get_compensation"
         )
     if len(ids) > MAX_ENTRIES_PER_CALL:
-        raise ValueError(f"That is more than {MAX_ENTRIES_PER_CALL} ids in one call")
+        raise PublicValidationError(f"That is more than {MAX_ENTRIES_PER_CALL} ids in one call")
     wanted = {str(i) for i in ids}
 
     confirm = args.get("confirm")
@@ -334,7 +335,7 @@ def _remove_compensation(ctx: ToolContext, args: dict):
 
     if not matched:
         ctx.db.rollback()
-        raise ValueError("No matching entries remain; preview again")
+        raise PublicValidationError("No matching entries remain; preview again")
 
     consume_confirmation(owner, ctx.db)
     owner.comp_entries = kept
@@ -373,19 +374,19 @@ def _update_compensation(ctx: ToolContext, args: dict):
     entry_id = args.get("id")
     changes = args.get("changes")
     if not isinstance(entry_id, str) or not entry_id or not isinstance(changes, dict) or not changes:
-        raise ValueError("Supply an entry id and at least one change")
+        raise PublicValidationError("Supply an entry id and at least one change")
     owner = _account(ctx, args)
     ctx.db.refresh(owner, with_for_update=True)
     held = _held(owner)
     matches = [index for index, entry in enumerate(held)
                if isinstance(entry, dict) and entry.get("id") == entry_id]
     if len(matches) != 1:
-        raise ValueError("No unique compensation entry matches that id")
+        raise PublicValidationError("No unique compensation entry matches that id")
     index = matches[0]
     before = held[index]
     allowed = {"amount", "effective_date"} if before.get("type") == "salary" else {"amount", "date", "note"}
     if changes.keys() - allowed:
-        raise ValueError("Supply the fields allowed for this compensation entry type")
+        raise PublicValidationError("Supply the fields allowed for this compensation entry type")
     candidate = {**before, **changes}
     if (candidate.get("type") == "bonus" and "date" not in changes
             and not candidate.get("date") and type(candidate.get("year")) is int):
@@ -450,7 +451,7 @@ def _set_retirement_accounts(ctx: ToolContext, args: dict):
 
     given = {name: args[name] for name in _BUCKETS if args.get(name) not in (None, "")}
     if not given:
-        raise ValueError(
+        raise PublicValidationError(
             "Give at least one balance to set: " + ", ".join(_BUCKETS)
         )
 

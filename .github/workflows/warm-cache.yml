@@ -3,6 +3,10 @@ on:
   push:
     branches: [staging, main]
   workflow_dispatch:
+# Least privilege: jobs only check out the repo. Cache and layer-cache
+# writes ride the Actions runtime token, not GITHUB_TOKEN scopes.
+permissions:
+  contents: read
 
 # Why this exists
 # ---------------

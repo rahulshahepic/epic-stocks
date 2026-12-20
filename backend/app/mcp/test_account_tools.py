@@ -12,16 +12,17 @@ from scaffold.synthetic_accounts import account_context, binding, is_staging, sy
 from scaffold.user_deletion import delete_financial_data
 from services.vesting import set_schedule
 from .tools import Tool, object_schema, register
+from scaffold.errors import PublicValidationError
 
 
-class InvalidResetConfirmation(ValueError):
+class InvalidResetConfirmation(PublicValidationError):
     pass
 
 
 def _stage(browser=False):
     from scaffold.web_test_accounts import enabled
     if not (enabled() if browser else is_staging()):
-        raise ValueError('Synthetic accounts are available exclusively in staging.')
+        raise PublicValidationError('Synthetic accounts are available exclusively in staging.')
 
 
 def _seed(db, owner, scenario):
@@ -75,19 +76,19 @@ def _seed(db, owner, scenario):
 def _setup(ctx, args, *, browser=False):
     _stage(browser)
     if set(args) - {'scenario'}:
-        raise ValueError('Only scenario may be supplied; accounts are selected by the authenticated connection.')
+        raise PublicValidationError('Only scenario may be supplied; accounts are selected by the authenticated connection.')
     scenario = args.get('scenario')
     if not isinstance(scenario, str) or scenario not in PROFILES:
-        raise ValueError('Choose a scenario from list_test_scenarios: early, established or exit.')
+        raise PublicValidationError('Choose a scenario from list_test_scenarios: early, established or exit.')
     row = binding(ctx.db, ctx.connector.user.id, ctx.connector.grant.id)
     if row:
         if row.scenario != scenario:
-            raise ValueError('This connection already has a different scenario. Use reset_test_account with explicit confirmation to change it.')
+            raise PublicValidationError('This connection already has a different scenario. Use reset_test_account with explicit confirmation to change it.')
         return account_context(ctx)
     try:
         check_row_quota(ctx.db, MCPTestAccount, ctx.connector.user.id)
     except HTTPException as exc:
-        raise ValueError(exc.detail) from None
+        raise PublicValidationError(exc.detail) from None
     uid = uuid.uuid4().hex
     owner = User(email=f'mcp-test-{uid}@example.invalid', google_id=uid, provider_name='synthetic',
                  name=f'FICTIONAL — {PROFILES[scenario]["label"]}', is_synthetic=True)
@@ -110,13 +111,13 @@ def _setup(ctx, args, *, browser=False):
 def _reset(ctx, args, *, browser=False):
     _stage(browser)
     if set(args) - {'scenario', 'confirm'}:
-        raise ValueError('Only scenario and confirm may be supplied.')
+        raise PublicValidationError('Only scenario and confirm may be supplied.')
     row = binding(ctx.db, ctx.connector.user.id, ctx.connector.grant.id)
     if row is None:
-        raise ValueError('No synthetic account exists. Call setup_test_account first.')
+        raise PublicValidationError('No synthetic account exists. Call setup_test_account first.')
     scenario = args.get('scenario', row.scenario)
     if not isinstance(scenario, str) or scenario not in PROFILES:
-        raise ValueError('Unknown scenario; call list_test_scenarios.')
+        raise PublicValidationError('Unknown scenario; call list_test_scenarios.')
     # Bound to the connection, account, generation, chosen fixture and version.
     from scaffold.auth import JWT_SECRET
     body = f'{row.user_id}:{row.grant_id}:{row.synthetic_id}:{row.generation}:{scenario}:{VERSION}'
@@ -130,7 +131,7 @@ def _reset(ctx, args, *, browser=False):
         try:
             owner = ctx.db.get(User, row.synthetic_id)
             if not owner or not owner.is_synthetic:
-                raise ValueError('Synthetic account is unavailable; reset refused.')
+                raise PublicValidationError('Synthetic account is unavailable; reset refused.')
             delete_financial_data(ctx.db, owner.id)
             ctx.db.query(TaxSettings).filter_by(user_id=owner.id).delete(synchronize_session=False)
             ctx.db.expire_all()

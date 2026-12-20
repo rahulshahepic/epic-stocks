@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from . import admin_journal
 from .settings import RuleConflict, add_redirect_rule, invalidate, rule_state, set_mcp_enabled
+from scaffold.errors import PublicValidationError
 
 
 @dataclass(frozen=True)
@@ -21,7 +22,7 @@ class Actor:
     client_name: str | None = None
 
 
-class NotFound(LookupError, ValueError):
+class NotFound(LookupError, PublicValidationError):
     """Missing row. Also a ValueError, so a tool argument naming nothing is a
     tool error rather than a 500."""
 
@@ -61,7 +62,7 @@ def set_report_status(db: Session, actor: Actor, report_id: int, status: str):
     from scaffold.models import UserReport
 
     if status not in ("new", "resolved"):
-        raise ValueError("Invalid status")
+        raise PublicValidationError("Invalid status")
     entry = db.get(UserReport, report_id)
     if entry is None:
         raise NotFound("Report not found")
@@ -171,7 +172,7 @@ def _note(value) -> str | None:
     if value is None:
         return None
     if not isinstance(value, str):
-        raise ValueError("note must be text")
+        raise PublicValidationError("note must be text")
     text = "".join(c for c in value if c.isprintable()).strip()
     return text[:MAX_NOTE_LEN] or None
 
@@ -186,19 +187,19 @@ def set_errors_resolved(db: Session, actor: Actor, *, error_ids: list[int] | Non
     from scaffold.models import ErrorLog
 
     if (error_ids is None) == (through_id is None):
-        raise ValueError("Give either error_ids or through_id")
+        raise PublicValidationError("Give either error_ids or through_id")
     note = _note(note)
     q = db.query(ErrorLog)
     if error_ids is not None:
         if not error_ids or len(error_ids) > MAX_BATCH:
-            raise ValueError(f"error_ids takes 1 to {MAX_BATCH} ids")
+            raise PublicValidationError(f"error_ids takes 1 to {MAX_BATCH} ids")
         rows = q.filter(ErrorLog.id.in_(error_ids)).all()
         missing = sorted(set(error_ids) - {r.id for r in rows})
         if missing:
             raise NotFound(f"No application error with id {missing[0]}")
     else:
         if not resolved:
-            raise ValueError("Reopen errors by id")
+            raise PublicValidationError("Reopen errors by id")
         rows = q.filter(ErrorLog.id <= through_id, ErrorLog.resolved_at.is_(None)).all()
     rows = [r for r in rows if (r.resolved_at is None) == resolved]
     ids = sorted(r.id for r in rows)
@@ -229,7 +230,7 @@ def prune_connector_tables(db: Session, actor: Actor) -> dict:
 def _user_by_email(db: Session, email) -> "object":
     from scaffold.models import User
     if not isinstance(email, str) or "@" not in email or len(email) > 254:
-        raise ValueError("account_email must be an email address")
+        raise PublicValidationError("account_email must be an email address")
     user = db.query(User).filter(User.email == email.strip().lower()).first()
     if user is None:
         raise NotFound("No account with that email")
@@ -242,11 +243,17 @@ def block_email(db: Session, actor: Actor, email: str, reason: str | None):
 
     email = (email or "").strip().lower() if isinstance(email, str) else ""
     if not email:
-        raise ValueError("Email required")
+        raise PublicValidationError("Email required")
+    if len(email) > 254:
+        # The same per-field limit the MCP schemas declare (maxLength 254),
+        # enforced here so the browser path — which reaches this service
+        # without schema validation — cannot hand the journal or the
+        # blocklist an unbounded address.
+        raise PublicValidationError("Email must be 254 characters or fewer")
     if email in get_admin_emails():
-        raise ValueError("An admin's email cannot be blocked")
+        raise PublicValidationError("An admin's email cannot be blocked")
     if db.query(BlockedEmail).filter(BlockedEmail.email == email).first():
-        raise ValueError("Email already blocked")
+        raise PublicValidationError("Email already blocked")
 
     def change():
         entry = BlockedEmail(email=email, reason=reason)
@@ -279,7 +286,7 @@ def block_sending(db: Session, actor: Actor, user_id: int, reason: str | None):
     if user is None:
         raise NotFound("User not found")
     if db.query(InviteSendingBlock).filter(InviteSendingBlock.user_id == user_id).first():
-        raise ValueError("User is already blocked from sending")
+        raise PublicValidationError("User is already blocked from sending")
     reason = _note(reason) or ""
 
     def change():

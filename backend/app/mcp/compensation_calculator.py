@@ -9,6 +9,7 @@ from app.routers import grants, loans, prices, sales
 from app.tax_settings import tax_settings_or_defaults
 from schemas import GrantOut, LoanOut, LoanPaymentOut, PriceOut, SaleOut
 from scaffold.oauth.scopes import COMP_READ, EQUITY_READ
+from scaffold.errors import PublicValidationError
 
 from .accounts import ACCOUNT_PROPERTY, resolve_account
 from .tools import Tool, ToolContext, object_schema, register
@@ -65,15 +66,15 @@ _OUTPUT = object_schema({
 
 def _snapshot(ctx: ToolContext, args: dict):
     if args.keys() - _INPUT["properties"].keys():
-        raise ValueError("Unknown compensation calculator argument")
+        raise PublicValidationError("Unknown compensation calculator argument")
     year = args.get("year")
     if "year" in args and (type(year) is not int or not 1900 <= year <= 9999):
-        raise ValueError("year must be an integer from 1900 through 9999")
+        raise PublicValidationError("year must be an integer from 1900 through 9999")
     offer = args.get("offer_annual_pretax")
     if "offer_annual_pretax" in args and (type(offer) not in (int, float) or not 0 <= offer <= 1e9):
-        raise ValueError("offer_annual_pretax must be between 0 and 1 billion dollars")
+        raise PublicValidationError("offer_annual_pretax must be between 0 and 1 billion dollars")
     if "deduct_interest" in args and type(args["deduct_interest"]) is not bool:
-        raise ValueError("deduct_interest must be true or false")
+        raise PublicValidationError("deduct_interest must be true or false")
     owner = resolve_account(ctx.user, args.get("account"), ctx.db)
     exit_date = args.get("exit_date", (owner.retirement_params or {}).get("retirementDate") or None)
     if exit_date is not None:
@@ -81,7 +82,7 @@ def _snapshot(ctx: ToolContext, args: dict):
             if date.fromisoformat(exit_date).isoformat() != exit_date:
                 raise ValueError
         except (TypeError, ValueError):
-            raise ValueError("exit_date must be YYYY-MM-DD or null") from None
+            raise PublicValidationError("exit_date must be YYYY-MM-DD or null") from None
 
     settings = tax_settings_or_defaults(owner, ctx.db)
     ordinary = settings.federal_income_rate + settings.state_income_rate
@@ -107,7 +108,7 @@ def _snapshot(ctx: ToolContext, args: dict):
         )
         rows = json.loads(completed.stdout)
     except (OSError, subprocess.SubprocessError, ValueError):
-        raise ValueError("The compensation calculator is temporarily unavailable.") from None
+        raise PublicValidationError("The compensation calculator is temporarily unavailable.") from None
 
     for row in rows:
         del row["yearBonuses"]

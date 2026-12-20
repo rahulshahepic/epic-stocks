@@ -23,6 +23,7 @@ from scaffold import crypto
 from scaffold.auth import get_admin_emails
 from scaffold.models import SensitiveReport, SensitiveReportDocument
 from scaffold.oauth import admin_journal
+from scaffold.errors import PublicValidationError
 
 RETENTION_DAYS = 30
 MAX_FILE_BYTES = 5 * 1024 * 1024
@@ -114,14 +115,14 @@ def validate_documents(documents):
         name = re.sub(r"[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]", "", name)
         ext = PurePosixPath(name.lower()).suffix
         if not name or name.startswith(".") or len(name) > 200 or ext not in MIME:
-            raise ValueError("Choose a PDF, CSV, Excel workbook or JSON import file")
+            raise PublicValidationError("Choose a PDF, CSV, Excel workbook or JSON import file")
         try:
             raw = base64.b64decode(document.base64, validate=True)
         except (binascii.Error, ValueError):
-            raise ValueError("An attachment could not be read") from None
+            raise PublicValidationError("An attachment could not be read") from None
         total += len(raw)
         if not raw or len(raw) > MAX_FILE_BYTES or total > MAX_TOTAL_BYTES:
-            raise ValueError("Attachments must be at most 5 MB each and 10 MB combined")
+            raise PublicValidationError("Attachments must be at most 5 MB each and 10 MB combined")
         valid = False
         if ext == ".pdf":
             valid = raw[:1024].lstrip().startswith(b"%PDF-")
@@ -143,7 +144,7 @@ def validate_documents(documents):
             except UnicodeError:
                 pass
         if not valid:
-            raise ValueError("An attachment does not match its import file type")
+            raise PublicValidationError("An attachment does not match its import file type")
         checked.append(({"name": name, "mime_type": MIME[ext], "size": len(raw),
                          "sha256": hashlib.sha256(raw).hexdigest()}, raw))
     return checked

@@ -15,6 +15,7 @@ import math
 
 from scaffold.models import Grant, Loan, Price, Sale
 from scaffold.oauth.scopes import COMP_READ, EQUITY_READ
+from scaffold.errors import PublicValidationError
 from .accounts import ACCOUNT_PROPERTY, resolve_account
 from .tools import Tool, ToolContext, object_schema, register
 from services.price_state import price_metadata
@@ -28,7 +29,7 @@ DEFAULT_EVENT_LIMIT = 500
 # ── argument handling ───────────────────────────────────────────────────────
 #
 # Arguments arrive from a language model, so every one of them is untrusted and
-# possibly the wrong type. A bad argument raises ValueError, which the transport
+# possibly the wrong type. A bad argument raises PublicValidationError, which the transport
 # reports as a failed tool call the model can read and correct — never as an
 # exception, which would be a 500 and an error_logs row.
 
@@ -41,11 +42,11 @@ def _opt_date(args: dict, key: str) -> date | None:
     if raw in (None, ""):
         return None
     if not isinstance(raw, str):
-        raise ValueError(f"'{key}' must be a date string like 2027-03-31")
+        raise PublicValidationError(f"'{key}' must be a date string like 2027-03-31")
     try:
         return date.fromisoformat(raw.strip())
     except ValueError:
-        raise ValueError(f"'{raw}' is not a valid date — use YYYY-MM-DD") from None
+        raise PublicValidationError(f"'{raw}' is not a valid date — use YYYY-MM-DD") from None
 
 
 def _opt_int(args: dict, key: str) -> int | None:
@@ -53,11 +54,11 @@ def _opt_int(args: dict, key: str) -> int | None:
     if raw in (None, ""):
         return None
     if isinstance(raw, bool) or not isinstance(raw, (int, float, str)):
-        raise ValueError(f"'{key}' must be a whole number")
+        raise PublicValidationError(f"'{key}' must be a whole number")
     try:
         value = int(str(raw).strip())
     except ValueError:
-        raise ValueError(f"'{raw}' is not a whole number") from None
+        raise PublicValidationError(f"'{raw}' is not a whole number") from None
     return value
 
 
@@ -66,11 +67,11 @@ def _opt_float(args: dict, key: str) -> float | None:
     if raw in (None, ""):
         return None
     if isinstance(raw, bool) or not isinstance(raw, (int, float, str)):
-        raise ValueError(f"'{key}' must be a number")
+        raise PublicValidationError(f"'{key}' must be a number")
     try:
         return float(str(raw).strip())
     except ValueError:
-        raise ValueError(f"'{raw}' is not a number") from None
+        raise PublicValidationError(f"'{raw}' is not a number") from None
 
 
 def _flag(args: dict, key: str) -> bool:
@@ -155,12 +156,12 @@ def _list_events(ctx: ToolContext, args: dict):
     owner = _account(ctx, args)
     start, end = _opt_date(args, "from_date"), _opt_date(args, "to_date")
     if start and end and start > end:
-        raise ValueError("'from_date' is after 'to_date'")
+        raise PublicValidationError("'from_date' is after 'to_date'")
 
     kinds = args.get("event_types")
     if kinds is not None:
         if not isinstance(kinds, list) or not all(isinstance(k, str) for k in kinds):
-            raise ValueError("'event_types' must be a list of strings")
+            raise PublicValidationError("'event_types' must be a list of strings")
         kinds = {k.strip().lower() for k in kinds}
 
     limit = _opt_int(args, "limit") or DEFAULT_EVENT_LIMIT
@@ -461,21 +462,21 @@ def _estimate_sale(ctx: ToolContext, args: dict):
     owner = _account(ctx, args)
     price = _opt_float(args, "price_per_share")
     if price is None:
-        raise ValueError("'price_per_share' is required — the price to model the sale at")
+        raise PublicValidationError("'price_per_share' is required — the price to model the sale at")
     if price <= 0:
-        raise ValueError("'price_per_share' must be greater than zero")
+        raise PublicValidationError("'price_per_share' must be greater than zero")
 
     shares = _opt_int(args, "shares")
     target = _opt_float(args, "target_net_cash")
     if shares is None and target is None:
-        raise ValueError(
+        raise PublicValidationError(
             "Give either 'shares' (how many to sell) or 'target_net_cash' "
             "(how much cash is needed after tax)"
         )
     if shares is not None and target is not None:
-        raise ValueError("Give 'shares' or 'target_net_cash', not both")
+        raise PublicValidationError("Give 'shares' or 'target_net_cash', not both")
     if shares is not None and shares <= 0:
-        raise ValueError("'shares' must be greater than zero")
+        raise PublicValidationError("'shares' must be greater than zero")
 
     sale_date = _opt_date(args, "sale_date")
     niit_filing_status = args.get("niit_filing_status") or None
@@ -486,7 +487,7 @@ def _estimate_sale(ctx: ToolContext, args: dict):
     if niit_filing_status is not None and (
         not isinstance(niit_filing_status, str) or niit_filing_status not in allowed_statuses
     ):
-        raise ValueError(
+        raise PublicValidationError(
             "'niit_filing_status' must be single, married_filing_jointly, "
             "married_filing_separately, head_of_household, or "
             "qualifying_surviving_spouse"
@@ -495,12 +496,12 @@ def _estimate_sale(ctx: ToolContext, args: dict):
     if niit_pre_sale_magi is not None and (
         not math.isfinite(niit_pre_sale_magi) or not 0 <= niit_pre_sale_magi <= 100_000_000
     ):
-        raise ValueError("'niit_pre_sale_magi' must be between zero and 100,000,000")
+        raise PublicValidationError("'niit_pre_sale_magi' must be between zero and 100,000,000")
     loan_id = _opt_int(args, "loan_id")
     if loan_id is not None and not ctx.db.query(Loan).filter(
         Loan.id == loan_id, Loan.user_id == owner.id,
     ).first():
-        raise ValueError(f"Loan {loan_id} was not found for this account")
+        raise PublicValidationError(f"Loan {loan_id} was not found for this account")
     return estimate_sale(
         price_per_share=price,
         target_net_cash=target,
@@ -569,12 +570,12 @@ def _get_tax_breakdown(ctx: ToolContext, args: dict):
     owner = _account(ctx, args)
     sale_id = _opt_int(args, "sale_id")
     if sale_id is None:
-        raise ValueError("'sale_id' is required — get it from list_sales")
+        raise PublicValidationError("'sale_id' is required — get it from list_sales")
     try:
         return get_sale_tax(sale_id, owner, ctx.db)
     except HTTPException as exc:
         # A missing sale is the model citing a stale id, not a server fault.
-        raise ValueError(f"No sale with id {sale_id} on this account") from exc
+        raise PublicValidationError(f"No sale with id {sale_id} on this account") from exc
 
 
 register(Tool(
@@ -664,7 +665,7 @@ for _term, _entry in _PLAIN_TERMS.items():
 def _explain(ctx: ToolContext, args: dict):
     topic = args.get("topic")
     if not isinstance(topic, str) or topic.strip().lower() not in _TOPICS:
-        raise ValueError(
+        raise PublicValidationError(
             f"Unknown topic. Choose one of: {', '.join(sorted(_TOPICS))}"
         )
     topic = topic.strip().lower()

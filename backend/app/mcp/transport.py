@@ -30,6 +30,7 @@ from scaffold.oauth.scopes import ADMIN_OPERATE, ADMIN_SCOPES
 from scaffold.auth import get_admin_emails
 from scaffold.oauth.resource import Connector, require_connector
 from scaffold.oauth.settings import mcp_enabled
+from scaffold.errors import PublicValidationError
 from scaffold.rate_limit import check_rate_shared
 from . import admin_tools, admin_operations, comp_tools, equity_tools, import_tools, read_tools, ui_tools, retirement_tools, test_account_tools  # noqa: F401
 from . import compensation_calculator, staging_review_tools  # noqa: F401
@@ -399,10 +400,19 @@ def _call_tool(params: dict, request_id: Any, ctx: ToolContext, *, admin: bool =
                 if status:
                     result["_meta"]["epic-stocks/account-context"] = status
         answer = _result(request_id, result)
-    except ValueError as exc:
-        # A bad argument is a finding the model can act on, not a crash.
+    except PublicValidationError as exc:
+        # A bad argument is a finding the model can act on, not a crash. Only
+        # this explicit type may show its message: it is written for callers.
         audit.finish_tool_call(ctx.db, entry, audit.ERROR)
         return _tool_failure(request_id, str(exc))
+    except ValueError:
+        # A ValueError the tool did not raise deliberately — from a library,
+        # a parser, or result construction — is an unexpected failure. Its
+        # message was written for developers and may carry internals, so the
+        # caller gets the generic answer and the detail stays in the log.
+        audit.finish_tool_call(ctx.db, entry, audit.ERROR)
+        logger.exception("MCP tool %s raised an unexpected ValueError", name)
+        return _tool_failure(request_id, "The server could not complete that request")
     except Exception:
         audit.finish_tool_call(ctx.db, entry, audit.ERROR)
         raise

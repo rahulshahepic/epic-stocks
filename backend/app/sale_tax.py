@@ -28,7 +28,7 @@ differ depending on which endpoint is asked.
 import bisect
 from datetime import date, datetime
 
-from app.sales_engine import compute_sale_tax, build_lots_from_overrides
+from app.sales_engine import compute_sale_tax, resolve_manual_lots
 from scaffold.models import DEFAULT_SALE_LOT_ORDER
 
 
@@ -104,13 +104,21 @@ def compute_all_sale_taxes(
             flexible_payoff_enabled, loan_grant_by_id,
         )
         prebuilt = None
+        missing: list = []
         if spec.get("lot_overrides"):
-            prebuilt = build_lots_from_overrides(sorted_tl, spec["lot_overrides"], spec["date"])
+            # Resolved against the lots left after every earlier sale, never
+            # trusted from the stored payload (#1101).
+            prebuilt, missing = resolve_manual_lots(sorted_tl, spec["lot_overrides"], spec["date"])
         result = compute_sale_tax(
             sorted_tl,
             {"date": spec["date"], "shares": spec["shares"], "price_per_share": spec["price_per_share"]},
             spec["rates"], lot_order=lot_order, grant_year=gy, grant_type=gt, prebuilt_lots=prebuilt,
         )
+        result["manual_lot_shortfall"] = sum(m[3] for m in missing)
+        result["manual_lot_missing"] = [
+            {"vest_date": vest.isoformat(), "grant_year": gy, "grant_type": gt, "shares": count}
+            for vest, gy, gt, count in missing
+        ]
         actual = spec.get("actual_tax_paid")
         result["actual_tax_paid"] = actual if spec["date"] <= date.today() else None
         if result["actual_tax_paid"] is not None:

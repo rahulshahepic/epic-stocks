@@ -265,6 +265,8 @@ Set the default in **Settings → Stock, Tax & Loan Assumptions → Taxes → Ma
 
 For manual sales, allocate the displayed share count across the available lots. The editor excludes the sale being edited when checking availability. Changing the lots can change the share count required for a dollar target. Check the allocation total before saving. Loan repayments still follow the program’s payoff restrictions.
 
+A manual sale records *which* lots you chose, not a frozen copy of them. Its tax always uses each lot as it stands now: its real cost basis and holding period, and only the shares left after every earlier sale. Saving is refused if the lots don't add up to the sale's share count or no longer hold enough shares. If you later record an earlier sale, or change a grant or price, so that a chosen lot no longer holds enough shares, the missing shares are taxed like shares sold before vesting. The tax breakdown lists them as `manual_lot_shortfall` and `manual_lot_missing`. Edit the sale and choose the lots again.
+
 [Manual allocation and a zero payment (light)](../screenshots/sale-sizing-manual-light-mobile.png) · [Dark mode](../screenshots/sale-sizing-manual-dark-mobile.png)
 
 > **Tax note:** The IRS may require you to elect a consistent lot identification method at time of sale. Consult a tax advisor before changing this for large or tax-sensitive sales.

@@ -26,6 +26,12 @@ class DeployWorkflowTests(unittest.TestCase):
         cleanup_input = workflow["on"]["workflow_dispatch"]["inputs"]["remove_staging_redis_legacy"]
         self.assertEqual(cleanup_input["type"], "boolean")
         self.assertEqual(cleanup_input["default"], "false")
+        inputs = workflow["on"]["workflow_dispatch"]["inputs"]
+        self.assertEqual(inputs["remove_production_redis_legacy"]["type"], "boolean")
+        self.assertEqual(inputs["remove_production_redis_legacy"]["default"], "false")
+        for name in ("production_legacy_count", "production_legacy_bytes"):
+            self.assertEqual(inputs[name]["type"], "number")
+            self.assertEqual(inputs[name]["default"], "0")
         self.assertEqual(workflow["permissions"], {"contents": "read"})
 
         jobs = workflow["jobs"]
@@ -42,6 +48,8 @@ class DeployWorkflowTests(unittest.TestCase):
             "${{ !cancelled() && needs.caddy-validate.result == 'success' && "
             "(github.event_name != 'workflow_dispatch' || !inputs.remove_staging_redis_legacy || "
             "github.ref == 'refs/heads/staging') && "
+            "(github.event_name != 'workflow_dispatch' || !inputs.remove_production_redis_legacy || "
+            "(github.ref == 'refs/heads/main' && github.actor == 'rahulshahepic')) && "
             "(needs.test-deploy-commit.result == 'success' || "
             "(needs.test-deploy-commit.result == 'skipped' && "
             "needs.staging-evidence.result == 'success' && "
@@ -51,6 +59,35 @@ class DeployWorkflowTests(unittest.TestCase):
             jobs["deploy"]["environment"],
             "${{ github.ref_name == 'main' && 'production' || 'staging' }}",
         )
+
+    def test_production_legacy_selection_requires_manual_main_owner_opt_in(self):
+        import os
+        import subprocess
+        step = read_workflow("deploy.yml")["jobs"]["deploy"]["steps"][0]
+        script = step["with"]["script"]
+        selection = script[script.index("legacy_args=()"):script.index("# Serialize changes to this checkout")]
+        self.assertEqual(step["with"]["envs"], "APPROVED_LEGACY_COUNT,APPROVED_LEGACY_BYTES")
+        from itertools import product
+        for event, branch, actor, staging, production in product(
+            ("push", "workflow_dispatch"), ("staging", "main"), ("rahulshahepic", "collaborator"),
+            ("false", "true"), ("false", "true"),
+        ):
+            with self.subTest(event=event, branch=branch, actor=actor, staging=staging, production=production):
+                replacements = {"github.event_name": event, "github.ref": "refs/heads/" + branch,
+                                "github.actor": actor, "inputs.remove_staging_redis_legacy": staging,
+                                "inputs.remove_production_redis_legacy": production}
+                selected = selection
+                for key, value in replacements.items():
+                    selected = selected.replace("${{ " + key + " }}", value)
+                result = subprocess.run(["bash", "-eu", "-c", selected + '\nprintf "%s\\n" "${legacy_args[@]}"'],
+                                        env=dict(os.environ, APPROVED_LEGACY_COUNT="12", APPROVED_LEGACY_BYTES="34"),
+                                        capture_output=True, text=True, check=True)
+                expected = []
+                if branch == "staging" and staging == "true":
+                    expected = ["--remove-staging-legacy"]
+                elif event == "workflow_dispatch" and branch == "main" and actor == "rahulshahepic" and production == "true":
+                    expected = ["--remove-production-legacy", "12", "34"]
+                self.assertEqual(result.stdout.split(), expected)
 
     def test_reused_jobs_test_the_caller_checkout_and_keep_the_pr_check(self):
         workflow = read_workflow("test.yml")

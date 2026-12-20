@@ -114,6 +114,92 @@ class RedisCleanupTest(unittest.TestCase):
                                             staging_legacy=True)["state"], "verified")
         self.assertNotIn(CACHE, self.local)
 
+    def test_production_cleanup_requires_exact_approved_inventory_and_environment(self):
+        self.set_ephemeral()
+        (self.root / "volumes" / CACHE / "_data" / "dump.rdb").write_bytes(b"synthetic")
+        with self.assertRaises(cleanup.AuditError):
+            cleanup.assess(self.pending, "staging", "f" * 40, production_legacy=(1, 9))
+        result = cleanup.assess(self.pending, "production", "f" * 40, production_legacy=(1, 8))
+        self.assertEqual(result["state"], "attention_required")
+        self.assertEqual(result["cleanup_failures"], 1)
+        self.assertIn(CACHE, self.local)
+        result = cleanup.assess(self.pending, "production", "f" * 40, production_legacy=(1, 9))
+        self.assertEqual(result["state"], "verified")
+        self.assertEqual(result["unattributed_legacy_candidate_volumes"], 0)
+        self.assertEqual([c for c in self.calls if c[:2] == ("volume", "rm")], [("volume", "rm", CACHE)])
+        self.assertTrue({ORPHAN, OTHER, ATTACHED, "pg_data", "caddy_appdata"} <= self.local)
+
+    def test_production_cleanup_preflights_entire_batch_before_removal(self):
+        self.set_ephemeral()
+        for name in (CACHE, ORPHAN):
+            (self.root / "volumes" / name / "_data" / "dump.rdb").write_bytes(b"synthetic")
+        (self.root / "volumes" / ORPHAN / "_data" / "unrelated").write_bytes(b"keep")
+        result = cleanup.assess(self.pending, "production", "f" * 40, production_legacy=(2, 18))
+        self.assertEqual(result["state"], "attention_required")
+        self.assertEqual(result["cleanup_failures"], 1)
+        self.assertFalse(any(c[:2] == ("volume", "rm") for c in self.calls))
+        self.assertTrue({CACHE, ORPHAN} <= self.local)
+
+    def test_production_cleanup_refuses_uninspectable_inventory_and_unsafe_runtime(self):
+        self.set_ephemeral()
+        (self.root / "volumes" / CACHE / "_data" / "dump.rdb").write_bytes(b"synthetic")
+        (self.root / "volumes" / ORPHAN / "_data").rmdir()
+        result = cleanup.assess(self.pending, "production", "f" * 40, production_legacy=(1, 9))
+        self.assertEqual(result["state"], "attention_required")
+        self.assertEqual(result["uninspectable_volumes"], 1)
+        self.assertFalse(any(c[:2] == ("volume", "rm") for c in self.calls))
+        self.live_config = "false"
+        cleanup.assess(self.pending, "production", "f" * 40, production_legacy=(1, 9))
+        self.assertFalse(any(c[:2] == ("volume", "rm") for c in self.calls))
+
+    def test_default_production_and_modified_candidate_never_remove_legacy(self):
+        self.set_ephemeral()
+        snapshot = self.root / "volumes" / CACHE / "_data" / "dump.rdb"
+        snapshot.write_bytes(b"synthetic")
+        result = cleanup.assess(self.pending, "production", "f" * 40)
+        self.assertEqual(result["state"], "attention_required")
+        self.assertIn(CACHE, self.local)
+        identity = cleanup.production_snapshot_identity
+        def changed_identity(name, directory):
+            result = identity(name, directory)
+            snapshot.write_bytes(b"changed snapshot")
+            return result
+        with patch.object(cleanup, "production_snapshot_identity", side_effect=changed_identity):
+            result = cleanup.assess(self.pending, "production", "f" * 40, production_legacy=(1, 9))
+        self.assertEqual(result["state"], "attention_required")
+        self.assertIn(CACHE, self.local)
+        self.assertFalse(any(c[:2] == ("volume", "rm") for c in self.calls))
+
+    def test_production_cleanup_rejects_application_labeled_volume(self):
+        self.set_ephemeral()
+        (self.root / "volumes" / CACHE / "_data" / "dump.rdb").write_bytes(b"synthetic")
+        def docker_with_label(*args):
+            output = self.fake_docker(*args)
+            if args[:2] == ("volume", "inspect"):
+                data = json.loads(output)
+                data[0]["Labels"] = {"com.docker.compose.project": "another-app"}
+                return json.dumps(data)
+            return output
+        with patch.object(cleanup, "docker", side_effect=docker_with_label):
+            result = cleanup.assess(self.pending, "production", "f" * 40, production_legacy=(1, 9))
+        self.assertEqual(result["state"], "attention_required")
+        self.assertIn(CACHE, self.local)
+        self.assertFalse(any(c[:2] == ("volume", "rm") for c in self.calls))
+
+    def test_production_cleanup_cli_refuses_wrong_environment_and_fails_incomplete_run(self):
+        self.set_ephemeral()
+        (self.root / "volumes" / CACHE / "_data" / "dump.rdb").write_bytes(b"synthetic")
+        status = self.root / "redis-cache.json"
+        args = ["cleanup", "verify", str(self.pending), "--environment", "production", "--commit", "f" * 40,
+                "--remove-production-legacy", "1", "8"]
+        with patch.object(cleanup, "STATUS", status), patch("sys.argv", args), patch("builtins.print"):
+            self.assertEqual(cleanup.main(), 1)
+        self.assertEqual(json.loads(status.read_text())["state"], "attention_required")
+        args[4] = "staging"
+        with patch("sys.argv", args), self.assertRaises(SystemExit), patch("sys.stderr"):
+            cleanup.main()
+        self.assertIn(CACHE, self.local)
+
     def test_zero_candidate_inventory_verifies_and_is_idempotent(self):
         cleanup.capture(self.pending)
         self.set_ephemeral()

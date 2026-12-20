@@ -7,6 +7,7 @@ from contextlib import contextmanager
 from datetime import timedelta
 
 from scaffold import reviewers, staging_review, test_users
+from scaffold.errors import PublicValidationError
 from scaffold.models import InternalTestAccount, MCPTestAccount, ReviewerAccount, User
 from scaffold.oauth import admin_actions
 from scaffold.synthetic_accounts import RETENTION_DAYS, account_lock, synthetic_key
@@ -22,13 +23,13 @@ SECTIONS = ("grants", "loans", "prices", "sales", "loan_payments", "interest_che
 
 def _model(kind):
     if not isinstance(kind, str) or kind not in MODELS:
-        raise ValueError("Choose a registered fictional fixture kind.")
+        raise PublicValidationError("Choose a registered fictional fixture kind.")
     return MODELS[kind]
 
 
 def _int(value, name, minimum=1, maximum=2147483647):
     if type(value) is not int or not minimum <= value <= maximum:
-        raise ValueError(f"Invalid {name}.")
+        raise PublicValidationError(f"Invalid {name}.")
     return value
 
 
@@ -70,7 +71,7 @@ def _response():
 def list_fixtures(ctx, args):
     staging_review._live_grant(ctx.db, ctx.connector.grant.id)
     if set(args) - {"kind", "after_id", "limit"}:
-        raise ValueError("Unexpected fixture list parameters.")
+        raise PublicValidationError("Unexpected fixture list parameters.")
     kind = args.get("kind")
     model = _model(kind)
     after = _int(args.get("after_id", 0), "after_id", minimum=0)
@@ -88,9 +89,9 @@ def _target(ctx, args):
     row = ctx.db.get(model, ident, populate_existing=True)
     user = _user_for(ctx.db, kind, row)
     if not user or not _receipt(kind, row)["active"]:
-        raise ValueError("Active fictional fixture not found.")
+        raise PublicValidationError("Active fictional fixture not found.")
     if args.get("generation") != row.generation:
-        raise ValueError("Fixture generation changed; list fixtures again.")
+        raise PublicValidationError("Fixture generation changed; list fixtures again.")
     lock_id = row.user_id if kind == "workspace" else user.id
     return kind, row, user, lock_id
 
@@ -104,7 +105,7 @@ def _locked_fixture(ctx, args, *, shared):
         grant, actor = staging_review._live_grant(ctx.db, ctx.connector.grant.id)
         kind, row, user, current_lock = _target(ctx, args)
         if current_lock != lock_id or user.id != uid:
-            raise ValueError("Fixture changed; list fixtures again.")
+            raise PublicValidationError("Fixture changed; list fixtures again.")
         yield grant, actor, _receipt(kind, row), uid
 
 
@@ -115,7 +116,7 @@ def _financial_context(ctx, uid):
         try:
             ctx.active_user = ctx.db.get(User, uid, populate_existing=True)
             if not ctx.active_user or not ctx.active_user.is_synthetic:
-                raise ValueError("Fictional fixture unavailable.")
+                raise PublicValidationError("Fictional fixture unavailable.")
             yield
         finally:
             ctx.active_user = previous
@@ -126,10 +127,10 @@ def read_records(ctx, args):
     from app.mcp import read_tools
     from scaffold.models import LoanPayment
     if set(args) - {"kind", "fixture_id", "generation", "section"}:
-        raise ValueError("Unexpected fixture read parameters.")
+        raise PublicValidationError("Unexpected fixture read parameters.")
     section = args.get("section")
     if not isinstance(section, str) or section not in SECTIONS:
-        raise ValueError("Choose a supported equity record section.")
+        raise PublicValidationError("Choose a supported equity record section.")
     # Fixed functions only. Never dispatch an arbitrary tool as this account.
     readers = {
         "grants": read_tools._list_grants, "loans": read_tools._list_loans,
@@ -146,7 +147,7 @@ def read_records(ctx, args):
 def change_records(ctx, args):
     from app.mcp.equity_tools import _apply
     if set(args) - {"kind", "fixture_id", "generation", "changes", "confirm"}:
-        raise ValueError("Unexpected fixture change parameters.")
+        raise PublicValidationError("Unexpected fixture change parameters.")
     with _locked_fixture(ctx, args, shared=False) as (grant, actor, receipt, uid):
         def apply():
             with _financial_context(ctx, uid):

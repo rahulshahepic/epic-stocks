@@ -358,9 +358,13 @@ def test_admins_share_workspace_and_restore_only_selected_records(stage, db_sess
     assert call(stage, editor, "admin_list_staging_fixtures", kind="workspace",
                 after_id=page["next_after_id"])["fixtures"]
     assert call(stage, ordinary_admin, "admin_read_staging_fixture", **ref, section="prices").get("isError")
-    assert call(stage, editor, "admin_read_staging_fixture", **{**ref, "generation": "stale"},
-                section="prices").get("isError")
-    assert call(stage, editor, "admin_read_staging_fixture", **ref, section="secret").get("isError")
+    stale = call(stage, editor, "admin_read_staging_fixture", **{**ref, "generation": "stale"},
+                 section="prices")
+    assert stale["isError"]
+    assert stale["content"][0]["text"] == "Fixture generation changed; list fixtures again."
+    invalid_section = call(stage, editor, "admin_read_staging_fixture", **ref, section="secret")
+    assert invalid_section["isError"]
+    assert invalid_section["content"][0]["text"] == "Choose a supported equity record section."
     records = call(stage, editor, "admin_read_staging_fixture", **ref, section="prices")["prices"]
     added = next(p for p in records if p["effective_date"] == date)
     changes = [{"kind": "price", "action": "delete", "id": added["id"], "version": added["version"]}]

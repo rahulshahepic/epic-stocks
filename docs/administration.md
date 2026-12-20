@@ -201,10 +201,10 @@ Call `admin_read_errors` with those arguments. For a legacy tool name in the det
 | Grouped tool | Permission | Operation selectors |
 | --- | --- | --- |
 | `admin_read_infrastructure` | `admin:read` | `system_metrics`, `host_diagnostics`, `scheduler_history`, `deploy_runs`, `edge_summary` |
-| `admin_read_errors` | `admin:read` | `recent_errors`, `error_stack` |
-| `admin_read_ai_connections` | `admin:read` | `ai_connections`, `ai_usage`, `list_connections` |
+| `admin_read_errors` | `admin:read` | `recent_errors`, `error_stack`, `user_reports` |
+| `admin_read_ai_connections` | `admin:read` | `ai_connections`, `ai_usage`, `list_connections`, `get_request` |
 | `admin_read_adoption` | `admin:read` | `product_usage`, `onboarding_funnel` |
-| `admin_read_email_announcements` | `admin:read` | `get_email_announcement`, `list_email_announcements` |
+| `admin_read_email_announcements` | `admin:read` | `get_email_announcement`, `list_email_announcements`, `email_sender` |
 | `admin_list_fictional_accounts` | `admin:read` | `list_reviewers`, `list_test_users` |
 | `admin_triage` | `admin:write` | `resolve_errors`, `set_report_status`, `dismiss_refused_redirect` |
 | `admin_connector_housekeeping` | `admin:write` | `prune_connector_tables`, `recompute_account` |

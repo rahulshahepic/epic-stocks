@@ -15,7 +15,7 @@ from tests.test_oauth_server import code_from, pkce_pair
 
 
 ADMIN_TOOLS = {
-    "admin_email_sender", "admin_deployment_status", "admin_user_reports", "admin_audit_log", "admin_get_request",
+    "admin_deployment_status", "admin_audit_log",
     "admin_read_infrastructure", "admin_read_errors", "admin_read_ai_connections", "admin_read_adoption",
     "admin_read_email_announcements", "admin_list_fictional_accounts",
 }
@@ -199,6 +199,36 @@ def test_admin_tools_redact_exception_content_and_report_utc_context(client, db_
             "name": "admin_deployment_status", "arguments": {},
         })
         assert json.loads(deployment["content"][0]["text"])["scheduler"]["environment"] == "staging"
+
+
+def test_compact_read_catalog_preserves_legacy_diagnostic_calls(client):
+    with patch.dict(os.environ, {"ADMIN_EMAIL": "admin@example.com"}):
+        register_user(client, "admin@example.com")
+        token = _connect_admin(client)["access_token"]
+        catalog = {t["name"]: t for t in _rpc(client, token, "tools/list")["tools"]}
+        assert "admin_get_request" not in catalog
+        assert "get_request" in catalog["admin_read_ai_connections"]["inputSchema"]["properties"]["operation"]["enum"]
+        for legacy, group, operation, parameters in (
+            ("admin_email_sender", "admin_read_email_announcements", "email_sender", {}),
+            ("admin_user_reports", "admin_read_errors", "user_reports", {"limit": 1}),
+        ):
+            assert legacy not in catalog
+            assert operation in catalog[group]["inputSchema"]["properties"]["operation"]["enum"]
+            assert catalog[group]["annotations"]["readOnlyHint"] is True
+            direct = _rpc(client, token, "tools/call", {
+                "name": legacy, "arguments": parameters,
+            })
+            grouped = _rpc(client, token, "tools/call", {
+                "name": group, "arguments": {"operation": operation, "parameters": parameters},
+            })
+            assert not direct.get("isError")
+            assert not grouped.get("isError")
+            expected = json.loads(direct["content"][0]["text"])
+            actual = json.loads(grouped["content"][0]["text"])
+            # A fresh call reports its own collection time.
+            expected.pop("collected_at_utc", None)
+            actual.pop("collected_at_utc", None)
+            assert expected == actual
 
 
 def test_admin_access_revocation_hides_tools_and_denies_direct_calls(client):
@@ -597,6 +627,11 @@ def test_an_old_pending_request_stays_visible_behind_newer_history(client, db_se
         assert oldest in {r["id"] for r in call("admin_ai_connections")["pending_requests"]}
         followed = call("admin_get_request", {"request_id": oldest})
         assert followed["request"]["status"] == "pending" and followed["filed_by_this_connection"]
+        grouped = call("admin_read_ai_connections", {
+            "operation": "get_request", "parameters": {"request_id": oldest},
+        })
+        assert grouped["request"] == followed["request"]
+        assert grouped["filed_by_this_connection"] == followed["filed_by_this_connection"]
 
 
 def test_the_filing_connection_can_withdraw_its_request_and_nobody_else_can(client):

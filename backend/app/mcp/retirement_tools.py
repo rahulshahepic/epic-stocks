@@ -6,6 +6,7 @@ from .tools import Tool, ToolContext, object_schema, register
 from app.changes import RETIREMENT_PARAMS, apply_changes
 from app.retirement_simulation import run, run_comparison, MAX_SCENARIOS, MAX_PATHS
 from app.exit_price_scenarios import MIN_RATE, MAX_RATE, validate_annual_appreciation
+from scaffold.errors import PublicValidationError
 
 RETIREMENT_RESOURCE_VERSION = 10
 RETIREMENT_RESOURCE_URI = f"ui://epic-stocks/retirement-v{RETIREMENT_RESOURCE_VERSION}.html"
@@ -170,19 +171,19 @@ _COMPARISON_RESULT = object_schema({
 def _run(ctx: ToolContext, args: dict):
     owner = resolve_account(ctx.user, args.get("account"), ctx.db)
     if "overrides" in args and not isinstance(args["overrides"], dict):
-        raise ValueError("overrides must be an object")
+        raise PublicValidationError("overrides must be an object")
     if "recalculate_exit" in args and type(args["recalculate_exit"]) is not bool:
-        raise ValueError("recalculate_exit must be true or false")
+        raise PublicValidationError("recalculate_exit must be true or false")
     appreciation = _appreciation_args(args)
     if (args.get("recalculate_exit") or appreciation) and EQUITY_READ not in ctx.connector.scopes:
-        raise ValueError("Date-specific Epic exit projections require equity:read")
+        raise PublicValidationError("Date-specific Epic exit projections require equity:read")
     saved = owner.retirement_params or {}
     if not isinstance(saved, dict):
-        raise ValueError("Saved retirement settings are invalid")
+        raise PublicValidationError("Saved retirement settings are invalid")
     missing_exit = "epicExit" not in saved and "epicExit" not in (args.get("overrides") or {})
     mode_auto = (args.get("overrides") or {}).get("epicExitMode", saved.get("epicExitMode")) == "auto" and "epicExit" not in (args.get("overrides") or {})
     if mode_auto and EQUITY_READ not in ctx.connector.scopes and args.get("recalculate_exit") is not False:
-        raise ValueError("Automatic exit mode requires equity:read; supply an explicit epicExit or choose manual mode")
+        raise PublicValidationError("Automatic exit mode requires equity:read; supply an explicit epicExit or choose manual mode")
     implicit_exit = (missing_exit or mode_auto) and "recalculate_exit" not in args and EQUITY_READ in ctx.connector.scopes
     return {**run(owner, overrides=args.get("overrides"),
                   recalculate_exit=args.get("recalculate_exit", bool(appreciation) or implicit_exit),
@@ -198,7 +199,7 @@ RETIREMENT_CONFIRM_PROPERTY = {
 
 def apply_retirement_patch(owner, db, patch, confirm, *, show_account_breakdown=False):
     if confirm is not None and not isinstance(confirm, str):
-        raise ValueError("confirm is the token a preview returned")
+        raise PublicValidationError("confirm is the token a preview returned")
     result = apply_changes(
         owner, db, [{"kind": RETIREMENT_PARAMS, "action": "update", "values": patch}],
         confirm=confirm, retirement_only=True, show_account_breakdown=show_account_breakdown,
@@ -227,24 +228,24 @@ def _compare(ctx: ToolContext, args: dict):
     owner = resolve_account(ctx.user, args.get("account"), ctx.db)
     scenarios = args.get("scenarios")
     if not isinstance(scenarios, list) or not 2 <= len(scenarios) <= MAX_SCENARIOS:
-        raise ValueError("Provide 2 or 3 retirement scenarios")
+        raise PublicValidationError("Provide 2 or 3 retirement scenarios")
     names = set()
     scenarios_to_run = []
     for item in scenarios:
         if not isinstance(item, dict) or set(item) - {"name", "overrides", "recalculate_exit", "annual_appreciation"}:
-            raise ValueError("Each scenario needs a name and may supply overrides, recalculate_exit and annual_appreciation")
+            raise PublicValidationError("Each scenario needs a name and may supply overrides, recalculate_exit and annual_appreciation")
         name = item.get("name")
         if not isinstance(name, str) or not 1 <= len(name.strip()) <= 60 or name in names:
-            raise ValueError("Scenario names must be unique and 1-60 characters")
+            raise PublicValidationError("Scenario names must be unique and 1-60 characters")
         names.add(name)
         recalc = item.get("recalculate_exit", EQUITY_READ in ctx.connector.scopes)
         if type(recalc) is not bool:
-            raise ValueError("recalculate_exit must be true or false")
+            raise PublicValidationError("recalculate_exit must be true or false")
         if "overrides" in item and not isinstance(item["overrides"], dict):
-            raise ValueError("overrides must be an object")
+            raise PublicValidationError("overrides must be an object")
         appreciation = _appreciation_args(item)
         if (recalc or appreciation) and EQUITY_READ not in ctx.connector.scopes:
-            raise ValueError("Date-specific Epic exit projections require equity:read")
+            raise PublicValidationError("Date-specific Epic exit projections require equity:read")
         scenarios_to_run.append({
             "overrides": item.get("overrides"), "recalculate_exit": recalc, **appreciation,
         })
@@ -323,14 +324,14 @@ def _plan_life_events(ctx: ToolContext, args: dict):
     owner = resolve_account(ctx.user, args.get("account"), ctx.db)
     events = validate_planned_events(args.get("events"))
     if not events:
-        raise ValueError("Provide at least one planned event")
+        raise PublicValidationError("Provide at least one planned event")
     if "overrides" in args and not isinstance(args["overrides"], dict):
-        raise ValueError("overrides must be an object")
+        raise PublicValidationError("overrides must be an object")
     recalc = args.get("recalculate_exit", EQUITY_READ in ctx.connector.scopes)
     if type(recalc) is not bool:
-        raise ValueError("recalculate_exit must be true or false")
+        raise PublicValidationError("recalculate_exit must be true or false")
     if recalc and EQUITY_READ not in ctx.connector.scopes:
-        raise ValueError("Date-specific Epic exit projections require equity:read")
+        raise PublicValidationError("Date-specific Epic exit projections require equity:read")
     base = {**(args.get("overrides") or {}), "plannedEvents": []}
     before = run(owner, overrides=base, recalculate_exit=recalc)
     after = run(owner, overrides={**base, "plannedEvents": events}, recalculate_exit=recalc)

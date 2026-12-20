@@ -236,7 +236,11 @@ def test_provision_failure_rolls_back_before_audit(staging, db_session, monkeypa
     before = actual_snapshot(db_session)
     @contextmanager
     def broken_key(*args):
-        raise ValueError('key unavailable')
+        # The real synthetic_key refuses with a PublicValidationError; the
+        # double models that contract (#1105: only the explicit public type
+        # may show its message through tool dispatch).
+        from scaffold.errors import PublicValidationError
+        raise PublicValidationError('key unavailable')
         yield  # pragma: no cover
     monkeypatch.setattr(test_account_tools, 'synthetic_key', broken_key)
     assert 'key unavailable' in staging.error('setup_test_account', scenario='early')

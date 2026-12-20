@@ -22,9 +22,35 @@ describe('safeNext', () => {
     expect(safeNext('//evil.example.com/steal')).toBeNull()
   })
 
-  it('rejects a backslash, which some browsers normalise to a slash', () => {
-    expect(safeNext('/\\evil.example.com')).toBeNull()
+  it('rejects a leading backslash pair, which browsers read as an authority', () => {
     expect(safeNext('\\\\evil.example.com')).toBeNull()
+  })
+
+  it('returns the resolved destination, not the raw string', () => {
+    // Dot segments are normalised by resolution.
+    expect(safeNext('/a/../settings')).toBe('/settings')
+    // Encoded separators stay encoded: a same-origin path, not a redirect.
+    expect(safeNext('/%2f%2fevil.example.com')).toBe('/%2f%2fevil.example.com')
+  })
+
+  it('rejects a backslash the resolver reads as an authority separator', () => {
+    // Whether `/\host` is a path or an authority depends on the parser; the
+    // helper only ever navigates when the parser in use resolves the value
+    // to this origin, and this environment's parser resolves it off-origin.
+    expect(safeNext('/\\evil.example.com')).toBeNull()
+  })
+
+  it('rejects what URL normalisation smuggles past a string check', () => {
+    // Browsers strip tabs and newlines before parsing, turning each of
+    // these into a protocol-relative URL.
+    expect(safeNext('/\t//evil.example.com')).toBeNull()
+    expect(safeNext('/\n//evil.example.com')).toBeNull()
+    expect(safeNext('///evil.example.com')).toBeNull()
+  })
+
+  it('keeps the query and hash of a supported destination', () => {
+    expect(safeNext('/#annual-summary')).toBe('/#annual-summary')
+    expect(safeNext('/settings?next=https://evil.example.com')).toBe('/settings?next=https://evil.example.com')
   })
 
   it('rejects anything missing or empty', () => {

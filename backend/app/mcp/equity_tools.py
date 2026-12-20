@@ -7,6 +7,7 @@ save something other than what they saw.
 """
 from app.changes import KINDS, MAX_CHANGES, ChangeError, apply_changes
 from scaffold.oauth.scopes import EQUITY_READ, EQUITY_WRITE
+from scaffold.errors import PublicValidationError
 from app.tax_settings import tax_settings_or_defaults
 from .accounts import ACCOUNT_PROPERTY, resolve_account
 from .tools import Tool, ToolContext, object_schema, register
@@ -16,12 +17,12 @@ def _apply(ctx: ToolContext, args: dict):
     owner = resolve_account(ctx.user, args.get("account"), ctx.db)
     confirm = args.get("confirm")
     if confirm is not None and not isinstance(confirm, str):
-        raise ValueError("confirm is the token a preview returned")
+        raise PublicValidationError("confirm is the token a preview returned")
     try:
         result = apply_changes(owner, ctx.db, args.get("changes"), confirm=confirm)
     except ChangeError as exc:
         where = f" (change {exc.index + 1})" if exc.index is not None else ""
-        raise ValueError(f"{exc}{where}") from None
+        raise PublicValidationError(f"{exc}{where}") from None
     if not result["applied"]:
         result["next_step"] = ("Nothing is saved yet. Walk the person through each change in plain "
                                "words; once they say yes, call apply_changes again with the same "
@@ -79,7 +80,7 @@ def _set_investment_interest_method(ctx: ToolContext, args: dict):
     owner = resolve_account(ctx.user, args.get("account"), ctx.db)
     method = args.get("method")
     if method not in ("accrual", "cash"):
-        raise ValueError("method must be accrual or cash")
+        raise PublicValidationError("method must be accrual or cash")
     _save_tax_settings(owner, ctx.db, TaxSettingsUpdate(investment_interest_method=method))
     return {"method": method}
 

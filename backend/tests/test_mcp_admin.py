@@ -225,9 +225,11 @@ def test_compact_read_catalog_preserves_legacy_diagnostic_calls(client):
             assert not grouped.get("isError")
             expected = json.loads(direct["content"][0]["text"])
             actual = json.loads(grouped["content"][0]["text"])
-            # A fresh call reports its own collection time.
-            expected.pop("collected_at_utc", None)
-            actual.pop("collected_at_utc", None)
+            if operation == "user_reports":
+                # Report collection and checking are timestamped per call.
+                for timestamp in ("collected_at_utc", "checked_at_utc"):
+                    datetime.fromisoformat(expected.pop(timestamp))
+                    datetime.fromisoformat(actual.pop(timestamp))
             assert expected == actual
 
 

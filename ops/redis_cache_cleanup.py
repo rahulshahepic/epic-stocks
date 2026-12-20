@@ -92,11 +92,25 @@ def snapshot_size(directory):
 
 def inventory():
     """Inventory detached anonymous local volumes without exposing identifiers."""
-    raw = docker("volume", "ls", "--quiet", "--filter", "dangling=true", "--filter", "driver=local")
+    try:
+        raw = docker("volume", "ls", "--quiet", "--filter", "dangling=true", "--filter", "driver=local")
+    except AuditError:
+        return {"inventory_failure": "volume_list_unavailable"}
     names = sorted({name for name in raw.splitlines() if ANONYMOUS.fullmatch(name)})
     if len(names) > MAX_VOLUMES:
-        raise AuditError("Detached volume inventory bound exceeded")
-    root = Path(docker("info", "--format", "{{.DockerRootDir}}")).resolve(strict=True)
+        return {"inventory_failure": "volume_limit_exceeded"}
+    if not names:
+        return {"detached_anonymous_volumes_checked": 0, "unattributed_legacy_candidate_volumes": 0,
+                "unattributed_legacy_snapshot_bytes": 0, "uninspectable_volumes": 0}
+    try:
+        root = Path(docker("info", "--format", "{{.DockerRootDir}}"))
+        if not root.is_absolute():
+            return {"inventory_failure": "docker_root_unavailable"}
+        root = root.resolve(strict=True)
+        if not root.is_dir():
+            return {"inventory_failure": "docker_root_unavailable"}
+    except (AuditError, OSError, ValueError, RuntimeError):
+        return {"inventory_failure": "docker_root_unavailable"}
     count = size = unknown = 0
     for name in names:
         # Only inspect the conventional local Docker-managed path. Never
@@ -169,7 +183,8 @@ def assess(path, environment, commit):
               "removed_captured_cache_volumes": None, "cleanup_failures": None,
               "detached_anonymous_volumes_checked": None,
               "unattributed_legacy_candidate_volumes": None,
-              "unattributed_legacy_snapshot_bytes": None, "uninspectable_volumes": None}
+              "unattributed_legacy_snapshot_bytes": None, "uninspectable_volumes": None,
+              "inventory_failure": None}
     try:
         # Verify the running replacement before removing any old mount.
         _, result["active_data_tmpfs"] = redis_mounts()

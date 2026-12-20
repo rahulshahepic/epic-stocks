@@ -295,17 +295,31 @@ This recovers unexpected container exits while respecting an explicit operator s
 PostgreSQL data stays on `pg_data`; the proxy's maintenance files stay on the shared
 `caddy_appdata` volume defined in the infrastructure Compose file.
 
-Redis is a cache only: it holds decrypted timelines, so Compose starts it with
-`--save ""` and `--appendonly no` and it writes nothing to disk
-(`backend/tests/test_redis_cache_only.py` pins this). Hosts that ran Redis before
-this setting may still hold a plaintext snapshot on the anonymous volume the
-`redis:7-alpine` image mounts at `/data`. One-time cleanup on each host after
-the deploy that carries the setting:
+### Redis cache persistence verification
 
-```bash
-docker compose exec redis sh -c 'ls -la /data; rm -f /data/dump.rdb /data/appendonly.aof; rm -rf /data/appendonlydir'
-docker volume ls -qf dangling=true   # remove only Redis volumes you recognise
-```
+Redis is a cache only: it holds decrypted timelines. Compose disables RDB and
+AOF persistence and overrides the image's anonymous `/data` volume with tmpfs.
+The normal Deploy workflow records the previous Compose Redis service's
+anonymous local data volume before shutdown, then verifies the replacement's
+runtime Redis settings and tmpfs mount after the healthy site is restored. It
+removes only captured, detached cache volumes (never prunes Docker volumes or
+touches database/proxy mounts). The pending cache identities survive interrupted
+deployments; the next deploy retries them.
+
+The deployment records a bounded cleanup report in the existing read-only host
+diagnostics mount and in the Deploy log. The Admin MCP
+`admin_host_diagnostics.redis_cache_cleanup` field includes the exact build,
+time, active persistent-volume bytes (zero after the runtime mount/config checks),
+number of captured volumes removed, unattributed legacy snapshot candidate
+count and logical bytes, uninspectable volume count, and elapsed milliseconds.
+A missing or mismatched report is unavailable, never a verified zero. A
+historically detached anonymous volume has no reliable ownership; inventory
+recognizes standard Redis snapshot/AOF names using file metadata only, but
+never reads cache contents or removes an unattributed volume. A nonzero
+candidate count, failed cleanup, or uninspectable volume leaves the report
+`attention_required`; keep #1102 open if legacy cleanup cannot be verified.
+A runtime persistence or mount failure fails Deploy. This procedure verifies
+Docker persistence artifacts, not physical-media erasure or swap contents.
 
 **Step 3 — Health polling**
 

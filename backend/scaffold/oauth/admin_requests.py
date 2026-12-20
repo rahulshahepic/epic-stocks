@@ -26,6 +26,7 @@ from .models import AdminActionRequest, OAuthRedirectHost
 from .settings import (
     RuleConflict, add_redirect_rule, invalidate, normalize_rule, rule_state, set_rule_enabled,
 )
+from scaffold.errors import PublicValidationError
 
 logger = logging.getLogger(__name__)
 
@@ -188,7 +189,7 @@ def as_dict(row: AdminActionRequest) -> dict:
 def _int_arg(args: dict, name: str, hint: str) -> int:
     value = args.get(name)
     if isinstance(value, bool) or not isinstance(value, int) or value < 1:
-        raise ValueError(f"{name} must be an integer {hint}")
+        raise PublicValidationError(f"{name} must be an integer {hint}")
     return value
 
 
@@ -212,55 +213,55 @@ def _validate(db: Session, action: str, args: dict) -> dict:
         from scaffold.sensitive_reports import available_ids
         report_id = _int_arg(args, "report_id", "from admin_user_reports")
         if report_id not in available_ids(db, [report_id]):
-            raise ValueError("No sensitive material is available for this report")
+            raise PublicValidationError("No sensitive material is available for this report")
         return {"report_id": report_id}
     if action == RESUME_ONBOARDING:
         from scaffold.onboarding import paused
         if not paused(db):
-            raise ValueError("Onboarding measurement is not paused")
+            raise PublicValidationError("Onboarding measurement is not paused")
         return {}
     if action == ADD_RULE:
         label = _clean(args.get("label"), 60)
         if not label:
-            raise ValueError("label is required: the assistant's product name, e.g. Copilot")
+            raise PublicValidationError("label is required: the assistant's product name, e.g. Copilot")
         raw = args.get("pattern")
         if not isinstance(raw, str):
-            raise ValueError("pattern is required: the full callback URL, or a hostname")
+            raise PublicValidationError("pattern is required: the full callback URL, or a hostname")
         kind, pattern = normalize_rule(raw, args.get("match_type"))
         if db.query(OAuthRedirectHost).filter(OAuthRedirectHost.pattern == pattern).first():
-            raise ValueError(f"{pattern} is already on the list; use admin_ai_connections to see "
+            raise PublicValidationError(f"{pattern} is already on the list; use admin_ai_connections to see "
                              "whether it is switched off")
         return {"label": label, "match_type": kind, "pattern": pattern}
     if action == ENABLE_RULE:
         rule = db.get(OAuthRedirectHost, _int_arg(args, "rule_id", "from admin_ai_connections"))
         if rule is None:
-            raise ValueError("No redirect rule with that id")
+            raise PublicValidationError("No redirect rule with that id")
         if rule.enabled:
-            raise ValueError("That rule is already on")
+            raise PublicValidationError("That rule is already on")
         return {"rule_id": rule.id, "label": rule.label, "pattern": rule.pattern,
                 "match_type": rule.match_type}
     if action == UNBLOCK_EMAIL:
         email = args.get("email")
         if not isinstance(email, str) or len(email) > 254:
-            raise ValueError("email must be the blocked address")
+            raise PublicValidationError("email must be the blocked address")
         entry = db.query(BlockedEmail).filter(BlockedEmail.email == email.strip().lower()).first()
         if entry is None:
-            raise ValueError("That address is not blocked")
+            raise PublicValidationError("That address is not blocked")
         return {"block_id": entry.id, "email": entry.email}
     if action in (UNBLOCK_SENDING, GRANT_CONTENT_ADMIN):
         user = admin_actions._user_by_email(db, args.get("account_email"))
         if action == UNBLOCK_SENDING:
             if not db.query(InviteSendingBlock).filter(InviteSendingBlock.user_id == user.id).first():
-                raise ValueError("That account is not blocked from sending")
+                raise PublicValidationError("That account is not blocked from sending")
         elif user.is_synthetic:
-            raise ValueError("Fictional accounts cannot receive administrative privileges")
+            raise PublicValidationError("Fictional accounts cannot receive administrative privileges")
         elif user.is_content_admin:
-            raise ValueError("That account is already a content admin")
+            raise PublicValidationError("That account is already a content admin")
         return {"user_id": user.id, "email": user.email}
     if action == END_MAINTENANCE:
         from scaffold.maintenance import is_maintenance_active
         if not is_maintenance_active():
-            raise ValueError("Maintenance mode is not on")
+            raise PublicValidationError("Maintenance mode is not on")
         return {}
     if action == SET_EMAIL_SENDER:
         from scaffold import email_settings
@@ -274,20 +275,20 @@ def _validate(db: Session, action: str, args: dict) -> dict:
 
         retry = args.get("retry", False)
         if not isinstance(retry, bool):
-            raise ValueError("retry must be true or false")
+            raise PublicValidationError("retry must be true or false")
         expected_round = args.get("expected_round", None if retry else 0)
         if isinstance(expected_round, bool) or not isinstance(expected_round, int) or expected_round < 0:
-            raise ValueError("expected_round must be the send_round shown in the preview")
+            raise PublicValidationError("expected_round must be the send_round shown in the preview")
         return approval_payload(db, _int_arg(args, "announcement_id", "from the draft preview"), retry, expected_round)
     if action == SET_FLEXIBLE_PAYOFF:
         active = args.get("active")
         if not isinstance(active, bool):
-            raise ValueError("active must be true or false")
+            raise PublicValidationError("active must be true or false")
         row = db.query(GrantProgramSettings).filter(GrantProgramSettings.id == 1).one_or_none()
         if bool(row.flexible_payoff_enabled if row else False) == active:
-            raise ValueError(f"Flexible loan payoff is already {'on' if active else 'off'}")
+            raise PublicValidationError(f"Flexible loan payoff is already {'on' if active else 'off'}")
         return {"active": active}
-    raise ValueError(f"Unknown action '{action}'")
+    raise PublicValidationError(f"Unknown action '{action}'")
 
 
 def file_request(db: Session, action: str, args: dict, *, reason, client_name: str | None,
@@ -296,7 +297,7 @@ def file_request(db: Session, action: str, args: dict, *, reason, client_name: s
     """Validate and queue a request. Returns (row, created). Raises ValueError."""
     expire_stale(db)
     if reason is not None and not isinstance(reason, str):
-        raise ValueError("reason must be text")
+        raise PublicValidationError("reason must be text")
     payload = _validate(db, action, args)
     body = json.dumps(payload, sort_keys=True)
     # Intent first (fails closed), committed before the lock is taken, so the
@@ -317,7 +318,7 @@ def file_request(db: Session, action: str, args: dict, *, reason, client_name: s
                                  detail="Already pending; no new request filed")
             return existing, False
         if db.query(AdminActionRequest).filter(AdminActionRequest.status == PENDING).count() >= MAX_PENDING_REQUESTS:
-            raise ValueError(f"{MAX_PENDING_REQUESTS} requests are already waiting for approval in "
+            raise PublicValidationError(f"{MAX_PENDING_REQUESTS} requests are already waiting for approval in "
                              "Admin → AI Connections; ask the admin to clear them first")
         row = AdminActionRequest(action=action, payload=body, reason=_clean(reason, MAX_REASON_LEN),
                                  status=PENDING, client_name=_clean(client_name, 120),
@@ -385,7 +386,7 @@ def get(db: Session, request_id: int) -> AdminActionRequest | None:
     return db.get(AdminActionRequest, request_id)
 
 
-class NotPending(ValueError):
+class NotPending(PublicValidationError):
     pass
 
 
@@ -430,7 +431,7 @@ def _apply(db: Session, action: str, payload: dict) -> tuple[str, dict | None, d
     if action == RESUME_ONBOARDING:
         from scaffold.onboarding import paused, set_paused
         if not paused(db):
-            raise ValueError('Onboarding measurement is no longer paused')
+            raise PublicValidationError('Onboarding measurement is no longer paused')
         set_paused(db, False, commit=False)
         return 'Optional onboarding measurement resumed', {'collection_paused': True}, {'collection_paused': False}
     if action == ADD_RULE:
@@ -440,7 +441,7 @@ def _apply(db: Session, action: str, payload: dict) -> tuple[str, dict | None, d
     if action == ENABLE_RULE:
         rule = db.get(OAuthRedirectHost, payload["rule_id"])
         if rule is None:
-            raise ValueError("That rule no longer exists")
+            raise PublicValidationError("That rule no longer exists")
         before = rule_state(rule)
         rule = set_rule_enabled(db, payload["rule_id"], True, commit=False)
         return f"Switched {rule.pattern} on", before, rule_state(rule)
@@ -449,14 +450,14 @@ def _apply(db: Session, action: str, payload: dict) -> tuple[str, dict | None, d
     if action == UNBLOCK_EMAIL:
         entry = db.get(BlockedEmail, payload["block_id"])
         if entry is None:
-            raise ValueError("That address is no longer blocked")
+            raise PublicValidationError("That address is no longer blocked")
         db.delete(entry)
         return (f"Unblocked {payload['email']}", {"id": entry.id, "email": entry.email, "blocked": True},
                 {"id": entry.id, "email": entry.email, "blocked": False})
     if action == UNBLOCK_SENDING:
         block = db.query(InviteSendingBlock).filter(InviteSendingBlock.user_id == payload["user_id"]).first()
         if block is None:
-            raise ValueError("That account is no longer blocked from sending")
+            raise PublicValidationError("That account is no longer blocked from sending")
         db.delete(block)
         state = {"id": payload["user_id"], "email": payload["email"]}
         return (f"{payload['email']} can send invitations again", {**state, "sending_blocked": True},
@@ -464,7 +465,7 @@ def _apply(db: Session, action: str, payload: dict) -> tuple[str, dict | None, d
     if action == END_MAINTENANCE:
         current = db.execute(_sql("SELECT value FROM system_settings WHERE key = 'maintenance_active'")).scalar()
         if current != "true":
-            raise ValueError("Maintenance mode is no longer on")
+            raise PublicValidationError("Maintenance mode is no longer on")
         db.execute(_sql("UPDATE system_settings SET value = 'false' WHERE key = 'maintenance_active'"))
         return "Maintenance mode ended", {"maintenance": True}, {"maintenance": False}
     if action == SET_EMAIL_SENDER:
@@ -488,23 +489,23 @@ def _apply(db: Session, action: str, payload: dict) -> tuple[str, dict | None, d
             db.add(settings)
         before = {"flexible_payoff": bool(settings.flexible_payoff_enabled)}
         if before["flexible_payoff"] == payload["active"]:
-            raise ValueError(f"Flexible loan payoff is already {'on' if payload['active'] else 'off'}")
+            raise PublicValidationError(f"Flexible loan payoff is already {'on' if payload['active'] else 'off'}")
         settings.flexible_payoff_enabled = payload["active"]
         return (f"Flexible loan payoff {'on' if payload['active'] else 'off'}", before,
                 {"flexible_payoff": payload["active"]})
     if action == GRANT_CONTENT_ADMIN:
         user = db.get(User, payload["user_id"])
         if user is None:
-            raise ValueError("That account no longer exists")
+            raise PublicValidationError("That account no longer exists")
         if user.is_synthetic:
-            raise ValueError("Fictional accounts cannot receive administrative privileges")
+            raise PublicValidationError("Fictional accounts cannot receive administrative privileges")
         if user.is_content_admin:
-            raise ValueError("That account is already a content admin")
+            raise PublicValidationError("That account is already a content admin")
         state = {"id": user.id, "email": user.email}
         before = {**state, "content_admin": False}
         user.is_content_admin = 1
         return f"{user.email} is a content admin", before, {**state, "content_admin": True}
-    raise ValueError(f"Unknown action '{action}'")
+    raise PublicValidationError(f"Unknown action '{action}'")
 
 
 def _after_commit(action: str) -> None:
@@ -594,9 +595,9 @@ def cancel(db: Session, request_id: int, *, grant_id: int, actor_email: str | No
     expire_stale(db)
     row = db.get(AdminActionRequest, request_id)
     if row is None or row.grant_id != grant_id:
-        raise ValueError("No pending request with that id was filed by this connection")
+        raise PublicValidationError("No pending request with that id was filed by this connection")
     if row.status != PENDING:
-        raise ValueError(f"This request is already {row.status}")
+        raise PublicValidationError(f"This request is already {row.status}")
     journal_id = admin_journal.begin(
         db, via="mcp", action=f"cancel_{row.action}", actor_email=actor_email,
         grant_id=grant_id, client_name=client_name, request_id=row.id,
@@ -604,7 +605,7 @@ def cancel(db: Session, request_id: int, *, grant_id: int, actor_email: str | No
     if not _claim(db, request_id, CANCELLED, None, "Withdrawn by the assistant that filed it"):
         db.rollback()
         admin_journal.finish(db, journal_id, outcome=admin_journal.FAILED, detail="Not pending")
-        raise ValueError("This request was decided before it could be withdrawn")
+        raise PublicValidationError("This request was decided before it could be withdrawn")
     db.commit()
     admin_journal.finish(db, journal_id, outcome=admin_journal.OK)
     db.expire_all()
@@ -618,7 +619,7 @@ def cancel(db: Session, request_id: int, *, grant_id: int, actor_email: str | No
 # different change or be used from another admin's connection. Attempts are
 # counted before the comparison, so parallel guesses cannot exceed the cap.
 
-class ApprovalError(ValueError):
+class ApprovalError(PublicValidationError):
     pass
 
 

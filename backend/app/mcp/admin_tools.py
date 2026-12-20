@@ -14,6 +14,7 @@ from scaffold.models import ErrorLog, SystemMetric
 from scaffold.oauth import admin_actions, admin_requests
 from scaffold.oauth.scopes import ADMIN_READ, ADMIN_WRITE, ADMIN_REPORT_SENSITIVE
 from scaffold.routers.admin import _mcp_status, admin_reports, deployment_status, mcp_usage
+from scaffold.errors import PublicValidationError
 from services import diagnostics, diagnostic_sources
 
 from .tools import Tool, ToolContext, object_schema, register
@@ -30,7 +31,7 @@ def _identity() -> dict:
 def _integer(args: dict, name: str, default: int, low: int, high: int) -> int:
     value = args.get(name, default)
     if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
-        raise ValueError(f"{name} must be an integer from {low} to {high}")
+        raise PublicValidationError(f"{name} must be an integer from {low} to {high}")
     return value
 
 
@@ -84,7 +85,7 @@ def _errors(ctx: ToolContext, args: dict) -> dict:
     limit = _integer(args, "limit", 20, 1, 50)
     include_resolved = args.get("include_resolved", False)
     if not isinstance(include_resolved, bool):
-        raise ValueError("include_resolved must be true or false")
+        raise PublicValidationError("include_resolved must be true or false")
     q = ctx.db.query(ErrorLog)
     if not include_resolved:
         q = q.filter(ErrorLog.resolved_at.is_(None))
@@ -119,7 +120,7 @@ def _error_stack(ctx: ToolContext, args: dict) -> dict:
     error_id = _integer(args, "error_id", 0, 1, 2_147_483_647)
     row = ctx.db.get(ErrorLog, error_id)
     if row is None:
-        raise ValueError("No application error with that id in this environment")
+        raise PublicValidationError("No application error with that id in this environment")
     # Python's traceback source lines and exception text can contain SQL
     # parameters, tokens and personal information. Only validated frame
     # locations leave the server, never the original traceback string.
@@ -298,7 +299,7 @@ def _reports(ctx: ToolContext, args: dict) -> dict:
     limit = _integer(args, "limit", 20, 1, 50)
     status = args.get("status")
     if status not in (None, "new", "resolved"):
-        raise ValueError("status must be new or resolved")
+        raise PublicValidationError("status must be new or resolved")
     offset = _integer(args, "offset", 0, 0, 100_000)
     rows = admin_reports(limit=limit, offset=offset, status=status, admin=ctx.user, db=ctx.db)
     return {
@@ -341,10 +342,10 @@ def _private_document(ctx: ToolContext, args: dict) -> dict:
     document_id = _integer(args, "document_id", 0, 1, 2_147_483_647)
     mode = args.get("format", "text")
     if mode not in ("text", "original", "base64"):
-        raise ValueError("format must be text, original or base64")
+        raise PublicValidationError("format must be text, original or base64")
     offset = _integer(args, "offset", 0, 0, sensitive_reports.MAX_FILE_BYTES * 2)
     if mode == "original" and offset:
-        raise ValueError("Use base64 for paginated retrieval of original bytes")
+        raise PublicValidationError("Use base64 for paginated retrieval of original bytes")
 
     metadata, content = sensitive_reports.document(ctx.db, _actor(ctx), report_id, document_id,
                                                    as_text=mode == "text")
@@ -364,7 +365,7 @@ def _private_document(ctx: ToolContext, args: dict) -> dict:
 
     chunk_size = sensitive_reports.TEXT_CHUNK if mode == "text" else sensitive_reports.MCP_CHUNK
     if offset > len(content):
-        raise ValueError("Offset is past the end of the document")
+        raise PublicValidationError("Offset is past the end of the document")
     chunk = content[offset:offset + chunk_size]
     next_offset = offset + len(chunk)
     return {
@@ -425,18 +426,18 @@ def _do(call):
     try:
         return call()
     except admin_actions.NotFound as exc:
-        raise ValueError(str(exc).strip("'\"")) from None
+        raise PublicValidationError(str(exc).strip("'\"")) from None
 
 
 def _ids(args: dict, one: str, many: str) -> list[int]:
     """One id under `one`, or up to MAX_BATCH under `many` — exactly one of them."""
     if (args.get(one) is None) == (args.get(many) is None):
-        raise ValueError(f"Give either {one} or {many}")
+        raise PublicValidationError(f"Give either {one} or {many}")
     if args.get(one) is not None:
         return [_id(args, one)]
     values = args.get(many)
     if not isinstance(values, list) or not 1 <= len(values) <= admin_actions.MAX_BATCH:
-        raise ValueError(f"{many} must be a list of 1 to {admin_actions.MAX_BATCH} ids")
+        raise PublicValidationError(f"{many} must be a list of 1 to {admin_actions.MAX_BATCH} ids")
     return sorted({_id({"v": v}, "v") for v in values})
 
 
@@ -444,7 +445,7 @@ def _set_report_status(ctx: ToolContext, args: dict) -> dict:
     report_ids = _ids(args, "report_id", "report_ids")
     status = args.get("status")
     if status not in ("new", "resolved"):
-        raise ValueError("status must be new or resolved")
+        raise PublicValidationError("status must be new or resolved")
     for report_id in report_ids:
         _do(lambda: admin_actions.set_report_status(ctx.db, _actor(ctx), report_id, status))
     return {**_identity(), "report_ids": report_ids, "status": status,
@@ -462,7 +463,7 @@ def _dismiss_refused(ctx: ToolContext, args: dict) -> dict:
 def _resolve_errors(ctx: ToolContext, args: dict) -> dict:
     reopen = args.get("reopen", False)
     if not isinstance(reopen, bool):
-        raise ValueError("reopen must be true or false")
+        raise PublicValidationError("reopen must be true or false")
     through_id = _id(args, "through_id") if args.get("through_id") is not None else None
     error_ids = None
     if args.get("error_ids") is not None:
@@ -498,7 +499,7 @@ def _test_notification(ctx: ToolContext, args: dict) -> dict:
     try:
         _check_test_notify_rate(ctx.user.id, ctx.user.id, ctx.db)
     except HTTPException as exc:
-        raise ValueError(str(exc.detail)) from None
+        raise PublicValidationError(str(exc.detail)) from None
     channels = deliver(ctx.db, ctx.user, "Epic Stocks test",
                        "A test notification from your admin assistant. Approval codes reach you here.")
     return {**_identity(), "sent_to": channels,
@@ -538,14 +539,14 @@ def _confirmed(args: dict, parts: tuple, preview: dict) -> dict | None:
                 "next_step": "Show this to the admin. If they agree, call again with this confirm value."}
     if not isinstance(confirm, str) or not any(
             hmac.compare_digest(confirm, _confirm_value(*parts, window=w)) for w in (now, now - 1)):
-        raise ValueError("That confirm value does not match this change or has expired; preview it again")
+        raise PublicValidationError("That confirm value does not match this change or has expired; preview it again")
     return None
 
 
 def _block_email(ctx: ToolContext, args: dict) -> dict:
     email = args.get("email")
     if not isinstance(email, str) or "@" not in email or len(email) > 254:
-        raise ValueError("email must be an email address")
+        raise PublicValidationError("email must be an email address")
     email = email.strip().lower()
     from scaffold.models import User
     exists = ctx.db.query(User.id).filter(User.email == email).first() is not None
@@ -575,7 +576,7 @@ def _block_sending(ctx: ToolContext, args: dict) -> dict:
 def _start_maintenance(ctx: ToolContext, args: dict) -> dict:
     from scaffold.maintenance import is_maintenance_active
     if is_maintenance_active():
-        raise ValueError("Maintenance mode is already on")
+        raise PublicValidationError("Maintenance mode is already on")
     preview = _confirmed(args, ("start_maintenance",), {
         "effect": "Every user's financial pages and API calls get 503 until it is turned off. "
                   "Sign-in, the admin page and this connector keep working. Undo: "
@@ -589,7 +590,7 @@ def _start_maintenance(ctx: ToolContext, args: dict) -> dict:
 def _revoke_content_admin(ctx: ToolContext, args: dict) -> dict:
     user = _do(lambda: admin_actions._user_by_email(ctx.db, args.get("account_email")))
     if not user.is_content_admin:
-        raise ValueError("That account is not a content admin")
+        raise PublicValidationError("That account is not a content admin")
     preview = _confirmed(args, ("revoke_content_admin", user.id), {
         "preview": {"account_id": user.id, "account_email": user.email},
         "effect": "This account can no longer edit the company content tables. Undo: "
@@ -605,7 +606,7 @@ def _revoke_account(ctx: ToolContext, args: dict) -> dict:
     user = _do(lambda: admin_actions._user_by_email(ctx.db, args.get("account_email")))
     grants = ctx.db.query(OAuthGrant).filter(OAuthGrant.user_id == user.id).order_by(OAuthGrant.id).all()
     if not grants:
-        raise ValueError("That account has no live AI connections")
+        raise PublicValidationError("That account has no live AI connections")
     ids = [g.id for g in grants]
     own = ctx.connector.grant.id in ids
     preview = _confirmed(args, ("revoke_account", user.id, *ids), {
@@ -632,7 +633,7 @@ def _disable_rule(ctx: ToolContext, args: dict) -> dict:
 
 def _pause(ctx: ToolContext, args: dict) -> dict:
     if args.get("confirm") is not True:
-        raise ValueError("Set confirm to true. Pausing stops AI connections until an admin resumes them "
+        raise PublicValidationError("Set confirm to true. Pausing stops AI connections until an admin resumes them "
                          "through Site Admin or an existing direct operator connection.")
     admin_actions.set_connections_enabled(ctx.db, _actor(ctx), False)
     return {**_identity(), "ai_connections_enabled": False,
@@ -678,7 +679,7 @@ def _request(action: str):
 
 def _request_report_purge(ctx: ToolContext, args: dict) -> dict:
     if ADMIN_WRITE not in ctx.connector.scopes:
-        raise ValueError("Reconnect and grant admin:write to request deletion")
+        raise PublicValidationError("Reconnect and grant admin:write to request deletion")
     report_id = _integer(args, "report_id", 0, 1, 2_147_483_647)
     return _request(admin_requests.PURGE_REPORT_MATERIAL)(ctx, {"report_id": report_id})
 
@@ -720,16 +721,16 @@ def _reject_request(ctx: ToolContext, args: dict) -> dict:
                                     grant_id=ctx.connector.grant.id,
                                     client_name=ctx.connector.grant.client_name)
     except admin_requests.NotPending as exc:
-        raise ValueError(str(exc)) from None
+        raise PublicValidationError(str(exc)) from None
     if row is None:
-        raise ValueError("No request with that id in this environment")
+        raise PublicValidationError("No request with that id in this environment")
     return {**_identity(), "request": _request_view(row)}
 
 
 def _get_request(ctx: ToolContext, args: dict) -> dict:
     row = admin_requests.get(ctx.db, _id(args, "request_id"))
     if row is None:
-        raise ValueError("No request with that id in this environment")
+        raise PublicValidationError("No request with that id in this environment")
     return {**_identity(), "request": _request_view(row),
             "filed_by_this_connection": row.grant_id == ctx.connector.grant.id}
 
@@ -753,16 +754,16 @@ def _connections(ctx: ToolContext, args: dict) -> dict:
     email = args.get("account_email")
     if email is not None:
         if not isinstance(email, str) or len(email) > 254:
-            raise ValueError("account_email must be an email address")
+            raise PublicValidationError("account_email must be an email address")
         q = q.filter(User.email == email.strip().lower())
     client = args.get("client_name_contains")
     if client is not None:
         if not isinstance(client, str) or len(client) > 120:
-            raise ValueError("client_name_contains must be short text")
+            raise PublicValidationError("client_name_contains must be short text")
         q = q.filter(OAuthGrant.client_name.ilike(f"%{client.strip()}%"))
     kind = args.get("server")
     if kind not in (None, "account", "admin"):
-        raise ValueError("server must be account or admin")
+        raise PublicValidationError("server must be account or admin")
     if kind == "admin":
         q = q.filter(OAuthGrant.scope.like("%admin:%"))
     elif kind == "account":
@@ -803,7 +804,7 @@ def _revoke(ctx: ToolContext, args: dict) -> dict:
     grant_id = _id(args, "connection_id")
     grant = ctx.db.get(OAuthGrant, grant_id)
     if grant is None:
-        raise ValueError("No live connection with that id")
+        raise PublicValidationError("No live connection with that id")
     owner = ctx.db.get(User, grant.user_id)
     preview = describe(grant, owner.email if owner else None)
     preview["client_name"] = _plain(preview["client_name"], 120)
@@ -820,7 +821,7 @@ def _revoke(ctx: ToolContext, args: dict) -> dict:
                 "confirm": token,
                 "next_step": "Show this to the admin. If they agree, call again with this confirm value."}
     if not isinstance(confirm, str) or not hmac.compare_digest(confirm, token):
-        raise ValueError("That confirm value does not match this connection; preview it again")
+        raise PublicValidationError("That confirm value does not match this connection; preview it again")
     _do(lambda: admin_actions.revoke_connection(ctx.db, _actor(ctx), grant_id))
     return {**_identity(), "revoked": preview, "this_connection": own}
 
@@ -837,9 +838,9 @@ def _journal(ctx: ToolContext, args: dict) -> dict:
     for key in ("action", "via", "target_type"):
         value = args.get(key)
         if value is not None and (not isinstance(value, str) or len(value) > 60):
-            raise ValueError(f"{key} must be short text")
+            raise PublicValidationError(f"{key} must be short text")
     if args.get("via") not in (None, "browser", "mcp"):
-        raise ValueError("via must be browser or mcp")
+        raise PublicValidationError("via must be browser or mcp")
     target_id = _id(args, "target_id") if args.get("target_id") is not None else None
     since = None
     if args.get("since_hours") is not None:

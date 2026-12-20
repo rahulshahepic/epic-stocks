@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 from app.calculation_inputs import load_calculation_inputs
 from services.price_state import price_metadata
+from scaffold.errors import PublicValidationError
 
 
 MIN_RATE = -0.99
@@ -15,7 +16,7 @@ MAX_RATE = 1.0
 
 def validate_annual_appreciation(rate):
     if type(rate) not in (int, float) or not MIN_RATE <= rate <= MAX_RATE:
-        raise ValueError("annual_appreciation must be a fraction between -0.99 and 1")
+        raise PublicValidationError("annual_appreciation must be a fraction between -0.99 and 1")
     return rate
 
 
@@ -49,11 +50,11 @@ def _quote(row, today):
 def _scenario_inputs(inputs, exit_date, today, rate):
     validate_annual_appreciation(rate)
     if not today <= exit_date <= date(2100, 12, 31):
-        raise ValueError("Hypothetical appreciation requires an exit from today through 2100")
+        raise PublicValidationError("Hypothetical appreciation requires an exit from today through 2100")
     confirmed = [p for p in inputs.prices if not price_metadata(p, today)["price_is_estimate"]]
     base = next((p for p in reversed(confirmed) if p.effective_date <= today), None)
     if base is None:
-        raise ValueError("Add a confirmed Epic valuation before simulating appreciation")
+        raise PublicValidationError("Add a confirmed Epic valuation before simulating appreciation")
 
     rows = [p for p in inputs.prices if p.effective_date <= today or p in confirmed]
     for year in range(today.year + 1, exit_date.year + 1):
@@ -63,7 +64,7 @@ def _scenario_inputs(inputs, exit_date, today, rate):
             continue
         price = round(anchor.price * (1 + rate) ** (year - anchor.effective_date.year), 2)
         if not math.isfinite(price) or price <= 0:
-            raise ValueError("The modeled share price is outside the supported range")
+            raise PublicValidationError("The modeled share price is outside the supported range")
         rows.append(SimpleNamespace(price=price, effective_date=effective, is_estimate=True,
                                     announced_date=None, expected_announcement_date=None))
     scenario = replace(inputs, prices=sorted(rows, key=lambda p: p.effective_date), account_id=None)

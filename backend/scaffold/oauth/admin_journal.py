@@ -60,16 +60,27 @@ def safe_url(url: str) -> str:
     return f"{scheme}://{host}{port}/… #{digest}" if scheme and host else f"<address #{digest}>"
 
 
+# Redaction work is bounded at the input boundary: a caller (or a crafted
+# admin request) must not be able to make the journal chew through an
+# unbounded string or collection before the state cap below ever applies.
+# Text past the bound is dropped, never retained raw — a URL straddling the
+# cut still matches the pattern up to the cut and is replaced by its safe
+# form, so truncation cannot leave a secret-bearing fragment behind.
+MAX_SCRUB_LEN = 4096
+MAX_SCRUB_ITEMS = 100
+
+
 def scrub(value, key: str | None = None):
     """Make a value safe to journal: address fields whole, URLs in free text."""
     if isinstance(value, str):
+        value = value[:MAX_SCRUB_LEN]
         if key in ADDRESS_FIELDS and "://" in value:
             return safe_url(value.strip())
         return _URL.sub(lambda m: safe_url(m.group(0)), value)
     if isinstance(value, dict):
-        return {k: scrub(v, k) for k, v in value.items()}
+        return {k: scrub(v, k) for k, v in list(value.items())[:MAX_SCRUB_ITEMS]}
     if isinstance(value, (list, tuple)):
-        return [scrub(v, key) for v in value]
+        return [scrub(v, key) for v in value[:MAX_SCRUB_ITEMS]]
     return value
 
 

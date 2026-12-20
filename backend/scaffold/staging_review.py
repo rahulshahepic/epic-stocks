@@ -20,6 +20,7 @@ from scaffold.oauth.scopes import ADMIN_STAGING_TEST, has_scope
 from scaffold.oauth.settings import mcp_enabled
 from scaffold.synthetic_accounts import account_lock, staging_test_access_available
 from services import diagnostics
+from scaffold.errors import PublicValidationError
 
 PAIR_TTL = timedelta(minutes=5)
 SESSION_TTL = timedelta(hours=1)
@@ -35,13 +36,13 @@ def _now():
 
 def _live_grant(db, grant_id):
     if not staging_test_access_available() or not mcp_enabled():
-        raise ValueError("Staging review access is unavailable.")
+        raise PublicValidationError("Staging review access is unavailable.")
     grant = db.get(OAuthGrant, grant_id, populate_existing=True)
     owner = db.get(User, grant.user_id, populate_existing=True) if grant else None
     if (not grant or not has_scope(grant.scope, ADMIN_STAGING_TEST) or not owner or owner.is_synthetic
             or owner.email.lower() not in get_admin_emails() or grant.session_version != owner.session_version
             or not grant.refresh_expires_at or test_users.aware(grant.refresh_expires_at) <= _now()):
-        raise ValueError("This staging test access grant is unauthorized, expired or revoked.")
+        raise PublicValidationError("This staging test access grant is unauthorized, expired or revoked.")
     return grant, owner
 
 
@@ -51,21 +52,21 @@ def _actor(grant, owner, via="mcp"):
 
 def _account(db, account_id):
     if type(account_id) is not int or account_id < 1:
-        raise ValueError("A valid fictional review account ID is required.")
+        raise PublicValidationError("A valid fictional review account ID is required.")
     row = db.get(InternalTestAccount, account_id, populate_existing=True)
     if not row or not row.review_pr:
-        raise ValueError("Not a staging PR review account.")
+        raise PublicValidationError("Not a staging PR review account.")
     user = db.get(User, row.user_id, populate_existing=True)
     if not test_users.active(db, user):
-        raise ValueError("The review account is expired or revoked.")
+        raise PublicValidationError("The review account is expired or revoked.")
     return row, user
 
 
 def validate_target(number, head):
     if type(number) is not int or not 1 <= number <= 2_147_483_647:
-        raise ValueError("A valid PR number is required.")
+        raise PublicValidationError("A valid PR number is required.")
     if not isinstance(head, str) or not re.fullmatch(r"[0-9a-f]{40}", head):
-        raise ValueError("A full PR head SHA is required for test evidence.")
+        raise PublicValidationError("A full PR head SHA is required for test evidence.")
 
 
 def prepare(db, grant_id, number, head, scenario):
@@ -75,7 +76,7 @@ def prepare(db, grant_id, number, head, scenario):
     if before:
         row, _ = _account(db, before.id)
         if row.scenario != scenario:
-            raise ValueError("PR already has a different review fixture. Ask the operator to reset or remove it.")
+            raise PublicValidationError("PR already has a different review fixture. Ask the operator to reset or remove it.")
         return _receipt(row, head)
     # Generate a verifier with the existing account implementation. Discard
     # the random password before provisioning: no password is ever delivered.
@@ -90,7 +91,7 @@ def prepare(db, grant_id, number, head, scenario):
             db.commit()
         except IntegrityError:
             db.rollback()
-            raise ValueError("Another review fixture was prepared; reload the PR account.") from None
+            raise PublicValidationError("Another review fixture was prepared; reload the PR account.") from None
         result = _receipt(row, head)
         return result, result
     return admin_actions._run(db, _actor(grant, owner), "staging_review_prepare", "test_user", None, None, change)
@@ -126,7 +127,7 @@ def pair_id(secret):
 def authorize(db, grant_id, account_id, head, correlation):
     grant, owner = _live_grant(db, grant_id)
     if not isinstance(correlation, str) or not re.fullmatch(r"[0-9a-f]{64}", correlation):
-        raise ValueError("A valid browser pairing ID is required.")
+        raise PublicValidationError("A valid browser pairing ID is required.")
     row, user = _account(db, account_id)
     validate_target(row.review_pr, head)
     generation = row.generation
@@ -136,12 +137,12 @@ def authorize(db, grant_id, account_id, head, correlation):
         _live_grant(db, grant_id)
         current, _ = _account(db, account_id)
         if current.generation != generation:
-            raise ValueError("The fixture changed; start again.")
+            raise PublicValidationError("The fixture changed; start again.")
         if db.get(StagingReviewPair, correlation):
-            raise ValueError("This browser pairing ID was already used. Start a new pairing.")
+            raise PublicValidationError("This browser pairing ID was already used. Start a new pairing.")
         if db.query(StagingReviewPair).filter_by(grant_id=grant_id, consumed_at=None).filter(
                 StagingReviewPair.expires_at > _now()).count() >= MAX_PENDING:
-            raise ValueError("Too many pending browser pairings; wait for expiry.")
+            raise PublicValidationError("Too many pending browser pairings; wait for expiry.")
         db.add(StagingReviewPair(id=correlation, account_id=row.id, grant_id=grant.id,
                                 generation=row.generation, head=head,
                                 expires_at=_now() + PAIR_TTL))
@@ -149,7 +150,7 @@ def authorize(db, grant_id, account_id, head, correlation):
             db.commit()
         except IntegrityError:
             db.rollback()
-            raise ValueError("This pairing was already authorized or the grant was revoked.") from None
+            raise PublicValidationError("This pairing was already authorized or the grant was revoked.") from None
         result = {"id": row.id, "account_id": row.id, "pr": row.review_pr, "head": head,
                   "environment": "staging", "api_build": diagnostics.identity()["api_build"], "expires_in_seconds": int(PAIR_TTL.total_seconds()),
                   "next": "Use Continue in the same browser tab. No credential is returned."}
@@ -161,11 +162,11 @@ def authorize(db, grant_id, account_id, head, correlation):
 def _pending(db, correlation):
     pair = db.get(StagingReviewPair, correlation, populate_existing=True)
     if not pair or pair.consumed_at or test_users.aware(pair.expires_at) <= _now():
-        raise ValueError("No active pairing for this browser. Pair the displayed ID or start a new pairing.")
+        raise PublicValidationError("No active pairing for this browser. Pair the displayed ID or start a new pairing.")
     grant, owner = _live_grant(db, pair.grant_id)
     row, user = _account(db, pair.account_id)
     if row.generation != pair.generation:
-        raise ValueError("The review fixture changed; start a new pairing.")
+        raise PublicValidationError("The review fixture changed; start a new pairing.")
     return pair, grant, owner, row, user
 
 
@@ -181,7 +182,7 @@ def redeem(db, correlation):
             StagingReviewPair.id == correlation, StagingReviewPair.consumed_at.is_(None),
             StagingReviewPair.expires_at > at).values(consumed_at=at, session_expires_at=until).execution_options(synchronize_session=False))
         if changed.rowcount != 1:
-            raise ValueError("Browser pairing expired or was already redeemed.")
+            raise PublicValidationError("Browser pairing expired or was already redeemed.")
         row.last_login_at = at
         db.commit()
         test_users.audit_login(db, current_user.id, "success")
@@ -195,14 +196,14 @@ def redeem(db, correlation):
 
 def check_session(db, user, correlation):
     if not isinstance(correlation, str):
-        raise ValueError("Review session expired or revoked.")
+        raise PublicValidationError("Review session expired or revoked.")
     pair = db.get(StagingReviewPair, correlation, populate_existing=True)
     if not pair or not pair.consumed_at or not pair.session_expires_at or test_users.aware(pair.session_expires_at) <= _now():
-        raise ValueError("Review session expired or revoked.")
+        raise PublicValidationError("Review session expired or revoked.")
     _live_grant(db, pair.grant_id)
     row, bound = _account(db, pair.account_id)
     if user.id != bound.id or row.generation != pair.generation:
-        raise ValueError("Review session expired or revoked.")
+        raise PublicValidationError("Review session expired or revoked.")
 
 
 def prune(db):

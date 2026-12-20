@@ -11,6 +11,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from scaffold.models import OnboardingAttempt as Attempt, OnboardingDailyStat as Stat, SystemSettings, User
+from scaffold.errors import PublicValidationError
 
 logger = logging.getLogger(__name__)
 TTL = timedelta(hours=24)
@@ -58,7 +59,7 @@ def _row(db, token):
 
 def _bump(db, row, metric):
     if metric not in METRICS:
-        raise ValueError('Unknown onboarding metric')
+        raise PublicValidationError('Unknown onboarding metric')
     insert = pg_insert if db.get_bind().dialect.name == 'postgresql' else sqlite_insert
     statement = insert(Stat).values(day=aware(row.started_at).date(), entrypoint=row.entrypoint, metric=metric, count=1)
     db.execute(statement.on_conflict_do_update(index_elements=['day', 'entrypoint', 'metric'], set_={'count': Stat.count + 1}))
@@ -96,7 +97,7 @@ def _capacity_lock(db):
 
 def start(db, entrypoint, nonce=None):
     if entrypoint not in ('trial', 'account'):
-        raise ValueError('Unknown entrypoint')
+        raise PublicValidationError('Unknown entrypoint')
     if paused(db):
         return None
     # Serialize capacity checks across deployed workers, without holding a lock
@@ -290,7 +291,7 @@ def set_paused(db, value, *, commit=True):
 
 def report(db, days=30):
     if type(days) is not int or not 1 <= days <= RETENTION_DAYS:
-        raise ValueError('days must be an integer from 1 to 180')
+        raise PublicValidationError('days must be an integer from 1 to 180')
     cutoff = now().date() - timedelta(days=days - 1)
     totals = {key: 0 for key in METRICS}
     cohorts = {}

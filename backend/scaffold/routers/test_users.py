@@ -17,6 +17,7 @@ from scaffold.models import InternalTestAccount, User
 from scaffold.oauth import admin_actions
 from scaffold.rate_limit import check_rate_ip_shared, check_rate_shared
 from scaffold.synthetic_accounts import SyntheticAccountBusy
+from scaffold.errors import PublicValidationError
 
 router = APIRouter(tags=['Internal test users'])
 # Same-origin Referrer-Policy, as on the reviewer sign-in: under no-referrer
@@ -117,7 +118,7 @@ def manage(db, test_user_id, action, confirm, actor):
     from uuid import uuid4
     row = db.get(InternalTestAccount, test_user_id)
     if not row:
-        raise ValueError('Test user not found')
+        raise PublicValidationError('Test user not found')
     with account_lock(db, row.user_id):
         db.refresh(row)
         before = test_users.state(row)
@@ -125,10 +126,10 @@ def manage(db, test_user_id, action, confirm, actor):
         if confirm is None:
             return {'applied': False, 'test_user': before, 'confirm': token, 'warning': f'{action} affects only this fictional test account. Ask for explicit confirmation.'}
         if not isinstance(confirm, str) or not confirm.isascii() or not hmac.compare_digest(confirm, token):
-            raise ValueError('Stale confirmation; preview again')
+            raise PublicValidationError('Stale confirmation; preview again')
         user = db.get(User, row.user_id)
         if not test_users.identity(user):
-            raise ValueError('Test user identity boundary failed')
+            raise PublicValidationError('Test user identity boundary failed')
         def change():
             if action == 'reset':
                 with synthetic_key(db, user.id):
@@ -149,7 +150,7 @@ def manage(db, test_user_id, action, confirm, actor):
             elif action == 'delete':
                 delete_user(db, user.id)
             else:
-                raise ValueError('Unknown action')
+                raise PublicValidationError('Unknown action')
             db.commit()
             result = {'applied': True, 'id': test_user_id, 'action': action}
             return result, result

@@ -48,11 +48,11 @@ MIME = {
 }
 
 
-class Unavailable(ValueError):
+class Unavailable(PublicValidationError):
     pass
 
 
-class Missing(ValueError):
+class Missing(PublicValidationError):
     pass
 
 

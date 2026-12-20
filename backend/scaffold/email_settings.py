@@ -18,7 +18,7 @@ MAX_DISPLAY_NAME = 80
 MAX_EMAIL_ADDRESS = 254
 
 
-class SenderChanged(ValueError):
+class SenderChanged(PublicValidationError):
     """The sender changed after it was loaded for editing or approval."""
 
 

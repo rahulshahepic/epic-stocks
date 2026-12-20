@@ -79,6 +79,48 @@ def test_admin_dispatch_shows_only_public_validation_messages(client, probe_tool
         assert INTERNAL_MESSAGE not in message
 
 
+def test_admin_dispatch_shows_shared_service_public_errors(client, db_session):
+    """The bespoke refusal types of the shared services the admin tools call
+    are public errors: their messages reach the caller verbatim (#1105
+    re-review — these subclasses were easy to miss in the conversion)."""
+    from scaffold import email_settings, sensitive_reports
+
+    def missing_report(ctx, arguments):
+        return sensitive_reports._report(ctx.db, 999_999)
+
+    def stale_sender(ctx, arguments):
+        return email_settings.set_sender(
+            ctx.db, "Sender", "sender@example.com",
+            expected_from="stale-sender@example.com")
+
+    names = []
+    for name, handler in (("probe_missing_report", missing_report),
+                          ("probe_stale_sender", stale_sender)):
+        register(Tool(
+            name=name, title=name, description="Error-path probe.",
+            input_schema=object_schema({}), scope="admin:read",
+            handler=handler,
+        ))
+        names.append(name)
+    try:
+        with patch.dict(os.environ, {"ADMIN_EMAIL": "admin@example.com"}):
+            register_user(client, "admin@example.com")
+            tokens = _connect_admin(client)
+
+            def call(name):
+                result = _rpc(client, tokens["access_token"], "tools/call",
+                              {"name": name, "arguments": {}})
+                return result["content"][0]["text"]
+
+            assert call("probe_missing_report") == \
+                "Private report material is unavailable or expired"
+            assert call("probe_stale_sender") == \
+                "The email sender changed. Reload the current sender and try again."
+    finally:
+        for name in names:
+            REGISTRY.pop(name, None)
+
+
 def test_block_email_limit_lives_in_the_shared_service(db_session):
     actor = Actor(via="browser", email="admin@example.com")
     with pytest.raises(PublicValidationError, match="254"):

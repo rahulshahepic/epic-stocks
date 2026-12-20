@@ -1072,6 +1072,7 @@ export interface BackupStatus {
     error: string | null
     prune_error: string | null
   } | null
+  restore_inventory?: { observed_at_utc: string; destination_id: string; runs: string[]; truncated: boolean } | null
   restore_test: { tested_at_utc: string; run_id: string; source: 'admin_recorded' } | null
 }
 

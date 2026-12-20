@@ -867,3 +867,42 @@ def test_admin_tracks_host_retry_and_restore_across_destination_change(host, tmp
     assert {p.name for p in dest.iterdir()} == {"manifest.json", "database.dump.age", "secrets.tar.age"}
     assert confirm(latest).status_code == 200
     assert collect()["restore_test"]["run_id"] == latest
+
+
+def test_complete_runs_are_exact_and_require_all_three_objects(s3):
+    store = backup.Store(s3, "bkt", "AKID", "SECRET")
+    good = "20261107T032000Z"
+    for environment, stamp, names in [
+        ("staging", good, ("manifest.json", "database.dump.age", "secrets.tar.age")),
+        ("staging", "20261108T032000Z", ("manifest.json", "database.dump.age")),
+        ("production", "20261109T032000Z", ("manifest.json", "database.dump.age", "secrets.tar.age")),
+        ("staging", "20261131T032000Z", ("manifest.json", "database.dump.age", "secrets.tar.age")),
+        ("staging", "20261110T032000Z", ("manifest.json.extra", "database.dump.age", "secrets.tar.age")),
+    ]:
+        for name in names:
+            FakeS3.objects[f"{environment}/{stamp}/{name}"] = b"fictional"
+    assert backup.complete_runs(store, "staging") == [good]
+    assert backup.complete_runs(store, "production") == ["20261109T032000Z"]
+
+
+def test_inventory_reports_newest_exact_runs_after_upload(host):
+    deploy, env, status = host
+    env["BACKUP_R2_ACCOUNT_ID"] = "a" * 32
+    env["BACKUP_BUCKET"] = "bkt"  # valid bucket name used by fake storage
+    # Fake storage is used by host fixture; no real credentials or data.
+    for now in (NOW - timedelta(days=1), NOW):
+        backup.run("staging", deploy, status, env=env, now=now, cmd=dump_cmd())
+    result = json.loads(status.read_text())
+    from services.backup_protocol import safe_status
+    inventory = safe_status(result, "staging")["inventory"]
+    assert inventory["runs"] == [NOW.strftime(backup.STAMP_FORMAT),
+                                  (NOW - timedelta(days=1)).strftime(backup.STAMP_FORMAT)]
+    assert inventory["destination_id"] == result["backup_destination_id"]
+    assert inventory["truncated"] is False
+
+
+def test_direct_fetch_rejects_invalid_coordinates(tmp_path):
+    for environment, stamp in (("wrong", "20261107T032000Z"),
+                               ("staging", "latest"), ("staging", "20261131T032000Z")):
+        with pytest.raises(backup.BackupError, match="Invalid backup"):
+            backup.fetch(None, environment, stamp, tmp_path / "restore")

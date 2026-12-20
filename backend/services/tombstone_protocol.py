@@ -17,6 +17,7 @@ a person who re-registers after deleting from ever matching their own
 tombstone.
 """
 import hashlib
+import hmac
 import json
 import os
 import re
@@ -66,11 +67,21 @@ def validate_document(value):
     return entries
 
 
-def read_entries(path):
-    """Read and validate the tombstone file. Missing file means no entries."""
+def read_entries(path, *, expected_sha256=None):
+    """Read and validate one ledger snapshot.
+
+    A normal startup may have no deletions yet. Explicit recovery with an
+    independently obtained digest must never treat a missing ledger as empty.
+    The digest covers the exact bytes validated and used for reapplication.
+    """
+    if expected_sha256 is not None and (
+            not isinstance(expected_sha256, str) or not _HASH_RE.fullmatch(expected_sha256)):
+        raise ValueError("Invalid expected deletion ledger digest")
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except FileNotFoundError:
+        if expected_sha256 is not None:
+            raise ValueError("Verified deletion ledger is missing") from None
         return []
     with os.fdopen(fd, "rb") as stream:
         if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
@@ -78,6 +89,9 @@ def read_entries(path):
         raw = stream.read(MAX_BYTES + 1)
     if len(raw) > MAX_BYTES:
         raise ValueError("Tombstone store is too large")
+    if expected_sha256 is not None and not hmac.compare_digest(
+            hashlib.sha256(raw).hexdigest(), expected_sha256):
+        raise ValueError("Deletion ledger does not match independently verified digest")
     try:
         value = json.loads(raw)
     except (ValueError, RecursionError):

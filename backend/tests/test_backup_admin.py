@@ -358,3 +358,57 @@ def test_backup_operator_handoff_and_host_recovery(client, db_session, host_sett
         evidence = (row.after or "") + (row.detail or "")
         assert SETTINGS["recipient"] not in evidence
         assert "private-host-diagnostic" not in evidence
+
+
+def test_inventory_selects_older_run_and_is_shared_with_mcp(client, host_settings):
+    from tests.test_mcp_admin import _admin_session
+    from scaffold.oauth.scopes import ADMIN_READ, ADMIN_OPERATE
+
+    admin_login(client)
+    older = "20261113T031700Z"
+    document = {"version": 1, "environment": "staging", **SETTINGS}
+    inventory = {"observed_at_utc": datetime.now(timezone.utc).isoformat(),
+                 "destination_id": destination_id(document), "runs": [RUN, older],
+                 "truncated": False}
+    observed(host_settings[1], inventory=inventory)
+    url = "/api/admin/backups"
+    assert client.get(url).json()["restore_inventory"] == inventory
+    _, call = _admin_session(client, [ADMIN_READ, ADMIN_OPERATE])
+    assert call("admin_get_backups")["result"]["restore_inventory"] == inventory
+    result = call("admin_record_backup_restore_test",
+                  {"body": {"run_id": older, "confirmed": True}})["result"]
+    assert result["restore_test"]["run_id"] == older
+    assert result["restore_test"]["source"] == "admin_recorded"
+    assert client.post(url + "/restore-test", json={"run_id": "20261112T031700Z", "confirmed": True}).status_code == 400
+
+
+@pytest.mark.parametrize("fault", ["stale", "wrong_destination", "pending", "duplicate", "invalid_date", "unsorted", "secret"])
+def test_bad_inventory_not_selectable(client, host_settings, fault):
+    admin_login(client)
+    folder, snapshot = host_settings
+    document = {"version": 1, "environment": "staging", **SETTINGS}
+    now = datetime.now(timezone.utc)
+    older = "20261113T031700Z"
+    inventory = {"observed_at_utc": now.isoformat(), "destination_id": destination_id(document),
+                 "runs": [RUN, older], "truncated": False}
+    if fault == "stale":
+        inventory["observed_at_utc"] = (now - timedelta(hours=27)).isoformat()
+    elif fault == "wrong_destination":
+        inventory["destination_id"] = "f" * 64
+    elif fault == "pending":
+        backup_admin.write_json(folder / "settings.json", {**document, "retention_days": 7})
+    elif fault == "duplicate":
+        inventory["runs"] = [RUN, RUN]
+    elif fault == "invalid_date":
+        inventory["runs"] = ["20261131T031700Z", older]
+    elif fault == "unsorted":
+        inventory["runs"] = [older, RUN]
+    elif fault == "secret":
+        inventory["runs"] = [RUN, "private-test-value"]
+    observed(snapshot, inventory=inventory)
+    response = client.get("/api/admin/backups")
+    assert response.json()["restore_inventory"] is None
+    assert response.json()["backup"]["inventory"] is None
+    assert "private-test-value" not in response.text
+    assert client.post("/api/admin/backups/restore-test",
+                       json={"run_id": older, "confirmed": True}).status_code == 400

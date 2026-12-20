@@ -69,7 +69,7 @@ def record_deletion(provider_name, subject, account_created_at, deleted_at=None)
     return True
 
 
-def apply_tombstones(db):
+def apply_tombstones(db, *, expected_sha256=None):
     """Re-delete restored accounts a tombstone names. Returns how many.
 
     A live account matches only when its subject hash matches an entry
@@ -81,8 +81,10 @@ def apply_tombstones(db):
     from services.backup_admin import settings_dir
     folder = settings_dir()
     if folder is None:
+        if expected_sha256 is not None:
+            raise ValueError("Verified deletion ledger is not installed")
         return 0
-    entries = protocol.read_entries(folder / protocol.FILE_NAME)
+    entries = protocol.read_entries(folder / protocol.FILE_NAME, expected_sha256=expected_sha256)
     if not entries:
         return 0
     from scaffold.models import User

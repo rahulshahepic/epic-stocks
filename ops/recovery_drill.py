@@ -5,6 +5,7 @@ push additionally exercises real R2 in a run-specific drills/ namespace.
 """
 import argparse
 from datetime import datetime, timezone
+import hashlib
 import io
 import json
 import os
@@ -293,8 +294,24 @@ def drill(mode):
             status = json.loads(status_path.read_text())
             if status["last_result"] != "success" or status["last_success_run"] != stamp or status["prune_error"]:
                 raise ValueError("Backup run or inventory did not succeed")
+            if backup.complete_runs(store, "staging") != [stamp]:
+                raise ValueError("Scratch backup was not listed as a complete exact run")
             delete_fixture()
             assert_users("vesting", [SURVIVOR])
+            # Only fictional markers: create an independently stored snapshot
+            # after the deletion, separate from the earlier encrypted backup.
+            ledger = compose("exec", "-T", "app", "python", "-c",
+                             "from pathlib import Path; import os; "
+                             "print((Path(os.environ['BACKUP_SETTINGS_DIR'])/'deleted-accounts.json').read_bytes().hex())",
+                             capture=True)
+            ledger_bytes = bytes.fromhex(ledger)
+            from services.tombstone_protocol import validate_document
+            if len(validate_document(json.loads(ledger_bytes))) != 1:
+                raise ValueError("Expected one fictional deletion marker")
+            ledger_digest = hashlib.sha256(ledger_bytes).hexdigest()
+            ledger_key = "recovery-ledger/deleted-accounts.json"
+            store.put_bytes(ledger_key, ledger_bytes)
+            del ledger, ledger_bytes
 
             started = time.monotonic()
             if database_revision() != older:
@@ -314,6 +331,15 @@ def drill(mode):
             exercise_user(SURVIVOR)
             summary(rollback_seconds=round(time.monotonic() - started, 2), newer=current,
                     previous=previous, revision=older, rollback="passed (code-only, no downgrade)")
+
+            # Return to the current release for testing the new recovery
+            # controls; the rollback above deliberately exercised the OLD image.
+            run("git", "switch", "--detach", current)
+            os.environ.update(COMMIT_SHA=current, RUN_MIGRATIONS_ON_STARTUP="1")
+            compose("up", "-d", "--build", "--wait", "--wait-timeout", "120")
+            if compose("exec", "-T", "app", "printenv", "COMMIT_SHA", capture=True) != current:
+                raise ValueError("Wrong recovery test build")
+            exercise_user(SURVIVOR)
 
             bundle = scratch / "verified-restore"
             backup.fetch(store, "staging", stamp, bundle)
@@ -351,14 +377,39 @@ try:
 finally:
     db.close()
 """)
-                compose("run", "--rm", "--no-deps", "-e", "DATABASE_URL",
-                        "app", "python", "-m", "tombstone_reapply")
+                # A newly created scratch container simulates a lost host:
+                # no original ledger is available in its candidate directory.
+                candidate = ("run", "--rm", "--no-deps", "-T", "-e", "DATABASE_URL",
+                             "-e", "BACKUP_SETTINGS_DIR=/tmp/candidate-tombstones", "app", "python")
+                try:
+                    compose(*candidate, "-m", "tombstone_reapply", "--expected-ledger-sha256", ledger_digest)
+                except subprocess.CalledProcessError as exc:
+                    if exc.returncode != 1:
+                        raise
+                else:
+                    raise ValueError("Recovery accepted a missing deletion ledger")
+                assert_users("restore_test", [SURVIVOR, DELETED])
+                independent = scratch / "independent-ledger.json"
+                store.download(ledger_key, independent)
+                if hashlib.sha256(independent.read_bytes()).hexdigest() != ledger_digest:
+                    raise ValueError("Independent fictional deletion ledger did not match")
+                script = """
+from pathlib import Path
+import os, sys
+from tombstone_reapply import main
+folder = Path(os.environ['BACKUP_SETTINGS_DIR'])
+folder.mkdir(mode=0o700)
+(folder / 'deleted-accounts.json').write_bytes(bytes.fromhex(sys.stdin.read()))
+sys.exit(main(sys.argv[1]))
+"""
+                compose(*candidate, "-c", script, ledger_digest, input=independent.read_bytes().hex())
             finally:
                 os.environ.pop("DATABASE_URL", None)
             assert_users("restore_test", [SURVIVOR])
             assert_users("vesting", [SURVIVOR])
             summary(backup_run=stamp, storage=mode, restore="passed", removed_restored_accounts=1,
-                    secret_archive="verified; KEK recovered from encrypted archive")
+                    secret_archive="verified; KEK recovered from encrypted archive",
+                    lost_host_ledger="missing ledger refused; independent fictional copy verified")
         finally:
             try:
                 store.cleanup()

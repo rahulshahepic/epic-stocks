@@ -17,3 +17,10 @@ This checklist tracks the implementation in [#820](https://github.com/rahulshahe
 - [ ] Verify refusal for unauthorized accounts, wrong environment or backup, expired or reused key submission, missing or corrupt backup, and failed candidate verification.
 - [ ] Exercise a healthy cutover and forced rollback in controlled staging. Capture the exact build and sanitized evidence.
 - [ ] Run unit, integration, browser, and accessibility checks. Capture the operator workflow for the Admin guide.
+
+## Implemented foundation (not ready for review)
+
+- The host reports a bounded exact-run inventory after successful retention processing. Admin and MCP read the same sanitized inventory, and an admin can record a manually performed test for a retained run. The inventory is object-presence evidence only; it is not a decryption or recovery result.
+- Exact-run fetch rejects invalid environment/run coordinates, partial listings and corrupted bundles before publishing a new candidate directory.
+- Explicit recovery can verify a deletion ledger against an independently obtained digest and refuses a missing or changed file. The disposable recovery drill now simulates a lost ledger directory and validates a separately stored fictional ledger before reapplying it. Real independent ledger retention is still outstanding.
+- The test-restore launch, offline identity handoff, real host recovery and cutover/rollback controls remain unimplemented. Do not offer or enable those actions until the full recovery flow and approval gates have been implemented and independently reviewed.

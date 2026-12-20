@@ -119,3 +119,38 @@ test('recording a test restore requires the exact confirmation and reads back', 
   await expect(panel.getByText('Test restore recorded as an admin confirmation.')).toBeVisible()
   expect(recorded).toEqual({ run_id: '20261114T031700Z', confirmed: true })
 })
+
+test('retained backup selection requires confirmation for the new exact run', async ({ page }) => {
+  const older = '20261113T031700Z'
+  const latest = '20261114T031700Z'
+  const status = { ...backupStatus, restore_inventory: {
+    observed_at_utc: '2026-11-14T12:00:00Z', destination_id: 'a'.repeat(64),
+    runs: [latest, older], truncated: false,
+  } }
+  let recorded: unknown = null
+  await page.route('**/api/admin/backups**', async route => {
+    if (route.request().method() === 'POST') {
+      recorded = route.request().postDataJSON()
+      return route.fulfill({ json: { ...status, restore_test: {
+        run_id: older, tested_at_utc: '2026-11-15T10:00:00Z', source: 'admin_recorded',
+      } } })
+    }
+    return route.fulfill({ json: status })
+  })
+  const panel = await openBackups(page)
+  await panel.getByText('Record a successful test restore').click()
+  const record = panel.getByRole('button', { name: 'Record test restore' })
+  await panel.getByRole('checkbox', { name: new RegExp(latest) }).check()
+  await expect(record).toBeEnabled()
+  await panel.getByLabel('Backup run (staging, UTC)').selectOption(older)
+  await expect(record).toBeDisabled()
+  await panel.getByRole('checkbox', { name: new RegExp(older) }).check()
+  await panel.evaluate(element => { element.id = 'admin-backup-panel' })
+  const audit = await new AxeBuilder({ page }).include('#admin-backup-panel')
+    .withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()
+  expect(audit.violations).toEqual([])
+  await expect(page.getByLabel('Backup run (staging, UTC)')).toHaveValue(older)
+  await record.click()
+  await expect(panel.getByText(/Successful test restore recorded by an admin on/)).toBeVisible()
+  expect(recorded).toEqual({ run_id: older, confirmed: true })
+})

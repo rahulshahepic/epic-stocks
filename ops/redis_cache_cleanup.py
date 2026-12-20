@@ -3,7 +3,8 @@
 Never prune Docker volumes or read snapshot contents. Only remove a confirmed
 anonymous /data volume captured from this Compose service before compose down.
 Detached anonymous volumes have no reliable historic owner: count recognizable
-legacy persistence artifacts without deleting them unless the explicit staging mode is selected.
+legacy persistence artifacts without deleting them unless an explicitly authorized
+legacy remediation mode is selected.
 """
 import argparse
 import json
@@ -215,9 +216,76 @@ def remove_staging_legacy():
     return removed, failed
 
 
-def assess(path, environment, commit, *, staging_legacy=False):
+def production_snapshot_identity(name, directory):
+    """Recheck a single candidate using metadata only; no contents are read."""
+    (volume,) = json.loads(docker("volume", "inspect", name))
+    labels = volume.get("Labels") or {}
+    if (volume["Name"] != name or volume["Driver"] != "local"
+            or volume.get("Options") or volume["Mountpoint"] != str(directory)
+            or directory.resolve(strict=True) != directory
+            or set(labels) - {"com.docker.volume.anonymous"}):
+        raise AuditError("Unexpected volume metadata")
+    with os.scandir(directory) as entries:
+        first = next(entries, None)
+        if first is None or first.name != "dump.rdb" or next(entries, None) is not None:
+            raise AuditError("Volume is not a single Redis snapshot")
+        info = first.stat(follow_symlinks=False)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise AuditError("Unexpected Redis snapshot type")
+    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns)
+
+
+def remove_production_legacy(expected):
+    """Only an owner-approved dedicated-host inventory can enter this path.
+
+    Preflight the entire candidate set before removing any unowned legacy
+    snapshot. Then recheck each identity and detachment immediately before
+    removal. The runtime guards and owner-only workflow apply independently.
+    """
+    candidates = {}
+    before = inventory(candidates)
+    count, logical_bytes = expected
+    if (before.get("inventory_failure") or before.get("uninspectable_volumes") != 0
+            or before.get("unattributed_legacy_candidate_volumes") != count
+            or before.get("unattributed_legacy_snapshot_bytes") != logical_bytes
+            or len(candidates) != count):
+        return 0, 1
+    deadline = time.monotonic() + 90
+    identities = {}
+    try:
+        for name, directory in candidates.items():
+            if time.monotonic() >= deadline:
+                raise AuditError("Legacy removal time bound exceeded")
+            identities[name] = production_snapshot_identity(name, directory)
+        if sum(identity[2] for identity in identities.values()) != logical_bytes:
+            raise AuditError("Legacy byte inventory changed")
+    except (AuditError, OSError, ValueError, TypeError, KeyError, RuntimeError):
+        return 0, 1
+    removed = 0
+    failed = 0
+    for name, directory in candidates.items():
+        try:
+            if time.monotonic() >= deadline:
+                raise AuditError("Legacy removal time bound exceeded")
+            detached = set(docker("volume", "ls", "--quiet", "--filter", "dangling=true",
+                                  "--filter", "driver=local").splitlines())
+            if name not in detached or production_snapshot_identity(name, directory) != identities[name]:
+                raise AuditError("Legacy snapshot changed or attached")
+            docker("volume", "rm", name)
+            removed += 1
+        except (AuditError, OSError, ValueError, TypeError, KeyError, RuntimeError):
+            failed += 1
+            break
+    return removed, failed
+
+
+def assess(path, environment, commit, *, staging_legacy=False, production_legacy=None):
     if staging_legacy and environment != "staging":
         raise AuditError("Legacy removal requires staging")
+    if production_legacy is not None:
+        if (environment != "production" or staging_legacy
+                or not 1 <= production_legacy[0] <= 1024 or production_legacy[1] < 0):
+            raise AuditError("Production legacy removal requires an approved bounded production inventory")
     started = time.monotonic()
     result = {"environment": environment, "api_build": commit,
               "verified_at_utc": None, "active_persistent_volume_bytes": None,
@@ -239,6 +307,10 @@ def assess(path, environment, commit, *, staging_legacy=False):
             if staging_legacy:
                 removed, failed = remove_staging_legacy()
                 print(f"Staging Redis legacy removal: {removed} removed, {failed} skipped or failed")
+                result["cleanup_failures"] += failed
+            if production_legacy is not None:
+                removed, failed = remove_production_legacy(production_legacy)
+                print(f"Production Redis legacy removal: {removed} removed, {failed} skipped or failed")
                 result["cleanup_failures"] += failed
             result.update(inventory())
             if all(result[key] == 0 for key in (
@@ -274,7 +346,13 @@ def main():
     parser.add_argument("--environment", choices=("staging", "production"))
     parser.add_argument("--commit")
     parser.add_argument("--remove-staging-legacy", action="store_true")
+    parser.add_argument("--remove-production-legacy", nargs=2, type=int, metavar=("COUNT", "BYTES"))
     args = parser.parse_args()
+    if args.remove_production_legacy is not None:
+        count, logical_bytes = args.remove_production_legacy
+        if (args.phase != "verify" or args.environment != "production" or args.remove_staging_legacy
+                or not 1 <= count <= 1024 or logical_bytes < 0):
+            parser.error("production legacy removal requires an approved bounded production inventory")
     if args.remove_staging_legacy and (args.phase != "verify" or args.environment != "staging"):
         parser.error("legacy removal requires staging verification")
     if args.phase == "capture":
@@ -285,7 +363,8 @@ def main():
         return 0
     if not args.environment or not re.fullmatch(r"[a-f0-9]{40}", args.commit or ""):
         parser.error("verify needs the exact deployment environment and commit")
-    result = assess(args.capture_file, args.environment, args.commit, staging_legacy=args.remove_staging_legacy)
+    result = assess(args.capture_file, args.environment, args.commit, staging_legacy=args.remove_staging_legacy,
+                    production_legacy=args.remove_production_legacy)
     try:
         STATUS.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
         write_status(result, STATUS)
@@ -301,6 +380,8 @@ def main():
         print("::warning::Redis legacy cache cleanup remains unverified; see aggregate diagnostic counts.")
     # Runtime misconfiguration fails the deployment. An uncertain historic
     # orphan does not take a healthy new deployment offline; it stays tracked.
+    if args.remove_production_legacy is not None and result["state"] != "verified":
+        return 1
     return 0 if result["active_data_tmpfs"] and result["runtime_persistence_disabled"] else 1
 
 

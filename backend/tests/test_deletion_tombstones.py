@@ -270,3 +270,26 @@ def test_restore_cli_rolls_back_interrupted_batch_then_retries(db_session, tmp_p
     assert db_session.query(User).one().google_id == "keep"
     assert tombstone_reapply.main() == 0
     assert "0 resurrected" in capsys.readouterr().out
+
+
+def test_explicit_recovery_refuses_missing_or_changed_ledger(db_session, tmp_path, monkeypatch):
+    import hashlib
+    import tombstone_reapply
+
+    path = _handoff(tmp_path, monkeypatch)
+    user = User(email="fictional@example.invalid", provider_name="google",
+                google_id="fictional", name="Fixture")
+    db_session.add(user)
+    db_session.commit()
+    record_deletion(user.provider_name, user.google_id, user.created_at)
+    expected = path.read_bytes()
+    digest = hashlib.sha256(expected).hexdigest()
+    path.unlink()
+    assert tombstone_reapply.main(digest) == 1
+    assert db_session.query(User).count() == 1
+    path.write_text('{"version":1,"entries":[]}')
+    assert tombstone_reapply.main(digest) == 1
+    assert db_session.query(User).count() == 1
+    path.write_bytes(expected)
+    assert tombstone_reapply.main(digest) == 0
+    assert db_session.query(User).count() == 0

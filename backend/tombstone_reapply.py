@@ -10,6 +10,7 @@ exit code is non-zero when the tombstone store exists but cannot be
 read, so a restore script stops rather than opening the service with
 the check unrun.
 """
+import argparse
 import logging
 import sys
 
@@ -19,10 +20,10 @@ from services.tombstones import apply_tombstones
 logger = logging.getLogger(__name__)
 
 
-def main():
+def main(expected_sha256=None):
     db = database.SessionLocal()
     try:
-        removed = apply_tombstones(db)
+        removed = apply_tombstones(db, expected_sha256=expected_sha256)
         db.commit()
     except Exception:
         db.rollback()
@@ -35,4 +36,7 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--expected-ledger-sha256", help="Digest obtained independently of the restored host")
+    args = parser.parse_args()
+    sys.exit(main(args.expected_ledger_sha256))

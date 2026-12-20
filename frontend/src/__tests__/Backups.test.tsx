@@ -81,6 +81,26 @@ describe('Admin backups', () => {
     expect(await screen.findByText(/Successful test restore recorded by an admin/)).toBeInTheDocument()
   })
 
+  it('requires a fresh confirmation when selecting another retained run', async () => {
+    const older = '20261113T031700Z'
+    const current = { ...STATUS, restore_inventory: {
+      observed_at_utc: '2026-11-14T12:00:00Z', destination_id: 'a'.repeat(64),
+      runs: ['20261114T031700Z', older], truncated: false,
+    } }
+    vi.mocked(api.adminBackupStatus).mockResolvedValue(current)
+    const record = vi.spyOn(api, 'adminRecordRestoreTest').mockResolvedValue(current)
+    render(<Backups />)
+    await userEvent.click(await screen.findByText('Record a successful test restore'))
+    await userEvent.click(screen.getByRole('checkbox', { name: /I successfully decrypted/ }))
+    const button = screen.getByRole('button', { name: 'Record test restore' })
+    expect(button).toBeEnabled()
+    await userEvent.selectOptions(screen.getByLabelText('Backup run (staging, UTC)'), older)
+    expect(button).toBeDisabled()
+    await userEvent.click(screen.getByRole('checkbox', { name: new RegExp(older) }))
+    await userEvent.click(button)
+    expect(record).toHaveBeenCalledWith(older)
+  })
+
   it('keeps the rest of Admin usable when host controls are not installed', async () => {
     vi.mocked(api.adminBackupStatus).mockResolvedValue({ ...STATUS, state: 'unavailable', controls_available: false, backup: null })
     render(<Backups />)

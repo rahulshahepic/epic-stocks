@@ -335,6 +335,16 @@ the Docker root. A failed scan keeps the cleanup unverified.
 
 #### One-time remediation of already-detached legacy volumes
 
+On the dedicated Epic Stocks staging host, an authorized operator can run the
+Deploy workflow on the `staging` branch with `remove_staging_redis_legacy`
+selected. The input defaults off and the job rejects it for all other branches.
+After the runtime persistence and mount checks pass, this mode removes only
+detached anonymous local Docker volumes containing a single regular `dump.rdb`
+in the expected mountpoint. It retains mixed, attached, named, custom-mounted
+and uninspectable volumes, reports aggregate counts and repeats the normal
+inventory. Compare the exact-build Deploy log with staging Admin MCP before
+clearing the staging hold. There is no corresponding production mode.
+
 Start with the normal deployment and its exact-build log/Admin MCP report on
 each environment. If the candidate count, bytes, cleanup failures and
 uninspectable count are zero and the runtime checks pass, nothing else is

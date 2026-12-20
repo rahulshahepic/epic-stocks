@@ -321,11 +321,15 @@ candidate count, failed cleanup, or uninspectable volume leaves the report
 A runtime persistence or mount failure fails Deploy. This procedure verifies
 Docker persistence artifacts, not physical-media erasure or swap contents.
 
-If the inventory fields are null, check the Deploy log's bounded
+If the inventory fields are null, check the Deploy log and Admin MCP's bounded
 `inventory_failure` code. `volume_list_unavailable` means the Docker listing
-failed, `volume_limit_exceeded` means the number of detached anonymous volumes
-exceeded the scan limit, and `docker_root_unavailable` means the Docker root
-could not be established. The log omits paths, volume IDs and raw errors.
+failed, `volume_limit_exceeded` means more than 16,384 detached anonymous volumes,
+`docker_root_unavailable` means the Docker root could not be established, and
+`inventory_time_limit_exceeded` means the metadata walk reached its 30-second
+budget (checked between volumes). Docker commands have separate timeouts.
+The capture/removal limit remains 512; the larger inventory is read-only.
+A failed scan reports no partial counts. Both reports omit paths, volume IDs
+and raw errors.
 An empty successful listing reports zero inventory counts without accessing
 the Docker root. A failed scan keeps the cleanup unverified.
 

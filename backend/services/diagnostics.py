@@ -89,6 +89,10 @@ def safe_events(rows, environment, now):
 
 
 REDIS_CLEANUP_MAX_BYTES = 8192
+REDIS_INVENTORY_FAILURES = frozenset({
+    "volume_list_unavailable", "volume_limit_exceeded", "docker_root_unavailable",
+    "inventory_time_limit_exceeded",
+})
 REDIS_COUNTS = (
     "active_persistent_volume_bytes", "removed_captured_cache_volumes",
     "cleanup_failures", "detached_anonymous_volumes_checked",
@@ -123,6 +127,16 @@ def redis_cache_cleanup_status(path, environment, api_build, now):
             if value is not None and (type(value) is not int or not 0 <= value <= 2**63 - 1):
                 return unavailable
             clean[field] = value
+        failure = data.get("inventory_failure")
+        if failure is not None and (
+            not isinstance(failure, str) or failure not in REDIS_INVENTORY_FAILURES
+            or clean["state"] != "attention_required"
+            or any(clean[field] is not None for field in (
+                "detached_anonymous_volumes_checked", "unattributed_legacy_candidate_volumes",
+                "unattributed_legacy_snapshot_bytes", "uninspectable_volumes"))
+        ):
+            return unavailable
+        clean["inventory_failure"] = failure
         if clean["state"] == "verified" and (
             not clean["active_data_tmpfs"] or not clean["runtime_persistence_disabled"]
             or any(clean[field] is None for field in REDIS_COUNTS)

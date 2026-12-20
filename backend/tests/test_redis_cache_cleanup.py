@@ -126,12 +126,42 @@ class RedisCleanupTest(unittest.TestCase):
 
     def test_inventory_bound_reports_reason_and_leaves_counts_unknown(self):
         self.set_ephemeral()
-        with patch.object(cleanup, "MAX_VOLUMES", 1):
+        with patch.object(cleanup, "MAX_INVENTORY_VOLUMES", 1):
             result = cleanup.assess(self.pending, "staging", "f" * 40)
         self.assertEqual(result["state"], "attention_required")
         self.assertEqual(result["inventory_failure"], "volume_limit_exceeded")
         self.assertIsNone(result["detached_anonymous_volumes_checked"])
         self.assertIsNone(result["unattributed_legacy_snapshot_bytes"])
+        self.assertFalse(any(c[:2] == ("volume", "rm") for c in self.calls))
+
+    def test_large_read_only_inventory_does_not_expand_removal_authority(self):
+        self.set_ephemeral()
+        names = {f"{i:064x}" for i in range(513)}
+        self.local.update(names)
+        self.detached.update(names)
+        for name in names:
+            (self.root / "volumes" / name / "_data").mkdir(parents=True)
+        (self.root / "volumes" / OTHER / "_data" / "dump.rdb").write_bytes(b"fixture")
+        result = cleanup.assess(self.pending, "staging", "f" * 40)
+        self.assertEqual(result["detached_anonymous_volumes_checked"], len(self.detached))
+        self.assertEqual(result["unattributed_legacy_candidate_volumes"], 1)
+        self.assertEqual(result["unattributed_legacy_snapshot_bytes"], 7)
+        self.assertIsNone(result["inventory_failure"])
+        self.assertEqual(result["uninspectable_volumes"], 0)
+        self.assertFalse(any(c[:2] == ("volume", "rm") for c in self.calls))
+        self.pending.write_text(json.dumps(sorted(names)))
+        with self.assertRaises(cleanup.AuditError):
+            cleanup.pending(self.pending)
+
+    def test_inventory_time_limit_reports_no_partial_counts(self):
+        self.set_ephemeral()
+        with patch.object(cleanup, "MAX_INVENTORY_SECONDS", 0):
+            result = cleanup.assess(self.pending, "staging", "f" * 40)
+        self.assertEqual(result["state"], "attention_required")
+        self.assertEqual(result["inventory_failure"], "inventory_time_limit_exceeded")
+        for key in ("detached_anonymous_volumes_checked", "unattributed_legacy_candidate_volumes",
+                    "unattributed_legacy_snapshot_bytes", "uninspectable_volumes"):
+            self.assertIsNone(result[key])
         self.assertFalse(any(c[:2] == ("volume", "rm") for c in self.calls))
 
     def test_inventory_docker_root_failure_is_redacted(self):

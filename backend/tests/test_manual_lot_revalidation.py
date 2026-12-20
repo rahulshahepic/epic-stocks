@@ -155,6 +155,9 @@ def test_stored_selections_are_read_up_to_the_sale_share_count(client, db_sessio
         (30, [dict(LOT_2021, shares=100)], (30, 0, 0)),     # overspecified: only 30 are sold
         (50, [dict(LOT_2021, shares=30)], (30, 20, 0)),     # underspecified: a mismatch, not a missing lot
         (40, [dict(LOT_2021, shares=100)], (30, 10, 10)),   # 40 of the lot are sold, it holds 30
+        # Nonpositive legacy counts name nothing and must not widen the budget.
+        (30, [dict(LOT_2021, shares=-70), dict(LOT_2021, shares=100)], (30, 0, 0)),
+        (30, [dict(LOT_2021, shares=0), dict(LOT_2021, shares=100)], (30, 0, 0)),
     ]
     for shares, overrides, expected in cases:
         sale_id = _stored_sale(db_session, client, shares, overrides)

@@ -298,11 +298,13 @@ def resolve_manual_lots(timeline_events: list, overrides: list, as_of: date,
     budget = limit
     for ov in overrides:
         want = int(ov.get("shares", 0))
+        if want <= 0:
+            continue  # names no shares; a legacy negative count must not widen the budget
         if budget is not None:
             want = min(want, budget)
             budget -= want
-        if want <= 0:
-            continue
+            if want == 0:
+                continue
         vest_date = _to_date(ov["vest_date"])
         gy, gt = ov.get("grant_year"), ov.get("grant_type")
         for lot in available:

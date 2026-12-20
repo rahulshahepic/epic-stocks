@@ -116,6 +116,54 @@ class RedisCleanupTest(unittest.TestCase):
             cleanup.capture(self.pending)
         self.assertFalse(any(c[:2] == ("volume", "rm") for c in self.calls))
 
+    def test_empty_inventory_does_not_require_docker_root(self):
+        self.set_ephemeral()
+        self.detached = {"unrelated_named_volume"}
+        result = cleanup.assess(self.pending, "staging", "f" * 40)
+        self.assertEqual(result["state"], "verified")
+        self.assertEqual(result["detached_anonymous_volumes_checked"], 0)
+        self.assertNotIn(("info", "--format", "{{.DockerRootDir}}"), self.calls)
+
+    def test_inventory_bound_reports_reason_and_leaves_counts_unknown(self):
+        self.set_ephemeral()
+        with patch.object(cleanup, "MAX_VOLUMES", 1):
+            result = cleanup.assess(self.pending, "staging", "f" * 40)
+        self.assertEqual(result["state"], "attention_required")
+        self.assertEqual(result["inventory_failure"], "volume_limit_exceeded")
+        self.assertIsNone(result["detached_anonymous_volumes_checked"])
+        self.assertIsNone(result["unattributed_legacy_snapshot_bytes"])
+        self.assertFalse(any(c[:2] == ("volume", "rm") for c in self.calls))
+
+    def test_inventory_docker_root_failure_is_redacted(self):
+        self.set_ephemeral()
+        fake_root = self.root / "fictional-private-path"
+        with patch.object(cleanup, "docker", side_effect=lambda *args: (
+            str(fake_root) if args[0] == "info" else self.fake_docker(*args)
+        )):
+            result = cleanup.assess(self.pending, "staging", "f" * 40)
+        self.assertEqual(result["state"], "attention_required")
+        self.assertEqual(result["inventory_failure"], "docker_root_unavailable")
+        self.assertIsNone(result["uninspectable_volumes"])
+        self.assertNotIn(str(fake_root), json.dumps(result))
+
+    def test_inventory_listing_failure_is_redacted_after_captured_cleanup(self):
+        self.set_ephemeral()
+        def fail_listing(*args):
+            if args[0] == "volume":
+                raise cleanup.AuditError("fictional private error")
+            return self.fake_docker(*args)
+
+        with (
+            patch.object(cleanup, "remove_captured", return_value=(1, 0)),
+            patch.object(cleanup, "docker", side_effect=fail_listing),
+        ):
+            result = cleanup.assess(self.pending, "staging", "f" * 40)
+        self.assertEqual(result["state"], "attention_required")
+        self.assertEqual(result["removed_captured_cache_volumes"], 1)
+        self.assertEqual(result["inventory_failure"], "volume_list_unavailable")
+        self.assertIsNone(result["unattributed_legacy_candidate_volumes"])
+        self.assertNotIn("fictional private error", json.dumps(result))
+
     def test_missing_inventory_is_not_clean(self):
         cleanup.capture(self.pending)
         self.set_ephemeral()

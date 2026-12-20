@@ -343,7 +343,31 @@ detached anonymous local Docker volumes containing a single regular `dump.rdb`
 in the expected mountpoint. It retains mixed, attached, named, custom-mounted
 and uninspectable volumes, reports aggregate counts and repeats the normal
 inventory. Compare the exact-build Deploy log with staging Admin MCP before
-clearing the staging hold. There is no corresponding production mode.
+clearing the staging hold.
+
+For the dedicated production host, Rahul can explicitly request the same
+remediation in the Deploy workflow on `main`, using
+`remove_production_redis_legacy` and the exact candidate count and logical byte
+count from the latest production `host_diagnostics` report. Selecting the flag
+attests that the host is dedicated to Epic Stocks and there are no other
+current or historical Redis workloads whose snapshots could be in the set.
+Do not select it if that attribution cannot be established. The flag defaults
+off, is only accepted for an owner-dispatched `main` run, and the production
+job still requires Rahul's GitHub environment approval. Regular deployments
+never opt in. No direct server login is needed.
+
+This production mode requires a complete inventory matching the approved
+count and bytes, with no uninspectable volumes. Before removing any legacy
+candidate it preflights the entire set: each must be a detached anonymous local
+volume with no custom options or other application labels, at the expected
+mountpoint, containing only one regular non-symlink, non-hard-linked
+`dump.rdb`. It rechecks its metadata identity and detachment immediately
+before each individual removal; a mismatch or failure stops further removal.
+There is no forced removal or global prune. The mode fails the explicit
+cleanup run unless the final inventory verifies zero candidates, bytes, and
+failures. A new inventory and explicit owner authorization are needed if the
+inventory has changed. Compare the exact-build Deploy report and production
+Admin MCP before closing the issue. Never inspect or publish snapshot contents.
 
 Start with the normal deployment and its exact-build log/Admin MCP report on
 each environment. If the candidate count, bytes, cleanup failures and
@@ -356,7 +380,7 @@ If candidates remain, an authorized VPS operator can identify them using
 metadata only, in a private root shell on the affected environment. Confirm
 the environment and deployment checkout first; do not run this on both hosts
 at once or during a deployment. This is an exceptional historical-data
-remediation procedure, not a step the automated Deploy runs against unknown
+remediation procedure, not a step a normal automated Deploy runs against unknown
 volumes. Any production remediation requires Rahul's explicit authorization.
 
 ```bash

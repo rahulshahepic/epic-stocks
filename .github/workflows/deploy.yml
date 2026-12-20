@@ -9,6 +9,18 @@ on:
         description: Remove validated legacy Redis snapshots from the dedicated staging host
         type: boolean
         default: false
+      remove_production_redis_legacy:
+        description: Owner confirms this dedicated host and the specified legacy Redis inventory for removal
+        type: boolean
+        default: false
+      production_legacy_count:
+        description: Approved candidate volume count (from production diagnostics)
+        type: number
+        default: 0
+      production_legacy_bytes:
+        description: Approved logical snapshot bytes (from production diagnostics)
+        type: number
+        default: 0
 permissions:
   contents: read
 jobs:
@@ -64,6 +76,8 @@ jobs:
       ${{ !cancelled() && needs.caddy-validate.result == 'success' &&
           (github.event_name != 'workflow_dispatch' || !inputs.remove_staging_redis_legacy ||
            github.ref == 'refs/heads/staging') &&
+          (github.event_name != 'workflow_dispatch' || !inputs.remove_production_redis_legacy ||
+           (github.ref == 'refs/heads/main' && github.actor == 'rahulshahepic')) &&
           (needs.test-deploy-commit.result == 'success' ||
            (needs.test-deploy-commit.result == 'skipped' &&
             needs.staging-evidence.result == 'success' &&
@@ -78,7 +92,11 @@ jobs:
     steps:
       - name: Deploy to VPS
         uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2  # v1.2.5
+        env:
+          APPROVED_LEGACY_COUNT: ${{ inputs.production_legacy_count }}
+          APPROVED_LEGACY_BYTES: ${{ inputs.production_legacy_bytes }}
         with:
+          envs: APPROVED_LEGACY_COUNT,APPROVED_LEGACY_BYTES
           host: ${{ vars.VPS_HOST }}
           username: ${{ secrets.VPS_USER }}
           key: ${{ secrets.VPS_SSH_KEY }}
@@ -86,6 +104,18 @@ jobs:
           script: |
             set -euo pipefail
             cd ${{ vars.DEPLOY_PATH }}
+
+            # Validate the optional remediation request before deployment changes.
+            legacy_args=()
+            if [ "${{ github.ref }}" = "refs/heads/staging" ] && [ "${{ inputs.remove_staging_redis_legacy }}" = "true" ]; then
+              legacy_args=(--remove-staging-legacy)
+            elif [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ github.ref }}" = "refs/heads/main" ] && [ "${{ github.actor }}" = "rahulshahepic" ] && [ "${{ inputs.remove_production_redis_legacy }}" = "true" ]; then
+              if ! [[ "$APPROVED_LEGACY_COUNT" =~ ^[1-9][0-9]{0,3}$ ]] || (( APPROVED_LEGACY_COUNT > 1024 )) || ! [[ "$APPROVED_LEGACY_BYTES" =~ ^(0|[1-9][0-9]*)$ ]]; then
+                echo "::error::Production Redis cleanup requires the exact approved inventory count and bytes."
+                exit 1
+              fi
+              legacy_args=(--remove-production-legacy "$APPROVED_LEGACY_COUNT" "$APPROVED_LEGACY_BYTES")
+            fi
 
             # Serialize changes to this checkout after environment approval.
             deploy_git_dir=$(git rev-parse --absolute-git-dir)
@@ -347,12 +377,8 @@ jobs:
 
             # Verify the running Redis configuration and ephemeral mount, then
             # remove captured cache-only volumes and record bounded host metrics.
-            legacy_flag=''
-            if [ "${{ github.ref }}" = "refs/heads/staging" ] && [ "${{ inputs.remove_staging_redis_legacy }}" = "true" ]; then
-              legacy_flag=--remove-staging-legacy
-            fi
             python3 ops/redis_cache_cleanup.py verify /var/lib/epic-stocks-redis-cache/pending.json \
-              --environment "$(sed -n 's/^APP_ENV=//p' .env)" --commit "$deploy_sha" ${legacy_flag:+"$legacy_flag"}
+              --environment "$(sed -n 's/^APP_ENV=//p' .env)" --commit "$deploy_sha" "${legacy_args[@]}"
 
             # Exercise the actual public staging OAuth and financial services with
             # temporary fictional identities. Never creates production reviewers.

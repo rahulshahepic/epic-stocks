@@ -62,7 +62,7 @@ When an unexpected server error produces an HTTP 500 response, the app attempts 
 
 ### Computed Data and Caches
 
-The application computes an event timeline (vesting events, income, capital gains) from your grants, loans and prices. Events are not database records. Computed timelines are cached per account in server memory and, when configured, in password-protected Redis for up to 24 hours. The Redis cache contains financial results and does not use the database column-encryption layer. In-process entries can remain until replaced or the process restarts; Redis entries can remain until their expiry after a reset or deletion. Account authentication and data-hash checks prevent these cached results from serving as access to a deleted account. Operators must secure both database and cache infrastructure.
+The application computes an event timeline (vesting events, income, capital gains) from your grants, loans and prices. Events are not database records. Computed timelines are cached per account in server memory and, when configured, in password-protected Redis memory for up to 24 hours. Redis is configured never to write the cache to disk. The Redis cache contains financial results and does not use the database column-encryption layer. In-process entries can remain until replaced or the process restarts; Redis entries can remain until their expiry after a reset or deletion. Account authentication and data-hash checks prevent these cached results from serving as access to a deleted account. Operators must secure both database and cache infrastructure.
 
 ### Product Usage Counts
 

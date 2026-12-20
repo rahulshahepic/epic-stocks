@@ -19,7 +19,9 @@ from pathlib import Path
 ANONYMOUS = re.compile(r"[a-f0-9]{64}")
 CONTAINER = re.compile(r"[a-f0-9]{12,64}")
 SNAPSHOT = re.compile(r"(?:dump\.rdb|appendonly\.aof|temp-\d+\.rdb|appendonlydir)")
-MAX_VOLUMES = 512
+MAX_VOLUMES = 512  # Captured removal authority, unchanged.
+MAX_INVENTORY_VOLUMES = 16_384
+MAX_INVENTORY_SECONDS = 30
 MAX_ENTRIES = 512
 STATUS = Path("/var/lib/epic-stocks-diagnostics/redis-cache.json")
 REDIS_CONFIG_CHECK = (
@@ -97,7 +99,7 @@ def inventory():
     except AuditError:
         return {"inventory_failure": "volume_list_unavailable"}
     names = sorted({name for name in raw.splitlines() if ANONYMOUS.fullmatch(name)})
-    if len(names) > MAX_VOLUMES:
+    if len(names) > MAX_INVENTORY_VOLUMES:
         return {"inventory_failure": "volume_limit_exceeded"}
     if not names:
         return {"detached_anonymous_volumes_checked": 0, "unattributed_legacy_candidate_volumes": 0,
@@ -111,8 +113,12 @@ def inventory():
             return {"inventory_failure": "docker_root_unavailable"}
     except (AuditError, OSError, ValueError, RuntimeError):
         return {"inventory_failure": "docker_root_unavailable"}
+    # Bound the local metadata walk separately from Docker command timeouts.
+    deadline = time.monotonic() + MAX_INVENTORY_SECONDS
     count = size = unknown = 0
     for name in names:
+        if time.monotonic() >= deadline:
+            return {"inventory_failure": "inventory_time_limit_exceeded"}
         # Only inspect the conventional local Docker-managed path. Never
         # follow a volume's vendor-supplied/bind mount path.
         directory = root / "volumes" / name / "_data"
@@ -125,6 +131,8 @@ def inventory():
                 size += logical_size
         except (OSError, AuditError):
             unknown += 1
+    if time.monotonic() >= deadline:
+        return {"inventory_failure": "inventory_time_limit_exceeded"}
     return {"detached_anonymous_volumes_checked": len(names),
             "unattributed_legacy_candidate_volumes": count,
             "unattributed_legacy_snapshot_bytes": size,

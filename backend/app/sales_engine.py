@@ -272,7 +272,8 @@ def build_lots_from_overrides(timeline_events: list, overrides: list, as_of: dat
     return lots
 
 
-def resolve_manual_lots(timeline_events: list, overrides: list, as_of: date) -> tuple[deque, list]:
+def resolve_manual_lots(timeline_events: list, overrides: list, as_of: date,
+                        limit: int | None = None) -> tuple[deque, list]:
     """The real lots a manual selection names, as they stand on `as_of`.
 
     An override identifies a lot (vest date and, when given, grant) and how
@@ -284,12 +285,22 @@ def resolve_manual_lots(timeline_events: list, overrides: list, as_of: date) -> 
     cannot take is returned as missing: [(vest_date, grant_year, grant_type,
     shares)]. `timeline_events` must already carry the Prior Sale Lot
     sentinels of every earlier sale.
+
+    `limit` is the sale's share count: the selection is read in order up to
+    it, so a stored list naming more shares than the sale (rows saved before
+    selections were validated) never reports shares that were not to be sold
+    as missing. Fewer named shares than the sale is a mismatch, not a missing
+    lot: the remainder is left to the caller's oversell treatment.
     """
     available = build_fifo_lots(timeline_events, as_of, order='fifo')
     lots: deque = deque()
     missing: list = []
+    budget = limit
     for ov in overrides:
         want = int(ov.get("shares", 0))
+        if budget is not None:
+            want = min(want, budget)
+            budget -= want
         if want <= 0:
             continue
         vest_date = _to_date(ov["vest_date"])

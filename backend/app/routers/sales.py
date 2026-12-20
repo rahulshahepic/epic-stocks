@@ -15,7 +15,7 @@ from schemas import (
 from scaffold.auth import get_current_user
 from scaffold.quota import check_row_quota
 from app.sales_engine import compute_sale_tax, build_fifo_lots, compute_grossup_shares, is_long_term_holding
-from app.sale_tax import effective_tax, compute_all_sale_taxes, resolve_ordinary_sale_lot_order
+from app.sale_tax import effective_tax, compute_all_sale_taxes, resolve_ordinary_sale_lot_order, sale_order
 from app.tax_settings import tax_settings_or_defaults
 from scaffold.crud import apply_update, get_owned, version_conflict
 from services.vesting import core_grant, vest_years
@@ -111,7 +111,7 @@ def _sale_specs_for_user(user: User, db: Session):
     before closing the DB session for CPU-heavy work."""
     ts = tax_settings_or_defaults(user, db)
     flexible_enabled = _flexible_payoff_enabled(db)
-    sales_db = db.query(Sale).filter(Sale.user_id == user.id).order_by(Sale.date).all()
+    sales_db = db.query(Sale).filter(Sale.user_id == user.id).order_by(Sale.date, Sale.id).all()
     loans_db = db.query(Loan).filter(Loan.user_id == user.id).all()
     loan_grant_by_id = {ln.id: (ln.grant_year, ln.grant_type) for ln in loans_db}
     specs = [{
@@ -156,7 +156,10 @@ def get_all_sale_taxes(user: User = Depends(get_current_user), db: Session = Dep
 def sale_projection(user: User, db: Session, as_of: date, exclude_sale_id=None, *, tentative_sales=()):
     """Tax breakdowns and remaining lots, optionally including scenario sales."""
     specs, grants, settings, flexible = _sale_specs_for_user(user, db)
-    specs = [s for s in specs if s["date"] <= as_of and s["id"] != exclude_sale_id]
+    # An edited sale keeps its recorded place among same-day sales: only the
+    # sales before it in that order have drawn on the lots it sees.
+    place = sale_order({"date": as_of, "id": exclude_sale_id})
+    specs = [s for s in specs if s["id"] != exclude_sale_id and sale_order(s) < place]
     if tentative_sales:
         from app.routers.loans import _get_lot_selection_method
         method = _get_lot_selection_method(user, db)
@@ -232,7 +235,9 @@ def _candidate_sale_tax(
         "niit_pre_sale_magi": sale_values.get("niit_pre_sale_magi"),
         "niit_income_source": sale_values.get("niit_income_source"),
     })
-    candidate_id = -1
+    # Validating an edit: the row keeps its own id, and so its place among
+    # same-day sales. A new sale goes after every recorded sale of its day.
+    candidate_id = exclude_sale_id if exclude_sale_id is not None else "candidate"
     specs.append({
         "id": candidate_id,
         "date": sale_values["date"],
@@ -642,7 +647,8 @@ def preview_sale(body: SalePreview, user: User = Depends(get_current_user), db: 
     timeline = sale_aware_timeline(user, db, body.date, body.exclude_sale_id)
     manual = None
     if body.lot_overrides:
-        manual, _ = resolve_manual_lots(timeline, body.model_dump()["lot_overrides"], body.date)
+        manual, _ = resolve_manual_lots(timeline, body.model_dump()["lot_overrides"], body.date,
+                                        limit=body.shares)
     return estimate_sale_from_timeline(
         timeline, body.date, {**rates, "lot_selection_method": order},
         price_per_share=body.price_per_share, shares=body.shares, target_net_cash=body.target_net_cash,

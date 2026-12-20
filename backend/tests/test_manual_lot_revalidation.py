@@ -5,7 +5,7 @@ basis, vest date — however the account changed afterwards. Selling the same
 shares again earlier, or re-pricing a zero-basis vest, left the manual sale
 taxing shares that no longer existed at a basis that was no longer true (#1101).
 """
-from tests.conftest import register_user, seed_grant
+from tests.conftest import register_user, seed_grant, user_key
 
 LOT_2021 = {"vest_date": "2021-03-01", "grant_year": 2020, "grant_type": "Purchase", "basis_price": 1.0}
 
@@ -106,3 +106,63 @@ def test_create_and_update_refuse_lots_that_are_not_available(client):
     # 250 from the lot: gain 2,250 at 20% + 5.36% + 3.8% NIIT = 656.10. The 50
     # it no longer holds are taxed as income: 500 at 37% + 7.65% = 223.25.
     assert preview.json()["estimated_tax"] == 879.35
+
+
+def test_same_day_sales_keep_their_saved_order_when_one_is_edited(client):
+    """Codex review on #1110: validation and preview used to re-run the edited
+    sale after every other sale on its date, so a valid manual sale was
+    refused once a later same-day sale had drawn from the other lots."""
+    _purchase_account(client)
+    first = client.post("/api/sales", json=_manual("2026-06-01", 250)).json()
+    second = client.post("/api/sales", json={
+        "date": "2026-06-01", "shares": 250, "price_per_share": 10, "lot_selection_method": "fifo"})
+    assert second.status_code == 201, second.text
+    for sale in (first, second.json()):
+        tax = client.get(f"/api/sales/{sale['id']}/tax").json()
+        assert (tax["lt_shares"], tax["unvested_shares"], tax["manual_lot_shortfall"]) == (250, 0, 0)
+    # The FIFO sale took the 2022 lot because the manual sale precedes it.
+    assert client.get(f"/api/sales/{second.json()['id']}/tax").json()["lots"][0]["shares"] == 250
+
+    unchanged = client.put(f"/api/sales/{first['id']}", json={
+        "version": first["version"], "shares": 250, "lot_overrides": [dict(LOT_2021, shares=250)]})
+    assert unchanged.status_code == 200, unchanged.text
+    preview = client.post("/api/sales/estimate", json=_manual("2026-06-01", 250, exclude_sale_id=first["id"]))
+    assert preview.json()["estimated_tax"] == 656.1  # all 250 long-term from the lot, none as income
+    lines = client.get("/api/sales/tranche-allocation", params={
+        "sale_date": "2026-06-01", "shares": 250, "method": "fifo", "exclude_sale_id": first["id"]}).json()["lines"]
+    assert lines[0]["vest_date"] == "2021-03-01" and lines[0]["available_shares"] == 250
+
+
+def _stored_sale(db_session, client, shares, overrides):
+    """A legacy row saved before selections were validated."""
+    from scaffold.models import Sale, User
+    created = client.post("/api/sales", json=_manual("2026-06-01", 10)).json()
+    with user_key(db_session.query(User).one()):
+        row = db_session.get(Sale, created["id"])
+        row.shares, row.lot_overrides = shares, overrides
+        db_session.commit()
+    return created["id"]
+
+
+def test_stored_selections_are_read_up_to_the_sale_share_count(client, db_session):
+    """Codex review on #1110: a legacy selection naming more shares than the
+    sale reported the excess as missing although it was never to be sold."""
+    _purchase_account(client)
+    earlier = client.post("/api/sales", json={
+        "date": "2026-01-01", "shares": 220, "price_per_share": 10, "lot_selection_method": "fifo"})
+    assert earlier.status_code == 201, earlier.text  # leaves 30 in the 2021 lot
+    cases = [
+        (30, [dict(LOT_2021, shares=100)], (30, 0, 0)),     # overspecified: only 30 are sold
+        (50, [dict(LOT_2021, shares=30)], (30, 20, 0)),     # underspecified: a mismatch, not a missing lot
+        (40, [dict(LOT_2021, shares=100)], (30, 10, 10)),   # 40 of the lot are sold, it holds 30
+    ]
+    for shares, overrides, expected in cases:
+        sale_id = _stored_sale(db_session, client, shares, overrides)
+        single = client.get(f"/api/sales/{sale_id}/tax").json()
+        bulk = client.get("/api/sales/tax").json()[str(sale_id)]
+        for record in (single, bulk):
+            got = (record["lt_shares"] + record["st_shares"], record["unvested_shares"], record["manual_lot_shortfall"])
+            assert got == expected, (shares, overrides, record)
+            assert record["manual_lot_shortfall"] <= record["unvested_shares"]
+            assert sum(m["shares"] for m in record["manual_lot_missing"]) == record["manual_lot_shortfall"]
+        client.delete(f"/api/sales/{sale_id}")

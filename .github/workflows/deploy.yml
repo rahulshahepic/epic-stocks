@@ -347,12 +347,12 @@ jobs:
 
             # Verify the running Redis configuration and ephemeral mount, then
             # remove captured cache-only volumes and record bounded host metrics.
-            redis_cleanup_flags=()
+            legacy_flag=''
             if [ "${{ github.ref }}" = "refs/heads/staging" ] && [ "${{ inputs.remove_staging_redis_legacy }}" = "true" ]; then
-              redis_cleanup_flags+=(--remove-staging-legacy)
+              legacy_flag=--remove-staging-legacy
             fi
             python3 ops/redis_cache_cleanup.py verify /var/lib/epic-stocks-redis-cache/pending.json \
-              --environment "$(sed -n 's/^APP_ENV=//p' .env)" --commit "$deploy_sha" "${redis_cleanup_flags[@]}"
+              --environment "$(sed -n 's/^APP_ENV=//p' .env)" --commit "$deploy_sha" ${legacy_flag:+"$legacy_flag"}
 
             # Exercise the actual public staging OAuth and financial services with
             # temporary fictional identities. Never creates production reviewers.

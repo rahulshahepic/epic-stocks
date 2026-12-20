@@ -2,10 +2,10 @@
 
 Each run uploads one prefix to S3-compatible storage (Cloudflare R2 by default):
   <env>/<stamp>/database.dump.age  pg_dump -Fc, streamed straight into age
-  <env>/<stamp>/secrets.tar.age    the deploy's .secrets/ except the KEK
+  <env>/<stamp>/secrets.tar.age    the deploy's .secrets/, including its KEK
   <env>/<stamp>/manifest.json      written last; a run without it is incomplete
-Plaintext never touches disk. The KEK stays only in GitHub, so the age key alone
-cannot read encrypted columns. Stdlib only, like collect_diagnostics.py.
+Plaintext never touches disk. The offline age identity is sufficient to unlock
+the full backup, including the KEK. Stdlib only, like collect_diagnostics.py.
 """
 import argparse
 import hashlib
@@ -32,7 +32,7 @@ STATUS_FILE = Path("/var/lib/epic-stocks-backup/status.json")
 STAMP_FORMAT = "%Y%m%dT%H%M%SZ"
 STAMP_RE = re.compile(r"^\d{8}T\d{6}Z$")
 MIN_KEEP = 7
-EXCLUDED_SECRETS = {"key_encryption_key"}
+RECOVERY_KEY_FILE = "key_encryption_key"
 CHUNK = 1 << 20
 TIMEOUT = 120
 
@@ -229,13 +229,20 @@ def encrypted_dump(cmd, recipient, dest):
 
 
 def encrypted_secrets(secrets_dir, recipient):
+    # A complete backup must include the database KEK. It is part of the
+    # in-memory tar encrypted to the owner's offline age recipient.
+    kek = secrets_dir / RECOVERY_KEY_FILE
+    if kek.is_symlink() or not kek.is_file() or not kek.read_bytes().strip():
+        raise BackupError("Missing or invalid database encryption key; backup cannot be self-contained")
     buf = io.BytesIO()
     names = []
     with tarfile.open(fileobj=buf, mode="w") as tar:
-        for path in sorted(secrets_dir.iterdir()) if secrets_dir.is_dir() else []:
-            if path.is_file() and not path.is_symlink() and path.name not in EXCLUDED_SECRETS:
+        for path in sorted(secrets_dir.iterdir()):
+            if path.is_file() and not path.is_symlink():
                 tar.add(path, arcname=path.name)
                 names.append(path.name)
+    if RECOVERY_KEY_FILE not in names:
+        raise BackupError("Database encryption key was not archived")
     result = subprocess.run(["age", "-r", recipient], input=buf.getvalue(), stdout=subprocess.PIPE, timeout=60)
     if result.returncode:
         raise BackupError(f"age exited {result.returncode}")
@@ -352,7 +359,7 @@ def run(environment, deploy_path, status_path=STATUS_FILE, env=os.environ, now=N
                         "commit": _commit(deploy_path), "database_plaintext_bytes": plain_size,
                         "database_encrypted_sha256": dump_hash,
                         "secrets_encrypted_sha256": hashlib.sha256(secrets_blob).hexdigest(),
-                        "secret_files": secret_names, "kek_included": False}
+                        "secret_files": secret_names, "kek_included": RECOVERY_KEY_FILE in secret_names}
             store.put_bytes(f"{prefix}/manifest.json", json.dumps(manifest, indent=2).encode())
     except (BackupError, OSError, ValueError, ET.ParseError) as exc:
         write_status(status_path, **context, last_attempt_utc=attempt, duration_seconds=round(time.monotonic() - started, 3),

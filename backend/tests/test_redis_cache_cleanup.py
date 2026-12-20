@@ -45,6 +45,10 @@ class RedisCleanupTest(unittest.TestCase):
             return json.dumps(self.mounts) + "|" + json.dumps(self.tmpfs)
         if args[:2] == ("volume", "ls"):
             return "\n".join(sorted(self.detached if "dangling=true" in args else self.local))
+        if args[:2] == ("volume", "inspect"):
+            name = args[2]
+            return json.dumps([{"Name": name, "Driver": "local", "Options": None,
+                                "Mountpoint": str(self.root / "volumes" / name / "_data")}])
         if args[:2] == ("volume", "rm"):
             if self.fail_rm or args[2] not in self.detached:
                 raise cleanup.AuditError("operation unavailable")
@@ -80,6 +84,35 @@ class RedisCleanupTest(unittest.TestCase):
         self.assertTrue({ORPHAN, OTHER, ATTACHED, "pg_data", "caddy_appdata"} <= self.local)
         self.assertEqual(json.loads(self.pending.read_text()), [])
         self.assertNotIn(ORPHAN, json.dumps(result))
+
+    def test_staging_legacy_removes_only_detached_single_snapshots(self):
+        self.set_ephemeral()
+        for name in (CACHE, ORPHAN, ATTACHED, OTHER):
+            (self.root / "volumes" / name / "_data" / "dump.rdb").write_bytes(b"synthetic")
+        (self.root / "volumes" / ORPHAN / "_data" / "private").write_bytes(b"synthetic")
+        (self.root / "volumes" / OTHER / "_data" / "dump.rdb").unlink()
+        (self.root / "volumes" / OTHER / "_data" / "dump.rdb").symlink_to(
+            self.root / "volumes" / ATTACHED / "_data" / "dump.rdb")
+        result = cleanup.assess(self.pending, "staging", "f" * 40, staging_legacy=True)
+        self.assertEqual(result["state"], "attention_required")
+        self.assertEqual([call for call in self.calls if call[:2] == ("volume", "rm")],
+                         [("volume", "rm", CACHE)])
+        self.assertTrue({ORPHAN, OTHER, ATTACHED, "pg_data", "caddy_appdata"} <= self.local)
+
+    def test_staging_legacy_can_verify_and_never_runs_in_production(self):
+        self.set_ephemeral()
+        (self.root / "volumes" / CACHE / "_data" / "dump.rdb").write_bytes(b"synthetic")
+        with self.assertRaises(cleanup.AuditError):
+            cleanup.assess(self.pending, "production", "f" * 40, staging_legacy=True)
+        self.assertIn(CACHE, self.local)
+        self.live_config = "false"
+        cleanup.assess(self.pending, "staging", "f" * 40, staging_legacy=True)
+        self.assertIn(CACHE, self.local)
+        self.live_config = "true"
+        for _ in range(2):
+            self.assertEqual(cleanup.assess(self.pending, "staging", "f" * 40,
+                                            staging_legacy=True)["state"], "verified")
+        self.assertNotIn(CACHE, self.local)
 
     def test_zero_candidate_inventory_verifies_and_is_idempotent(self):
         cleanup.capture(self.pending)

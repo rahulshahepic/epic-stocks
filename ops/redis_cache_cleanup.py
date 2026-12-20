@@ -3,7 +3,7 @@
 Never prune Docker volumes or read snapshot contents. Only remove a confirmed
 anonymous /data volume captured from this Compose service before compose down.
 Detached anonymous volumes have no reliable historic owner: count recognizable
-legacy persistence artifacts without deleting them.
+legacy persistence artifacts without deleting them unless the explicit staging mode is selected.
 """
 import argparse
 import json
@@ -92,7 +92,7 @@ def snapshot_size(directory):
     return found, total
 
 
-def inventory():
+def inventory(candidates=None):
     """Inventory detached anonymous local volumes without exposing identifiers."""
     try:
         raw = docker("volume", "ls", "--quiet", "--filter", "dangling=true", "--filter", "driver=local")
@@ -127,6 +127,8 @@ def inventory():
                 raise AuditError("Unexpected volume path")
             found, logical_size = snapshot_size(directory)
             if found:
+                if candidates is not None:
+                    candidates[name] = directory
                 count += 1
                 size += logical_size
         except (OSError, AuditError):
@@ -182,7 +184,40 @@ def remove_captured(path):
     return removed, len(remaining)
 
 
-def assess(path, environment, commit):
+def remove_staging_legacy():
+    candidates = {}
+    before = inventory(candidates)
+    if before.get("inventory_failure") or len(candidates) > 1024:
+        return 0, 1
+    removed = failed = 0
+    deadline = time.monotonic() + 90
+    for name, directory in candidates.items():
+        if time.monotonic() >= deadline:
+            failed += 1
+            break
+        try:
+            (volume,) = json.loads(docker("volume", "inspect", name))
+            if (volume["Name"] != name or volume["Driver"] != "local"
+                    or volume.get("Options") or volume["Mountpoint"] != str(directory)
+                    or directory.resolve(strict=True) != directory):
+                raise AuditError("Unexpected volume metadata")
+            with os.scandir(directory) as entries:
+                first = next(entries, None)
+                if (first is None or first.name != "dump.rdb"
+                        or not first.is_file(follow_symlinks=False)
+                        or next(entries, None) is not None):
+                    raise AuditError("Volume is not a single Redis snapshot")
+            # Docker refuses in-use volumes. Never use force.
+            docker("volume", "rm", name)
+            removed += 1
+        except (AuditError, OSError, ValueError, TypeError, KeyError, RuntimeError):
+            failed += 1
+    return removed, failed
+
+
+def assess(path, environment, commit, *, staging_legacy=False):
+    if staging_legacy and environment != "staging":
+        raise AuditError("Legacy removal requires staging")
     started = time.monotonic()
     result = {"environment": environment, "api_build": commit,
               "verified_at_utc": None, "active_persistent_volume_bytes": None,
@@ -201,6 +236,10 @@ def assess(path, environment, commit):
         if result["active_data_tmpfs"] and result["runtime_persistence_disabled"]:
             result["active_persistent_volume_bytes"] = 0
             result["removed_captured_cache_volumes"], result["cleanup_failures"] = remove_captured(path)
+            if staging_legacy:
+                removed, failed = remove_staging_legacy()
+                print(f"Staging Redis legacy removal: {removed} removed, {failed} skipped or failed")
+                result["cleanup_failures"] += failed
             result.update(inventory())
             if all(result[key] == 0 for key in (
                 "cleanup_failures", "unattributed_legacy_candidate_volumes", "uninspectable_volumes"
@@ -234,7 +273,10 @@ def main():
     parser.add_argument("capture_file", type=Path)
     parser.add_argument("--environment", choices=("staging", "production"))
     parser.add_argument("--commit")
+    parser.add_argument("--remove-staging-legacy", action="store_true")
     args = parser.parse_args()
+    if args.remove_staging_legacy and (args.phase != "verify" or args.environment != "staging"):
+        parser.error("legacy removal requires staging verification")
     if args.phase == "capture":
         try:
             capture(args.capture_file)
@@ -243,7 +285,7 @@ def main():
         return 0
     if not args.environment or not re.fullmatch(r"[a-f0-9]{40}", args.commit or ""):
         parser.error("verify needs the exact deployment environment and commit")
-    result = assess(args.capture_file, args.environment, args.commit)
+    result = assess(args.capture_file, args.environment, args.commit, staging_legacy=args.remove_staging_legacy)
     try:
         STATUS.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
         write_status(result, STATUS)

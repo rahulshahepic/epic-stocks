@@ -260,7 +260,7 @@ def drill(mode):
         (repo / ".env").write_text(f"COMMIT_SHA={current}\n")
         (repo / ".secrets").mkdir(mode=0o700)
         (repo / ".secrets" / "jwt_secret").write_text("fictional-fixture")
-        (repo / ".secrets" / "key_encryption_key").write_text("excluded-fixture")
+        (repo / ".secrets" / "key_encryption_key").write_text(os.environ["KEY_ENCRYPTION_KEY"])
         previous_checkout = scratch / "previous"
         previous_image = "epic-stocks-rollback-target:" + previous
         network_created = False
@@ -318,19 +318,39 @@ def drill(mode):
             bundle = scratch / "verified-restore"
             backup.fetch(store, "staging", stamp, bundle)
             manifest = json.loads((bundle / "manifest.json").read_text())
-            if manifest["commit"] != current or manifest["kek_included"] is not False:
+            if manifest["commit"] != current or manifest["kek_included"] is not True:
                 raise ValueError("Manifest does not match the scratch backup")
             plaintext = subprocess.run(["age", "-d", "-i", str(key), str(bundle / "secrets.tar.age")],
                                        stdout=subprocess.PIPE, check=True).stdout
             with tarfile.open(fileobj=io.BytesIO(plaintext)) as archive:
-                if archive.getnames() != ["jwt_secret"] or archive.extractfile("jwt_secret").read() != b"fictional-fixture":
-                    raise ValueError("Secret archive content/KEK exclusion mismatch")
+                if archive.getnames() != ["jwt_secret", "key_encryption_key"] or archive.extractfile("jwt_secret").read() != b"fictional-fixture":
+                    raise ValueError("Unexpected secret archive contents")
+                recovered_kek = archive.extractfile("key_encryption_key").read().decode("ascii")
+                if recovered_kek != os.environ["KEY_ENCRYPTION_KEY"]:
+                    raise ValueError("Recovered database encryption key differs from the fixture")
+            os.environ["KEY_ENCRYPTION_KEY"] = recovered_kek
             restore_database(key, bundle / "database.dump.age")
             assert_users("restore_test", [SURVIVOR, DELETED])
             # Run the documented restore-time CLI against the isolated restore,
             # never the live scratch DB; the external tombstone directory survives.
             os.environ["DATABASE_URL"] = "postgresql://postgres:" + os.environ["POSTGRES_PASSWORD"] + "@db:5432/restore_test"
             try:
+                # Open the restored master key with the recovered KEK, then
+                # decrypt a fictional account's wrapped key. This proves more
+                # than PostgreSQL accepting the dump.
+                compose("run", "--rm", "--no-deps", "-e", "DATABASE_URL",
+                        "app", "python", "-c", """
+import database
+from scaffold.crypto import initialize_master_key, decrypt_user_key
+from scaffold.models import User
+db = database.SessionLocal()
+try:
+    initialize_master_key(db)
+    user = db.query(User).filter(User.email == 'recovery-survivor@example.invalid').one()
+    assert user.encrypted_key and len(decrypt_user_key(user.encrypted_key)) == 32
+finally:
+    db.close()
+""")
                 compose("run", "--rm", "--no-deps", "-e", "DATABASE_URL",
                         "app", "python", "-m", "tombstone_reapply")
             finally:
@@ -338,7 +358,7 @@ def drill(mode):
             assert_users("restore_test", [SURVIVOR])
             assert_users("vesting", [SURVIVOR])
             summary(backup_run=stamp, storage=mode, restore="passed", removed_restored_accounts=1,
-                    secret_archive="verified; KEK excluded")
+                    secret_archive="verified; KEK recovered from encrypted archive")
         finally:
             try:
                 store.cleanup()

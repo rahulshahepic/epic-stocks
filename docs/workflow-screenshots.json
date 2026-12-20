@@ -221,6 +221,13 @@
       "sales-loss-offset-light-mobile.png"
     ]
   },
+  "sales-manual-shortfall.spec.ts": {
+    "capture_kind": "feature spec capture; verify assertions separately",
+    "pngs": [
+      "sale-sizing-manual-shortfall-dark-mobile.png",
+      "sale-sizing-manual-shortfall-light-mobile.png"
+    ]
+  },
   "sales-sizing.spec.ts": {
     "capture_kind": "feature spec capture; verify assertions separately",
     "pngs": [

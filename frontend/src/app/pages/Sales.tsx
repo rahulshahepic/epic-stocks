@@ -160,13 +160,20 @@ export function TaxCard({ breakdown }: { breakdown: TaxBreakdown }) {
   const hasLT = breakdown.lt_shares > 0
   const hasST = breakdown.st_shares > 0
   const hasUnvested = breakdown.unvested_shares > 0
+  const manualShortfall = breakdown.manual_lot_shortfall ?? 0
+  const otherUnvested = Math.max(0, breakdown.unvested_shares - manualShortfall)
   const lots = breakdown.lots ?? []
   return (
     <section aria-label="Estimated Tax Breakdown" className="rounded-lg border border-green-200 bg-green-50 p-4 text-xs dark:border-green-800 dark:bg-green-900/20">
       <h3 className="mb-3 text-sm font-semibold text-cs-text">Estimated Tax Breakdown</h3>
-      {hasUnvested && (
+      {manualShortfall > 0 && (
+        <div role="alert" className="mb-3 rounded-md border border-yellow-300 bg-yellow-50 px-3 py-2 text-yellow-800 dark:border-yellow-700 dark:bg-yellow-900/20 dark:text-yellow-300">
+          Warning: {fmtNum(manualShortfall)} {manualShortfall === 1 ? 'share from the manually selected lots is' : 'shares from the manually selected lots are'} no longer available on the sale date. The estimate treats their sale proceeds as ordinary income. Review the sale's lot selection.
+        </div>
+      )}
+      {otherUnvested > 0 && (
         <div className="mb-3 rounded-md border border-yellow-300 bg-yellow-50 px-3 py-2 text-yellow-800 dark:border-yellow-700 dark:bg-yellow-900/20 dark:text-yellow-300">
-          Warning: {fmtNum(breakdown.unvested_shares)} shares may not yet be vested and could be taxed as ordinary income.
+          Warning: {fmtNum(otherUnvested)} shares may not yet be vested and could be taxed as ordinary income.
         </div>
       )}
       {lots.length > 0 && (

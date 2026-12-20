@@ -321,6 +321,68 @@ candidate count, failed cleanup, or uninspectable volume leaves the report
 A runtime persistence or mount failure fails Deploy. This procedure verifies
 Docker persistence artifacts, not physical-media erasure or swap contents.
 
+#### One-time remediation of already-detached legacy volumes
+
+Start with the normal deployment and its exact-build log/Admin MCP report on
+each environment. If the candidate count, bytes, cleanup failures and
+uninspectable count are zero and the runtime checks pass, nothing else is
+needed on that host. An earlier Redis container may have already been removed
+before capture was introduced, however; its old anonymous volume can remain
+detached without ownership metadata.
+
+If candidates remain, an authorized VPS operator can identify them using
+metadata only, in a private root shell on the affected environment. Confirm
+the environment and deployment checkout first; do not run this on both hosts
+at once or during a deployment. This is an exceptional historical-data
+remediation procedure, not a step the automated Deploy runs against unknown
+volumes. Any production remediation requires Rahul's explicit authorization.
+
+```bash
+docker volume ls --filter dangling=true --filter driver=local --quiet
+```
+
+Consider only a 64-character lowercase hexadecimal anonymous volume name
+from that list. Inspect it individually with `docker volume inspect` and
+confirm it is a local Docker-managed volume with no custom mount options,
+that its mountpoint is the conventional `_data` directory under Docker's
+reported root, and that the directory/entries are not symlinks. List the
+directory names/types and logical sizes (including the immediate contents of
+an `appendonlydir`) without opening, copying, grepping or uploading any
+snapshot. For a single candidate locally, set `candidate` to the verified ID
+and `mountpoint` to the verified conventional mountpoint, then use:
+
+```bash
+docker volume inspect "$candidate"
+find -P "$mountpoint" -maxdepth 2 -printf '%y %s %f\n'
+```
+
+A Redis-only candidate has no files except standard Redis RDB/AOF
+artifacts such as `dump.rdb`, `temp-*.rdb`, `appendonly.aof`, or the regular
+AOF segments and manifest under `appendonlydir`. Mixed, unexpected, or
+uninspectable content is not eligible for removal. A filename alone is not
+proof of ownership: corroborate the volume against this stack's historical
+container/deployment records and the host's service inventory. If ownership
+cannot be established, leave the volume untouched and report the blocker.
+
+For each individually confirmed old Epic Stocks Redis cache volume, check it
+is still in the detached local-volume list immediately before removing that
+specific volume with `docker volume rm "$verified_volume"`, where the
+variable is the single verified ID. Never use a bulk-delete loop, force, a
+global volume prune, or remove a named or referenced volume. Docker must
+refuse removal if the volume has become attached. Do not delete files inside
+an unidentified volume. Keep raw names and file details out of GitHub and
+connector responses.
+
+Re-run verification through the next normal gated Deploy and read back
+`admin_host_diagnostics.redis_cache_cleanup` for that exact build. A zero
+candidate count and logical bytes, zero failed/uninspectable counts, zero
+active persistent-volume bytes, both runtime checks true, and
+`state: verified` are required on staging and production. A failed status-file
+publication is a failed verification, even though the site may be healthy;
+the deployment recreates the diagnostics directory if missing. Record only
+aggregate evidence on #1102. Never claim physical-media erasure from this
+check.
+
 **Step 3 — Health polling**
 
 If `/api/health` returns `{"status": "ok"}` within 60 seconds, the deploy succeeds. If not, the job prints diagnostic information and exits 1 (fails the workflow):

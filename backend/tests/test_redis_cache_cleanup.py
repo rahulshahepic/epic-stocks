@@ -135,5 +135,32 @@ class RedisCleanupTest(unittest.TestCase):
         self.assertFalse(any(c[:2] == ("volume", "rm") for c in self.calls))
 
 
+    def test_verify_creates_missing_diagnostics_directory(self):
+        cleanup.capture(self.pending)
+        self.set_ephemeral()
+        status = self.root / "missing-diagnostics" / "redis-cache.json"
+        with patch.object(cleanup, "STATUS", status), patch("sys.argv", [
+            "redis_cache_cleanup.py", "verify", str(self.pending),
+            "--environment", "staging", "--commit", "f" * 40,
+        ]), patch("builtins.print"):
+            self.assertEqual(cleanup.main(), 0)
+        self.assertEqual(json.loads(status.read_text())["state"], "verified")
+
+    def test_verify_reports_publication_failure_without_traceback(self):
+        cleanup.capture(self.pending)
+        self.set_ephemeral()
+        # Simulate a diagnostics destination that cannot be created.
+        blocked = self.root / "not-a-directory"
+        blocked.write_text("fictional")
+        status = blocked / "redis-cache.json"
+        with patch.object(cleanup, "STATUS", status), patch("sys.argv", [
+            "redis_cache_cleanup.py", "verify", str(self.pending),
+            "--environment", "staging", "--commit", "f" * 40,
+        ]), patch("builtins.print") as report:
+            self.assertEqual(cleanup.main(), 1)
+        self.assertTrue(any("publication failed" in str(call) for call in report.call_args_list))
+        self.assertFalse(any('"state": "verified"' in str(call) for call in report.call_args_list))
+        self.assertFalse(status.exists())
+
 if __name__ == "__main__":
     unittest.main()

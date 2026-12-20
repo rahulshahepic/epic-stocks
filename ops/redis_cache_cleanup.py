@@ -221,7 +221,16 @@ def main():
     if not args.environment or not re.fullmatch(r"[a-f0-9]{40}", args.commit or ""):
         parser.error("verify needs the exact deployment environment and commit")
     result = assess(args.capture_file, args.environment, args.commit)
-    write_status(result, STATUS)
+    try:
+        STATUS.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+        write_status(result, STATUS)
+    except OSError:
+        # Do not report a successful verification when MCP cannot read the
+        # new measurement (a same-build report may predate this invocation).
+        result["state"] = "attention_required"
+        print("Redis cache cleanup verification (unpublished): " + json.dumps(result, sort_keys=True))
+        print("::error::Redis cache cleanup report publication failed; cleanup remains unverified.")
+        return 1
     print("Redis cache cleanup verification: " + json.dumps(result, sort_keys=True))
     if result["state"] != "verified":
         print("::warning::Redis legacy cache cleanup remains unverified; see aggregate diagnostic counts.")

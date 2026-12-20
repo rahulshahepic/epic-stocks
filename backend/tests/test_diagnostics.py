@@ -33,6 +33,64 @@ def snapshot(monkeypatch, tmp_path, *, age=0, environment='staging', rows=None):
     return path
 
 
+def redis_cleanup_fixture(tmp_path, **overrides):
+    data = {"environment": "staging", "api_build": "a" * 40,
+            "verified_at_utc": datetime.now(timezone.utc).isoformat(),
+            "state": "verified", "active_data_tmpfs": True,
+            "runtime_persistence_disabled": True, "active_persistent_volume_bytes": 0,
+            "removed_captured_cache_volumes": 1, "cleanup_failures": 0,
+            "detached_anonymous_volumes_checked": 4,
+            "unattributed_legacy_candidate_volumes": 0,
+            "unattributed_legacy_snapshot_bytes": 0, "uninspectable_volumes": 0,
+            "elapsed_ms": 150, "secret_path": "not-for-connector"}
+    data.update(overrides)
+    (tmp_path / "redis-cache.json").write_text(json.dumps(data))
+    return data
+
+
+def test_redis_cleanup_metrics_build_environment_and_redaction(monkeypatch, tmp_path):
+    snapshot(monkeypatch, tmp_path)
+    assert diag.host_snapshot()["redis_cache_cleanup"] == {"state": "unavailable"}
+    redis_cleanup_fixture(tmp_path)
+    result = diag.host_snapshot()["redis_cache_cleanup"]
+    assert result["state"] == "verified" and result["active_persistent_volume_bytes"] == 0
+    assert result["elapsed_ms"] == 150 and "secret" not in json.dumps(result)
+    assert result["inventory_failure"] is None
+    redis_cleanup_fixture(tmp_path, state="attention_required",
+                          unattributed_legacy_snapshot_bytes=120,
+                          unattributed_legacy_candidate_volumes=1)
+    result = diag.host_snapshot()["redis_cache_cleanup"]
+    assert result["state"] == "attention_required" and result["unattributed_legacy_snapshot_bytes"] == 120
+    for bad in ({"environment": "production"}, {"api_build": "b" * 40},
+                {"elapsed_ms": True}, {"elapsed_ms": -1}, {"active_data_tmpfs": False},
+                {"unattributed_legacy_snapshot_bytes": 120}):
+        redis_cleanup_fixture(tmp_path, **bad)
+        assert diag.host_snapshot()["redis_cache_cleanup"] == {"state": "unavailable"}
+
+
+@pytest.mark.parametrize("failure", [
+    "volume_list_unavailable", "volume_limit_exceeded", "docker_root_unavailable",
+    "inventory_time_limit_exceeded",
+])
+def test_redis_cleanup_inventory_failure_is_bounded(monkeypatch, tmp_path, failure):
+    snapshot(monkeypatch, tmp_path)
+    fields = dict(state="attention_required", inventory_failure=failure,
+                  detached_anonymous_volumes_checked=None,
+                  unattributed_legacy_candidate_volumes=None,
+                  unattributed_legacy_snapshot_bytes=None, uninspectable_volumes=None)
+    redis_cleanup_fixture(tmp_path, **fields)
+    result = diag.host_snapshot()["redis_cache_cleanup"]
+    assert result["inventory_failure"] == failure
+    assert result["detached_anonymous_volumes_checked"] is None
+    for invalid in ("private-path", [], 1):
+        redis_cleanup_fixture(tmp_path, **{**fields, "inventory_failure": invalid})
+        assert diag.host_snapshot()["redis_cache_cleanup"] == {"state": "unavailable"}
+    redis_cleanup_fixture(tmp_path, inventory_failure=failure)
+    assert diag.host_snapshot()["redis_cache_cleanup"] == {"state": "unavailable"}
+    redis_cleanup_fixture(tmp_path, **{**fields, "detached_anonymous_volumes_checked": 1})
+    assert diag.host_snapshot()["redis_cache_cleanup"] == {"state": "unavailable"}
+
+
 def test_host_fresh_stale_unavailable_and_environment(monkeypatch, tmp_path):
     row = diag.event('container_oom', api_build='a' * 40)
     row.update(message='account-secret', headers={'cookie': 'session-secret'})
@@ -245,6 +303,7 @@ def test_new_tools_audit_revocation_and_bounds(client, db_session, monkeypatch, 
     from scaffold.oauth.models import McpAudit
     names = {'admin_host_diagnostics', 'admin_scheduler_history', 'admin_deploy_runs', 'admin_edge_summary'}
     snapshot(monkeypatch, tmp_path)
+    redis_cleanup_fixture(tmp_path)
     with patch.dict(os.environ, {'ADMIN_EMAIL': 'admin@example.com'}):
         register_user(client, 'admin@example.com')
         tokens = _connect_admin(client)
@@ -252,6 +311,21 @@ def test_new_tools_audit_revocation_and_bounds(client, db_session, monkeypatch, 
             response = _rpc(client, tokens['access_token'], 'tools/call', {'name': name, 'arguments': {}})
             result = json.loads(response['content'][0]['text'])
             assert result['environment'] == 'staging' and result['source']
+            if name == 'admin_host_diagnostics':
+                assert result['redis_cache_cleanup']['state'] == 'verified'
+                assert result['redis_cache_cleanup']['elapsed_ms'] == 150
+                assert result['redis_cache_cleanup']['inventory_failure'] is None
+                redis_cleanup_fixture(tmp_path, state='attention_required',
+                                      inventory_failure='volume_limit_exceeded',
+                                      detached_anonymous_volumes_checked=None,
+                                      unattributed_legacy_candidate_volumes=None,
+                                      unattributed_legacy_snapshot_bytes=None,
+                                      uninspectable_volumes=None)
+                failed = _rpc(client, tokens['access_token'], 'tools/call', {'name': name, 'arguments': {}})
+                report = json.loads(failed['content'][0]['text'])['redis_cache_cleanup']
+                assert report['inventory_failure'] == 'volume_limit_exceeded'
+                assert report['detached_anonymous_volumes_checked'] is None
+                assert 'secret' not in json.dumps(result)
         audits = db_session.query(McpAudit).all()
         assert names <= {row.tool for row in audits}
         for name in ('admin_host_diagnostics', 'admin_scheduler_history'):

@@ -201,10 +201,10 @@ Call `admin_read_errors` with those arguments. For a legacy tool name in the det
 | Grouped tool | Permission | Operation selectors |
 | --- | --- | --- |
 | `admin_read_infrastructure` | `admin:read` | `system_metrics`, `host_diagnostics`, `scheduler_history`, `deploy_runs`, `edge_summary` |
-| `admin_read_errors` | `admin:read` | `recent_errors`, `error_stack` |
-| `admin_read_ai_connections` | `admin:read` | `ai_connections`, `ai_usage`, `list_connections` |
+| `admin_read_errors` | `admin:read` | `recent_errors`, `error_stack`, `user_reports` |
+| `admin_read_ai_connections` | `admin:read` | `ai_connections`, `ai_usage`, `list_connections`, `get_request` |
 | `admin_read_adoption` | `admin:read` | `product_usage`, `onboarding_funnel` |
-| `admin_read_email_announcements` | `admin:read` | `get_email_announcement`, `list_email_announcements` |
+| `admin_read_email_announcements` | `admin:read` | `get_email_announcement`, `list_email_announcements`, `email_sender` |
 | `admin_list_fictional_accounts` | `admin:read` | `list_reviewers`, `list_test_users` |
 | `admin_triage` | `admin:write` | `resolve_errors`, `set_report_status`, `dismiss_refused_redirect` |
 | `admin_connector_housekeeping` | `admin:write` | `prune_connector_tables`, `recompute_account` |
@@ -288,7 +288,7 @@ The browser disposition is the whole lifecycle, not just the listing: **Reject**
 
 **Admin action journal.** Every change to AI connection settings, problem-report and error status, email and invitation blocks, maintenance mode, flexible payoff, content admin and connections — from the browser or the admin MCP, including approvals, rejections, filed and withdrawn requests and revocations — is recorded in `admin_action_journal`: when, environment, browser or MCP, actor email and connection, action, target id, safe before/after state, outcome and request id. The intent is committed *before* the change runs, so a change cannot happen off the books (if the journal cannot be written, the change is refused); an entry left at `started` means the outcome could not be recorded. It holds ids, labels, statuses and scopes only — never tokens, report bodies, figures or tracebacks. Every URL in it, rule callbacks included, is reduced to scheme, host and a keyed (HMAC) fingerprint, because a callback's path or query can carry a secret. Address fields are replaced whole rather than pattern-matched, free text is scrubbed up to the next whitespace, and every read scrubs again, so even a row written by an older build is never served raw. Callbacks containing quotes, angle brackets, backslashes or whitespace are refused outright. The exact address stays on the rule and on the request an admin approves. It keeps the newest 5,000 entries and outlives disconnects. `admin_audit_log` reads it (filter by action, browser/MCP, target, time; page with `before_id`), as does `GET /api/admin/mcp/journal`. Approval codes are never journalled: a sent code records only the channels that accepted it, and a wrong code records the tries left. Every tool call is audited like any other MCP call.
 
-Ordinary diagnostics exclude financial rows and error tracebacks. Separately authorized private-report tools return only submitted material. `admin_recent_errors` provides ids, timestamps, methods, exception class names and opaque error references for unresolved errors (resolved ones on request); open **Admin → Errors** on the corresponding site for the sensitive traceback. Metrics are limited to 96 samples and errors to 50 records per call. Host diagnostics report container state transitions, OOM/restarts, disk pressure, the scheduler service result and whether the nightly off-site backup succeeded in the last 26 hours, collected by a separate systemd unit every minute. The app receives only a read-only snapshot; it has no Docker socket or journal access. Host and scheduler failure/recovery histories retain at most 96 safe events for 72 hours. The collector reports gaps and becomes stale after three minutes; the scheduler history becomes stale after 35 minutes. Deployment summaries read the latest 20 public GitHub Deploy workflow runs for staging or main, correlate successful runs with the running API build, and link to detailed logs. Cloudflare summaries query sampled WAF action counts for the exact site's hostname in a 30-minute window ending two minutes ago, using a server-side read token. External summaries cache successes and failures for two minutes. Every source reports availability and collection time; missing credentials, denied access or a stopped collector never appear as healthy. Raw journal, Docker, Actions and request logs stay in their original systems. See [the diagnostic setup and smoke test](../OPERATIONS.md#diagnostic-sources-and-staging-smoke-test). The existing MCP audit logs every admin tool call by name and outcome.
+Ordinary diagnostics exclude financial rows and error tracebacks. Separately authorized private-report tools return only submitted material. `admin_recent_errors` provides ids, timestamps, methods, exception class names and opaque error references for unresolved errors (resolved ones on request); open **Admin → Errors** on the corresponding site for the sensitive traceback. Metrics are limited to 96 samples and errors to 50 records per call. Host diagnostics report container state transitions, OOM/restarts, disk pressure, the scheduler service result and whether the nightly off-site backup succeeded in the last 26 hours, collected by a separate systemd unit every minute. The app receives only a read-only snapshot; it has no Docker socket or journal access. Host and scheduler failure/recovery histories retain at most 96 safe events for 72 hours. The host diagnostics response also includes `redis_cache_cleanup`, the last cleanup verification for this exact deployed build: runtime persistence and tmpfs checks, active persistent-volume bytes, removed captured volume count, cleanup failure count, detached anonymous volume count checked, unattributed legacy snapshot candidate count/bytes, uninspectable count, elapsed milliseconds and `inventory_failure` (null or one of `volume_list_unavailable`, `volume_limit_exceeded`, `docker_root_unavailable`, `inventory_time_limit_exceeded`). A failed inventory reports null legacy counts; unresolved legacy candidates or an inventory failure leave the report `attention_required`; missing or mismatched evidence is unavailable. No snapshot contents or volume identifiers are returned. The collector reports gaps and becomes stale after three minutes; the scheduler history becomes stale after 35 minutes. Deployment summaries read the latest 20 public GitHub Deploy workflow runs for staging or main, correlate successful runs with the running API build, and link to detailed logs. Cloudflare summaries query sampled WAF action counts for the exact site's hostname in a 30-minute window ending two minutes ago, using a server-side read token. External summaries cache successes and failures for two minutes. Every source reports availability and collection time; missing credentials, denied access or a stopped collector never appear as healthy. Raw journal, Docker, Actions and request logs stay in their original systems. See [the diagnostic setup and smoke test](../OPERATIONS.md#diagnostic-sources-and-staging-smoke-test). The existing MCP audit logs every admin tool call by name and outcome.
 
 - **Allow AI connections** — the master switch. Off, nobody can authorize a new connection and every MCP call gets a 503. It is a pause, not a disconnect: existing connections are left in place and start working again when you turn it back on. Disconnecting everyone would be a worse surprise than the pause.
 - **Providers** — the allowlist of redirect URIs an AI client may register and be sent back to after authorizing. Each rule has a match type: **exact** (the whole URI), **prefix** (must include a path; the host and port must be the prefix's own and dot segments are refused), **host** (any https path on that host or a subdomain) or **loopback** (http or https on `localhost`/`127.0.0.1`, any port, for locally run MCP clients). Seeded with:
@@ -482,6 +482,31 @@ Alembic migration. No new production environment variables.
 ![Internal test user administration](../screenshots/internal-test-user-admin-light-mobile.png)
 
 ![A fictional internal test account with revocation read back from the server; its generated login is masked](../screenshots/internal-test-user-revoked-light-mobile.png)
+
+### Manage fictional staging fixtures (staging only)
+
+An authorized site admin who explicitly selects **Staging test account access**
+can also manage registered fictional equity fixtures created by other connections,
+without accessing the real account or borrowing another assistant's session.
+Ordinary User MCP connections remain isolated.
+
+- Call `admin_list_staging_fixtures` with kind `workspace` (User MCP and
+  browser demo), `internal` (including shared PR fixtures), or `directory`
+  (directory reviewer fixtures). Follow `next_after_id` to page; use an
+  active fixture's kind, fixture ID and generation to identify it.
+- Call `admin_read_staging_fixture` with those three fields and section
+  `grants`, `loans`, `prices`, `sales`, `loan_payments` or
+  `interest_checkpoints`. Read the record versions before editing.
+- Call `admin_change_staging_fixture` with the same target and the normal
+  equity change set. Preview without a confirmation, verify the target and
+  proposed changes, then apply with the returned confirmation and read back
+  the result. A stale generation or invalid fixture is refused. The admin
+  journal records the fixture reference and outcome, not financial values.
+
+This is only available through the staging Admin MCP with explicitly selected
+staging test access and a live site-admin identity. Production and real accounts
+are excluded; no browser credential or alternate User MCP session is issued.
+The existing fixture lifecycle and independent PR review process remain intact.
 
 ### Independent agent browser review (staging only)
 

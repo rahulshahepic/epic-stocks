@@ -101,6 +101,32 @@ function renderSales() {
 }
 
 describe('TaxCard', () => {
+  it('explains the exact unavailable manual-lot shares separately from other unvested shares', () => {
+    render(<TaxCard breakdown={{
+      ...MOCK_TAX, lots: [], unvested_shares: 25, manual_lot_shortfall: 20,
+    }} />)
+    expect(screen.getByRole('alert')).toHaveTextContent('20 shares from the manually selected lots are no longer available')
+    expect(screen.getByRole('alert')).toHaveTextContent('The estimate treats their sale proceeds as ordinary income.')
+    expect(screen.getByText(/Warning: 5 shares may not yet be vested/)).toBeVisible()
+    expect(screen.queryByText(/Warning: 25 shares may not yet be vested/)).not.toBeInTheDocument()
+  })
+
+  it.each([0, undefined])('keeps the normal unvested warning when manual-lot shortfall is %s', shortfall => {
+    render(<TaxCard breakdown={{
+      ...MOCK_TAX, lots: [], unvested_shares: 5, manual_lot_shortfall: shortfall,
+    }} />)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.getByText(/Warning: 5 shares may not yet be vested/)).toBeVisible()
+  })
+
+  it('does not misdescribe unavailable selected lots as not yet vested', () => {
+    render(<TaxCard breakdown={{
+      ...MOCK_TAX, lots: [], unvested_shares: 1, manual_lot_shortfall: 1,
+    }} />)
+    expect(screen.getByRole('alert')).toHaveTextContent('1 share from the manually selected lots is no longer available')
+    expect(screen.queryByText(/may not yet be vested/)).not.toBeInTheDocument()
+  })
+
   it.each([
     { winning: 'Long-term', losing: 'Short-term', ltGain: 400, stGain: -300, ltTax: 25.36, stTax: 0, rate: '25.36%' },
     { winning: 'Short-term', losing: 'Long-term', ltGain: -300, stGain: 400, ltTax: 0, stTax: 44.65, rate: '44.65%' },

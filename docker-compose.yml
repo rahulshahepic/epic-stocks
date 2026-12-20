@@ -30,6 +30,9 @@ services:
       --save ""
       --appendonly no
       --requirepass ${REDIS_PASSWORD:?REDIS_PASSWORD must be set}
+    # Override the image's anonymous /data volume; cache is disposable.
+    tmpfs:
+      - /data
     healthcheck:
       test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD}", "ping"]
       interval: 10s

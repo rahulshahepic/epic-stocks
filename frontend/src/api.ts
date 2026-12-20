@@ -1461,6 +1461,8 @@ export interface TaxBreakdown {
   niit_pre_sale_magi: number | null
   niit_filing_status: NiitFilingStatus | null
   niit_assumption: 'threshold' | 'maximum'
+  /** Previously selected manual-lot shares no longer available on the sale date. */
+  manual_lot_shortfall?: number
   unvested_shares: number
   unvested_proceeds: number
   unvested_rate: number

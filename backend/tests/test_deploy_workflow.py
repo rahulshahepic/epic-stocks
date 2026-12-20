@@ -23,7 +23,9 @@ class DeployWorkflowTests(unittest.TestCase):
     def test_push_and_manual_deploy_require_tests_before_environment_approval(self):
         workflow = read_workflow("deploy.yml")
         self.assertEqual(set(workflow["on"]["push"]["branches"]), {"staging", "main"})
-        self.assertIn("workflow_dispatch", workflow["on"])
+        cleanup_input = workflow["on"]["workflow_dispatch"]["inputs"]["remove_staging_redis_legacy"]
+        self.assertEqual(cleanup_input["type"], "boolean")
+        self.assertEqual(cleanup_input["default"], "false")
         self.assertEqual(workflow["permissions"], {"contents": "read"})
 
         jobs = workflow["jobs"]
@@ -38,6 +40,8 @@ class DeployWorkflowTests(unittest.TestCase):
         self.assertEqual(
             " ".join(jobs["deploy"]["if"].split()),
             "${{ !cancelled() && needs.caddy-validate.result == 'success' && "
+            "(github.event_name != 'workflow_dispatch' || !inputs.remove_staging_redis_legacy || "
+            "github.ref == 'refs/heads/staging') && "
             "(needs.test-deploy-commit.result == 'success' || "
             "(needs.test-deploy-commit.result == 'skipped' && "
             "needs.staging-evidence.result == 'success' && "

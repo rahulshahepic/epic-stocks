@@ -270,7 +270,8 @@ def test_sensitive_oauth_choice_starts_off_even_when_requested(client, monkeypat
     monkeypatch.setenv("ADMIN_EMAIL", ADMIN)
     register_user(client, ADMIN)
     token = _connect_admin(client)["access_token"]
-    names = {tool["name"] for tool in _rpc(client, token, "tools/list")["tools"]}
-    assert "admin_user_reports" in names
-    assert "admin_private_report" not in names
-    assert "admin_private_report_document" not in names
+    catalog = {tool["name"]: tool for tool in _rpc(client, token, "tools/list")["tools"]}
+    operations = catalog["admin_read_errors"]["inputSchema"]["properties"]["operation"]["enum"]
+    assert "user_reports" in operations
+    assert "admin_private_report" not in catalog
+    assert "admin_private_report_document" not in catalog

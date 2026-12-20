@@ -201,10 +201,10 @@ Call `admin_read_errors` with those arguments. For a legacy tool name in the det
 | Grouped tool | Permission | Operation selectors |
 | --- | --- | --- |
 | `admin_read_infrastructure` | `admin:read` | `system_metrics`, `host_diagnostics`, `scheduler_history`, `deploy_runs`, `edge_summary` |
-| `admin_read_errors` | `admin:read` | `recent_errors`, `error_stack` |
-| `admin_read_ai_connections` | `admin:read` | `ai_connections`, `ai_usage`, `list_connections` |
+| `admin_read_errors` | `admin:read` | `recent_errors`, `error_stack`, `user_reports` |
+| `admin_read_ai_connections` | `admin:read` | `ai_connections`, `ai_usage`, `list_connections`, `get_request` |
 | `admin_read_adoption` | `admin:read` | `product_usage`, `onboarding_funnel` |
-| `admin_read_email_announcements` | `admin:read` | `get_email_announcement`, `list_email_announcements` |
+| `admin_read_email_announcements` | `admin:read` | `get_email_announcement`, `list_email_announcements`, `email_sender` |
 | `admin_list_fictional_accounts` | `admin:read` | `list_reviewers`, `list_test_users` |
 | `admin_triage` | `admin:write` | `resolve_errors`, `set_report_status`, `dismiss_refused_redirect` |
 | `admin_connector_housekeeping` | `admin:write` | `prune_connector_tables`, `recompute_account` |
@@ -482,6 +482,31 @@ Alembic migration. No new production environment variables.
 ![Internal test user administration](../screenshots/internal-test-user-admin-light-mobile.png)
 
 ![A fictional internal test account with revocation read back from the server; its generated login is masked](../screenshots/internal-test-user-revoked-light-mobile.png)
+
+### Manage fictional staging fixtures (staging only)
+
+An authorized site admin who explicitly selects **Staging test account access**
+can also manage registered fictional equity fixtures created by other connections,
+without accessing the real account or borrowing another assistant's session.
+Ordinary User MCP connections remain isolated.
+
+- Call `admin_list_staging_fixtures` with kind `workspace` (User MCP and
+  browser demo), `internal` (including shared PR fixtures), or `directory`
+  (directory reviewer fixtures). Follow `next_after_id` to page; use an
+  active fixture's kind, fixture ID and generation to identify it.
+- Call `admin_read_staging_fixture` with those three fields and section
+  `grants`, `loans`, `prices`, `sales`, `loan_payments` or
+  `interest_checkpoints`. Read the record versions before editing.
+- Call `admin_change_staging_fixture` with the same target and the normal
+  equity change set. Preview without a confirmation, verify the target and
+  proposed changes, then apply with the returned confirmation and read back
+  the result. A stale generation or invalid fixture is refused. The admin
+  journal records the fixture reference and outcome, not financial values.
+
+This is only available through the staging Admin MCP with explicitly selected
+staging test access and a live site-admin identity. Production and real accounts
+are excluded; no browser credential or alternate User MCP session is issued.
+The existing fixture lifecycle and independent PR review process remain intact.
 
 ### Independent agent browser review (staging only)
 

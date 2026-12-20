@@ -50,7 +50,7 @@ const PrivacyDataCollected = (
         The event timeline (vesting events, income, capital gains) is computed from your
         grants, loans, and prices. Events are not database records. Computed timelines may
         be cached per account in server memory and in password-protected Redis for up to
-        24 hours. Redis financial results do not use database column encryption. In-process
+        24 hours. Redis keeps them in memory only and never writes them to disk. Redis financial results do not use database column encryption. In-process
         cache entries may remain until replaced or the process restarts; Redis entries
         can remain until expiry after reset/deletion. Authentication and data-hash checks
         prevent these caches from granting access to a deleted account.

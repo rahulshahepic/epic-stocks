@@ -26,9 +26,10 @@ Every caller listed above goes through them now, so a sale's tax can never
 differ depending on which endpoint is asked.
 """
 import bisect
+import math
 from datetime import date, datetime
 
-from app.sales_engine import compute_sale_tax, build_lots_from_overrides
+from app.sales_engine import compute_sale_tax, resolve_manual_lots
 from scaffold.models import DEFAULT_SALE_LOT_ORDER
 
 
@@ -41,6 +42,18 @@ def _sort_key(e: dict):
     d = e["date"]
     d = d.date() if isinstance(d, datetime) else d
     return (d, 0 if e.get("event_type") == "Vesting" else 1)
+
+
+def sale_order(spec: dict) -> tuple:
+    """Chronological, and within a day the order the sales were recorded in.
+
+    Same-day sales draw on the same lots, so which goes first changes both
+    results. A recorded sale's id fixes its place; a sale not yet saved (a
+    preview, a create being validated, a scenario) goes after every recorded
+    sale of its day, where saving it would put it.
+    """
+    sale_id = spec.get("id")
+    return (spec["date"], sale_id if type(sale_id) is int and sale_id >= 0 else math.inf)
 
 
 def resolve_ordinary_sale_lot_order(method: str | None) -> str:
@@ -97,20 +110,29 @@ def compute_all_sale_taxes(
     sort_keys = [_sort_key(e) for e in sorted_tl]
 
     results: dict = {}
-    for spec in sorted(sale_specs, key=lambda s: s["date"]):
+    for spec in sorted(sale_specs, key=sale_order):
         lot_order, gy, gt = resolve_sale_lot_order(
             spec.get("loan_id"), spec.get("lot_selection_method") or loan_payoff_method,
             spec.get("lot_selection_method") or lot_selection_method,
             flexible_payoff_enabled, loan_grant_by_id,
         )
         prebuilt = None
+        missing: list = []
         if spec.get("lot_overrides"):
-            prebuilt = build_lots_from_overrides(sorted_tl, spec["lot_overrides"], spec["date"])
+            # Resolved against the lots left after every earlier sale, never
+            # trusted from the stored payload (#1101).
+            prebuilt, missing = resolve_manual_lots(
+                sorted_tl, spec["lot_overrides"], spec["date"], limit=int(spec["shares"]))
         result = compute_sale_tax(
             sorted_tl,
             {"date": spec["date"], "shares": spec["shares"], "price_per_share": spec["price_per_share"]},
             spec["rates"], lot_order=lot_order, grant_year=gy, grant_type=gt, prebuilt_lots=prebuilt,
         )
+        result["manual_lot_shortfall"] = sum(m[3] for m in missing)
+        result["manual_lot_missing"] = [
+            {"vest_date": vest.isoformat(), "grant_year": gy, "grant_type": gt, "shares": count}
+            for vest, gy, gt, count in missing
+        ]
         actual = spec.get("actual_tax_paid")
         result["actual_tax_paid"] = actual if spec["date"] <= date.today() else None
         if result["actual_tax_paid"] is not None:

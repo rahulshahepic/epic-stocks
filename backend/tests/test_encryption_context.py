@@ -29,7 +29,7 @@ from scaffold.crypto import (
     generate_user_key,
 )
 from scaffold.models import User
-from tests.conftest import register_user
+from tests.conftest import register_user, seed_grant
 
 
 PRICE = {"effective_date": "2024-01-01", "price": 12.5}
@@ -186,6 +186,7 @@ def test_login_provisions_a_key_for_a_pre_encryption_account(client, db_session)
 def _make_sale(client):
     """A sale with a manual lot allocation, created through the API."""
     assert client.post("/api/prices", json=PRICE).status_code == 201
+    seed_grant(client, year=2021)  # the 250-share 2022-03-01 lot the sale picks
     body = {
         "date": "2024-06-01",
         "shares": 250,

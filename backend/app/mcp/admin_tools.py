@@ -177,7 +177,7 @@ def _scheduler_history(ctx: ToolContext, args: dict) -> dict:
 
 for name, title, description, handler in (
     ("admin_host_diagnostics", "Host diagnostic history",
-     "Read bounded container state, OOM/restart, disk and scheduler service failure/recovery history. Reports collector heartbeat, stale/unavailable sources and gaps; never raw host or container logs.", _host),
+     "Read bounded container state, OOM/restart, disk and scheduler service failure/recovery history, plus Redis cache cleanup counts, snapshot bytes and duration for the current deployment. Reports collector heartbeat, stale/unavailable sources and gaps; never raw host or container logs.", _host),
     ("admin_scheduler_history", "Scheduled job failure history",
      "Read safe job failure and recovery events retained for 72 hours (at most 96), plus runner freshness. An empty history does not prove the scheduler is healthy.", _scheduler_history),
 ):

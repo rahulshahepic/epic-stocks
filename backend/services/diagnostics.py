@@ -88,13 +88,65 @@ def safe_events(rows, environment, now):
     return sorted(output, key=lambda row: row["timestamp_utc"], reverse=True)
 
 
+REDIS_CLEANUP_MAX_BYTES = 8192
+REDIS_COUNTS = (
+    "active_persistent_volume_bytes", "removed_captured_cache_volumes",
+    "cleanup_failures", "detached_anonymous_volumes_checked",
+    "unattributed_legacy_candidate_volumes", "unattributed_legacy_snapshot_bytes",
+    "uninspectable_volumes", "elapsed_ms",
+)
+
+
+def redis_cache_cleanup_status(path, environment, api_build, now):
+    """Bounded last-deploy measurement from the host; no file or volume names."""
+    unavailable = {"state": "unavailable"}
+    try:
+        with path.open("rb") as stream:
+            raw = stream.read(REDIS_CLEANUP_MAX_BYTES + 1)
+        if len(raw) > REDIS_CLEANUP_MAX_BYTES or not api_build:
+            return unavailable
+        data = json.loads(raw)
+        if (data["environment"] != environment or data["api_build"] != api_build
+                or data["state"] not in {"verified", "attention_required"}):
+            return unavailable
+        checked = utc(data["verified_at_utc"])
+        if checked > now + timedelta(seconds=30):
+            return unavailable
+        clean = {"state": data["state"], "verified_at_utc": checked.isoformat(),
+                 "api_build": api_build}
+        for field in ("active_data_tmpfs", "runtime_persistence_disabled"):
+            if type(data[field]) is not bool:
+                return unavailable
+            clean[field] = data[field]
+        for field in REDIS_COUNTS:
+            value = data[field]
+            if value is not None and (type(value) is not int or not 0 <= value <= 2**63 - 1):
+                return unavailable
+            clean[field] = value
+        if clean["state"] == "verified" and (
+            not clean["active_data_tmpfs"] or not clean["runtime_persistence_disabled"]
+            or any(clean[field] is None for field in REDIS_COUNTS)
+            or any(clean[field] != 0 for field in (
+                "active_persistent_volume_bytes", "cleanup_failures",
+                "unattributed_legacy_candidate_volumes", "unattributed_legacy_snapshot_bytes",
+                "uninspectable_volumes"))
+        ):
+            return unavailable
+        return clean
+    except (OSError, ValueError, KeyError, TypeError):
+        return unavailable
+
+
 def host_snapshot(limit=20):
     now = datetime.now(timezone.utc)
     result = {**identity(), "source": "vps_collector", "state": "unavailable",
               "collected_at_utc": None, "records": [], "retention_hours": RETENTION_HOURS,
-              "coverage": "Container state transitions, scheduler service result, disk pressure and nightly off-site backup result; not raw logs"}
+              "coverage": "Container state transitions, scheduler service result, disk pressure, nightly off-site backup result and exact-build Redis cache cleanup verification; not raw logs"}
+    host_file = Path(os.getenv("DIAGNOSTICS_HOST_FILE", "/run/epic-stocks-diagnostics/host.json"))
+    result["redis_cache_cleanup"] = redis_cache_cleanup_status(
+        host_file.with_name("redis-cache.json"), result["environment"], result["api_build"], now)
     try:
-        with Path(os.getenv("DIAGNOSTICS_HOST_FILE", "/run/epic-stocks-diagnostics/host.json")).open("rb") as stream:
+        with host_file.open("rb") as stream:
             raw = stream.read(MAX_BYTES + 1)
         if len(raw) > MAX_BYTES:
             raise PublicValidationError("Diagnostic snapshot too large")

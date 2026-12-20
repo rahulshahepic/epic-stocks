@@ -1,0 +1,243 @@
+"""Deploy-only Redis cache cleanup and bounded, read-only legacy inventory.
+
+Never prune Docker volumes or read snapshot contents. Only remove a confirmed
+anonymous /data volume captured from this Compose service before compose down.
+Detached anonymous volumes have no reliable historic owner: count recognizable
+legacy persistence artifacts without deleting them.
+"""
+import argparse
+import json
+import os
+import re
+import stat
+import subprocess
+import tempfile
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+ANONYMOUS = re.compile(r"[a-f0-9]{64}")
+CONTAINER = re.compile(r"[a-f0-9]{12,64}")
+SNAPSHOT = re.compile(r"(?:dump\.rdb|appendonly\.aof|temp-\d+\.rdb|appendonlydir)")
+MAX_VOLUMES = 512
+MAX_ENTRIES = 512
+STATUS = Path("/var/lib/epic-stocks-diagnostics/redis-cache.json")
+REDIS_CONFIG_CHECK = (
+    "import os, redis; "
+    "r=redis.Redis.from_url(os.environ['REDIS_URL'], decode_responses=True, socket_timeout=3); "
+    "print('true' if r.config_get('save').get('save') == '' and "
+    "r.config_get('appendonly').get('appendonly') == 'no' else 'false')"
+)
+
+
+class AuditError(Exception):
+    pass
+
+
+def docker(*args):
+    try:
+        return subprocess.run(["docker", *args], check=True, capture_output=True,
+                              text=True, timeout=20).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        # The command output can include host metadata or arguments. Never log it.
+        raise AuditError("Docker operation unavailable") from None
+
+
+def redis_mounts():
+    ids = docker("compose", "ps", "--all", "--quiet", "redis").splitlines()
+    if len(ids) > 1 or any(not CONTAINER.fullmatch(cid) for cid in ids):
+        raise AuditError("Unexpected Redis service identity")
+    if not ids:
+        return [], False
+    raw = docker("inspect", "--format", "{{json .Mounts}}|{{json .HostConfig.Tmpfs}}", ids[0])
+    mounts, tmpfs = map(json.loads, raw.split("|", 1))
+    data = [m for m in mounts if m.get("Destination") == "/data"]
+    persistent = [m for m in data if m.get("Type") != "tmpfs"]
+    if any(m.get("Type") != "volume" or not ANONYMOUS.fullmatch(m.get("Name", ""))
+           or m.get("Driver") != "local" for m in persistent):
+        raise AuditError("Redis data is not an expected anonymous local volume")
+    ephemeral = not persistent and (
+        any(m.get("Type") == "tmpfs" for m in data) or "/data" in (tmpfs or {})
+    )
+    return [m["Name"] for m in persistent], ephemeral
+
+
+def snapshot_size(directory):
+    """Logical bytes of standard Redis persistence artifacts; metadata only."""
+    total = 0
+    found = False
+    with os.scandir(directory) as entries:
+        for index, entry in enumerate(entries):
+            if index >= MAX_ENTRIES:
+                raise AuditError("Directory inventory bound exceeded")
+            if not SNAPSHOT.fullmatch(entry.name):
+                continue
+            found = True
+            info = entry.stat(follow_symlinks=False)
+            if stat.S_ISREG(info.st_mode):
+                total += info.st_size
+            elif entry.name == "appendonlydir" and stat.S_ISDIR(info.st_mode):
+                with os.scandir(entry.path) as children:
+                    for child_index, child in enumerate(children):
+                        if child_index >= MAX_ENTRIES:
+                            raise AuditError("AOF inventory bound exceeded")
+                        info = child.stat(follow_symlinks=False)
+                        if not stat.S_ISREG(info.st_mode):
+                            raise AuditError("Unexpected AOF artifact type")
+                        total += info.st_size
+            else:
+                raise AuditError("Unexpected Redis artifact type")
+    return found, total
+
+
+def inventory():
+    """Inventory detached anonymous local volumes without exposing identifiers."""
+    raw = docker("volume", "ls", "--quiet", "--filter", "dangling=true", "--filter", "driver=local")
+    names = sorted({name for name in raw.splitlines() if ANONYMOUS.fullmatch(name)})
+    if len(names) > MAX_VOLUMES:
+        raise AuditError("Detached volume inventory bound exceeded")
+    root = Path(docker("info", "--format", "{{.DockerRootDir}}")).resolve(strict=True)
+    count = size = unknown = 0
+    for name in names:
+        # Only inspect the conventional local Docker-managed path. Never
+        # follow a volume's vendor-supplied/bind mount path.
+        directory = root / "volumes" / name / "_data"
+        try:
+            if directory.resolve(strict=True) != directory:
+                raise AuditError("Unexpected volume path")
+            found, logical_size = snapshot_size(directory)
+            if found:
+                count += 1
+                size += logical_size
+        except (OSError, AuditError):
+            unknown += 1
+    return {"detached_anonymous_volumes_checked": len(names),
+            "unattributed_legacy_candidate_volumes": count,
+            "unattributed_legacy_snapshot_bytes": size,
+            "uninspectable_volumes": unknown}
+
+
+def pending(path):
+    try:
+        names = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return []
+    if not isinstance(names, list) or len(names) > MAX_VOLUMES or any(
+            not isinstance(name, str) or not ANONYMOUS.fullmatch(name) for name in names):
+        raise AuditError("Invalid captured volume identity")
+    return sorted(set(names))
+
+
+def capture(path):
+    names, _ = redis_mounts()
+    combined = sorted(set(pending(path)) | set(names))
+    if len(combined) > MAX_VOLUMES:
+        raise AuditError("Captured volume bound exceeded")
+    write_status(combined, path, mode=0o600)
+
+
+def remove_captured(path):
+    """Only remove volumes recorded by capture; Docker rejects in-use volumes."""
+    names = pending(path)
+    local = set(docker("volume", "ls", "--quiet", "--filter", "driver=local").splitlines())
+    detached = set(docker("volume", "ls", "--quiet", "--filter", "dangling=true",
+                          "--filter", "driver=local").splitlines())
+    removed = 0
+    remaining = []
+    for name in names:
+        if name not in local:
+            # A previous successful removal may precede an interrupted run.
+            continue
+        if name not in detached:
+            remaining.append(name)
+            continue
+        try:
+            docker("volume", "rm", name)
+            removed += 1
+        except AuditError:
+            remaining.append(name)
+    write_status(remaining, path, mode=0o600)
+    return removed, len(remaining)
+
+
+def assess(path, environment, commit):
+    started = time.monotonic()
+    result = {"environment": environment, "api_build": commit,
+              "verified_at_utc": None, "active_persistent_volume_bytes": None,
+              "state": "attention_required", "active_data_tmpfs": False,
+              "runtime_persistence_disabled": False,
+              "removed_captured_cache_volumes": None, "cleanup_failures": None,
+              "detached_anonymous_volumes_checked": None,
+              "unattributed_legacy_candidate_volumes": None,
+              "unattributed_legacy_snapshot_bytes": None, "uninspectable_volumes": None}
+    try:
+        # Verify the running replacement before removing any old mount.
+        _, result["active_data_tmpfs"] = redis_mounts()
+        result["runtime_persistence_disabled"] = docker(
+            "compose", "exec", "-T", "app", "python", "-c", REDIS_CONFIG_CHECK) == "true"
+        if result["active_data_tmpfs"] and result["runtime_persistence_disabled"]:
+            result["active_persistent_volume_bytes"] = 0
+            result["removed_captured_cache_volumes"], result["cleanup_failures"] = remove_captured(path)
+            result.update(inventory())
+            if all(result[key] == 0 for key in (
+                "cleanup_failures", "unattributed_legacy_candidate_volumes", "uninspectable_volumes"
+            )):
+                result["state"] = "verified"
+    except (AuditError, OSError, ValueError, TypeError, KeyError):
+        # A missing/failed source must not look like a successful zero-byte scan.
+        pass
+    result["verified_at_utc"] = datetime.now(timezone.utc).isoformat()
+    result["elapsed_ms"] = max(0, round((time.monotonic() - started) * 1000))
+    return result
+
+
+def write_status(result, path, mode=0o644):
+    fd, temp = tempfile.mkstemp(dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            json.dump(result, stream)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.chmod(temp, mode)
+        os.replace(temp, path)
+    finally:
+        if os.path.exists(temp):
+            os.unlink(temp)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("phase", choices=("capture", "verify"))
+    parser.add_argument("capture_file", type=Path)
+    parser.add_argument("--environment", choices=("staging", "production"))
+    parser.add_argument("--commit")
+    args = parser.parse_args()
+    if args.phase == "capture":
+        try:
+            capture(args.capture_file)
+        except (AuditError, OSError, ValueError, TypeError, KeyError):
+            parser.exit(1, "Redis cache mount capture failed; no cleanup attempted.\n")
+        return 0
+    if not args.environment or not re.fullmatch(r"[a-f0-9]{40}", args.commit or ""):
+        parser.error("verify needs the exact deployment environment and commit")
+    result = assess(args.capture_file, args.environment, args.commit)
+    try:
+        STATUS.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+        write_status(result, STATUS)
+    except OSError:
+        # Do not report a successful verification when MCP cannot read the
+        # new measurement (a same-build report may predate this invocation).
+        result["state"] = "attention_required"
+        print("Redis cache cleanup verification (unpublished): " + json.dumps(result, sort_keys=True))
+        print("::error::Redis cache cleanup report publication failed; cleanup remains unverified.")
+        return 1
+    print("Redis cache cleanup verification: " + json.dumps(result, sort_keys=True))
+    if result["state"] != "verified":
+        print("::warning::Redis legacy cache cleanup remains unverified; see aggregate diagnostic counts.")
+    # Runtime misconfiguration fails the deployment. An uncertain historic
+    # orphan does not take a healthy new deployment offline; it stays tracked.
+    return 0 if result["active_data_tmpfs"] and result["runtime_persistence_disabled"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

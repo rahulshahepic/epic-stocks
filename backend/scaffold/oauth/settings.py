@@ -19,6 +19,7 @@ from urllib.parse import urlparse
 
 from sqlalchemy import text
 from sqlalchemy.orm import Session
+from scaffold.errors import PublicValidationError
 
 logger = logging.getLogger(__name__)
 
@@ -331,7 +332,7 @@ def seed_defaults(db: Session) -> None:
 
 # ── shared rule writers (admin page, approval queue) ────────────────────────
 
-class RuleConflict(ValueError):
+class RuleConflict(PublicValidationError):
     """The rule is already on the list."""
 
 
@@ -344,7 +345,7 @@ def _normalize_host(raw: str) -> str:
     if value.startswith("*."):
         value = value[2:]
     if not value or " " in value or "." not in value:
-        raise ValueError(f"'{raw}' is not a hostname — try something like chatgpt.com")
+        raise PublicValidationError(f"'{raw}' is not a hostname — try something like chatgpt.com")
     return value
 
 
@@ -361,15 +362,15 @@ def normalize_rule(raw: str, match_type: str | None) -> tuple[str, str]:
     different host ("https://a.com" would admit "https://a.com.evil.net").
     """
     if not isinstance(raw, str):
-        raise ValueError("The callback must be text")
+        raise PublicValidationError("The callback must be text")
     if match_type is not None and not isinstance(match_type, str):
-        raise ValueError(f"Match must be one of {', '.join(MATCH_TYPES)}")
+        raise PublicValidationError(f"Match must be one of {', '.join(MATCH_TYPES)}")
     value = raw.strip()
     if not value or len(value) > REJECTED_URI_MAX:
-        raise ValueError(f"The callback must be 1 to {REJECTED_URI_MAX} characters")
+        raise PublicValidationError(f"The callback must be 1 to {REJECTED_URI_MAX} characters")
     kind = (match_type or ("exact" if "://" in value else "host")).strip().lower()
     if kind not in MATCH_TYPES:
-        raise ValueError(f"Match must be one of {', '.join(MATCH_TYPES)}")
+        raise PublicValidationError(f"Match must be one of {', '.join(MATCH_TYPES)}")
 
     if kind == "host":
         return kind, _normalize_host(value)
@@ -380,21 +381,21 @@ def normalize_rule(raw: str, match_type: str | None) -> tuple[str, str]:
             host = ""
         host = host.strip().lower()
         if host not in ("localhost", "127.0.0.1", "::1"):
-            raise ValueError("A loopback rule is localhost, 127.0.0.1 or ::1")
+            raise PublicValidationError("A loopback rule is localhost, 127.0.0.1 or ::1")
         return kind, host
 
     try:
         parsed = urlparse(value)
         _ = parsed.port
     except ValueError:
-        raise ValueError(f"'{raw}' is not a URL") from None
+        raise PublicValidationError(f"'{raw}' is not a URL") from None
     if parsed.scheme != "https" or not parsed.hostname:
-        raise ValueError("A callback must be a full https:// address")
+        raise PublicValidationError("A callback must be a full https:// address")
     if (parsed.fragment or "@" in parsed.netloc or len(value) > REJECTED_URI_MAX
             or any(c in _UNSAFE_CALLBACK_CHARS or c.isspace() or not c.isprintable() for c in value)):
-        raise ValueError("That is not a usable callback address")
+        raise PublicValidationError("That is not a usable callback address")
     if kind == "prefix" and not parsed.path.startswith("/"):
-        raise ValueError("A prefix must include a path, e.g. https://example.com/oauth/")
+        raise PublicValidationError("A prefix must include a path, e.g. https://example.com/oauth/")
     return kind, value
 
 

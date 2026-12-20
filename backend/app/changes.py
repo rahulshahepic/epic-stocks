@@ -18,6 +18,7 @@ from pydantic import ValidationError
 from sqlalchemy import update
 
 from scaffold.models import Grant, Loan, LoanPayment, Price, Sale, User, LoanInterestCheckpoint
+from scaffold.errors import PublicValidationError
 
 KINDS = ("grant", "loan", "price", "sale", "loan_payment", "interest_checkpoint")
 RETIREMENT_PARAMS = "retirement_params"
@@ -33,7 +34,7 @@ _SUMMARY = ("vested_shares", "held_vested_shares", "shares_at_end_of_schedule",
             "total_stock_value", "outstanding_loan_balance", "net_equity", "current_price", "accrued_unbooked_interest", "interest_reconciliation")
 
 
-class ChangeError(ValueError):
+class ChangeError(PublicValidationError):
     def __init__(self, message: str, index: int | None = None):
         super().__init__(message)
         self.index = index

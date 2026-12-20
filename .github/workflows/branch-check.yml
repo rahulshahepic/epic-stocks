@@ -2,6 +2,9 @@ name: Branch Check
 on:
   pull_request:
     branches: [main]
+# Least privilege: the check reads only the PR's head ref from the event
+# payload and never calls the API or checks out code.
+permissions: {}
 jobs:
   require-staging-source:
     runs-on: ubuntu-latest

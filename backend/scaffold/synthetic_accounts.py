@@ -13,6 +13,7 @@ from sqlalchemy.pool import NullPool
 
 from scaffold.crypto import decrypt_user_key, encryption_enabled, get_current_key, set_current_key
 from scaffold.models import InternalTestAccount, MCPTestAccount, ReviewerAccount, User
+from scaffold.errors import PublicValidationError
 
 RETENTION_DAYS = 30
 _LOCK_SLOTS = threading.BoundedSemaphore(2)
@@ -22,7 +23,7 @@ _LOCK_ENGINES_GUARD = threading.Lock()
 _MEMORY_LOCK_NAMESPACE = uuid.uuid4().hex
 _ALL_GRANTS = object()
 
-class SyntheticAccountBusy(ValueError):
+class SyntheticAccountBusy(PublicValidationError):
     """A retryable account operation, never an internal error."""
 
 
@@ -167,7 +168,7 @@ def synthetic_key(db, user_id):
         wrapped = db.execute(text('SELECT encrypted_key FROM users WHERE id=:uid AND is_synthetic = :flag'),
                              {'uid': user_id, 'flag': True}).scalar()
         if encryption_enabled() and not wrapped:
-            raise ValueError('Synthetic encryption key is unavailable; access refused.')
+            raise PublicValidationError('Synthetic encryption key is unavailable; access refused.')
         set_current_key(decrypt_user_key(wrapped) if wrapped else None)
         yield
     finally:
@@ -185,12 +186,12 @@ def tool_account(ctx, tool_name, *, read_only=False):
     if identity(ctx.connector.user):
         with account_lock(ctx.db, ctx.connector.user.id, shared=read_only):
             if not active(ctx.db, ctx.connector.user):
-                raise ValueError('Reviewer access expired or revoked')
+                raise PublicValidationError('Reviewer access expired or revoked')
             live = ctx.db.execute(text('SELECT g.user_id, g.session_version, u.session_version FROM oauth_grants g JOIN users u ON u.id=g.user_id WHERE g.id=:gid'), {'gid': ctx.connector.grant.id}).first()
             if not live or live[0] != ctx.connector.user.id or live[1] != live[2] or live[1] != ctx.connector.grant.session_version:
-                raise ValueError('Reviewer connection was revoked or rotated; reconnect')
+                raise PublicValidationError('Reviewer connection was revoked or rotated; reconnect')
             if tool_name in MANAGEMENT_TOOLS - {'get_account_context'}:
-                raise ValueError('Reviewer datasets are managed deliberately by the administrator')
+                raise PublicValidationError('Reviewer datasets are managed deliberately by the administrator')
             yield account_context(ctx)
         return
     from scaffold.test_users import identity as test_user_identity, active as test_user_active
@@ -201,10 +202,10 @@ def tool_account(ctx, tool_name, *, read_only=False):
         # revocation or rotation cannot race an in-flight call.
         with account_lock(ctx.db, ctx.connector.user.id, shared=read_only):
             if not test_user_active(ctx.db, ctx.connector.user):
-                raise ValueError('Test user access expired or revoked')
+                raise PublicValidationError('Test user access expired or revoked')
             live = ctx.db.execute(text('SELECT g.user_id, g.session_version, u.session_version FROM oauth_grants g JOIN users u ON u.id=g.user_id WHERE g.id=:gid'), {'gid': ctx.connector.grant.id}).first()
             if not live or live[0] != ctx.connector.user.id or live[1] != live[2] or live[1] != ctx.connector.grant.session_version:
-                raise ValueError('Test user connection was revoked or rotated; reconnect')
+                raise PublicValidationError('Test user connection was revoked or rotated; reconnect')
             yield account_context(ctx)
         return
     if not requires_synthetic():
@@ -213,10 +214,10 @@ def tool_account(ctx, tool_name, *, read_only=False):
     principal_id, grant_id = ctx.connector.user.id, ctx.connector.grant.id
     with account_lock(ctx.db, principal_id, shared=read_only):
         if not is_staging() and tool_name not in MANAGEMENT_TOOLS:
-            raise ValueError('Staging deployment configuration is inconsistent; financial access refused.')
+            raise PublicValidationError('Staging deployment configuration is inconsistent; financial access refused.')
         live = ctx.db.execute(text('SELECT user_id FROM oauth_grants WHERE id=:gid'), {'gid': grant_id}).scalar()
         if live != principal_id:
-            raise ValueError('This connection has been disconnected.')
+            raise PublicValidationError('This connection has been disconnected.')
         if tool_name in MANAGEMENT_TOOLS:
             try:
                 yield None
@@ -227,12 +228,12 @@ def tool_account(ctx, tool_name, *, read_only=False):
             return
         row = binding(ctx.db, principal_id, grant_id)
         if row is None:
-            raise ValueError('Staging financial access is locked. Call get_account_context, then setup_test_account. Actual financial records are never accessible.')
+            raise PublicValidationError('Staging financial access is locked. Call get_account_context, then setup_test_account. Actual financial records are never accessible.')
         status = account_context(ctx)
         synthetic_id = row.synthetic_id
         if not ctx.db.execute(text('SELECT id FROM users WHERE id=:uid AND is_synthetic=:flag'),
                               {'uid': synthetic_id, 'flag': True}).scalar():
-            raise ValueError('Synthetic account is unavailable; access refused.')
+            raise PublicValidationError('Synthetic account is unavailable; access refused.')
         row.last_used_at = datetime.now(timezone.utc)
         ctx.db.commit()
         with synthetic_key(ctx.db, synthetic_id):

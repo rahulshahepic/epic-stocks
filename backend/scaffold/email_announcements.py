@@ -14,6 +14,7 @@ from scaffold import email_sender, email_settings
 from scaffold.models import BlockedEmail, EmailAnnouncement, EmailAnnouncementRecipient, EmailPreference, User
 from scaffold.oauth import admin_journal
 from scaffold.rate_limit import check_rate_shared
+from scaffold.errors import PublicValidationError
 
 MAX_SUBJECT = 160
 MAX_BODY = 10_000
@@ -46,10 +47,10 @@ def _eligible():
 
 def _content(value, label, max_length, *, multiline=False):
     if not isinstance(value, str) or not value.strip() or len(value) > max_length:
-        raise ValueError(f"{label} must be between 1 and {max_length} characters")
+        raise PublicValidationError(f"{label} must be between 1 and {max_length} characters")
     value = value.replace("\r\n", "\n") if multiline else value
     if any(not (char.isprintable() or (multiline and char in "\n\t")) for char in value):
-        raise ValueError(f"{label} contains unsupported control characters")
+        raise PublicValidationError(f"{label} contains unsupported control characters")
     return value.strip()
 
 
@@ -69,7 +70,7 @@ def _delivery_problem(db: Session, expected_sender: str) -> str | None:
 def get(db: Session, announcement_id: int) -> EmailAnnouncement:
     row = db.get(EmailAnnouncement, announcement_id)
     if row is None:
-        raise ValueError("Email announcement not found")
+        raise PublicValidationError("Email announcement not found")
     return row
 
 
@@ -138,7 +139,7 @@ def create(db: Session, *, actor, user_id: int, subject, body, recipient_email=N
     audience = _eligible()
     if recipient_email is not None:
         if not isinstance(recipient_email, str) or len(recipient_email) > 254 or "@" not in recipient_email:
-            raise ValueError("Enter a registered recipient email address")
+            raise PublicValidationError("Enter a registered recipient email address")
         audience = audience.where(func.lower(User.email) == recipient_email.strip().lower())
     check_rate_shared(user_id, "announcement_draft", max_calls=30, window_secs=3600)
     journal_id = admin_journal.begin(
@@ -174,7 +175,7 @@ def _body(row: EmailAnnouncement, to: str) -> str:
 def test_email(db: Session, row: EmailAnnouncement, user: User, actor) -> None:
     status = email_settings.sender_status(db)
     if not status["configured"] or status["from"] != row.sender:
-        raise ValueError("Configure the previewed sender before sending a test")
+        raise PublicValidationError("Configure the previewed sender before sending a test")
     check_rate_shared(user.id, "announcement_test_email", max_calls=5, window_secs=3600)
     journal_id = admin_journal.begin(
         db, via=actor.via, action="test_email_announcement", actor_email=actor.email,
@@ -188,27 +189,27 @@ def test_email(db: Session, row: EmailAnnouncement, user: User, actor) -> None:
         accepted = False
     admin_journal.finish(db, journal_id, outcome=admin_journal.OK if accepted else admin_journal.FAILED)
     if not accepted:
-        raise ValueError("The email provider did not confirm acceptance of the test")
+        raise PublicValidationError("The email provider did not confirm acceptance of the test")
 
 
 def approval_payload(db: Session, announcement_id: int, retry: bool, expected_round: int) -> dict:
     row = get(db, announcement_id)
     if row.send_round != expected_round:
-        raise ValueError("Delivery status changed. Refresh the preview before approving")
+        raise PublicValidationError("Delivery status changed. Refresh the preview before approving")
     problem = _delivery_problem(db, row.sender)
     if problem:
-        raise ValueError(problem)
+        raise PublicValidationError(problem)
     if retry:
         counts = _counts(db, row.id)
         if not row.approved_at or counts[PENDING] or counts[SENDING] or not counts[FAILED]:
-            raise ValueError("Retry is available once sending finishes and at least one delivery failed")
+            raise PublicValidationError("Retry is available once sending finishes and at least one delivery failed")
         count = counts[FAILED]
     else:
         if row.approved_at:
-            raise ValueError("This announcement was already approved")
+            raise PublicValidationError("This announcement was already approved")
         count = row.recipient_count
     if not count:
-        raise ValueError("There are no eligible recipients in this preview")
+        raise PublicValidationError("There are no eligible recipients in this preview")
     return {
         "announcement_id": row.id, "retry": retry, "send_round": row.send_round, "recipient_count": count,
         "subject": row.subject, "body": row.body, "sender": row.sender,
@@ -219,13 +220,13 @@ def approval_payload(db: Session, announcement_id: int, retry: bool, expected_ro
 def queue(db: Session, payload: dict) -> None:
     row = db.scalar(select(EmailAnnouncement).where(EmailAnnouncement.id == payload["announcement_id"]).with_for_update())
     if row is None or approval_payload(db, row.id, payload["retry"], payload["send_round"]) != payload:
-        raise ValueError("The approved draft or audience changed; preview it again")
+        raise PublicValidationError("The approved draft or audience changed; preview it again")
     origin = FAILED if payload["retry"] else DRAFT
     # A conditional update also protects SQLite, where FOR UPDATE is omitted.
     if db.execute(update(EmailAnnouncement).where(
         EmailAnnouncement.id == row.id, EmailAnnouncement.send_round == payload["send_round"],
     ).values(approved_at=row.approved_at or _now(), send_round=row.send_round + 1)).rowcount != 1:
-        raise ValueError("This send was already approved")
+        raise PublicValidationError("This send was already approved")
     db.execute(update(RECIPIENT).where(RECIPIENT.announcement_id == row.id, RECIPIENT.status == origin)
                .values(status=PENDING, claimed_at=None))
 

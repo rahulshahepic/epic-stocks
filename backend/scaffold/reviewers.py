@@ -11,6 +11,7 @@ from sqlalchemy import delete
 
 from scaffold.models import ReviewerAccount, User
 from scaffold.oauth.models import OAuthAuthCode, OAuthGrant
+from scaffold.errors import PublicValidationError
 
 PROVIDER = 'directory-reviewer'
 MAX_ACCOUNTS = 40
@@ -71,21 +72,21 @@ def validate_access(db, args):
     from services.reviewer_fixtures import scenarios
     platform, scenario, days = args.get('platform'), args.get('scenario', 'established'), args.get('days', 30)
     if platform not in ('openai', 'anthropic') or scenario not in (*scenarios, 'empty'):
-        raise ValueError('Choose openai or anthropic and early, established, exit or empty.')
+        raise PublicValidationError('Choose openai or anthropic and early, established, exit or empty.')
     if isinstance(days, bool) or not isinstance(days, int) or not 1 <= days <= 90:
-        raise ValueError('days must be an integer from 1 to 90')
+        raise PublicValidationError('days must be an integer from 1 to 90')
     rid = args.get('reviewer_id')
     if rid is not None:
         if isinstance(rid, bool) or not isinstance(rid, int):
-            raise ValueError('reviewer_id must be an integer')
+            raise PublicValidationError('reviewer_id must be an integer')
         row = db.get(ReviewerAccount, rid)
         if not row or row.platform != platform or row.scenario != scenario:
-            raise ValueError('Reviewer not found or platform/scenario differs. Reset separately.')
+            raise PublicValidationError('Reviewer not found or platform/scenario differs. Reset separately.')
     elif db.query(ReviewerAccount).count() >= MAX_ACCOUNTS:
-        raise ValueError('Reviewer account limit reached. Delete obsolete reviewers first.')
+        raise PublicValidationError('Reviewer account limit reached. Delete obsolete reviewers first.')
     digest = args.get('credential_hash')
     if not isinstance(digest, str) or not re.fullmatch('[0-9a-f]{64}', digest):
-        raise ValueError('A generated credential verifier is required')
+        raise PublicValidationError('A generated credential verifier is required')
     return {'platform': platform, 'scenario': scenario, 'days': days,
             'reviewer_id': rid, 'credential_hash': digest}
 
@@ -105,7 +106,7 @@ def grant_access(db, args):
     if row:
         user = db.get(User, row.user_id)
         if not identity(user):
-            raise ValueError('Reviewer identity boundary failed')
+            raise PublicValidationError('Reviewer identity boundary failed')
         from scaffold.synthetic_accounts import deletion_lock
         with deletion_lock(db, user.id):
             invalidate(db, user)
@@ -169,7 +170,7 @@ def audit_login(db, user_id, outcome):
     """
     from scaffold.models import ReviewerLoginAudit
     if outcome not in ('attempt', 'success', 'failure'):
-        raise ValueError('Unknown reviewer authentication outcome')
+        raise PublicValidationError('Unknown reviewer authentication outcome')
     at = now()
     bucket = f"{user_id if user_id is not None else 'unknown'}:{at.date().isoformat()}:{outcome}"
     if db.get_bind().dialect.name == 'postgresql':

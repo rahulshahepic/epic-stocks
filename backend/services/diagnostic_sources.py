@@ -10,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 import httpx
 
 from .diagnostics import MAX_BYTES, build, identity, utc
+from scaffold.errors import PublicValidationError
 
 _cache = {}
 _lock = threading.Lock()
@@ -23,7 +24,7 @@ def _json(method, url, **kwargs):
         for chunk in response.iter_bytes():
             raw.extend(chunk)
             if len(raw) > MAX_BYTES:
-                raise ValueError("Diagnostic response too large")
+                raise PublicValidationError("Diagnostic response too large")
         return json.loads(raw)
 
 
@@ -70,19 +71,19 @@ def deployments():
                      params={"branch": branch, "per_page": 20}, headers={"Accept": "application/vnd.github+json"})
         rows = data["workflow_runs"]
         if not isinstance(rows, list) or len(rows) > 20:
-            raise ValueError("Invalid workflow response")
+            raise PublicValidationError("Invalid workflow response")
         records = []
         for row in rows:
             if row["head_branch"] != branch or row.get("event") not in {"push", "workflow_dispatch"}:
                 continue
             status, conclusion = row["status"], row["conclusion"]
             if status not in {"queued", "in_progress", "completed", "waiting", "pending", "requested"}:
-                raise ValueError("Invalid workflow status")
+                raise PublicValidationError("Invalid workflow status")
             if conclusion not in {None, "success", "failure", "cancelled", "timed_out", "action_required", "neutral", "skipped", "stale", "startup_failure"}:
-                raise ValueError("Invalid workflow conclusion")
+                raise PublicValidationError("Invalid workflow conclusion")
             run_id = row["id"]
             if type(run_id) is not int or run_id < 1:
-                raise ValueError("Invalid workflow id")
+                raise PublicValidationError("Invalid workflow id")
             records.append({"run_id": run_id, "commit": build(row["head_sha"]),
                             "status": status, "conclusion": conclusion,
                             "started_at_utc": utc(row.get("run_started_at") or row["created_at"]).isoformat(),
@@ -126,7 +127,7 @@ def _edge_rows(data, dataset, limit):
         raise _Rejected("Cloudflare zone unavailable")
     rows = zones[0][dataset]
     if not isinstance(rows, list) or len(rows) > limit:
-        raise ValueError("Invalid edge response")
+        raise PublicValidationError("Invalid edge response")
     return rows
 
 
@@ -166,7 +167,7 @@ def edge_summary():
         for action, count in action_counts:
             known_action = action in _ACTIONS or (sampled_events and action == "other")
             if not known_action or type(count) is not int or not 0 <= count <= 10**15:
-                raise ValueError("Invalid edge summary")
+                raise PublicValidationError("Invalid edge summary")
             records.append({"action": action, "count": count})
         coverage = "Sampled WAF events for this exact hostname; excludes IPs, cookies, URLs and raw requests. Empty counts do not prove a healthy origin."
         if sampled_events:

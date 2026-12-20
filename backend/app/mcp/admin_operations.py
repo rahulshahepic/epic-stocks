@@ -15,6 +15,7 @@ from scaffold.oauth.scopes import ADMIN_OPERATE, ADMIN_REPORT_SENSITIVE
 from scaffold.routers import admin, backups
 from scaffold.routers import reviewers as reviewer_admin, test_users as test_user_admin
 from scaffold.routers.plugin_downloads import admin_plugin
+from scaffold.errors import PublicValidationError
 
 from .admin_tools import _actor
 from .tools import Tool, ToolContext, object_schema, register
@@ -27,25 +28,25 @@ _WRITE_NOTICE = "Run only on the operator's express instruction. Applies in the 
 
 def _check_parameters(args, properties, required):
     if set(args) - properties.keys():
-        raise ValueError("Unexpected argument")
+        raise PublicValidationError("Unexpected argument")
     for key in required:
         if key not in args:
-            raise ValueError(f"{key} is required")
+            raise PublicValidationError(f"{key} is required")
     for name, value in args.items():
         rule = properties[name]
         if "enum" in rule and value not in rule["enum"]:
             allowed = ", ".join(rule["enum"])
-            raise ValueError(f"{name} must be one of {allowed}")
+            raise PublicValidationError(f"{name} must be one of {allowed}")
         if rule.get("type") == "integer" and (
             type(value) is not int or not rule["minimum"] <= value <= rule["maximum"]
         ):
-            raise ValueError(f"{name} must be a valid integer")
+            raise PublicValidationError(f"{name} must be a valid integer")
         if rule.get("type") == "boolean" and type(value) is not bool:
-            raise ValueError(f"{name} must be true or false")
+            raise PublicValidationError(f"{name} must be true or false")
         if rule.get("type") == "string" and (
             not isinstance(value, str) or not rule.get("minLength", 0) <= len(value) <= rule.get("maxLength", 500)
         ):
-            raise ValueError(f"{name} must be valid text")
+            raise PublicValidationError(f"{name} must be valid text")
 
 
 def _register(name, description, action, *, properties=None, required=(), body=None,
@@ -66,13 +67,13 @@ def _register(name, description, action, *, properties=None, required=(), body=N
             except ValidationError as exc:
                 details = ", ".join(".".join(map(str, error["loc"])) or "body"
                                     for error in exc.errors(include_input=False))
-                raise ValueError(f"Invalid values for {details}") from None
+                raise PublicValidationError(f"Invalid values for {details}") from None
 
         def execute():
             try:
                 result = action(ctx, **args)
             except HTTPException as exc:
-                raise ValueError(exc.detail if isinstance(exc.detail, str) and exc.status_code < 500
+                raise PublicValidationError(exc.detail if isinstance(exc.detail, str) and exc.status_code < 500
                                  else "The operation is temporarily unavailable") from None
             return {"applied": True} if result is None else jsonable_encoder(result)
 
@@ -110,7 +111,7 @@ def _existing(operation):
 def _content(operation, key=None):
     def handler(ctx, **args):
         if is_maintenance_active():
-            raise ValueError("Content writes are paused during maintenance.")
+            raise PublicValidationError("Content writes are paused during maintenance.")
         if key and "id" in args:
             args[key] = args.pop("id")
         return operation(**args, _admin=ctx.user, db=ctx.db)
@@ -175,7 +176,7 @@ _register("update_grant_program_settings", "Update global grant program settings
 def _direct(action):
     def handler(ctx, **args):
         if action == admin_requests.PURGE_REPORT_MATERIAL and ADMIN_REPORT_SENSITIVE not in ctx.connector.scopes:
-            raise ValueError("This action also needs admin:reports:sensitive.")
+            raise PublicValidationError("This action also needs admin:reports:sensitive.")
         provider = {admin_requests.REVIEWER_ACCESS: reviewers, admin_requests.TEST_USER_ACCESS: test_users}.get(action)
         if provider is None:
             return admin_requests.apply_direct(ctx.db, action, args, _actor(ctx))
@@ -219,7 +220,7 @@ for name, description, action, properties, required in (
 
 def _confirm_email_announcement(ctx, announcement_id, expected_round, confirm, retry=False):
     if confirm is not True:
-        raise ValueError("Show the preview to the administrator and set confirm=true only after they approve sending it.")
+        raise PublicValidationError("Show the preview to the administrator and set confirm=true only after they approve sending it.")
     return admin_requests.apply_direct(
         ctx.db, admin_requests.SEND_EMAIL_ANNOUNCEMENT,
         {"announcement_id": announcement_id, "expected_round": expected_round, "retry": retry}, _actor(ctx),
@@ -340,7 +341,7 @@ _register("download_admin_plugin", "Download the admin MCP plugin ZIP for this e
 def _rotate_key(ctx):
     events = list(admin.key_rotation_events(ctx.db))
     if not events or events[-1]["step"] != "done":
-        raise ValueError("Key rotation did not complete. Check rotation status before any retry.")
+        raise PublicValidationError("Key rotation did not complete. Check rotation status before any retry.")
     return {"completed": True, "steps": [event["step"] for event in events]}
 
 
@@ -350,7 +351,7 @@ _register("rotate_key", "Rotate the master encryption key for this environment. 
 
 def _client_ip(ctx):
     if ctx.request is None:
-        raise ValueError("The request is unavailable.")
+        raise PublicValidationError("The request is unavailable.")
     return admin.admin_client_ip(request=ctx.request, admin=ctx.user)
 
 
@@ -380,18 +381,18 @@ def _decide_pending(ctx, request_id, approve):
 
     row = ctx.db.get(AdminActionRequest, request_id)
     if row is None:
-        raise ValueError("No request with that id.")
+        raise PublicValidationError("No request with that id.")
     if (approve and row.action == admin_requests.PURGE_REPORT_MATERIAL
             and ADMIN_REPORT_SENSITIVE not in ctx.connector.scopes):
-        raise ValueError("This action also needs admin:reports:sensitive.")
+        raise PublicValidationError("This action also needs admin:reports:sensitive.")
     actor = _actor(ctx)
     try:
         row = admin_requests.decide(ctx.db, request_id, approve=approve, admin_email=actor.email,
                                     via=actor.via, grant_id=actor.grant_id, client_name=actor.client_name)
     except admin_requests.NotPending as exc:
-        raise ValueError(str(exc)) from None
+        raise PublicValidationError(str(exc)) from None
     if row is None:
-        raise ValueError("No request with that id.")
+        raise PublicValidationError("No request with that id.")
     return {"id": row.id, "status": row.status, "outcome": row.outcome}
 
 
@@ -455,7 +456,7 @@ def _check_invitation_reset(_ctx, args):
 
     _check_parameters(args, {}, ())
     if not is_staging() or os.getenv("APP_ENV") != "staging":
-        raise ValueError("This check is only available on staging")
+        raise PublicValidationError("This check is only available on staging")
     engine = create_engine("sqlite:///:memory:")
     try:
         User.__table__.create(engine)

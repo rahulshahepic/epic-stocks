@@ -17,6 +17,7 @@ from scaffold.models import ReviewerAccount, User
 from scaffold.oauth import admin_actions
 from scaffold.rate_limit import check_rate_ip_shared, check_rate_shared
 from scaffold.synthetic_accounts import SyntheticAccountBusy
+from scaffold.errors import PublicValidationError
 
 router = APIRouter(tags=['Directory reviewers'])
 # Referrer-Policy is same-origin, not no-referrer: under no-referrer a
@@ -124,7 +125,7 @@ def manage(db, reviewer_id, action, confirm, actor):
     from uuid import uuid4
     row = db.get(ReviewerAccount, reviewer_id)
     if not row:
-        raise ValueError('Reviewer not found')
+        raise PublicValidationError('Reviewer not found')
     with account_lock(db, row.user_id):
         db.refresh(row)
         before = reviewers.state(row)
@@ -132,10 +133,10 @@ def manage(db, reviewer_id, action, confirm, actor):
         if confirm is None:
             return {'applied': False, 'reviewer': before, 'confirm': token, 'warning': f'{action} affects only this fictional reviewer account. Ask for explicit confirmation.'}
         if not isinstance(confirm, str) or not confirm.isascii() or not hmac.compare_digest(confirm, token):
-            raise ValueError('Stale confirmation; preview again')
+            raise PublicValidationError('Stale confirmation; preview again')
         user = db.get(User, row.user_id)
         if not reviewers.identity(user):
-            raise ValueError('Reviewer identity boundary failed')
+            raise PublicValidationError('Reviewer identity boundary failed')
         def change():
             if action == 'reset':
                 with synthetic_key(db, user.id):
@@ -156,7 +157,7 @@ def manage(db, reviewer_id, action, confirm, actor):
             elif action == 'delete':
                 delete_user(db, user.id)
             else:
-                raise ValueError('Unknown action')
+                raise PublicValidationError('Unknown action')
             db.commit()
             result = {'applied': True, 'id': reviewer_id, 'action': action}
             return result, result

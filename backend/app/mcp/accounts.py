@@ -15,6 +15,7 @@ it. No tool signature changes, no token changes, no migration.
 from sqlalchemy.orm import Session
 
 from scaffold.models import User
+from scaffold.errors import PublicValidationError
 
 ME = "me"
 
@@ -22,15 +23,15 @@ ME = "me"
 def resolve_account(user: User, ref: str | None, db: Session) -> User:
     """The active financial account selected by the transport.
 
-    Raises ValueError for anything unsupported — the transport turns that into
+    Raises PublicValidationError for anything unsupported — the transport turns that into
     a tool error the model can read and explain, rather than a protocol fault.
     """
     if ref in (None, "", ME):
         from scaffold.synthetic_accounts import requires_synthetic
         if requires_synthetic() and not user.is_synthetic:
-            raise ValueError("Staging financial access requires setup_test_account; actual accounts are never accessible.")
+            raise PublicValidationError("Staging financial access requires setup_test_account; actual accounts are never accessible.")
         return user
-    raise ValueError(
+    raise PublicValidationError(
         f"Unknown account '{ref}'. This connection can only read your own data; "
         f"the only accepted value is '{ME}'."
     )

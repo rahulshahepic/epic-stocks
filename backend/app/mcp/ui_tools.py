@@ -8,6 +8,7 @@ from scaffold.oauth.scopes import EQUITY_READ
 from .read_tools import _opt_date
 from .accounts import ACCOUNT_PROPERTY
 from .tools import REGISTRY, Tool, ToolContext, object_schema, register
+from scaffold.errors import PublicValidationError
 
 RESOURCE_VERSION = 7
 RESOURCE_URI = f"ui://epic-stocks/portfolio-v{RESOURCE_VERSION}.html"
@@ -19,7 +20,7 @@ VIEWS = {"summary": "get_dashboard", "grants": "list_grants", "loans": "list_loa
 
 def resource_descriptor(uri: str = RESOURCE_URI) -> dict:
     if uri not in RESOURCE_URIS:
-        raise ValueError("Unknown portfolio resource")
+        raise PublicValidationError("Unknown portfolio resource")
     return {"uri": uri, "name": "epic-stocks-portfolio", "title": "Epic Stocks portfolio", "mimeType": MIME_TYPE}
 
 
@@ -29,7 +30,7 @@ def resource_contents(uri: str = RESOURCE_URI) -> dict:
     if origin:
         parsed = urlparse(origin)
         if parsed.scheme != "https" or not parsed.hostname or parsed.path not in ("", "/") or parsed.query or parsed.fragment or parsed.username or parsed.password:
-            raise ValueError("CHATGPT_UI_ORIGIN must be an HTTPS origin")
+            raise PublicValidationError("CHATGPT_UI_ORIGIN must be an HTTPS origin")
         ui["domain"] = origin.rstrip("/")
     return {
         **resource_descriptor(uri),
@@ -45,9 +46,9 @@ def resource_contents(uri: str = RESOURCE_URI) -> dict:
 def _read_view(ctx: ToolContext, args: dict) -> dict:
     view = args.get("view", "summary")
     if not isinstance(view, str) or view not in VIEWS:
-        raise ValueError("'view' must be summary, grants, loans or events")
+        raise PublicValidationError("'view' must be summary, grants, loans or events")
     if set(args) - {"view", "account", "from_date", "to_date"}:
-        raise ValueError("Unknown portfolio argument")
+        raise PublicValidationError("Unknown portfolio argument")
     read_args = {"account": args.get("account", "me")}
     if view == "events":
         read_args.update({
@@ -56,12 +57,12 @@ def _read_view(ctx: ToolContext, args: dict) -> dict:
             "limit": 100,
         })
     elif args.get("from_date") or args.get("to_date"):
-        raise ValueError("Date filters apply only to the events view")
+        raise PublicValidationError("Date filters apply only to the events view")
     # The transport checks scope and starts its audit before reaching here.
     # All four underlying reads require this same scope.
     tool = REGISTRY[VIEWS[view]]
     if tool.scope not in ctx.connector.scopes:
-        raise ValueError("This view requires equity:read")
+        raise PublicValidationError("This view requires equity:read")
     return {"view": view, "account": "me", "as_of": date.today().isoformat(), "data": tool.handler(ctx, read_args)}
 
 

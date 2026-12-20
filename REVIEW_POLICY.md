@@ -43,8 +43,9 @@ routine is a short bootstrap, not another copy of the rules.
   restoring the correct status; leave valid implementer transitions alone.
   Report unresolved unauthorized interference. A combined dispatcher
   does not make an implementer eligible to review its own work.
-- An automated reviewer only reviews, records evidence/findings, updates its
-  owned status/threads and releases or resumes its own claim. It never edits
+- An automated reviewer only reviews, records evidence/findings, cleans up its
+  temporary fictional verification data as required below, updates its owned
+  status/threads and releases or resumes its own claim. It never edits
   code, casts formal owner approval, merges or deploys. If an eligible review
   is pending for a different assistant, leave the claim and threads alone.
   For promotion review, independence is determined by the promotion's own
@@ -233,6 +234,32 @@ name the specific step, state, or result that still needs verification and let
 the author choose how to show it with the tools available.
 For promotion PRs, use the carried feature evidence and verify the applicable
 deployed scenarios.
+
+
+### Review fixture cleanup
+
+Reviewers own the temporary fictional records and fixtures they create during
+review, including deployed staging smoke checks. Before posting clearance,
+restore the affected fixture to its documented baseline (or remove an
+isolated disposable fixture) and verify the result by reading it back. Record
+what was created, what was restored, the environment/build and a concise
+read-back result in the verdict. Use the normal validated preview/confirm
+workflow for edits, with explicit fictional target selection. A reviewer may
+clean up their own temporary fictional data in this way; this is verification
+housekeeping, not implementation of the feature. Never change real accounts,
+another test's concurrent work, or production. If cleanup cannot be verified,
+record a blocker and withhold clearance rather than leaving it to an
+unrelated session.
+
+If a review needs a durable new or changed test dataset (for example to reproduce
+a regression that subsequent reviewers need), make its inclusion as a general,
+reusable fictional fixture an implementation requirement. Request changes and
+have the implementer add the fixture to the existing shared fixture setup with
+automated assertions and documented usage. Any authorized testing agent must
+be able to reproduce it without credentials or dependency on the original
+reviewer's private workspace. Verify the shared fixture at re-review and still
+remove temporary review-only modifications. Do not edit the feature or fixture
+code in a review-only session.
 
 ### Record authorship and request review
 

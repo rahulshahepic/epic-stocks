@@ -82,7 +82,8 @@ def test_generic_consent_and_shared_fixture(stage, db_session, admin_permissions
     assert set(second_client_grant["scope"].split()) == set(second_client_scopes)
     first_client, second_client = first_client_grant["access_token"], second_client_grant["access_token"]
     read = _connect_admin(stage)["access_token"]
-    review_tools = {"admin_prepare_review_account", "admin_pair_review_browser"}
+    review_tools = {"admin_prepare_review_account", "admin_pair_review_browser",
+                    "admin_list_staging_fixtures", "admin_read_staging_fixture", "admin_change_staging_fixture"}
     first_client_tools = {t["name"] for t in _rpc(stage, first_client, "tools/list")["tools"]}
     second_client_tools = {t["name"] for t in _rpc(stage, second_client, "tools/list")["tools"]}
     if admin_permissions != "test-only":
@@ -168,7 +169,8 @@ def test_production_and_invalid_head_refused(stage, db_session, monkeypatch):
         assert TEST_SCOPE not in stage.get("/.well-known/oauth-protected-resource/admin-mcp").json()["scopes_supported"]
         names = {t["name"] for t in _rpc(stage, token, "tools/list")["tools"]}
         assert "admin_deployment_status" in names
-        assert not {"admin_prepare_review_account", "admin_pair_review_browser"} & names
+        assert not {"admin_prepare_review_account", "admin_pair_review_browser",
+                    "admin_list_staging_fixtures", "admin_read_staging_fixture", "admin_change_staging_fixture"} & names
         refused = stage.post("/admin-mcp", headers={"Authorization": f"Bearer {token}"}, json={
             "jsonrpc": "2.0", "id": 1, "method": "tools/call",
             "params": {"name": "admin_prepare_review_account", "arguments": {"pr": PR, "head": HEAD}},
@@ -317,3 +319,84 @@ def test_full_staging_admin_catalog_has_discovery_headroom(stage):
     assert len(names) <= 60
     assert {"admin_prepare_review_account", "admin_pair_review_browser",
             "admin_manage_content", "admin_deployment_status", "admin_triage", "admin_private_report"} <= names
+
+
+def _fixture_ref(row):
+    return {key: row[key] for key in ("kind", "fixture_id", "generation")}
+
+
+def test_admins_share_workspace_and_restore_only_selected_records(stage, db_session, monkeypatch):
+    from scaffold.models import MCPTestAccount
+    from tests.test_mcp_tools import Mcp
+
+    # The first account is a normal, separately isolated User MCP fixture.
+    first = Mcp(stage)
+    first_context = first.call("setup_test_account", scenario="established")
+    other = Mcp(stage)
+    other.call("setup_test_account", scenario="established")
+    date = "2026-11-27"
+    first.save("price", {"effective_date": date, "price": 500, "is_estimate": False})
+    original = other.call("list_prices")["prices"]
+    assert not any(p["effective_date"] == date for p in original)
+
+    reader = _connect_admin(stage, [TEST_SCOPE])["access_token"]
+    # A second human administrator, not merely a second OAuth connection.
+    monkeypatch.setenv("ADMIN_EMAIL", "owner@example.invalid;second@example.invalid")
+    with monkeypatch.context() as login_config:
+        login_config.delenv("DOMAIN")
+        login_config.setenv("APP_ENV", "development")
+        register_user(stage, "second@example.invalid")
+    editor = _connect_admin(stage, [TEST_SCOPE])["access_token"]
+    ordinary_admin = _connect_admin(stage)["access_token"]
+
+    fixtures = call(stage, reader, "admin_list_staging_fixtures", kind="workspace")["fixtures"]
+    assert {r["generation"] for r in fixtures} == {
+        first_context["generation"], other.call("get_account_context")["generation"]}
+    ref = _fixture_ref(next(r for r in fixtures if r["generation"] == first_context["generation"]))
+    page = call(stage, editor, "admin_list_staging_fixtures", kind="workspace", limit=1)
+    assert page["next_after_id"]
+    assert call(stage, editor, "admin_list_staging_fixtures", kind="workspace",
+                after_id=page["next_after_id"])["fixtures"]
+    assert call(stage, ordinary_admin, "admin_read_staging_fixture", **ref, section="prices").get("isError")
+    assert call(stage, editor, "admin_read_staging_fixture", **{**ref, "generation": "stale"},
+                section="prices").get("isError")
+    assert call(stage, editor, "admin_read_staging_fixture", **ref, section="secret").get("isError")
+    records = call(stage, editor, "admin_read_staging_fixture", **ref, section="prices")["prices"]
+    added = next(p for p in records if p["effective_date"] == date)
+    changes = [{"kind": "price", "action": "delete", "id": added["id"], "version": added["version"]}]
+    preview = call(stage, editor, "admin_change_staging_fixture", **ref, changes=changes)
+    assert preview["applied"] is False
+    assert any(p["effective_date"] == date for p in first.call("list_prices")["prices"])
+    result = call(stage, editor, "admin_change_staging_fixture", **ref, changes=changes, confirm=preview["confirm"])
+    assert result["applied"] is True
+    assert not any(p["effective_date"] == date for p in first.call("list_prices")["prices"])
+    assert other.call("list_prices")["prices"] == original
+    assert call(stage, editor, "admin_change_staging_fixture", **ref, changes=changes,
+                confirm=preview["confirm"]).get("isError")
+    assert not any(p["effective_date"] == date for p in
+                   call(stage, reader, "admin_read_staging_fixture", **ref, section="prices")["prices"])
+
+    # An invalid registry reference to a real principal must never be returned
+    # or decrypted. Simulate damaged metadata, and restore it afterwards.
+    row = db_session.get(MCPTestAccount, ref["fixture_id"])
+    previous = row.synthetic_id
+    row.synthetic_id = row.user_id
+    db_session.commit()
+    assert call(stage, editor, "admin_read_staging_fixture", **ref, section="prices").get("isError")
+    assert ref["fixture_id"] not in {r["fixture_id"] for r in call(
+        stage, editor, "admin_list_staging_fixtures", kind="workspace")["fixtures"]}
+    row.synthetic_id = previous
+    db_session.commit()
+
+
+def test_admin_fixture_access_includes_browser_and_pr_fixtures(stage):
+    token = _connect_admin(stage, [TEST_SCOPE])["access_token"]
+    assert stage.post("/api/demo/seed", json={"profile": "early"}).status_code == 200
+    browser = call(stage, token, "admin_list_staging_fixtures", kind="workspace")["fixtures"]
+    ref = _fixture_ref(next(row for row in browser if row["source"] == "browser"))
+    assert len(call(stage, token, "admin_read_staging_fixture", **ref, section="grants")["grants"]) == 6
+
+    account = prepare(stage, token)
+    internal = call(stage, token, "admin_list_staging_fixtures", kind="internal")["fixtures"]
+    ref = _fixture_ref(next(row for row in internal if row["fixture_id"] == account))
+    assert call(stage, token, "admin_read_staging_fixture", **ref, section="grants")["grants"]

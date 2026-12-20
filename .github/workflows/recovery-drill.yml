@@ -1,0 +1,66 @@
+name: Recovery drill
+on:
+  pull_request:
+    branches: [staging]
+    paths:
+      - 'ops/recovery_drill.py'
+      - 'ops/test_recovery_drill.py'
+      - 'ops/backup_database.py'
+      - '.github/workflows/recovery-drill.yml'
+  push:
+    branches: [staging]
+    paths:
+      - 'ops/recovery_drill.py'
+      - 'ops/test_recovery_drill.py'
+      - 'ops/backup_database.py'
+      - '.github/workflows/recovery-drill.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  scratch:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Prepare isolated host
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q age
+          test ! -e /var/lib/epic-stocks-backup-config
+          sudo install -d -m 0700 -o 1000 -g 1000 /var/lib/epic-stocks-backup-config
+          python3 -m unittest discover -s ops -p test_recovery_drill.py
+      - name: Run scratch recovery with fictional data
+        env:
+          RECOVERY_PREVIOUS_SHA: ${{ github.event.pull_request.base.sha }}
+        run: python3 ops/recovery_drill.py --storage local
+
+  staging-r2:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/staging'
+    runs-on: ubuntu-latest
+    environment: staging
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Prepare isolated host
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q age
+          test ! -e /var/lib/epic-stocks-backup-config
+          sudo install -d -m 0700 -o 1000 -g 1000 /var/lib/epic-stocks-backup-config
+          python3 -m unittest discover -s ops -p test_recovery_drill.py
+      - name: Run isolated recovery using R2
+        env:
+          RECOVERY_PREVIOUS_SHA: ${{ github.event.before }}
+          BACKUP_R2_ACCOUNT_ID: ${{ vars.BACKUP_R2_ACCOUNT_ID }}
+          BACKUP_ACCESS_KEY_ID: ${{ secrets.BACKUP_ACCESS_KEY_ID }}
+          BACKUP_SECRET_ACCESS_KEY: ${{ secrets.BACKUP_SECRET_ACCESS_KEY }}
+        run: python3 ops/recovery_drill.py --storage r2

@@ -231,6 +231,7 @@ Call `admin_read_errors` with those arguments. For a legacy tool name in the det
 | `admin_grant_fictional_access` | `admin:operate` | `grant_reviewer_access`, `grant_test_user_access` |
 | `admin_operate_fictional_account` | `admin:operate` | `manage_reviewer`, `manage_test_user` |
 | `admin_manage_backups` | `admin:operate` | `set_backup_settings`, `run_backup`, `record_backup_restore_test` |
+| `admin_read_operator_status` | `admin:operate` | `get_backups`, `get_site_switches`, `get_rotation_status`, `get_client_ip` |
 | `admin_read_site_statistics` | `admin:operate` | `get_overview_stats`, `get_db_tables`, `get_tips_report`, `get_trial_funnel` |
 | `admin_read_accounts` | `admin:operate` | `list_users`, `get_user_details`, `email_lookup`, `list_blocked_emails` |
 | `admin_purge_triage_records` | `admin:operate` | `clear_errors`, `delete_report` |

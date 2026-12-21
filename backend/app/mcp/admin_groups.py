@@ -70,6 +70,8 @@ GROUPS = {
         "manage_reviewer manage_test_user"),
     "admin_manage_backups": ("Configure backups, queue an encrypted backup or record an actual successful restore test.",
         "set_backup_settings run_backup record_backup_restore_test"),
+    "admin_read_operator_status": ("Read backup status and settings, site switches, key rotation status or MCP client proxy diagnostics.",
+        "get_backups get_site_switches get_rotation_status get_client_ip"),
     "admin_read_site_statistics": ("Read aggregate overview, database tables, Smart Tips or trial funnel counts.",
         "get_overview_stats get_db_tables get_tips_report get_trial_funnel"),
     "admin_read_accounts": ("Read user listing, one user detail, email lookup or sign-in block list.",

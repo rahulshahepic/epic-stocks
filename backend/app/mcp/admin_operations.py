@@ -255,7 +255,7 @@ _register("set_email_sender", "Save the From name and address for Resend. Read t
           _sender, body=admin.EmailSenderUpdate, write=True, destructive=True)
 
 _register("get_backups", "Read host backup status, non-secret settings, and the retained-run inventory when available. A listed encrypted backup is not a verified restore.", lambda ctx: backups.get_backups(), blocking_io=True)
-_register("set_backup_settings", "Change non-secret backup settings using the current revision from admin_get_backups.",
+_register("set_backup_settings", "Change non-secret backup settings using the current revision from admin_read_operator_status (get_backups).",
           lambda ctx, body: backups.put_settings(body), body=backups.BackupSettingsRequest,
           write=True, journal=True, destructive=True, blocking_io=True)
 _register("run_backup", "Queue one encrypted host database backup.", lambda ctx: backups.run_backup(),

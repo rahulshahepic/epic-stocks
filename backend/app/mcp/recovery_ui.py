@@ -8,6 +8,15 @@ from services import recovery_admin
 from .tools import Tool, object_schema, register
 
 URI = "ui://epic-stocks/admin-recovery-v1.html"
+SEALED_REQUEST_SCHEMA = object_schema({
+    "version": {"type": "integer", "const": 1},
+    "environment": {"type": "string", "enum": ["staging", "production"]},
+    "run_id": {"type": "string", "pattern": "^[0-9]{8}T[0-9]{6}Z$"},
+    "destination_id": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "challenge_id": {"type": "string", "pattern": "^[0-9a-f]{32}$"},
+    "mode": {"type": "string", "enum": ["test", "recover"]},
+    "sealed_identity": {"type": "string", "maxLength": 344},
+}, ["version", "environment", "run_id", "destination_id", "challenge_id", "sealed_identity"])
 
 
 def allowed(connector):
@@ -28,11 +37,13 @@ def contents():
 
 def read(ctx, args):
     if args:
-        raise PublicValidationError("This operation takes no arguments")
+        raise PublicValidationError("Unexpected argument")
     return recovery_admin.status()
 
 
 def submit(ctx, args):
+    if args.keys() - SEALED_REQUEST_SCHEMA["properties"].keys():
+        raise PublicValidationError("Unexpected argument")
     try:
         return recovery_admin.request_test(args)
     except (ValueError, FileExistsError, OSError):
@@ -56,12 +67,5 @@ register(Tool(name="admin_submit_sealed_recovery_test", title="Submit sealed rec
               description="Card-only operation. Accepts only a single-use sealed identity envelope from the recovery interface; never supply a plaintext key.",
               scope=SCOPE, read_only=False, idempotent=False, blocking_io=True,
               metadata={"ui": {"visibility": ["app"]}},
-              input_schema=object_schema({"version": {"type": "integer", "const": 1},
-              "environment": {"type": "string", "enum": ["staging", "production"]},
-              "run_id": {"type": "string", "pattern": "^[0-9]{8}T[0-9]{6}Z$"},
-              "destination_id": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
-              "challenge_id": {"type": "string", "pattern": "^[0-9a-f]{32}$"},
-              "mode": {"type": "string", "enum": ["test", "recover"]},
-              "sealed_identity": {"type": "string", "maxLength": 344}},
-              ["version", "environment", "run_id", "destination_id", "challenge_id", "sealed_identity"]),
+              input_schema=SEALED_REQUEST_SCHEMA,
               output_schema=OUTPUT, handler=submit))

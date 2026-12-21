@@ -11,7 +11,6 @@ import os
 import re
 import shutil
 import subprocess
-import sys
 import tarfile
 import io
 import fcntl
@@ -291,7 +290,8 @@ def perform(request, identity, controls, env, scratch, report):
         from recovery_ledger import Ledger
         try:
             manifest = (bundle / "manifest.json").read_bytes()
-            ledger = Ledger.configured(request["environment"], env)
+            ledger = Ledger.configured(request["environment"], {**env,
+                "BACKUP_R2_ACCOUNT_ID": settings.get("account_id", ""), "BACKUP_BUCKET": settings["bucket"]})
             entries = ledger.verified_entries(request["run_id"], request["destination_id"], manifest)
         except (backup.BackupError, OSError, ValueError):
             raise Refusal("ledger_unverified") from None

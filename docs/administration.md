@@ -146,6 +146,8 @@ Upload success and restore testing are separate. **Automated test restore** in A
 
 **Prepare recovery** restores and verifies the same candidate and checks the independent deletion ledger. The screen or card displays a candidate ID. Rahul enters it into **Recover backup** in GitHub Actions within 30 minutes, choosing `staging` or `main` for the corresponding environment. GitHub's production environment still requires Rahul's approval. Recovery signs everyone out. See [recovery setup and acceptance](backup-recovery-acceptance.md).
 
+![Fictional Admin MCP recovery candidate awaiting owner approval on a phone](../screenshots/admin-recovery-card-mobile.png)
+
 After following the [test-restore procedure](../OPERATIONS.md#test-restore-in-a-codespace-phone-friendly), explicitly confirm the restored run in Admin. This is an admin-recorded test, not an automatic restore check; changing destination or encryption key invalidates the displayed confirmation.
 
 Deleting an account also writes a deletion tombstone — a hash of the account's sign-in subject only (email is mutable and deliberately not recorded) — to `deleted-accounts.json` in the same host handoff directory, outside the database backup set. The restore procedure re-applies the tombstones (`python -m tombstone_reapply`, also run at app startup) so a restored backup cannot reactivate an account its owner deleted. When recording a deletion, the app keeps at least the newest seven markers and all markers within the configured retention period. It also keeps markers dating back to the oldest complete backup the host retained. A missed schedule can leave a much older backup among the seven newest runs.

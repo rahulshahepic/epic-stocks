@@ -24,7 +24,7 @@ button:disabled,input:disabled,select:disabled{opacity:.65;cursor:default}
 <body><main>
 <h1>Backup recovery</h1>
 <p id="environment" role="status">Connecting to the recovery worker…</p>
-<p>Test an exact encrypted backup in an isolated database. The live application stays in service.</p>
+<p>Test an exact backup in an isolated database or prepare it for recovery.</p>
 <div id="result" role="status" aria-live="polite" hidden></div>
 <p id="error" role="alert" hidden></p>
 <button id="refresh" type="button" disabled>Refresh</button>
@@ -34,8 +34,8 @@ button:disabled,input:disabled,select:disabled{opacity:.65;cursor:default}
 <label for="identity">Offline decryption identity</label>
 <input id="identity" type="password" autocomplete="off" spellcheck="false" maxlength="74" required>
 <p>Paste only the AGE-SECRET-KEY line. This card encrypts it before submission and immediately clears the field. Never enter it into chat.</p>
-<button type="submit" id="submit" disabled>Test restore</button>
-<button type="submit" id="prepare" value="recover" hidden disabled>Prepare recovery</button>
+<button type="button" id="submit" disabled>Test restore</button>
+<button type="button" id="prepare" value="recover" hidden disabled>Prepare recovery</button>
 </form>
 <p>A verified recovery candidate requires separate owner approval in GitHub Actions.</p>
 </main>
@@ -75,7 +75,7 @@ button:disabled,input:disabled,select:disabled{opacity:.65;cursor:default}
     const runs = value.inventory?.runs??[];
     $('run').replaceChildren(...runs.map(run=>{const option=document.createElement('option');option.value=run;option.textContent=run;return option;}));
     if(runs.includes(before)) $('run').value=before;
-    $('form').hidden=!value.inventory||!value.worker;
+    $('form').hidden=!value.inventory||!value.worker||['awaiting_approval','cutover'].includes(job?.state);
     $('result').hidden=false;
     $('result').textContent=pending?'Test request queued for '+pending.run_id:job?(labels[job.state]||'Unknown worker state')+' · '+job.run_id+(job.error?' · '+(explanations[job.error]||'The worker refused the request'):''):value.worker?'No test result recorded.':'Recovery worker is unavailable.';
     if(job&&(job.state==='awaiting_approval'||job.error==='rollback_failed')){
@@ -101,10 +101,8 @@ button:disabled,input:disabled,select:disabled{opacity:.65;cursor:default}
   }
   $('refresh').addEventListener('click',()=>{error('');void refresh();});
   $('run').addEventListener('change',()=>{clearIdentity();$('submit').disabled=!ready();});
-  $('form').addEventListener('submit',async event=>{
-    event.preventDefault();
+  async function submitRecovery(recover){
     if(!ready())return;
-    const recover=event.submitter?.value==='recover';
     if(recover&&!current.worker.recover_available)return;
     const identity=$('identity').value.trim(); clearIdentity();
     const selected=$('run').value, snapshot=current;
@@ -123,6 +121,12 @@ button:disabled,input:disabled,select:disabled{opacity:.65;cursor:default}
       $('result').textContent='Test request queued for '+selected;
     } catch { error('The identity could not be sealed or submitted. Refresh and enter the key again.'); }
     finally { if(bytes)bytes.fill(0);busy=false;void refresh(); }
+  }
+  $('form').addEventListener('submit',event=>event.preventDefault());
+  $('submit').addEventListener('click',()=>void submitRecovery(false));
+  $('prepare').addEventListener('click',()=>void submitRecovery(true));
+  $('identity').addEventListener('keydown',event=>{
+    if(event.key==='Enter'){event.preventDefault();void submitRecovery(false);}
   });
   window.addEventListener('message',event=>{
     if(event.source!==window.parent)return;

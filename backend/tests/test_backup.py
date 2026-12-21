@@ -645,8 +645,15 @@ if name == 'install':
     else:
         target = root / args[-1].lstrip('/')
         target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(args[-2], target)
-        target.chmod(int(mode, 8))
+        sources = args[args.index('-m') + 2:-1]
+        if len(sources) == 1 and not target.is_dir():
+            shutil.copyfile(sources[0], target)
+            target.chmod(int(mode, 8))
+        else:
+            for source in sources:
+                dest = target / Path(source).name
+                shutil.copyfile(source, dest)
+                dest.chmod(int(mode, 8))
 if name == 'systemctl' and args[0] == 'start' and '--no-block' not in args:
     sys.exit(95)
 '''
@@ -656,8 +663,9 @@ if name == 'systemctl' and args[0] == 'start' and '--no-block' not in args:
     checkout = tmp_path / "home" / "deployer" / "checkout"
     shutil.copytree(REPO / "ops", checkout / "ops")
     (checkout / "backend/services").mkdir(parents=True)
-    shutil.copyfile(REPO / "backend/services/backup_protocol.py", checkout / "backend/services/backup_protocol.py")
-    env = {**{k: v for k, v in os.environ.items() if not k.startswith("BACKUP_")},
+    for name in ("backup_protocol.py", "recovery_protocol.py", "tombstone_protocol.py"):
+        shutil.copyfile(REPO / "backend/services" / name, checkout / "backend/services" / name)
+    env = {**{k: v for k, v in os.environ.items() if not k.startswith(("BACKUP_", "RECOVERY_LEDGER_"))},
            "PATH": f"{commands}:{os.environ['PATH']}", "HOST_ROOT": str(root), "COMMAND_LOG": str(log)}
     return checkout, root, log, env
 
@@ -714,13 +722,16 @@ def test_backup_failure_does_not_abort_deploy(fake_host, failed_command):
     checkout, root, log, env = fake_host
     (checkout / ".env").write_text("APP_ENV=staging\n")
     env["FAIL_COMMAND"] = failed_command
+    env["RECOVERY_LEDGER_EPOCH"] = ""
     workflow = (REPO / ".github/workflows/deploy.yml").read_text()
     start = workflow.index("            if ! BACKUP_R2_ACCOUNT_ID=")
     end = workflow.index("            fi\n", start) + len("            fi\n")
     guard = textwrap.dedent(workflow[start:end])
     guard = guard.replace("${{ vars.DEPLOY_PATH }}", str(checkout))
     for expression in ("vars.BACKUP_R2_ACCOUNT_ID", "vars.BACKUP_BUCKET", "secrets.BACKUP_ACCESS_KEY_ID",
-                       "secrets.BACKUP_SECRET_ACCESS_KEY", "vars.BACKUP_AGE_RECIPIENT", "vars.BACKUP_RETENTION_DAYS"):
+                       "secrets.BACKUP_SECRET_ACCESS_KEY", "vars.BACKUP_AGE_RECIPIENT", "vars.BACKUP_RETENTION_DAYS",
+                       "vars.RECOVERY_LEDGER_ACCOUNT_ID", "vars.RECOVERY_LEDGER_BUCKET",
+                       "secrets.RECOVERY_LEDGER_ACCESS_KEY_ID", "secrets.RECOVERY_LEDGER_SECRET_ACCESS_KEY"):
         guard = guard.replace("${{ " + expression + " }}", "")
     assert "${{" not in guard
     result = subprocess.run(["bash", "-euc", guard + '\nprintf "app-deploy-continues"\n'],
@@ -861,7 +872,10 @@ def test_admin_tracks_host_retry_and_restore_across_destination_change(host, tmp
     latest = (start + timedelta(minutes=2)).strftime(backup.STAMP_FORMAT)
     assert recovered["state"] == "succeeded" and recovered["backup"]["last_success_run"] == latest
     assert recovered["backup"]["error"] is None and recovered["backup"]["prune_error"] is None
-    assert recovered["restore_test"] is None and confirm(attempt).status_code == 400
+    assert recovered["restore_test"] is None
+    # A failed listing never attests the attempted run. A later successful
+    # listing can legitimately discover its already complete archive.
+    assert confirm(attempt).status_code == (200 if failure == "GET" else 400)
     dest = tmp_path / "verified"
     backup.fetch(stores[-1], "staging", latest, dest)
     assert {p.name for p in dest.iterdir()} == {"manifest.json", "database.dump.age", "secrets.tar.age"}

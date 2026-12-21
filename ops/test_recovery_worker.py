@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 from recovery_worker import new_challenge, open_identity, process, rsa_label, Refusal, atomic_json
 from services.backup_protocol import destination_id, revision
-from services.recovery_protocol import STATUS, REQUEST, safe_status, validate_request
+from services.recovery_protocol import STATUS, REQUEST, validate_request
 from services import recovery_admin
 
 IDENTITY = b"AGE-SECRET-KEY-1" + b"A" * 58

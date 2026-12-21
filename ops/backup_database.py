@@ -382,7 +382,8 @@ def run(environment, deploy_path, status_path=STATUS_FILE, env=os.environ, now=N
                     capture_output=True, check=False, timeout=15,
                 )
                 if coverage.returncode == 0 and coverage.stdout.decode().strip() == env["RECOVERY_LEDGER_EPOCH"]:
-                    ledger = Ledger.configured(environment, env)
+                    ledger = Ledger.configured(environment, {**env,
+                        "BACKUP_R2_ACCOUNT_ID": settings["account_id"], "BACKUP_BUCKET": settings["bucket"]})
             plain_size = encrypted_dump(cmd or dump_command(deploy_path), cfg["recipient"], dump_path)
             dump_hash = sha256_file(dump_path)
             encrypted_size = dump_path.stat().st_size

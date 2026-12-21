@@ -253,11 +253,11 @@ def test_restore_cli_rolls_back_interrupted_batch_then_retries(db_session, tmp_p
     markers = path.read_bytes()
     calls = []
 
-    def interrupt(db, uid):
+    def interrupt(db, uid, **kwargs):
         calls.append(uid)
         if len(calls) == 2:
             raise RuntimeError("simulated interruption")
-        delete_user(db, uid)
+        delete_user(db, uid, **kwargs)
 
     with monkeypatch.context() as patch:
         patch.setattr(user_deletion, "delete_user", interrupt)

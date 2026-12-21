@@ -122,7 +122,9 @@ def finish(directory, journal, job):
     shutil.rmtree(directory / worker.PENDING, ignore_errors=True)
     worker.cleanup(job)
     # Remove retained credentials last. A restarted approval run is idempotent.
-    shutil.rmtree(journal)
+    retired = directory / ("finished-" + job)
+    os.replace(journal, retired)
+    shutil.rmtree(retired, ignore_errors=True)
 
 
 def rollback(directory, deploy, journal, job):
@@ -178,7 +180,8 @@ def cutover(environment, job, deploy, directory=worker.STATE_DIR, public=worker.
     settings, _ = worker.storage(environment, worker.CONFIG_DIR, config)
     if destination_id(settings) != candidate["destination_id"]:
         raise ValueError("Backup destination changed after candidate verification")
-    ledger = Ledger.configured(environment, config)
+    ledger = Ledger.configured(environment, {**config,
+        "BACKUP_R2_ACCOUNT_ID": settings.get("account_id", ""), "BACKUP_BUCKET": settings["bucket"]})
     coordinates = candidate["run_id"], candidate["destination_id"], (pending / "manifest").read_bytes()
     ledger.verified_entries(*coordinates)
     recovered_key = (pending / "key").read_bytes()

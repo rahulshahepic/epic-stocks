@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useSyncExternalStore } from 'react'
 import { apiFetchRaw } from '../../api.ts'
 
 interface AppConfig {
@@ -12,12 +12,11 @@ interface AppConfig {
 
 let cached: AppConfig | null = null
 let inflight: Promise<AppConfig> | null = null
-// Every mounted useConfig() consumer with cached === null registers here, so
-// whichever component's effect happens to trigger the fetch, every other
-// waiting consumer still gets notified when it resolves — no consumer can be
-// left stuck on a stale `if (cached) return` check that skipped its own
-// setConfig call because another component's identical fetch got there first.
-const subscribers = new Set<(config: AppConfig) => void>()
+// Every mounted useConfig() consumer subscribes here and is notified when the
+// shared fetch resolves. useSyncExternalStore re-reads `cached` after it
+// subscribes, so a consumer that rendered before the fetch resolved but
+// subscribed after it still picks the result up instead of staying null.
+const subscribers = new Set<() => void>()
 
 export function resetConfigCache() {
   cached = null
@@ -40,21 +39,20 @@ function fetchConfig(): Promise<AppConfig> {
     .then(config => {
       cached = config
       inflight = null
-      subscribers.forEach(notify => notify(config))
+      subscribers.forEach(notify => notify())
       return config
     })
   return inflight
 }
 
+function subscribe(notify: () => void) {
+  subscribers.add(notify)
+  if (!cached) void fetchConfig()
+  return () => { subscribers.delete(notify) }
+}
+
+const snapshot = () => cached
+
 export function useConfig() {
-  const [config, setConfig] = useState<AppConfig | null>(cached)
-
-  useEffect(() => {
-    if (cached) return
-    subscribers.add(setConfig)
-    fetchConfig()
-    return () => { subscribers.delete(setConfig) }
-  }, [])
-
-  return config
+  return useSyncExternalStore(subscribe, snapshot, snapshot)
 }

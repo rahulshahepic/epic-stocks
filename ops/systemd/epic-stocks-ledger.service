@@ -1,0 +1,22 @@
+[Unit]
+Description=Epic Stocks independent recovery deletion ledger
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/epic-stocks/backup.env
+ExecStart=/usr/bin/python3 /usr/local/lib/epic-stocks/recovery_ledger.py @APP_ENV@
+RuntimeDirectory=epic-stocks-ledger
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target

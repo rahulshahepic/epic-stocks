@@ -135,14 +135,14 @@ def _record_tombstone_on_commit(db, user_id, provider_name, subject, created_at)
     event.listen(db, "after_commit", _write, once=True)
 
 
-def delete_user(db, user_id: int) -> None:
+def delete_user(db, user_id: int, *, record=True) -> None:
     from scaffold.synthetic_accounts import deletion_lock
     identity = db.execute(
         text("SELECT is_synthetic, provider_name, google_id, created_at FROM users WHERE id=:uid"),
         {"uid": user_id},
     ).first()
     synthetic = identity[0] if identity else None
-    if identity and not identity[0]:
+    if record and identity and not synthetic:
         _record_tombstone_on_commit(db, user_id, identity[1], identity[2], identity[3])
     if synthetic:
         row = db.execute(text("SELECT user_id FROM mcp_test_accounts WHERE synthetic_id=:uid"), {"uid": user_id}).first()
@@ -155,6 +155,9 @@ def delete_user(db, user_id: int) -> None:
     else:
         with deletion_lock(db, user_id):
             _delete_user(db, user_id)
+            if record and identity:
+                from services.tombstones import retain_deletion_intent
+                retain_deletion_intent(identity[1], identity[2], identity[3])
 
 
 def _delete_user(db, user_id: int) -> None:

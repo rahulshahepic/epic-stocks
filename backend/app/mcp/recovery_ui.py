@@ -43,7 +43,7 @@ def submit(ctx, args):
 SCOPE = ADMIN_OPERATE
 OUTPUT = {"type": "object"}
 register(Tool(name="admin_show_recovery", title="Show backup recovery",
-              description="Open the isolated backup test-restore card. Never request or accept the private decryption identity in chat. It is entered only in the recovery interface.",
+              description="Open the backup recovery card to test a restore or prepare a candidate for separate owner approval. Never request or accept the private decryption identity in chat. It is entered only in the recovery interface.",
               scope=SCOPE, input_schema=object_schema({}), output_schema=OUTPUT, handler=read, blocking_io=True,
               metadata={"ui": {"resourceUri": URI, "visibility": ["model", "app"]},
                         "openai/toolInvocation/invoking": "Opening backup recovery…",
@@ -61,6 +61,7 @@ register(Tool(name="admin_submit_sealed_recovery_test", title="Submit sealed rec
               "run_id": {"type": "string", "pattern": "^[0-9]{8}T[0-9]{6}Z$"},
               "destination_id": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
               "challenge_id": {"type": "string", "pattern": "^[0-9a-f]{32}$"},
+              "mode": {"type": "string", "enum": ["test", "recover"]},
               "sealed_identity": {"type": "string", "maxLength": 344}},
               ["version", "environment", "run_id", "destination_id", "challenge_id", "sealed_identity"]),
               output_schema=OUTPUT, handler=submit))

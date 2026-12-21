@@ -35,9 +35,11 @@ def request_test(document):
                 or request["run_id"] not in inventory["runs"]):
             raise ValueError("Refresh and select an exact retained backup run")
         challenge = worker["challenge"] if worker else None
+        if worker and request.get("mode") == "recover" and not worker["recover_available"]:
+            raise ValueError("Independent recovery storage is unavailable")
         if not challenge or request["challenge_id"] != challenge["id"]:
             raise ValueError("Recovery key submission expired. Refresh and try again.")
-        if worker["job"] and worker["job"]["state"] in {"queued", "checking", "restoring", "verifying"}:
+        if worker["job"] and worker["job"]["state"] in {"queued", "checking", "restoring", "verifying", "awaiting_approval", "cutover"}:
             raise FileExistsError("A restore test is already running")
         path = folder / REQUEST
         try:

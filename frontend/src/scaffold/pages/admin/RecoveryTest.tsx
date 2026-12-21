@@ -8,7 +8,9 @@ const INPUT = 'min-h-11 w-full rounded-md border border-cs-border-strong bg-cs-b
 const STATES: Record<string, string> = {
   queued: 'Queued', checking: 'Checking the selected encrypted backup',
   restoring: 'Restoring into an isolated database', verifying: 'Opening recovered application keys and data',
-  succeeded: 'Isolated restore verified', failed: 'Restore test failed',
+  succeeded: 'Isolated restore verified', failed: 'Recovery request failed',
+  awaiting_approval: 'Candidate verified and awaiting owner approval', cutover: 'Applying approved recovery',
+  recovered: 'Recovery complete', rolled_back: 'Recovery rolled back; previous database verified',
 }
 const ERRORS: Record<string, string> = {
   expired: 'The one-time key submission expired. Refresh and try again.',
@@ -18,6 +20,8 @@ const ERRORS: Record<string, string> = {
   candidate_failed: 'The isolated candidate could not be opened or verified.',
   interrupted: 'The worker was interrupted. Start another test.',
   unavailable: 'The host is not ready or lacks enough scratch space.',
+  ledger_unverified: 'The backup or deletion records could not be verified in independent storage.',
+  rollback_failed: 'Rollback could not be verified. Resume this candidate from the protected workflow.',
   invalid_request: 'The request was refused.',
 }
 
@@ -54,14 +58,14 @@ export function RecoveryTest() {
   }, [open, refresh])
 
   const job = status?.worker?.job
-  const active = job && !['succeeded', 'failed'].includes(job.state)
+  const active = job && !['succeeded', 'failed', 'recovered', 'rolled_back'].includes(job.state)
   const ready = !!status?.worker?.challenge && !!status.inventory?.runs.includes(run)
     && status.controls_available && !busy && !pending && !active
   const clearKey = () => { if (input.current) input.current.value = '' }
 
   return <div className="rounded-md border border-cs-border p-3">
-    <h3 className="font-medium text-cs-text">Automated test restore</h3>
-    <p className="mt-1 text-cs-text-2">Verify an exact encrypted backup in a disposable database. The live application and database are not changed.</p>
+    <h3 className="font-medium text-cs-text">Backup recovery</h3>
+    <p className="mt-1 text-cs-text-2">Test an exact backup in a disposable database or prepare a candidate for owner-approved recovery.</p>
     {!open && <button type="button" className={`${BUTTON} mt-3`} onClick={() => setOpen(true)}>Open recovery test</button>}
     {open && <div className="mt-3 space-y-3">
       <div className="flex gap-2">
@@ -75,6 +79,11 @@ export function RecoveryTest() {
         {job && <div role="status" className="rounded-md border border-cs-border p-3">
           <p className="font-medium">{STATES[job.state] ?? 'Unknown worker state'}</p>
           <p>Run: {job.run_id}</p>
+          {(job.state === 'awaiting_approval' || job.error === 'rollback_failed') && <>
+            <p>Candidate ID: <code className="break-all">{job.id}</code></p>
+            <p>Run Recover backup in GitHub Actions on {status.environment === 'production' ? 'main' : 'staging'} with this candidate ID.
+              New candidates expire after 30 minutes.</p>
+          </>}
           {job.error && <p>{ERRORS[job.error] ?? 'The recovery worker refused the request.'}</p>}
         </div>}
         {pending && <p role="status">Test request queued for {pending.run_id}. Waiting for the host result.</p>}
@@ -83,13 +92,16 @@ export function RecoveryTest() {
         {status.inventory && status.worker && <form className="space-y-3" onSubmit={event => {
           event.preventDefault()
           if (!ready || !input.current) return
+          const native = event.nativeEvent as SubmitEvent
+          const mode = native.submitter?.getAttribute('value') === 'recover' ? 'recover' : 'test'
+          if (mode === 'recover' && !status.worker?.recover_available) return
           const identity = input.current.value.trim()
           clearKey()
           setBusy(true)
           setError('')
           void (async () => {
             try {
-              const sealed = await sealRecoveryIdentity(status, run, identity)
+              const sealed = await sealRecoveryIdentity(status, run, identity, mode)
               setPending(await api.adminRecoveryTest(sealed))
               await refresh()
             } catch {
@@ -109,9 +121,16 @@ export function RecoveryTest() {
           </label>
           <p className="text-xs text-cs-muted">Paste only the AGE-SECRET-KEY line. The browser seals it to a short-lived host key before submission.
             The identity is cleared immediately and never entered in chat.</p>
-          <button type="submit" className={BUTTON} disabled={!ready}>{busy ? 'Sealing…' : 'Test restore'}</button>
+          <div className="flex flex-wrap gap-2">
+            <button type="submit" className={BUTTON} disabled={!ready}>{busy ? 'Sealing…' : 'Test restore'}</button>
+            {status.worker.recover_available && <button type="submit" value="recover" className={BUTTON} disabled={!ready}>
+              Prepare recovery
+            </button>}
+          </div>
         </form>}
-        <p className="text-xs text-cs-muted">Live recovery is not enabled from this test interface. A successful test is not approval to replace the live database.</p>
+        <p className="text-xs text-cs-muted">{status.worker?.recover_available
+          ? 'A verified recovery candidate requires separate owner approval in GitHub Actions.'
+          : 'Recovery requires independently retained backup and deletion records.'}</p>
       </>}
     </div>}
   </div>

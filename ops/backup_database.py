@@ -95,6 +95,7 @@ class Store:
             resp = conn.getresponse()
             data = resp.read() if method != "GET" or resp.status >= 300 else resp
             if resp.status >= 300:
+                conn.close()
                 code = re.search(rb"<Code>([A-Za-z]{1,64})</Code>", data or b"")
                 raise BackupError(f"{method} failed: HTTP {resp.status}" + (f" {code.group(1).decode()}" if code else ""))
             return resp, data, conn
@@ -372,6 +373,16 @@ def run(environment, deploy_path, status_path=STATUS_FILE, env=os.environ, now=N
         with tempfile.TemporaryDirectory(prefix="epic-stocks-backup-") as tmp:
             os.chmod(tmp, 0o700)
             dump_path = Path(tmp) / "database.dump.age"
+            ledger = None
+            if env.get("RECOVERY_LEDGER_EPOCH") and settings is not None:
+                from recovery_ledger import Ledger
+                coverage = subprocess.run(
+                    ["docker", "compose", "--project-directory", str(deploy_path),
+                     "exec", "-T", "app", "printenv", "RECOVERY_LEDGER_EPOCH"],
+                    capture_output=True, check=False, timeout=15,
+                )
+                if coverage.returncode == 0 and coverage.stdout.decode().strip() == env["RECOVERY_LEDGER_EPOCH"]:
+                    ledger = Ledger.configured(environment, env)
             plain_size = encrypted_dump(cmd or dump_command(deploy_path), cfg["recipient"], dump_path)
             dump_hash = sha256_file(dump_path)
             encrypted_size = dump_path.stat().st_size
@@ -383,8 +394,11 @@ def run(environment, deploy_path, status_path=STATUS_FILE, env=os.environ, now=N
                         "database_encrypted_sha256": dump_hash,
                         "secrets_encrypted_sha256": hashlib.sha256(secrets_blob).hexdigest(),
                         "secret_files": secret_names, "kek_included": RECOVERY_KEY_FILE in secret_names}
-            store.put_bytes(f"{prefix}/manifest.json", json.dumps(manifest, indent=2).encode())
-    except (BackupError, OSError, ValueError, ET.ParseError) as exc:
+            manifest_bytes = json.dumps(manifest, indent=2).encode()
+            if ledger is not None:
+                ledger.anchor(stamp, destination_id(settings), manifest_bytes)
+            store.put_bytes(f"{prefix}/manifest.json", manifest_bytes)
+    except (BackupError, OSError, ValueError, ET.ParseError, subprocess.SubprocessError) as exc:
         write_status(status_path, **context, last_attempt_utc=attempt, duration_seconds=round(time.monotonic() - started, 3),
                      last_result="failed", error=str(exc)[:120] if isinstance(exc, BackupError) else type(exc).__name__)
         raise

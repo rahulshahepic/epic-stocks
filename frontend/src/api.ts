@@ -1051,6 +1051,7 @@ export interface SealedRecoveryRequest {
   destination_id: string
   challenge_id: string
   sealed_identity: string
+  mode?: 'recover'
 }
 
 export interface RecoveryStatus {
@@ -1060,8 +1061,9 @@ export interface RecoveryStatus {
   worker: {
     collected_at: string
     environment: 'staging' | 'production'
+    recover_available?: boolean
     challenge: { id: string; public_key: string; expires_at: string } | null
-    job: { id: string; run_id: string; destination_id: string; state: 'queued' | 'checking' | 'restoring' | 'verifying' | 'succeeded' | 'failed'; updated_at: string; error: string | null } | null
+    job: { id: string; run_id: string; destination_id: string; state: 'queued' | 'checking' | 'restoring' | 'verifying' | 'succeeded' | 'awaiting_approval' | 'cutover' | 'recovered' | 'rolled_back' | 'failed'; updated_at: string; error: string | null } | null
   } | null
 }
 

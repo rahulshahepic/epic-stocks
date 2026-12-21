@@ -35,16 +35,17 @@ button:disabled,input:disabled,select:disabled{opacity:.65;cursor:default}
 <input id="identity" type="password" autocomplete="off" spellcheck="false" maxlength="74" required>
 <p>Paste only the AGE-SECRET-KEY line. This card encrypts it before submission and immediately clears the field. Never enter it into chat.</p>
 <button type="submit" id="submit" disabled>Test restore</button>
+<button type="submit" id="prepare" value="recover" hidden disabled>Prepare recovery</button>
 </form>
-<p>Live recovery requires separate approval and is not enabled from this test interface.</p>
+<p>A verified recovery candidate requires separate owner approval in GitHub Actions.</p>
 </main>
 <script>
 (() => {
   const $ = id => document.getElementById(id);
   const outstanding = new Map();
   let current = null, pending = null, connected = false, busy = false, timer;
-  const labels = {queued:'Queued',checking:'Checking the encrypted backup',restoring:'Restoring isolated database',verifying:'Opening recovered application keys and data',succeeded:'Isolated restore verified',failed:'Restore test failed'};
-  const explanations = {expired:'The one-time submission expired.',key_failed:'The identity could not open the recovered key archive.',archive_failed:'The selected backup is missing or corrupt.',destination_changed:'The destination changed.',candidate_failed:'The isolated candidate could not be verified.',interrupted:'The worker was interrupted.',unavailable:'The worker or scratch space is unavailable.'};
+  const labels = {queued:'Queued',checking:'Checking the encrypted backup',restoring:'Restoring isolated database',verifying:'Opening recovered application keys and data',succeeded:'Isolated restore verified',awaiting_approval:'Candidate verified and awaiting owner approval',cutover:'Applying approved recovery',recovered:'Recovery complete',rolled_back:'Previous database restored and verified',failed:'Recovery request failed'};
+  const explanations = {expired:'The one-time submission expired.',key_failed:'The identity could not open the recovered key archive.',archive_failed:'The selected backup is missing or corrupt.',destination_changed:'The destination changed.',candidate_failed:'The isolated candidate could not be verified.',interrupted:'The worker was interrupted.',unavailable:'The worker or scratch space is unavailable.',ledger_unverified:'Independent recovery records could not be verified.',rollback_failed:'Rollback requires resuming this candidate in GitHub Actions.'};
   function rpc(method, params) {
     const id = crypto.randomUUID();
     return new Promise((resolve, reject) => {
@@ -58,13 +59,15 @@ button:disabled,input:disabled,select:disabled{opacity:.65;cursor:default}
   function clearIdentity() { $('identity').value=''; }
   function ready() {
     const job = current?.worker?.job;
-    const active = job&&!['succeeded','failed'].includes(job.state);
+    const active = job&&!['succeeded','failed','recovered','rolled_back'].includes(job.state);
     return !busy&&!pending&&!active&&current?.controls_available&&current?.inventory?.runs.includes($('run').value)
       &&current?.worker?.challenge&&Date.parse(current.worker.challenge.expires_at)>Date.now();
   }
   function apply(value) {
     if (!value || !['staging','production'].includes(value.environment)) throw new Error('Invalid recovery state');
     const before = $('run').value;
+    if(current?.environment!==value.environment||current?.inventory?.destination_id!==value.inventory?.destination_id
+        ||current?.worker?.challenge?.id!==value.worker?.challenge?.id)clearIdentity();
     current=value;
     const job=value.worker?.job;
     if(pending&&job?.id===pending.job_id) pending=null;
@@ -75,8 +78,16 @@ button:disabled,input:disabled,select:disabled{opacity:.65;cursor:default}
     $('form').hidden=!value.inventory||!value.worker;
     $('result').hidden=false;
     $('result').textContent=pending?'Test request queued for '+pending.run_id:job?(labels[job.state]||'Unknown worker state')+' · '+job.run_id+(job.error?' · '+(explanations[job.error]||'The worker refused the request'):''):value.worker?'No test result recorded.':'Recovery worker is unavailable.';
+    if(job&&(job.state==='awaiting_approval'||job.error==='rollback_failed')){
+      const detail=document.createElement('p');
+      detail.textContent='Run Recover backup in GitHub Actions on '+(value.environment==='production'?'main':'staging')
+        +' with candidate ID '+job.id+'. New candidates expire after 30 minutes.';
+      $('result').append(detail);
+    }
+    $('prepare').hidden=!value.worker?.recover_available;
+    $('prepare').disabled=!ready()||!value.worker?.recover_available;
     $('submit').disabled=!ready(); $('identity').disabled=!ready();
-    $('run').disabled=!!pending||busy||!!(job&&!['succeeded','failed'].includes(job.state));
+    $('run').disabled=!!pending||busy||!!(job&&!['succeeded','failed','recovered','rolled_back'].includes(job.state));
   }
   async function call(name, args) {
     const result=await rpc('tools/call',{name,arguments:args});
@@ -86,27 +97,29 @@ button:disabled,input:disabled,select:disabled{opacity:.65;cursor:default}
   async function refresh() {
     if(!connected||busy) return;
     try { apply(await call('admin_recovery_status',{})); }
-    catch { current=null; $('submit').disabled=true; $('identity').disabled=true; error('Recovery status is unavailable. Refresh before entering a key.'); }
+    catch { current=null; clearIdentity(); $('submit').disabled=true; $('prepare').disabled=true; $('identity').disabled=true; error('Recovery status is unavailable. Refresh before entering a key.'); }
   }
   $('refresh').addEventListener('click',()=>{error('');void refresh();});
   $('run').addEventListener('change',()=>{clearIdentity();$('submit').disabled=!ready();});
   $('form').addEventListener('submit',async event=>{
     event.preventDefault();
     if(!ready())return;
+    const recover=event.submitter?.value==='recover';
+    if(recover&&!current.worker.recover_available)return;
     const identity=$('identity').value.trim(); clearIdentity();
     const selected=$('run').value, snapshot=current;
-    busy=true; $('submit').disabled=true; $('identity').disabled=true; error('');
+    busy=true; $('submit').disabled=true; $('prepare').disabled=true; $('identity').disabled=true; error('');
     let bytes;
     try {
       if(!/^AGE-SECRET-KEY-1[0-9A-Z]{58}$/.test(identity)||!crypto.subtle) throw new Error('Invalid identity');
       const challenge=snapshot.worker.challenge, destination=snapshot.inventory.destination_id;
       const encoder=new TextEncoder(); bytes=encoder.encode(identity);
       const publicKey=await crypto.subtle.importKey('spki',Uint8Array.from(atob(challenge.public_key),c=>c.charCodeAt(0)),{name:'RSA-OAEP',hash:'SHA-256'},false,['encrypt']);
-      const label=encoder.encode([snapshot.environment,selected,destination,challenge.id].join('|'));
+      const label=encoder.encode([snapshot.environment,selected,destination,challenge.id,...(recover?['recover']:[])].join('|'));
       const sealed=new Uint8Array(await crypto.subtle.encrypt({name:'RSA-OAEP',label},publicKey,bytes));
       // The host bridge receives only ciphertext, the exact run binding,
       // and a one-time public challenge. No raw identity or decrypted data.
-      pending=await call('admin_submit_sealed_recovery_test',{version:1,environment:snapshot.environment,run_id:selected,destination_id:destination,challenge_id:challenge.id,sealed_identity:btoa(String.fromCharCode(...sealed))});
+      pending=await call('admin_submit_sealed_recovery_test',{version:1,environment:snapshot.environment,run_id:selected,destination_id:destination,challenge_id:challenge.id,...(recover?{mode:'recover'}:{}),sealed_identity:btoa(String.fromCharCode(...sealed))});
       $('result').textContent='Test request queued for '+selected;
     } catch { error('The identity could not be sealed or submitted. Refresh and enter the key again.'); }
     finally { if(bytes)bytes.fill(0);busy=false;void refresh(); }

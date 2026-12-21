@@ -61,3 +61,28 @@ describe('isolated recovery test', () => {
     expect(await screen.findByText('Isolated restore verified')).toBeInTheDocument()
   })
 })
+
+it('prepares recovery with a distinct sealed mode and shows the approval ID', async () => {
+  const allowed = status()
+  allowed.worker!.recover_available = true
+  vi.mocked(api.adminRecoveryStatus).mockResolvedValue(allowed)
+  const send = vi.spyOn(api, 'adminRecoveryTest').mockResolvedValue({ queued: true, job_id: CHALLENGE, run_id: RUN })
+  render(<RecoveryTest />)
+  await userEvent.click(screen.getByRole('button', { name: 'Open recovery test' }))
+  await userEvent.type(await screen.findByLabelText('Offline decryption identity'), IDENTITY)
+  await userEvent.click(screen.getByRole('button', { name: 'Prepare recovery' }))
+  await waitFor(() => expect(send).toHaveBeenCalledOnce())
+  const [request] = send.mock.calls[0]
+  expect(request.mode).toBe('recover')
+  expect(privateDecrypt({ key: keys.privateKey, padding: constants.RSA_PKCS1_OAEP_PADDING,
+    oaepHash: 'sha256', oaepLabel: Buffer.from(['staging', RUN, TARGET, CHALLENGE, 'recover'].join('|')) },
+  Buffer.from(request.sealed_identity, 'base64')).toString()).toBe(IDENTITY)
+  const prepared = structuredClone(allowed)
+  prepared.worker!.job = { id: CHALLENGE, run_id: RUN, destination_id: TARGET,
+    state: 'awaiting_approval', updated_at: new Date().toISOString(), error: null }
+  vi.mocked(api.adminRecoveryStatus).mockResolvedValue(prepared)
+  await userEvent.click(screen.getByRole('button', { name: 'Refresh recovery status' }))
+  expect(await screen.findByText('Candidate verified and awaiting owner approval')).toBeInTheDocument()
+  expect(screen.getByText(CHALLENGE)).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Prepare recovery' })).toBeDisabled()
+})

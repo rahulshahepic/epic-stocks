@@ -29,6 +29,117 @@ SHA = re.compile(r"[a-f0-9]{40}")
 SAFE_KEY = re.compile(r"[a-zA-Z0-9_.-]+(?:/[a-zA-Z0-9_.-]+)*")
 
 
+class LockedFixtureStore:
+    """Uncredentialed simulation of R2 conditional writes and immutable objects."""
+    def __init__(self):
+        self.objects = {}
+        self.locked = True
+
+    def list(self, prefix):
+        return sorted(name for name in self.objects if name.startswith(prefix))
+
+    def _request(self, method, key, *, body=b"", extra=None):
+        from types import SimpleNamespace
+        connection = SimpleNamespace(close=lambda: None)
+        if method == "GET":
+            if key not in self.objects:
+                raise backup.BackupError("GET failed: HTTP 404")
+            return None, io.BytesIO(self.objects[key]), connection
+        if method != "PUT" or extra != {"if-none-match": "*"}:
+            raise ValueError("Unexpected ledger request")
+        if key in self.objects:
+            from recovery_ledger import LOCKED
+            raise backup.BackupError(LOCKED if self.locked else "PUT failed: HTTP 412")
+        self.objects[key] = body
+        return None, None, connection
+
+
+def exercise_cutover(scratch, bundle, identity, run_id, ledger_bytes):
+    import uuid
+    from recovery_ledger import Ledger
+    import recovery_cutover as cut
+    import recovery_worker as worker
+    from services.backup_protocol import destination_id
+
+    settings = {"environment": "staging", "bucket": "fictional"}
+    destination = destination_id(settings)
+    manifest = (bundle / "manifest.json").read_bytes()
+    ledger = Ledger(LockedFixtureStore(), "staging/fictional/")
+    ledger.anchor(run_id, destination, manifest)
+    for entry in json.loads(ledger_bytes)["entries"]:
+        ledger.record(entry)
+    verified = ledger.verified_entries(run_id, destination, manifest)
+    root = scratch / "cutover-state"
+    root.mkdir()
+    deploy = scratch / "deploy-state"
+    (deploy / ".secrets").mkdir(parents=True)
+    (deploy / ".env").write_text("FIXTURE=1\n")
+    original_key = os.environ["KEY_ENCRYPTION_KEY"].encode()
+    original_jwt = os.environ["JWT_SECRET"].encode()
+    (deploy / ".secrets/key_encryption_key").write_bytes(original_key)
+    (deploy / ".secrets/jwt_secret").write_bytes(original_jwt)
+    image = worker.command(["docker", "inspect", "--format", "{{.Image}}", "epic-stocks-app"],
+                           capture=True).decode().strip()
+    public = scratch / "cutover-status.json"
+
+    def stop():
+        compose("stop", "app")
+
+    # These are the only host operations substituted. The database copy,
+    # renames, health check, state journal and credential writes are real.
+    with patch.object(cut, "maintenance"), patch.object(cut, "require_open_site"), \
+         patch.object(cut, "pause_services", side_effect=stop), \
+         patch.object(cut.Ledger, "configured", return_value=ledger), \
+         patch.object(worker, "storage", return_value=(settings, {})), \
+         patch.object(cut, "finish", side_effect=lambda directory, journal, job: (
+             shutil.rmtree(directory / worker.PENDING), worker.cleanup(job), shutil.rmtree(journal)
+         )):
+        for should_fail in (True, False):
+            job = uuid.uuid4().hex
+            coords = {"challenge_id": job, "environment": "staging", "run_id": run_id, "destination_id": destination}
+            worker.isolated_test(bundle, identity, job, lambda _: None,
+                                 prepare={"directory": root / worker.PENDING, "coordinates": coords,
+                                          "manifest": manifest, "ledger": verified})
+            worker.atomic_json(root / "state.json", {"environment": "staging", "version": 1,
+                "job": {"id": job, "run_id": run_id, "destination_id": destination, "mode": "recover",
+                        "state": "awaiting_approval", "error": None, "updated_at": worker.now().isoformat()}})
+            real_restart = cut.restart_app
+            attempts = 0
+
+            def restart():
+                nonlocal attempts
+                attempts += 1
+                if should_fail and attempts == 1:
+                    raise worker.Refusal("candidate_failed")
+                os.environ["KEY_ENCRYPTION_KEY"] = (deploy / ".secrets/key_encryption_key").read_text()
+                os.environ["JWT_SECRET"] = (deploy / ".secrets/jwt_secret").read_text()
+                real_restart()
+                if worker.command(["docker", "inspect", "--format", "{{.Image}}", "epic-stocks-app"],
+                                  capture=True).decode().strip() != image:
+                    raise ValueError("Unexpected recovered image")
+
+            try:
+                with patch.object(cut, "restart_app", side_effect=restart):
+                    cut.cutover("staging", job, deploy, directory=root, public=public, config={})
+            except worker.Refusal:
+                if not should_fail:
+                    raise
+            finally:
+                worker.cleanup(job)
+            expected = "rolled_back" if should_fail else "recovered"
+            if read_status(public)["job"]["state"] != expected:
+                raise ValueError("Unexpected cutover result")
+            assert_users("vesting", [SURVIVOR])
+            exercise_user(SURVIVOR)
+            if should_fail and (deploy / ".secrets/jwt_secret").read_bytes() != original_jwt:
+                raise ValueError("Rollback did not restore the previous credentials")
+    summary(guarded_cutover="passed", forced_cutover_failure="rolled back and app verified")
+
+
+def read_status(path):
+    return json.loads(path.read_bytes())
+
+
 def checked_key(key):
     if not SAFE_KEY.fullmatch(key) or any(p in (".", "..") for p in key.split("/")):
         raise ValueError("Invalid drill object key")
@@ -419,6 +530,7 @@ sys.exit(main(sys.argv[1]))
                 raise ValueError("Unexpected isolated worker phases")
             assert_users("vesting", [SURVIVOR])
             summary(admin_recovery_worker="passed in disposable isolated candidate")
+            exercise_cutover(scratch, bundle, fixture_identity, stamp, independent.read_bytes())
             summary(backup_run=stamp, storage=mode, restore="passed", removed_restored_accounts=1,
                     secret_archive="verified; KEK recovered from encrypted archive",
                     lost_host_ledger="missing ledger refused; independent fictional copy verified")

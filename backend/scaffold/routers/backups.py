@@ -69,6 +69,6 @@ async def request_recovery_test(request: Request):
     try:
         document = await request.json()
     except Exception:
-        raise HTTPException(400, "Invalid sealed test-restore request") from None
+        raise HTTPException(400, "Invalid sealed recovery request") from None
     from starlette.concurrency import run_in_threadpool
     return await run_in_threadpool(operation, lambda: recovery_admin.request_test(document))

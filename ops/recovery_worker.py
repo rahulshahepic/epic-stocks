@@ -14,11 +14,12 @@ import subprocess
 import sys
 import tarfile
 import io
+import fcntl
 import tempfile
 import threading
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import backup_database as backup
@@ -28,6 +29,9 @@ from services.recovery_protocol import (CHALLENGE_TTL, REQUEST, VERSION, HEX_32,
                                         safe_challenge, safe_job, validate_request)
 
 STATE_DIR = Path("/var/lib/epic-stocks-recovery")
+LOCK = "worker.lock"
+PENDING = "pending"
+JOURNAL = "cutover"
 PUBLIC_STATUS = Path("/var/lib/epic-stocks-diagnostics/recovery.json")
 MAX_ARCHIVE = 2 * 1024**3
 MAX_SECRET = 1024 * 1024
@@ -69,8 +73,10 @@ def command(args, *, input=None, capture=False, timeout=120):
 
 
 def rsa_label(request):
-    return "|".join(request[field] for field in ("environment", "run_id",
-                    "destination_id", "challenge_id")).encode("ascii")
+    fields = [request[field] for field in ("environment", "run_id", "destination_id", "challenge_id")]
+    if request.get("mode") == "recover":
+        fields.append("recover")
+    return "|".join(fields).encode("ascii")
 
 
 def new_challenge(private, clock):
@@ -170,7 +176,7 @@ def cleanup(job_id):
             pass
 
 
-def isolated_test(bundle, identity, job_id, report):
+def isolated_test(bundle, identity, job_id, report, *, prepare=None):
     """Restore only into a new, un-published internal network and disposable DB.
 
     Explicitly use the currently deployed immutable application image to open
@@ -185,6 +191,7 @@ def isolated_test(bundle, identity, job_id, report):
                     capture=True).decode("ascii").strip()
     if not re.fullmatch(r"sha256:[0-9a-f]{64}", image):
         raise Refusal("candidate_failed")
+    keep = False
     try:
         command(["docker", "network", "create", "--internal", network])
         command(["docker", "run", "--detach", "--rm", "--pull", "never", "--name", database,
@@ -222,16 +229,47 @@ def isolated_test(bundle, identity, job_id, report):
                 decrypt.kill()
                 decrypt.wait()
         report("verifying")
-        # The secret is process stdin, not a container argument, inherited host
-        # variable, Docker configuration value, or output.
-        command(["docker", "run", "--rm", "-i", "--pull", "never", "--name", database + "-check", "--network", network,
-                 "--memory", "512m", "--cpus", "1", "--pids-limit", "128",
-                 "--security-opt", "no-new-privileges",
-                 "-e", "DATABASE_URL=postgresql://postgres@candidate:5432/postgres",
-                 "--entrypoint", "python", image, "-m", "recovery_candidate"],
-                input=key, timeout=900)
+        verify_candidate(job_id, image, key, prepare["ledger"] if prepare else None)
+        if prepare:
+            pending = prepare["directory"]
+            pending.mkdir(mode=0o700)
+            atomic_json(pending / "request.json", {**prepare["coordinates"], "image": image})
+            atomic_bytes(pending / "manifest", prepare["manifest"])
+            atomic_bytes(pending / "key", key)
+            keep = True
     finally:
-        cleanup(job_id)
+        if not keep:
+            cleanup(job_id)
+
+
+def atomic_bytes(path, value):
+    fd, temp = tempfile.mkstemp(dir=path.parent)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(value)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temp, path)
+        dir_fd = os.open(path.parent, os.O_DIRECTORY)
+        try:
+            os.fsync(dir_fd)
+        finally:
+            os.close(dir_fd)
+    finally:
+        if os.path.exists(temp):
+            os.unlink(temp)
+
+
+def verify_candidate(job_id, image, key, ledger=None):
+    database, network = names(job_id)
+    # The secret and ledger go through stdin, with no live service attached.
+    command(["docker", "run", "--rm", "-i", "--pull", "never", "--name", database + "-check",
+             "--network", network, "--memory", "512m", "--cpus", "1", "--pids-limit", "128",
+             "--security-opt", "no-new-privileges",
+             "-e", "DATABASE_URL=postgresql://postgres@candidate:5432/postgres",
+             "--entrypoint", "python", image, "-m", "recovery_candidate",
+             *(["--apply-ledger"] if ledger is not None else [])],
+            input=key if ledger is None else key + b"\n" + ledger, timeout=900)
 
 
 def perform(request, identity, controls, env, scratch, report):
@@ -248,7 +286,19 @@ def perform(request, identity, controls, env, scratch, report):
         backup.fetch(store, request["environment"], request["run_id"], bundle)
     except (backup.BackupError, OSError, ValueError):
         raise Refusal("archive_failed") from None
-    isolated_test(bundle, identity, request["challenge_id"], report)
+    preparation = None
+    if request.get("mode") == "recover":
+        from recovery_ledger import Ledger
+        try:
+            manifest = (bundle / "manifest.json").read_bytes()
+            ledger = Ledger.configured(request["environment"], env)
+            entries = ledger.verified_entries(request["run_id"], request["destination_id"], manifest)
+        except (backup.BackupError, OSError, ValueError):
+            raise Refusal("ledger_unverified") from None
+        coordinates = {name: request[name] for name in ("challenge_id", "run_id", "environment", "destination_id")}
+        preparation = {"directory": scratch.parent / PENDING, "coordinates": coordinates,
+                       "ledger": entries, "manifest": manifest}
+    isolated_test(bundle, identity, request["challenge_id"], report, prepare=preparation)
 
 
 def process(environment, controls=CONFIG_DIR, directory=STATE_DIR, public=PUBLIC_STATUS,
@@ -259,19 +309,38 @@ def process(environment, controls=CONFIG_DIR, directory=STATE_DIR, public=PUBLIC
         saved = read_json(state_path)
     except FileNotFoundError:
         saved = {}
+    if (directory / JOURNAL).exists():
+        # The protected workflow resumes interrupted cutovers before doing anything else.
+        return
     challenge = saved.get("challenge")
     job = safe_job(saved.get("job"))
     publication_lock = threading.Lock()
+
+    try:
+        from recovery_ledger import Ledger
+        Ledger.configured(environment, env)
+        recover_available = True
+    except (backup.BackupError, OSError, ValueError):
+        recover_available = False
 
     def publish():
         with publication_lock:
             state = {"version": VERSION, "environment": environment, "challenge": challenge,
                      "job": job, "collected_at": clock().isoformat()}
+            state["recover_available"] = recover_available
             atomic_json(state_path, state)
             atomic_json(public, state, 0o644)
 
-    if job and job["state"] not in {"succeeded", "failed"}:
+    if job and job["state"] == "awaiting_approval":
+        if clock() - datetime.fromisoformat(job["updated_at"]) < timedelta(minutes=30):
+            publish()
+            return
         cleanup(job["id"])
+        shutil.rmtree(directory / PENDING, ignore_errors=True)
+        job.update(state="failed", error="expired", updated_at=clock().isoformat())
+    if job and job["state"] not in {"succeeded", "failed", "recovered", "rolled_back"}:
+        cleanup(job["id"])
+        shutil.rmtree(directory / PENDING, ignore_errors=True)
         job.update(state="failed", error="interrupted", updated_at=clock().isoformat())
         challenge = None
         private.unlink(missing_ok=True)
@@ -283,6 +352,7 @@ def process(environment, controls=CONFIG_DIR, directory=STATE_DIR, public=PUBLIC
             and (not job or job["id"] != request["challenge_id"])):
         job = {"id": request["challenge_id"], "run_id": request["run_id"],
                "destination_id": request["destination_id"], "state": "checking",
+               "mode": request.get("mode", "test"),
                "error": None, "updated_at": clock().isoformat()}
         valid = safe_challenge(challenge, clock()) and private.is_file()
         challenge = None
@@ -313,7 +383,8 @@ def process(environment, controls=CONFIG_DIR, directory=STATE_DIR, public=PUBLIC
             finally:
                 stopped.set()
                 thread.join()
-            job.update(state="succeeded", error=None, updated_at=clock().isoformat())
+            state = "awaiting_approval" if request.get("mode") == "recover" else "succeeded"
+            job.update(state=state, error=None, updated_at=clock().isoformat())
         except Refusal as exc:
             job.update(state="failed", error=exc.code, updated_at=clock().isoformat())
         except Exception:
@@ -338,4 +409,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--environment", choices=("staging", "production"), required=True)
     args = parser.parse_args()
-    process(args.environment)
+    with (STATE_DIR / LOCK).open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        process(args.environment)

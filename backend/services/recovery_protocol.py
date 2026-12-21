@@ -1,6 +1,6 @@
 """Bounded, stdlib-only contract between the admin app and the host recovery worker.
 
-The app can request an isolated test. It cannot choose a host path, storage
+The app can request an isolated test or prepare a recovery candidate. It cannot choose a host path, storage
 endpoint, command, database, or cutover destination. The offline age identity
 is sealed in the browser to a short-lived host key; never include plaintext.
 """
@@ -15,9 +15,9 @@ REQUEST = "recovery-request.json"
 STATUS = "recovery.json"
 VERSION = 1
 ENVIRONMENTS = {"staging", "production"}
-JOB_STATES = {"queued", "checking", "restoring", "verifying", "succeeded", "failed"}
+JOB_STATES = {"queued", "checking", "restoring", "verifying", "succeeded", "awaiting_approval", "cutover", "recovered", "rolled_back", "failed"}
 ERRORS = {"expired", "invalid_request", "destination_changed", "archive_failed",
-          "key_failed", "candidate_failed", "interrupted", "unavailable"}
+          "key_failed", "candidate_failed", "interrupted", "unavailable", "ledger_unverified", "rollback_failed"}
 HEX_32 = re.compile(r"^[0-9a-f]{32}$")
 HEX_64 = re.compile(r"^[0-9a-f]{64}$")
 CHALLENGE_TTL = timedelta(minutes=10)
@@ -41,14 +41,15 @@ def _base64(value, size=None):
 
 def validate_request(value, environment):
     if (not isinstance(value, dict)
-            or set(value) != {"version", "environment", "run_id", "destination_id",
+            or set(value) - {"mode"} != {"version", "environment", "run_id", "destination_id",
                               "challenge_id", "sealed_identity"}
+            or value.get("mode", "test") not in ("test", "recover")
             or type(value["version"]) is not int or value["version"] != VERSION
             or environment not in ENVIRONMENTS or value["environment"] != environment
             or not run_timestamp(value["run_id"]) or not _hex(value["destination_id"], HEX_64)
             or not _hex(value["challenge_id"], HEX_32)
             or not _base64(value["sealed_identity"], 256)):
-        raise ValueError("Invalid sealed test-restore request")
+        raise ValueError("Invalid sealed recovery request")
     return {key: value[key] for key in value}
 
 
@@ -77,6 +78,7 @@ def safe_job(value):
             or (state == "failed") != (error is not None)):
         return None
     return {"id": value["id"], "run_id": value["run_id"],
+            "mode": "recover" if value.get("mode") == "recover" else "test",
             "destination_id": value["destination_id"], "state": state,
             "updated_at": updated.isoformat(), "error": error}
 
@@ -88,5 +90,5 @@ def safe_status(value, environment, now):
     checked = timestamp(value.get("collected_at"))
     if not checked or not timedelta(seconds=-30) <= now - checked <= timedelta(minutes=3):
         return None
-    return {"environment": environment, "challenge": safe_challenge(value.get("challenge"), now),
+    return {"environment": environment, "recover_available": value.get("recover_available") is True, "challenge": safe_challenge(value.get("challenge"), now),
             "job": safe_job(value.get("job")), "collected_at": checked.isoformat()}

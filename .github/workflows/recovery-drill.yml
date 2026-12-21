@@ -7,6 +7,10 @@ on:
       - 'ops/test_recovery_drill.py'
       - 'ops/backup_database.py'
       - 'ops/recovery_worker.py'
+      - 'ops/recovery_cutover.py'
+      - 'ops/recovery_ledger.py'
+      - 'ops/test_recovery_cutover.py'
+      - '.github/workflows/recover-backup.yml'
       - 'ops/test_recovery_worker.py'
       - 'backend/recovery_candidate.py'
       - 'backend/services/recovery_protocol.py'
@@ -18,6 +22,10 @@ on:
       - 'ops/test_recovery_drill.py'
       - 'ops/backup_database.py'
       - 'ops/recovery_worker.py'
+      - 'ops/recovery_cutover.py'
+      - 'ops/recovery_ledger.py'
+      - 'ops/test_recovery_cutover.py'
+      - '.github/workflows/recover-backup.yml'
       - 'ops/test_recovery_worker.py'
       - 'backend/recovery_candidate.py'
       - 'backend/services/recovery_protocol.py'
@@ -30,7 +38,7 @@ jobs:
   scratch:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -52,7 +60,7 @@ jobs:
     if: github.event_name == 'push' && github.ref == 'refs/heads/staging'
     runs-on: ubuntu-latest
     environment: staging
-    timeout-minutes: 35
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:

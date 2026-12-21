@@ -85,6 +85,9 @@ test('Admin MCP card seals a recovery candidate and displays owner approval', as
     oaepHash: 'sha256', oaepLabel: Buffer.from(['staging', run, destination, candidate, 'recover'].join('|')) },
   Buffer.from(String(envelope?.sealed_identity), 'base64')).toString()).toBe(identity)
   expect((await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()).violations).toEqual([])
+  if (process.env.RECOVERY_CARD_CAPTURE === '1') {
+    await frame.locator('main').screenshot({ path: '../screenshots/admin-recovery-card-mobile.png' })
+  }
 
   displayedJob = { id: candidate, run_id: run, state: 'failed', error: 'candidate_failed' }
   await refresh.click()
@@ -96,7 +99,4 @@ test('Admin MCP card seals a recovery candidate and displays owner approval', as
   await refresh.click()
   await expect(frame.getByRole('alert')).toContainText('Recovery status is unavailable')
   expect((await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()).violations).toEqual([])
-  if (process.env.RECOVERY_CARD_CAPTURE === '1') {
-    await frame.locator('main').screenshot({ path: '../screenshots/admin-recovery-card-mobile.png' })
-  }
 })

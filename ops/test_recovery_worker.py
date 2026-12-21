@@ -7,11 +7,13 @@ import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
+
+import recovery_worker as worker_module
 
 from recovery_worker import new_challenge, open_identity, process, rsa_label, Refusal, atomic_json
 from services.backup_protocol import destination_id, revision
-from services.recovery_protocol import STATUS, REQUEST, validate_request
+from services.recovery_protocol import STATUS, REQUEST, fixture_destination, validate_request
 from services import recovery_admin
 
 IDENTITY = b"AGE-SECRET-KEY-1" + b"A" * 58
@@ -20,11 +22,13 @@ RUN = "20261220T031700Z"
 TARGET = "a" * 64
 
 
-def seal(challenge, root, run=RUN, destination=TARGET, environment=ENVIRONMENT):
+def seal(challenge, root, run=RUN, destination=TARGET, environment=ENVIRONMENT, *, fixture=False):
     public = root / "public.der"
     public.write_bytes(base64.b64decode(challenge["public_key"]))
     request = {"version": 1, "environment": environment, "run_id": run,
                "destination_id": destination, "challenge_id": challenge["id"]}
+    if fixture:
+        request["source"] = "fixture"
     sealed = subprocess.run(["openssl", "pkeyutl", "-encrypt", "-pubin", "-keyform", "DER",
                             "-inkey", str(public), "-pkeyopt", "rsa_padding_mode:oaep",
                             "-pkeyopt", "rsa_oaep_md:sha256", "-pkeyopt", "rsa_mgf1_md:sha256",
@@ -97,6 +101,57 @@ class WorkerTests(unittest.TestCase):
         atomic_json(self.controls / REQUEST, {**request, "environment": "production"})
         self.assertIsNone(self.execute()["job"])
         self.assertEqual(self.calls, [])
+
+    def test_fictional_inventory_queues_sealed_test_only_in_staging(self):
+        self.clock = datetime.now(timezone.utc)
+        settings = {"environment": "staging", "bucket": "staging-fixture"}
+        inventory = {"runs": [RUN], "destination_id": fixture_destination(settings),
+                     "observed_at_utc": self.clock.isoformat(), "truncated": False}
+        with patch.object(worker_module, "fixture_inventory", return_value=inventory):
+            challenge = self.execute()["challenge"]
+            request = seal(challenge, self.root, destination=inventory["destination_id"], fixture=True)
+            with patch.dict(os.environ, {"APP_ENV": "staging", "BACKUP_SETTINGS_DIR": str(self.controls),
+                                         "DIAGNOSTICS_HOST_FILE": str(self.root / "host.json")}):
+                self.assertEqual(recovery_admin.status()["fixture_inventory"], inventory)
+                for invalid in ({**request, "mode": "recover"}, {**request, "destination_id": TARGET},
+                                {**request, "run_id": "20261220T031701Z"}):
+                    with self.assertRaises(ValueError):
+                        recovery_admin.request_test(invalid)
+                self.assertEqual(recovery_admin.request_test(request)["run_id"], RUN)
+            with self.assertRaises(ValueError):
+                validate_request({**request, "environment": "production"}, "production")
+            result = self.execute()["job"]
+            self.assertEqual((result["state"], result["source"], result["mode"]),
+                             ("succeeded", "fixture", "test"))
+            self.assertEqual(self.calls, [challenge["id"]])
+
+    def test_fixture_worker_is_confined_to_its_namespace(self):
+        settings = {"environment": "staging", "bucket": "staging-fixture"}
+        cfg = {"bucket": "staging-fixture", "endpoint": "https://example.invalid",
+               "access_key": "fictional", "secret_key": "fictional"}
+        request = {"source": "fixture", "environment": "staging", "run_id": RUN,
+                   "challenge_id": "a" * 32, "destination_id": fixture_destination(settings)}
+        expected = f"recovery-fixtures/{request['destination_id']}/staging/{RUN}/"
+        report = Mock()
+        with patch.object(worker_module, "storage", return_value=(settings, cfg)) as storage, \
+             patch.object(worker_module.shutil, "disk_usage", return_value=Mock(free=2**34)), \
+             patch.object(worker_module.RecoveryStore, "list", return_value=[
+                 expected + "manifest.json", expected + "database.dump.age", expected + "secrets.tar.age",
+                 f"staging/{RUN}/manifest.json",
+             ]) as listing, \
+             patch.object(worker_module.backup, "fetch") as fetch, \
+             patch.object(worker_module, "isolated_test") as restore:
+            for invalid in ({**request, "environment": "production"}, {**request, "mode": "recover"}):
+                with self.assertRaises(Refusal):
+                    worker_module.perform(invalid, IDENTITY, self.controls, {}, self.root, report)
+            storage.assert_not_called()
+            worker_module.perform(request, IDENTITY, self.controls, {}, self.root, report)
+            listing.assert_called_once_with(expected.removesuffix(RUN + "/"))
+            store = fetch.call_args.args[0]
+            self.assertEqual(store._key(f"staging/{RUN}/manifest.json"), expected + "manifest.json")
+            with self.assertRaises(Refusal):
+                store.delete(f"production/{RUN}/manifest.json")
+            self.assertIsNone(restore.call_args.kwargs["prepare"])
 
     def test_admin_accepts_only_bound_inventory_and_single_use(self):
         self.clock = datetime.now(timezone.utc)

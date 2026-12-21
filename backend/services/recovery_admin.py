@@ -17,12 +17,14 @@ def status():
         current = None
     backups = backup_admin.status()
     inventory = backups["restore_inventory"]
+    fixture = current["fixture_inventory"] if current else None
     if current and current["job"]:
         # Keep a completed test bound to its original destination; do not
         # present it as proof for a different backup key or bucket.
-        if not inventory or current["job"]["destination_id"] != inventory["destination_id"]:
+        target = fixture if current["job"].get("source") == "fixture" else inventory
+        if not target or current["job"]["destination_id"] != target["destination_id"]:
             current["job"] = None
-    return {"environment": backup_admin.environment(), "inventory": inventory,
+    return {"environment": backup_admin.environment(), "inventory": inventory, "fixture_inventory": fixture,
             "worker": current, "controls_available": backups["controls_available"]}
 
 
@@ -30,7 +32,8 @@ def request_test(document):
     request = validate_request(document, backup_admin.environment())
     with backup_admin.locked() as folder:
         current = status()
-        inventory, worker = current["inventory"], current["worker"]
+        inventory = current["fixture_inventory" if request.get("source") == "fixture" else "inventory"]
+        worker = current["worker"]
         if (not inventory or request["destination_id"] != inventory["destination_id"]
                 or request["run_id"] not in inventory["runs"]):
             raise ValueError("Refresh and select an exact retained backup run")

@@ -9,7 +9,7 @@ import binascii
 import re
 from datetime import timedelta
 
-from services.backup_protocol import run_timestamp, timestamp
+from services.backup_protocol import destination_id, revision, run_timestamp, safe_inventory, timestamp
 
 REQUEST = "recovery-request.json"
 STATUS = "recovery.json"
@@ -39,11 +39,17 @@ def _base64(value, size=None):
     return result if size is None or len(result) == size else None
 
 
+def fixture_destination(settings):
+    return revision({"staging_test_fixture": destination_id(settings)})
+
+
 def validate_request(value, environment):
     if (not isinstance(value, dict)
-            or set(value) - {"mode"} != {"version", "environment", "run_id", "destination_id",
+            or set(value) - {"mode", "source"} != {"version", "environment", "run_id", "destination_id",
                               "challenge_id", "sealed_identity"}
             or value.get("mode", "test") not in ("test", "recover")
+            or ("source" in value and (value["source"] != "fixture"
+                or environment != "staging" or value.get("mode", "test") != "test"))
             or type(value["version"]) is not int or value["version"] != VERSION
             or environment not in ENVIRONMENTS or value["environment"] != environment
             or not run_timestamp(value["run_id"]) or not _hex(value["destination_id"], HEX_64)
@@ -79,6 +85,7 @@ def safe_job(value):
         return None
     return {"id": value["id"], "run_id": value["run_id"],
             "mode": "recover" if value.get("mode") == "recover" else "test",
+            **({"source": "fixture"} if value.get("source") == "fixture" else {}),
             "destination_id": value["destination_id"], "state": state,
             "updated_at": updated.isoformat(), "error": error}
 
@@ -90,5 +97,8 @@ def safe_status(value, environment, now):
     checked = timestamp(value.get("collected_at"))
     if not checked or not timedelta(seconds=-30) <= now - checked <= timedelta(minutes=3):
         return None
-    return {"environment": environment, "recover_available": value.get("recover_available") is True, "challenge": safe_challenge(value.get("challenge"), now),
+    inventory = safe_inventory(value.get("fixture_inventory")) if environment == "staging" else None
+    if inventory and now - timestamp(inventory["observed_at_utc"]) > timedelta(minutes=6):
+        inventory = None
+    return {"environment": environment, "fixture_inventory": inventory, "recover_available": value.get("recover_available") is True, "challenge": safe_challenge(value.get("challenge"), now),
             "job": safe_job(value.get("job")), "collected_at": checked.isoformat()}

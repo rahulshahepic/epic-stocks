@@ -14,6 +14,8 @@ on:
       - 'ops/test_recovery_worker.py'
       - 'backend/recovery_candidate.py'
       - 'backend/services/recovery_protocol.py'
+      - 'backend/services/recovery_admin.py'
+      - 'backend/app/mcp/recovery.html'
       - '.github/workflows/recovery-drill.yml'
   push:
     branches: [staging]
@@ -29,6 +31,8 @@ on:
       - 'ops/test_recovery_worker.py'
       - 'backend/recovery_candidate.py'
       - 'backend/services/recovery_protocol.py'
+      - 'backend/services/recovery_admin.py'
+      - 'backend/app/mcp/recovery.html'
       - '.github/workflows/recovery-drill.yml'
 
 permissions:
@@ -76,6 +80,8 @@ jobs:
       - name: Run isolated recovery using R2
         env:
           RECOVERY_PREVIOUS_SHA: ${{ github.event.before }}
+          RECOVERY_FIXTURE_BUCKET: ${{ vars.BACKUP_BUCKET }}
+          RECOVERY_FIXTURE_AGE_RECIPIENT: ${{ vars.BACKUP_AGE_RECIPIENT }}
           BACKUP_R2_ACCOUNT_ID: ${{ vars.BACKUP_R2_ACCOUNT_ID }}
           BACKUP_ACCESS_KEY_ID: ${{ secrets.BACKUP_ACCESS_KEY_ID }}
           BACKUP_SECRET_ACCESS_KEY: ${{ secrets.BACKUP_SECRET_ACCESS_KEY }}

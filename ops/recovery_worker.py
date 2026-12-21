@@ -14,6 +14,8 @@ import subprocess
 import tarfile
 import io
 import fcntl
+import http.client
+import xml.etree.ElementTree as ET
 import tempfile
 import threading
 import time
@@ -22,10 +24,10 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import backup_database as backup
-from services.backup_protocol import (CONFIG_DIR, EMPTY_SETTINGS, destination_id, read_json,
+from services.backup_protocol import (CONFIG_DIR, EMPTY_SETTINGS, destination_id, read_json, safe_inventory,
                                       validate_settings)
 from services.recovery_protocol import (CHALLENGE_TTL, REQUEST, VERSION, HEX_32,
-                                        safe_challenge, safe_job, validate_request)
+                                        fixture_destination, safe_challenge, safe_job, validate_request)
 
 STATE_DIR = Path("/var/lib/epic-stocks-recovery")
 LOCK = "worker.lock"
@@ -75,6 +77,8 @@ def rsa_label(request):
     fields = [request[field] for field in ("environment", "run_id", "destination_id", "challenge_id")]
     if request.get("mode") == "recover":
         fields.append("recover")
+    if request.get("source") == "fixture":
+        fields.append("fixture")
     return "|".join(fields).encode("ascii")
 
 
@@ -129,6 +133,55 @@ class RecoveryStore(backup.Store):
     def download(self, key, dest):
         limit = MAX_ARCHIVE if key.endswith("/database.dump.age") else MAX_SECRET
         return super().download(key, dest, max_bytes=limit)
+
+
+class FixtureStore(RecoveryStore):
+    """Fixed namespace shared by the trusted staging publisher and test worker."""
+
+    def __init__(self, cfg, settings):
+        if settings["environment"] != "staging":
+            raise Refusal("invalid_request")
+        super().__init__(cfg["endpoint"], cfg["bucket"], cfg["access_key"], cfg["secret_key"])
+        self.prefix = "recovery-fixtures/" + fixture_destination(settings) + "/"
+
+    def _key(self, key):
+        if not re.fullmatch(r"staging/[0-9]{8}T[0-9]{6}Z/(manifest\.json|database\.dump\.age|secrets\.tar\.age)", key):
+            raise Refusal("invalid_request")
+        return self.prefix + key
+
+    def list(self, prefix):
+        if prefix != "staging/":
+            raise Refusal("invalid_request")
+        full = self.prefix + prefix
+        return [key.removeprefix(self.prefix) for key in super().list(full) if key.startswith(full)]
+
+    def download(self, key, dest):
+        return super().download(self._key(key), dest)
+
+    def put_file(self, key, path, sha256):
+        return super().put_file(self._key(key), path, sha256)
+
+    def put_bytes(self, key, data):
+        return super().put_bytes(self._key(key), data)
+
+    def delete(self, key):
+        return super().delete(self._key(key))
+
+
+def fixture_inventory(environment, controls, env, clock, previous):
+    if environment != "staging":
+        return None
+    try:
+        settings, cfg = storage(environment, controls, env)
+        target = fixture_destination(settings)
+        if (previous and previous["destination_id"] == target
+                and clock - datetime.fromisoformat(previous["observed_at_utc"]) < timedelta(minutes=5)):
+            return previous
+        runs = backup.complete_runs(FixtureStore(cfg, settings), environment)
+        return {"destination_id": target, "observed_at_utc": clock.isoformat(), "runs": runs[:1],
+                "truncated": False}
+    except (Refusal, backup.BackupError, OSError, ValueError, ET.ParseError, http.client.HTTPException):
+        return None
 
 
 def recovered_key(bundle, identity):
@@ -272,12 +325,17 @@ def verify_candidate(job_id, image, key, ledger=None):
 
 
 def perform(request, identity, controls, env, scratch, report):
+    fixture = request.get("source") == "fixture"
+    if fixture and (request["environment"] != "staging" or request.get("mode", "test") != "test"):
+        raise Refusal("invalid_request")
     settings, cfg = storage(request["environment"], controls, env)
-    if request["destination_id"] != destination_id(settings):
+    target = fixture_destination(settings) if fixture else destination_id(settings)
+    if request["destination_id"] != target:
         raise Refusal("destination_changed")
     if shutil.disk_usage(scratch).free < MAX_ARCHIVE * 2:
         raise Refusal("unavailable")
-    store = RecoveryStore(cfg["endpoint"], cfg["bucket"], cfg["access_key"], cfg["secret_key"])
+    store = (FixtureStore(cfg, settings) if fixture else
+             RecoveryStore(cfg["endpoint"], cfg["bucket"], cfg["access_key"], cfg["secret_key"]))
     try:
         if request["run_id"] not in backup.complete_runs(store, request["environment"]):
             raise Refusal("archive_failed")
@@ -323,11 +381,14 @@ def process(environment, controls=CONFIG_DIR, directory=STATE_DIR, public=PUBLIC
     except (backup.BackupError, OSError, ValueError):
         recover_available = False
 
+    inventory = fixture_inventory(environment, controls, env, clock(), safe_inventory(saved.get("fixture_inventory")))
+
     def publish():
         with publication_lock:
             state = {"version": VERSION, "environment": environment, "challenge": challenge,
                      "job": job, "collected_at": clock().isoformat()}
             state["recover_available"] = recover_available
+            state["fixture_inventory"] = inventory
             atomic_json(state_path, state)
             atomic_json(public, state, 0o644)
 
@@ -353,6 +414,7 @@ def process(environment, controls=CONFIG_DIR, directory=STATE_DIR, public=PUBLIC
         job = {"id": request["challenge_id"], "run_id": request["run_id"],
                "destination_id": request["destination_id"], "state": "checking",
                "mode": request.get("mode", "test"),
+               **({"source": "fixture"} if request.get("source") == "fixture" else {}),
                "error": None, "updated_at": clock().isoformat()}
         valid = safe_challenge(challenge, clock()) and private.is_file()
         challenge = None

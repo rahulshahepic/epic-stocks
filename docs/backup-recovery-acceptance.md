@@ -18,6 +18,12 @@ This checklist tracks the implementation in [#820](https://github.com/rahulshahe
 - [ ] Exercise a healthy cutover and forced rollback in controlled staging. Capture the exact build and sanitized evidence.
 - [ ] Run unit, integration, browser, and accessibility checks. Capture the operator workflow for the Admin guide.
 
+## Fictional backup for deployed staging tests
+
+After a trusted staging push, the **Recovery drill** workflow uses its isolated GitHub-hosted database and publishes a fictional backup once the scratch checks pass. It uses the staging GitHub environment's existing `BACKUP_R2_ACCOUNT_ID`, `BACKUP_BUCKET`, `BACKUP_AGE_RECIPIENT` (public key) and bucket-scoped credentials. Those destination settings must match the host's active staging backup destination. A missing public recipient skips publication. The fixture lives under `recovery-fixtures/`, outside the ordinary backup inventory and retention namespace.
+
+After the drill and Deploy succeed, open `admin_show_recovery` using the staging Admin MCP connection and confirm the deployed build. Select **Fictional test backup**, enter the corresponding offline identity in the masked field and submit **Test restore**. Verify the card reports **Isolated restore verified** for that exact run. Record the build, run and result, and check the card's keyboard and screen-reader behavior. If the option is absent, check the staging drill summary and confirm its configured destination matches the active staging destination. The app and worker reject a fictional backup for Prepare recovery or on production.
+
 ## Rollout and verification
 
 The host stores a verified candidate for 30 minutes. In **Recover backup** on GitHub Actions, Rahul chooses the environment branch, leaves **operation** set to `recover`, and supplies the candidate ID. Production also requires the existing GitHub environment approval. Staging has no environment approval, but the workflow still requires both the initiating and re-running GitHub actor to be `rahulshahepic`; this is deliberate so an authorized agent can exercise the fictional staging drill. Until the candidate verifies, the site stays available. The workflow then pauses application writers, reapplies the independent deletion ledger, switches databases, and opens the recovered master key through the running application. If health or key verification fails before traffic returns, it restores the prior database and credentials. A stopped workflow can be resumed with the same candidate ID to complete rollback or finalize an already committed switch.

@@ -14,6 +14,7 @@ SEALED_REQUEST_SCHEMA = object_schema({
     "run_id": {"type": "string", "pattern": "^[0-9]{8}T[0-9]{6}Z$"},
     "destination_id": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
     "challenge_id": {"type": "string", "pattern": "^[0-9a-f]{32}$"},
+    "source": {"type": "string", "const": "fixture"},
     "mode": {"type": "string", "enum": ["test", "recover"]},
     "sealed_identity": {"type": "string", "maxLength": 344},
 }, ["version", "environment", "run_id", "destination_id", "challenge_id", "sealed_identity"])

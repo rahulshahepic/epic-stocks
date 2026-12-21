@@ -126,10 +126,9 @@ def serve(environment, path=SOCKET):
             self.request.settimeout(6)
             try:
                 requested = self.rfile.readline(2049)
-                if len(requested) > 2048 or not requested.endswith(b"\n"):
-                    return
-                ledger.record(json.loads(requested))
-                self.wfile.write(b"ok\n")
+                reply = handle_request(ledger, requested)
+                if reply:
+                    self.wfile.write(reply)
             except (OSError, ValueError, BackupError, RecursionError):
                 return
 
@@ -140,6 +139,21 @@ def serve(environment, path=SOCKET):
         os.chown(path, 0, 1000)
         path.chmod(0o660)
         server.serve_forever()
+
+
+def handle_request(ledger, requested):
+    """Validate one bounded socket line and acknowledge only durable storage."""
+    if len(requested) > 2048 or not requested.endswith(b"\n"):
+        return None
+    try:
+        value = json.loads(requested)
+    except (ValueError, RecursionError):
+        return None
+    try:
+        ledger.record(value)
+    except (OSError, ValueError, BackupError, RecursionError):
+        return None
+    return b"ok\n"
 
 
 if __name__ == "__main__":

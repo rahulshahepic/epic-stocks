@@ -143,6 +143,11 @@ def delete_user(db, user_id: int, *, record=True) -> None:
     ).first()
     synthetic = identity[0] if identity else None
     if record and identity and not synthetic:
+        # Enrolled recovery must durably retain the erasure intent before any
+        # database mutation. A refused host acknowledgement therefore leaves
+        # the live account untouched, even if the request session is reused.
+        from services.tombstones import retain_deletion_intent
+        retain_deletion_intent(identity[1], identity[2], identity[3])
         _record_tombstone_on_commit(db, user_id, identity[1], identity[2], identity[3])
     if synthetic:
         row = db.execute(text("SELECT user_id FROM mcp_test_accounts WHERE synthetic_id=:uid"), {"uid": user_id}).first()
@@ -155,9 +160,6 @@ def delete_user(db, user_id: int, *, record=True) -> None:
     else:
         with deletion_lock(db, user_id):
             _delete_user(db, user_id)
-            if record and identity:
-                from services.tombstones import retain_deletion_intent
-                retain_deletion_intent(identity[1], identity[2], identity[3])
 
 
 def _delete_user(db, user_id: int) -> None:

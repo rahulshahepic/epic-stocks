@@ -83,6 +83,7 @@ export function RecoveryTest() {
             <p>Candidate ID: <code className="break-all">{job.id}</code></p>
             <p>Run Recover backup in GitHub Actions on {status.environment === 'production' ? 'main' : 'staging'} with this candidate ID.
               New candidates expire after 30 minutes.</p>
+            <p>A successful cutover retains the replaced database. Delete it only with a later, separately approved cleanup operation after salvage is no longer needed.</p>
           </>}
           {job.error && <p>{ERRORS[job.error] ?? 'The recovery worker refused the request.'}</p>}
         </div>}
@@ -129,7 +130,7 @@ export function RecoveryTest() {
           </div>
         </form>}
         <p className="text-xs text-cs-muted">{status.worker?.recover_available
-          ? 'A verified recovery candidate requires separate owner approval in GitHub Actions.'
+          ? 'A verified recovery candidate requires separate owner approval in GitHub Actions. The replaced database is retained until a separate cleanup approval.'
           : 'Recovery requires independently retained backup and deletion records.'}</p>
       </>}
     </div>}

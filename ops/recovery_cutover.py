@@ -6,6 +6,7 @@ import re
 import secrets
 import shutil
 import subprocess
+import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -19,6 +20,7 @@ TIMER = "epic-stocks-jobs.timer"
 JOBS = "epic-stocks-jobs.service"
 BACKUP = "epic-stocks-backup.service"
 BACKUP_TRIGGERS = ("epic-stocks-backup.timer", "epic-stocks-backup.path")
+RETAINED_PREFIX = "retained-"
 
 
 def compose(*args, **options):
@@ -115,8 +117,17 @@ def record_status(directory, public, state, status, error=None):
 def finish(directory, journal, job):
     if (journal / "committed").exists():
         # No rollback may discard writes after the maintenance sentinel is lifted.
-        # Until commit the untouched previous database remains available.
-        sql(f'DROP DATABASE IF EXISTS "before_{job}"')
+        # Keep the untouched previous database until the owner explicitly runs
+        # the cleanup operation.  It contains writes made after the selected
+        # backup and can still be useful for forensic comparison or salvage.
+        state = read_json(directory / "state.json")
+        worker.atomic_json(directory / (RETAINED_PREFIX + job + ".json"), {
+            "version": 1,
+            "environment": state["environment"],
+            "job": job,
+            "database": "before_" + job,
+            "retained_at": worker.now().isoformat(),
+        })
     worker.command(["systemctl", "start", TIMER, *BACKUP_TRIGGERS])
     maintenance(False)
     shutil.rmtree(directory / worker.PENDING, ignore_errors=True)
@@ -125,6 +136,33 @@ def finish(directory, journal, job):
     retired = directory / ("finished-" + job)
     os.replace(journal, retired)
     shutil.rmtree(retired, ignore_errors=True)
+
+
+def cleanup_retained(environment, job, directory=worker.STATE_DIR):
+    """Drop one replaced database after a separately approved owner action."""
+    if not HEX_32.fullmatch(job):
+        raise ValueError("Invalid retained recovery ID")
+    record = directory / (RETAINED_PREFIX + job + ".json")
+    value = read_json(record)
+    expected = {"version", "environment", "job", "database", "retained_at"}
+    if (set(value) != expected or value["version"] != 1 or value["environment"] != environment
+            or value["job"] != job or value["database"] != "before_" + job):
+        raise ValueError("Retained recovery record does not match this environment")
+    sql(f'DROP DATABASE IF EXISTS "before_{job}"')
+    record.unlink()
+
+
+def acquire_lock(lock, timeout=300):
+    """Wait through the short worker key-rotation window, but never forever."""
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return
+        except BlockingIOError:
+            if time.monotonic() >= deadline:
+                raise TimeoutError("Recovery worker stayed busy") from None
+            time.sleep(1)
 
 
 def rollback(directory, deploy, journal, job):
@@ -158,10 +196,16 @@ def cutover(environment, job, deploy, directory=worker.STATE_DIR, public=worker.
             # No host mutation occurs until the complete rollback record exists.
             shutil.rmtree(journal)
         else:
-            rollback(directory, deploy, journal, job)
-            record_status(directory, public, state, "rolled_back")
-            finish(directory, journal, job)
-            return
+            try:
+                rollback(directory, deploy, journal, job)
+                record_status(directory, public, state, "rolled_back")
+                finish(directory, journal, job)
+                return
+            except Exception:
+                # Keep the journal and maintenance guard so a later owner run
+                # can resume with the original database and credentials.
+                record_status(directory, public, state, "failed", "rollback_failed")
+                raise worker.Refusal("candidate_failed") from None
     if state["job"]["state"] != "awaiting_approval":
         raise ValueError("No verified candidate is awaiting approval")
     if worker.now() - datetime.fromisoformat(state["job"]["updated_at"]) >= timedelta(minutes=30):
@@ -229,11 +273,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("environment", choices=("staging", "production"))
     parser.add_argument("job")
+    parser.add_argument("--cleanup-retained", action="store_true",
+                        help="drop the previous database retained by this completed recovery")
     args = parser.parse_args()
     try:
         with (worker.STATE_DIR / worker.LOCK).open("a") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            cutover(args.environment, args.job, Path.cwd())
+            acquire_lock(lock)
+            if args.cleanup_retained:
+                cleanup_retained(args.environment, args.job)
+            else:
+                cutover(args.environment, args.job, Path.cwd())
     except Exception:
         parser.exit(1, "Recovery did not finish. Check the authorized recovery status.\n")
 

@@ -183,8 +183,14 @@ jobs:
             # Seed the KEK on a new host. An approved recovery updates the
             # persisted value and subsequent deployments read it verbatim.
             KEY_ENCRYPTION_KEY=$(cat "$SECRETS_DIR/key_encryption_key" 2>/dev/null || true)
+            CONFIGURED_KEY_ENCRYPTION_KEY="${{ secrets.KEY_ENCRYPTION_KEY }}"
+            if [ -f "$SECRETS_DIR/key_encryption_key" ] && \
+               [ -n "$CONFIGURED_KEY_ENCRYPTION_KEY" ] && \
+               [ "$CONFIGURED_KEY_ENCRYPTION_KEY" != "$KEY_ENCRYPTION_KEY" ]; then
+              echo "::warning::The GitHub KEY_ENCRYPTION_KEY differs from the authoritative persisted host key; the persisted key is being retained."
+            fi
             if [ ! -f "$SECRETS_DIR/key_encryption_key" ]; then
-              KEY_ENCRYPTION_KEY="${{ secrets.KEY_ENCRYPTION_KEY }}"
+              KEY_ENCRYPTION_KEY="$CONFIGURED_KEY_ENCRYPTION_KEY"
             fi
             if ! [[ "$KEY_ENCRYPTION_KEY" =~ ^[0-9a-fA-F]{64}$ ]]; then
               echo "::error::A valid persisted or initial encryption key is required."

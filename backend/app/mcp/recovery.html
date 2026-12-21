@@ -37,7 +37,7 @@ button:disabled,input:disabled,select:disabled{opacity:.65;cursor:default}
 <button type="button" id="submit" disabled>Test restore</button>
 <button type="button" id="prepare" value="recover" hidden disabled>Prepare recovery</button>
 </form>
-<p>A verified recovery candidate requires separate owner approval in GitHub Actions.</p>
+<p>A verified recovery candidate requires separate owner approval in GitHub Actions. A successful cutover retains the replaced database until a separate cleanup approval.</p>
 </main>
 <script>
 (() => {
@@ -81,7 +81,7 @@ button:disabled,input:disabled,select:disabled{opacity:.65;cursor:default}
     if(job&&(job.state==='awaiting_approval'||job.error==='rollback_failed')){
       const detail=document.createElement('p');
       detail.textContent='Run Recover backup in GitHub Actions on '+(value.environment==='production'?'main':'staging')
-        +' with candidate ID '+job.id+'. New candidates expire after 30 minutes.';
+        +' with candidate ID '+job.id+'. New candidates expire after 30 minutes. A successful cutover retains the replaced database; delete it only with a later approved cleanup operation.';
       $('result').append(detail);
     }
     $('prepare').hidden=!value.worker?.recover_available;

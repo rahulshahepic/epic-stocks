@@ -8,6 +8,8 @@ if (process.env.RECOVERY_CHROMIUM) {
 }
 
 test('Admin MCP card seals a recovery candidate and displays owner approval', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 })
+  await page.emulateMedia({ colorScheme: 'dark' })
   const run = '20261220T031700Z'
   const candidate = 'a'.repeat(32)
   const destination = 'b'.repeat(64)
@@ -16,6 +18,8 @@ test('Admin MCP card seals a recovery candidate and displays owner approval', as
   const key = keys.publicKey.export({ type: 'spki', format: 'der' }).toString('base64')
   const card = readFileSync('../backend/app/mcp/recovery.html', 'utf8')
   let envelope: Record<string, unknown> | undefined
+  let displayedJob: Record<string, unknown> | null = null
+  let failRefresh = false
   const state = {
     environment: 'staging',
     controls_available: true,
@@ -31,10 +35,12 @@ test('Admin MCP card seals a recovery candidate and displays owner approval', as
       envelope = args
       return { queued: true, job_id: candidate, run_id: run }
     }
+    if (failRefresh) return { __error: true }
     return envelope ? {
       ...state,
-      worker: { ...state.worker, challenge: null, job: { id: candidate, run_id: run, state: 'awaiting_approval' } },
-    } : state
+      worker: { ...state.worker, challenge: null,
+        job: displayedJob ?? { id: candidate, run_id: run, state: 'awaiting_approval' } },
+    } : { ...state, worker: { ...state.worker, recover_available: true } }
   })
   await page.route('https://recovery-card.test/card', route => route.fulfill({ body: card, contentType: 'text/html' }))
   await page.route('https://recovery-card.test/', route => route.fulfill({ contentType: 'text/html', body: `
@@ -44,8 +50,10 @@ test('Admin MCP card seals a recovery candidate and displays owner approval', as
     <script>
       addEventListener('message', async ({source,data}) => {
         if(!data.id) return;
-        const result = data.method === 'ui/initialize' ? {} :
-          {structuredContent: await window.cardRequest(data.params.name,data.params.arguments)};
+        const value = data.method === 'ui/initialize' ? null :
+          await window.cardRequest(data.params.name,data.params.arguments);
+        const result = data.method === 'ui/initialize' ? {} : value.__error ?
+          {isError:true} : {structuredContent:value};
         source.postMessage({jsonrpc:'2.0',id:data.id,result},'*');
       });
     </script></html>` }))
@@ -53,18 +61,41 @@ test('Admin MCP card seals a recovery candidate and displays owner approval', as
   const frame = page.frameLocator('iframe')
   const keyField = frame.getByLabel('Offline decryption identity')
   await expect(keyField).toBeEditable()
-  const audit = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()
+  const audit = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
   expect(audit.violations).toEqual([])
+  const refresh = frame.getByRole('button', { name: 'Refresh' })
+  await refresh.focus()
+  await page.keyboard.press('Tab')
+  await expect(frame.getByLabel('Exact backup run (UTC)')).toBeFocused()
+  await page.keyboard.press('Tab')
+  await expect(keyField).toBeFocused()
+  await page.keyboard.press('Tab')
+  await expect(frame.getByRole('button', { name: 'Test restore' })).toBeFocused()
+  await page.keyboard.press('Tab')
+  await expect(frame.getByRole('button', { name: 'Prepare recovery' })).toBeFocused()
   await keyField.fill(identity)
   await frame.getByRole('button', { name: 'Prepare recovery' }).click()
   await expect(frame.getByText(/Candidate verified and awaiting owner approval/)).toBeVisible()
   await expect(frame.getByText(new RegExp(candidate))).toBeVisible()
+  await expect(frame.getByRole('status').filter({ hasText: /awaiting owner approval/ })).toBeVisible()
   await expect(keyField).toHaveValue('')
   expect(envelope).toMatchObject({ mode: 'recover', run_id: run, destination_id: destination })
   expect(JSON.stringify(envelope)).not.toContain(identity)
   expect(privateDecrypt({ key: keys.privateKey, padding: constants.RSA_PKCS1_OAEP_PADDING,
     oaepHash: 'sha256', oaepLabel: Buffer.from(['staging', run, destination, candidate, 'recover'].join('|')) },
   Buffer.from(String(envelope?.sealed_identity), 'base64')).toString()).toBe(identity)
+  expect((await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()).violations).toEqual([])
+
+  displayedJob = { id: candidate, run_id: run, state: 'failed', error: 'candidate_failed' }
+  await refresh.click()
+  await expect(frame.getByRole('status').filter({ hasText: /Recovery request failed/ })).toBeVisible()
+  await expect(frame.getByText(/could not be verified/)).toBeVisible()
+  expect((await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()).violations).toEqual([])
+
+  failRefresh = true
+  await refresh.click()
+  await expect(frame.getByRole('alert')).toContainText('Recovery status is unavailable')
+  expect((await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()).violations).toEqual([])
   if (process.env.RECOVERY_CARD_CAPTURE === '1') {
     await frame.locator('main').screenshot({ path: '../screenshots/admin-recovery-card-mobile.png' })
   }

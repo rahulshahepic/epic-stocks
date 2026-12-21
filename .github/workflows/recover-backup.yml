@@ -1,8 +1,16 @@
 name: Recover backup
-run-name: Recover ${{ github.ref_name }} · ${{ inputs.candidate }}
+run-name: ${{ inputs.operation == 'cleanup' && 'Clean retained recovery' || 'Recover' }} ${{ github.ref_name }} · ${{ inputs.candidate }}
 on:
   workflow_dispatch:
     inputs:
+      operation:
+        description: Recover the candidate, or explicitly delete its retained pre-recovery database
+        required: true
+        default: recover
+        type: choice
+        options:
+          - recover
+          - cleanup
       candidate:
         description: Exact verified candidate ID shown by Admin or Admin MCP
         required: true
@@ -22,8 +30,9 @@ jobs:
           RECOVERY_BRANCH: ${{ github.ref_name }}
           RECOVERY_SHA: ${{ github.sha }}
           RECOVERY_PATH: ${{ vars.DEPLOY_PATH }}
+          RECOVERY_OPERATION: ${{ inputs.operation }}
         with:
-          envs: RECOVERY_JOB,RECOVERY_BRANCH,RECOVERY_SHA,RECOVERY_PATH
+          envs: RECOVERY_JOB,RECOVERY_BRANCH,RECOVERY_SHA,RECOVERY_PATH,RECOVERY_OPERATION
           host: ${{ vars.VPS_HOST }}
           username: ${{ secrets.VPS_USER }}
           key: ${{ secrets.VPS_SSH_KEY }}
@@ -32,6 +41,7 @@ jobs:
             set -euo pipefail
             [[ "$RECOVERY_JOB" =~ ^[0-9a-f]{32}$ ]]
             [[ "$RECOVERY_SHA" =~ ^[0-9a-f]{40}$ ]]
+            [[ "$RECOVERY_OPERATION" == recover || "$RECOVERY_OPERATION" == cleanup ]]
             cd "$RECOVERY_PATH"
             git_dir=$(git rev-parse --absolute-git-dir)
             exec 9>>"$git_dir/epic-stocks-deploy.lock"
@@ -44,4 +54,8 @@ jobs:
             git fetch origin "refs/heads/$RECOVERY_BRANCH"
             [[ "$(git rev-parse FETCH_HEAD)" == "$RECOVERY_SHA" ]]
             [[ "$(git rev-parse HEAD)" == "$RECOVERY_SHA" ]]
-            python3 /usr/local/lib/epic-stocks/recovery_cutover.py "$environment" "$RECOVERY_JOB"
+            if [ "$RECOVERY_OPERATION" == cleanup ]; then
+              python3 /usr/local/lib/epic-stocks/recovery_cutover.py "$environment" "$RECOVERY_JOB" --cleanup-retained
+            else
+              python3 /usr/local/lib/epic-stocks/recovery_cutover.py "$environment" "$RECOVERY_JOB"
+            fi

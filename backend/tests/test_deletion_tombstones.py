@@ -10,14 +10,18 @@ the retention pruning.
 """
 import sys
 import os
+import io
 from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
+
+from fastapi import HTTPException
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from scaffold.models import User
 from scaffold.user_deletion import delete_user
 from services import tombstone_protocol as protocol
-from services.tombstones import apply_tombstones, record_deletion
+from services.tombstones import apply_tombstones, record_deletion, retain_deletion_intent
 from tests.conftest import register_user
 
 
@@ -38,6 +42,75 @@ def _resurrect(db_session, original, created_at):
     db_session.add(clone)
     db_session.commit()
     return clone
+
+
+class _LedgerSocket:
+    def __init__(self, reply=b"ok\n"):
+        self.reply = reply
+        self.sent = b""
+
+    def __enter__(self): return self
+    def __exit__(self, *args): return False
+    def settimeout(self, timeout): self.timeout = timeout
+    def connect(self, path): self.path = path
+    def sendall(self, value): self.sent += value
+    def makefile(self, mode): return io.BytesIO(self.reply)
+
+
+def test_unenrolled_deletion_intent_never_opens_socket(monkeypatch):
+    monkeypatch.delenv("RECOVERY_LEDGER_EPOCH", raising=False)
+    with patch("services.tombstones.socket.socket", side_effect=AssertionError("socket used")):
+        retain_deletion_intent("google", "subject", datetime.now(timezone.utc))
+
+
+def test_enrolled_deletion_intent_requires_exact_ack(monkeypatch):
+    monkeypatch.setenv("RECOVERY_LEDGER_EPOCH", "a" * 32)
+    for reply in (b"", b"no\n", b"ok"):
+        with patch("services.tombstones.socket.socket", return_value=_LedgerSocket(reply)):
+            try:
+                retain_deletion_intent("google", "subject", datetime.now(timezone.utc))
+                raise AssertionError("expected fail-closed deletion")
+            except HTTPException as exc:
+                assert exc.status_code == 503
+    with patch("services.tombstones.socket.socket", side_effect=OSError("missing")):
+        try:
+            retain_deletion_intent("google", "subject", datetime.now(timezone.utc))
+            raise AssertionError("expected fail-closed deletion")
+        except HTTPException as exc:
+            assert exc.status_code == 503
+
+
+def test_enrolled_self_and_admin_deletions_roll_back_without_ack(
+        client, make_client, db_session, monkeypatch):
+    monkeypatch.setenv("RECOVERY_LEDGER_EPOCH", "a" * 32)
+    monkeypatch.setenv("ADMIN_EMAIL", "admin@example.com")
+    register_user(client, "self-ledger@example.com")
+    self_id = db_session.query(User).filter_by(email="self-ledger@example.com").one().id
+    with patch("services.tombstones.socket.socket", return_value=_LedgerSocket(b"wrong\n")):
+        assert client.delete("/api/me").status_code == 503
+    db_session.expire_all()
+    assert db_session.get(User, self_id) is not None
+
+    register_user(client, "admin-target@example.com")
+    target_id = db_session.query(User).filter_by(email="admin-target@example.com").one().id
+    with make_client("admin@example.com") as admin, \
+            patch("services.tombstones.socket.socket", side_effect=OSError("missing")):
+        assert admin.delete(f"/api/admin/users/{target_id}").status_code == 503
+    db_session.expire_all()
+    assert db_session.get(User, target_id) is not None
+
+
+def test_enrolled_good_ack_allows_commit(client, db_session, tmp_path, monkeypatch):
+    _handoff(tmp_path, monkeypatch)
+    monkeypatch.setenv("RECOVERY_LEDGER_EPOCH", "a" * 32)
+    register_user(client, "acked@example.com")
+    user_id = db_session.query(User).filter_by(email="acked@example.com").one().id
+    ledger = _LedgerSocket()
+    with patch("services.tombstones.socket.socket", return_value=ledger):
+        assert client.delete("/api/me").status_code == 204
+    db_session.expire_all()
+    assert db_session.get(User, user_id) is None
+    assert b"subject_hash" in ledger.sent and b"acked@example.com" not in ledger.sent
 
 
 def test_delete_writes_a_hashed_tombstone(client, db_session, tmp_path, monkeypatch):
@@ -86,7 +159,6 @@ def test_rolled_back_deletion_writes_no_tombstone(db_session, tmp_path, monkeypa
                 google_id="sub-rollback", name="Rollback")
     db_session.add(user)
     db_session.commit()
-
     delete_user(db_session, user.id)
     db_session.rollback()
 
@@ -129,6 +201,22 @@ def test_restored_account_is_redeleted_and_cannot_sign_in(client, db_session, tm
 
     assert db_session.query(User).filter_by(email="restored@example.com").count() == 0
     assert client.get("/api/me", headers={"Authorization": "Bearer " + token}).status_code == 401
+
+
+def test_apply_tombstones_never_writes_intent_back_to_ledger(db_session):
+    user = User(email="replayed@example.invalid", provider_name="google",
+                google_id="replayed-subject", name="Fixture",
+                created_at=datetime(2026, 1, 1, tzinfo=timezone.utc))
+    db_session.add(user)
+    db_session.commit()
+    user_id = user.id
+    entry = protocol.entry_for(user.provider_name, user.google_id, user.created_at,
+                               datetime(2026, 2, 1, tzinfo=timezone.utc))
+    with patch("services.tombstones.retain_deletion_intent",
+               side_effect=AssertionError("restore replay wrote to ledger")):
+        assert apply_tombstones(db_session, entries=[entry]) == 1
+        db_session.commit()
+    assert db_session.get(User, user_id) is None
 
 
 def test_reregistered_account_is_never_matched(client, db_session, tmp_path, monkeypatch):

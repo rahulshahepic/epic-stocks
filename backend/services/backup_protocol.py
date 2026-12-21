@@ -12,7 +12,8 @@ from pathlib import Path
 
 CONFIG_DIR = Path("/var/lib/epic-stocks-backup-config")
 SETTINGS_KEYS = {"enabled", "account_id", "bucket", "recipient", "retention_days"}
-STAMP_RE = re.compile(r"^\d{8}T\d{6}Z$")
+STAMP_RE = re.compile(r"^[0-9]{8}T[0-9]{6}Z$")
+INVENTORY_LIMIT = 100
 EMPTY_SETTINGS = {"enabled": False, "account_id": "", "bucket": "", "recipient": "", "retention_days": 30}
 
 
@@ -73,6 +74,37 @@ def timestamp(value):
         return None
 
 
+def run_timestamp(value):
+    """Validate the exact UTC run identifier, not just its shape."""
+    if not isinstance(value, str) or not STAMP_RE.fullmatch(value):
+        return None
+    try:
+        return datetime.strptime(value, "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
+
+
+def safe_inventory(value):
+    """Only bounded non-secret metadata from the host's storage listing."""
+    if not isinstance(value, dict):
+        return None
+    observed = timestamp(value.get("observed_at_utc"))
+    destination = value.get("destination_id")
+    runs = value.get("runs")
+    truncated = value.get("truncated")
+    if (not observed or not isinstance(destination, str)
+            or not re.fullmatch(r"[a-f0-9]{64}", destination)
+            or type(truncated) is not bool or not isinstance(runs, list)
+            or len(runs) > INVENTORY_LIMIT
+            or any(not run_timestamp(run) for run in runs)
+            or len(set(runs)) != len(runs) or runs != sorted(runs, reverse=True)
+            or (truncated and len(runs) != INVENTORY_LIMIT)
+            or any(run_timestamp(run) - observed > timedelta(minutes=5) for run in runs)):
+        return None
+    return {"observed_at_utc": observed.isoformat(), "destination_id": destination,
+            "runs": runs, "truncated": truncated}
+
+
 def error_summary(value):
     """Do not forward arbitrary process, storage or status-file text to a browser."""
     if not isinstance(value, str):
@@ -120,6 +152,7 @@ def safe_status(value, environment):
         result[key] = text if isinstance(text, str) and STAMP_RE.fullmatch(text) else None
     result["error"] = error_summary(value.get("error"))
     result["prune_error"] = error_summary(value.get("prune_error"))
+    result["inventory"] = safe_inventory(value.get("inventory"))
     try:
         result["settings"] = validate_settings(value.get("settings"), environment)
     except ValueError:

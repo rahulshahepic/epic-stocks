@@ -137,6 +137,7 @@ def test_backup_tools_use_existing_admin_controls(client, monkeypatch):
     monkeypatch.setattr(backup_admin, "status", lambda: {"controls_available": True})
     monkeypatch.setattr(backup_admin, "request_run", lambda: {"queued": True})
     assert call("admin_get_backups")["result"]["controls_available"]
+    assert call("admin_read_operator_status", {"operation": "get_backups", "parameters": {}}) == call("admin_get_backups")
     assert call("admin_run_backup")["result"]["queued"]
     assert "Confirm" in call("admin_record_backup_restore_test", {"body": {
         "run_id": "20261201T000000Z", "confirmed": False,

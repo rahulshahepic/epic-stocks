@@ -319,6 +319,10 @@ def test_full_staging_admin_catalog_has_discovery_headroom(stage):
     assert len(names) <= 60
     assert {"admin_prepare_review_account", "admin_pair_review_browser",
             "admin_manage_content", "admin_deployment_status", "admin_triage", "admin_private_report"} <= names
+    assert {"admin_read_operator_status", "admin_show_recovery", "admin_recovery_status",
+            "admin_submit_sealed_recovery_test"} <= names
+    assert not {"admin_get_backups", "admin_get_site_switches", "admin_get_rotation_status",
+                "admin_get_client_ip"} & names
 
 
 def _fixture_ref(row):

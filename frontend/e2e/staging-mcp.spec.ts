@@ -228,6 +228,8 @@ for (const theme of ['light', 'dark'] as const) {
       expect(names).toEqual(expect.arrayContaining([
         'admin_deployment_status', 'admin_triage', 'admin_private_report',
         'admin_prepare_review_account', 'admin_pair_review_browser',
+        'admin_read_operator_status', 'admin_show_recovery', 'admin_recovery_status',
+        'admin_submit_sealed_recovery_test',
       ]))
       const triage = catalog.find((tool: { name: string }) => tool.name === 'admin_triage')
       expect(triage.inputSchema.properties.operation.enum).toContain('set_report_status')

@@ -767,6 +767,9 @@ export const api = {
   adminDeploymentStatus: () => apiFetch<DeploymentStatus>('/api/admin/deployment-status'),
   adminEdgeSummary: () => apiFetch<EdgeSummary>('/api/admin/edge-summary'),
   adminBackupStatus: () => apiFetch<BackupStatus>('/api/admin/backups'),
+  adminRecoveryStatus: () => apiFetch<RecoveryStatus>('/api/admin/backups/recovery/status'),
+  adminRecoveryTest: (request: SealedRecoveryRequest) => apiFetch<{ queued: boolean; job_id: string; run_id: string }>(
+    '/api/admin/backups/recovery/test', { method: 'POST', body: JSON.stringify(request) }),
   adminSaveBackupSettings: (settings: BackupSettings, expected_revision: string | null) =>
     apiFetch<BackupStatus>('/api/admin/backups/settings', { method: 'PUT', body: JSON.stringify({ ...settings, expected_revision }) }),
   adminRunBackup: () => apiFetch<{ queued: boolean }>('/api/admin/backups/run', { method: 'POST' }),
@@ -1041,6 +1044,29 @@ export interface EdgeSummary {
   cache_age_seconds: number | null
 }
 
+export interface SealedRecoveryRequest {
+  version: 1
+  environment: 'staging' | 'production'
+  run_id: string
+  destination_id: string
+  challenge_id: string
+  sealed_identity: string
+  mode?: 'recover'
+}
+
+export interface RecoveryStatus {
+  environment: 'staging' | 'production'
+  controls_available: boolean
+  inventory: { observed_at_utc: string; destination_id: string; runs: string[]; truncated: boolean } | null
+  worker: {
+    collected_at: string
+    environment: 'staging' | 'production'
+    recover_available?: boolean
+    challenge: { id: string; public_key: string; expires_at: string } | null
+    job: { id: string; run_id: string; destination_id: string; state: 'queued' | 'checking' | 'restoring' | 'verifying' | 'succeeded' | 'awaiting_approval' | 'cutover' | 'recovered' | 'rolled_back' | 'failed'; updated_at: string; error: string | null } | null
+  } | null
+}
+
 export interface BackupSettings {
   enabled: boolean
   account_id: string
@@ -1072,6 +1098,7 @@ export interface BackupStatus {
     error: string | null
     prune_error: string | null
   } | null
+  restore_inventory?: { observed_at_utc: string; destination_id: string; runs: string[]; truncated: boolean } | null
   restore_test: { tested_at_utc: string; run_id: string; source: 'admin_recorded' } | null
 }
 

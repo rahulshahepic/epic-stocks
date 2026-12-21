@@ -1,0 +1,23 @@
+[Unit]
+Description=Isolated Epic Stocks backup test restore
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/epic-stocks/backup.env
+ExecStart=/usr/bin/python3 /usr/local/lib/epic-stocks/recovery_worker.py --environment @APP_ENV@
+StateDirectory=epic-stocks-recovery
+StateDirectoryMode=0700
+ReadWritePaths=/var/lib/epic-stocks-diagnostics
+UMask=0077
+TimeoutStartSec=45min
+Nice=10
+IOSchedulingClass=idle
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6

@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from services.backup_protocol import (EMPTY_SETTINGS, STAMP_RE, backup_state, destination_id, read_json,
-                                      revision, safe_status, timestamp, validate_settings)
+                                      revision, run_timestamp, safe_status, timestamp, validate_settings)
 
 
 def environment():
@@ -81,6 +81,18 @@ def status():
         state = "invalid_settings"
     elif rev and observed and observed.get("settings_revision") != rev:
         state = "pending"
+    inventory = observed.get("inventory") if observed else None
+    if inventory:
+        checked = timestamp(inventory["observed_at_utc"])
+        if (state not in {"succeeded", "overdue"} or not settings["enabled"]
+                or not checked or not timedelta(minutes=-5) <= datetime.now(timezone.utc) - checked <= timedelta(hours=26)
+                or inventory["destination_id"] != destination_id(settings)
+                or inventory["destination_id"] != observed.get("backup_destination_id")):
+            inventory = None
+    if observed:
+        # Do not expose stale or destination-mismatched candidates in the
+        # nested diagnostics object either (MCP callers may read either view).
+        observed = {**observed, "inventory": inventory}
     restore = None
     if folder:
         try:
@@ -94,7 +106,8 @@ def status():
             pass
     return {"environment": environment(), "controls_available": folder is not None and folder.is_dir() and os.access(folder, os.W_OK),
             "settings": {k: settings[k] for k in EMPTY_SETTINGS}, "revision": rev, "settings_source": source,
-            "state": state, "collected_at_utc": collected, "backup": observed, "restore_test": restore}
+            "state": state, "collected_at_utc": collected, "backup": observed, "restore_inventory": inventory,
+            "restore_test": restore}
 
 
 def save_settings(settings, expected_revision):
@@ -133,8 +146,13 @@ def record_restore(run_id):
     with locked() as folder:
         current = status()
         observed = current["backup"]
-        if not observed or observed.get("last_success_run") != run_id:
-            raise ValueError("Refresh and select the last successful backup")
+        inventory = current["restore_inventory"]
+        # Older hosts only report the latest successful upload. Preserve the
+        # manual-attestation workflow until a fresh inventory is available.
+        allowed_runs = inventory["runs"] if inventory else ([observed.get("last_success_run")] if observed else [])
+        if (not run_timestamp(run_id) or run_id not in allowed_runs
+                or current["state"] in {"pending", "invalid_settings", "disabled"}):
+            raise ValueError("Refresh and select a listed or last successful backup")
         target = destination_id({"environment": environment(), **current["settings"]})
         if observed.get("backup_destination_id") != target:
             raise ValueError("The backup belongs to a different destination or encryption key")

@@ -102,6 +102,8 @@ def test_full_production_catalog_keeps_staging_actions_out(client, monkeypatch):
     tokens, _ = _admin_session(client, [*OPERATOR, "admin:write", "admin:reports:sensitive"])
     monkeypatch.setenv("APP_ENV", "production")
     names = {t["name"] for t in _rpc(client, tokens["access_token"], "tools/list")["tools"]}
-    assert len(names) <= 57
+    # One additional model-visible recovery card, plus its two app-only RPCs.
+    assert len(names - {"admin_recovery_status", "admin_submit_sealed_recovery_test"}) <= 58
+    assert {"admin_show_recovery", "admin_recovery_status", "admin_submit_sealed_recovery_test"} <= names
     assert {"admin_read_infrastructure", "admin_manage_content", "admin_private_report"} <= names
     assert not {"admin_prepare_review_account", "admin_pair_review_browser", "admin_check_invitation_reset"} & names

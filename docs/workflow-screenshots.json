@@ -1,4 +1,10 @@
 {
+  "admin-recovery-card.spec.ts": {
+    "capture_kind": "fictional MCP card capture",
+    "pngs": [
+      "admin-recovery-card-mobile.png"
+    ]
+  },
   "account-safety.spec.ts": {
     "capture_kind": "feature spec capture; verify assertions separately",
     "pngs": [

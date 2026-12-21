@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api, type BackupSettings, type BackupStatus } from '../../../api.ts'
 import { AdminSection } from './AdminSection.tsx'
+import { RecoveryTest } from './RecoveryTest.tsx'
 import { formatLocalTime } from './deploymentTime.ts'
 
 const LABELS: Record<BackupStatus['state'], string> = {
@@ -36,6 +37,7 @@ export function Backups() {
   const [draft, setDraft] = useState<BackupSettings | null>(null)
   const [editRevision, setEditRevision] = useState<string | null>(null)
   const [restoreRun, setRestoreRun] = useState<string | null>(null)
+  const [selectedRun, setSelectedRun] = useState<string | null>(null)
 
   const refresh = useCallback(async () => {
     try {
@@ -71,7 +73,11 @@ export function Backups() {
   }
 
   const backup = status?.backup
-  const run = backup?.last_success_run
+  const inventory = status?.restore_inventory
+  const candidates = inventory?.runs ?? (backup?.last_success_run ? [backup.last_success_run] : [])
+  const run = selectedRun && candidates.includes(selectedRun) ? selectedRun : candidates[0]
+  const restoreContext = run && status ? JSON.stringify([status.environment, status.settings.account_id,
+    status.settings.bucket, status.settings.recipient, run]) : null
   const success = status?.state === 'succeeded'
   const urgent = status?.state === 'failed' || status?.state === 'overdue' || status?.state === 'invalid_settings'
 
@@ -137,16 +143,30 @@ export function Backups() {
           <p className="text-xs text-cs-muted">R2 credentials stay in the environment’s GitHub secrets: BACKUP_ACCESS_KEY_ID and BACKUP_SECRET_ACCESS_KEY. Add or replace them there, then redeploy. Keep the private decryption key in your password manager.</p>
           <div className="flex flex-wrap gap-2"><button className={BUTTON} disabled={busy} type="submit">{busy ? 'Saving…' : 'Save backup settings'}</button><button className={BUTTON} disabled={busy} type="button" onClick={() => setDraft(null)}>Cancel</button></div>
         </form>}
+        <RecoveryTest />
         <div className="rounded-md border border-cs-border p-3">
-          <p className="font-medium text-cs-text">Restore testing</p>
+          <p className="font-medium text-cs-text">Manual restore test record</p>
           <p className="mt-1 text-cs-text-2">{status.restore_test
             ? `Successful test restore recorded by an admin on ${time(status.restore_test.tested_at_utc)} for ${status.restore_test.run_id}.`
             : 'No successful test restore recorded for this destination and encryption key.'}</p>
           <p className="mt-1 text-xs text-cs-muted">Upload success does not prove a backup can be restored. Follow the test-restore instructions in the operations guide, then record the result here.</p>
+          {inventory && <div className="mt-3 space-y-2">
+            <p className="text-xs text-cs-muted">Host storage inventory as of {time(inventory.observed_at_utc)}.
+              An inventory entry means the encrypted files and manifest are listed, not that the current key decrypts them or that they have been restored.
+            {inventory.truncated && ' Showing the newest 100 runs.'}</p>
+            {candidates.length > 0 && <label className="block space-y-1">
+              <span>Backup run ({status.environment}, UTC)</span>
+              <select className={INPUT} value={run ?? ''} disabled={busy}
+                onChange={e => { setSelectedRun(e.target.value); setRestoreRun(null) }}>
+                {candidates.map(candidate => <option key={candidate} value={candidate}>{candidate}</option>)}
+              </select>
+            </label>}
+          </div>}
+          {!inventory && <p className="mt-2 text-xs text-cs-muted">A current retained-run inventory is unavailable; only the last reported successful upload can be recorded.</p>}
           {run && status.controls_available && <details className="mt-3">
             <summary className="cursor-pointer py-2 font-medium text-cs-text">Record a successful test restore</summary>
-            <label className="mt-2 flex items-start gap-2 break-words text-xs"><input className="mt-1 shrink-0" type="checkbox" checked={restoreRun === run} onChange={e => setRestoreRun(e.target.checked ? run : null)} /><span>I successfully decrypted and restored backup {run} into a separate test database.</span></label>
-            <button type="button" className={`${BUTTON} mt-3`} disabled={busy || restoreRun !== run || status.state === 'pending'}
+            <label className="mt-2 flex items-start gap-2 break-words text-xs"><input className="mt-1 shrink-0" type="checkbox" checked={restoreRun === restoreContext} onChange={e => setRestoreRun(e.target.checked ? restoreContext : null)} /><span>I successfully decrypted and restored backup {run} into a separate test database.</span></label>
+            <button type="button" className={`${BUTTON} mt-3`} disabled={busy || restoreRun !== restoreContext || ['pending', 'invalid_settings', 'disabled'].includes(status.state)}
               onClick={() => { void perform(async () => { setStatus(await api.adminRecordRestoreTest(run)); setRestoreRun(null); setNotice('Test restore recorded as an admin confirmation.') }) }}>Record test restore</button>
           </details>}
         </div>

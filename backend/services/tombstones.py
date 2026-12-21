@@ -11,7 +11,10 @@ Matching is by subject hash only: email is mutable, so an email match
 could condemn a different live account that later holds the deleted
 account's old address.
 """
+import json
 import logging
+import os
+import socket
 from datetime import datetime, timezone
 
 from services import tombstone_protocol as protocol
@@ -46,6 +49,24 @@ def _pruning_window(now):
     return max(settings["retention_days"], protocol.KEEP_NEWEST, (now - oldest).days + 1)
 
 
+def retain_deletion_intent(provider_name, subject, created_at):
+    """In enrolled deployments, keep the authorized erasure off-host before commit."""
+    if not os.getenv("RECOVERY_LEDGER_EPOCH"):
+        return
+    entry = protocol.entry_for(provider_name, subject, created_at, datetime.now(timezone.utc))
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+            connection.settimeout(8)
+            connection.connect("/run/epic-stocks-ledger/append.sock")
+            connection.sendall(json.dumps(entry).encode() + b"\n")
+            with connection.makefile("rb") as response:
+                if response.readline(4) != b"ok\n":
+                    raise OSError("No durable erasure acknowledgement")
+    except OSError:
+        from fastapi import HTTPException
+        raise HTTPException(503, "Account deletion is temporarily unavailable. Please try again.") from None
+
+
 def record_deletion(provider_name, subject, account_created_at, deleted_at=None):
     """Append one marker. Returns False when the host handoff is not
     installed (local development); raises when it is installed but the
@@ -69,7 +90,7 @@ def record_deletion(provider_name, subject, account_created_at, deleted_at=None)
     return True
 
 
-def apply_tombstones(db):
+def apply_tombstones(db, *, expected_sha256=None, entries=None):
     """Re-delete restored accounts a tombstone names. Returns how many.
 
     A live account matches only when its subject hash matches an entry
@@ -78,11 +99,14 @@ def apply_tombstones(db):
     and is never touched. Does not commit — the caller owns the
     transaction, like the deletion service itself.
     """
-    from services.backup_admin import settings_dir
-    folder = settings_dir()
-    if folder is None:
-        return 0
-    entries = protocol.read_entries(folder / protocol.FILE_NAME)
+    if entries is None:
+        from services.backup_admin import settings_dir
+        folder = settings_dir()
+        if folder is None:
+            if expected_sha256 is not None:
+                raise ValueError("Verified deletion ledger is not installed")
+            return 0
+        entries = protocol.read_entries(folder / protocol.FILE_NAME, expected_sha256=expected_sha256)
     if not entries:
         return 0
     from scaffold.models import User
@@ -98,7 +122,7 @@ def apply_tombstones(db):
                 continue
             deleted = protocol._timestamp(entry["deleted_at"])
             if deleted is not None and created <= deleted:
-                delete_user(db, user.id)
+                delete_user(db, user.id, record=False)
                 removed += 1
                 break
     if removed:

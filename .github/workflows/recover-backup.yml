@@ -1,0 +1,61 @@
+name: Recover backup
+run-name: ${{ inputs.operation == 'cleanup' && 'Clean retained recovery' || 'Recover' }} ${{ github.ref_name }} · ${{ inputs.candidate }}
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Recover the candidate, or explicitly delete its retained pre-recovery database
+        required: true
+        default: recover
+        type: choice
+        options:
+          - recover
+          - cleanup
+      candidate:
+        description: Exact verified candidate ID shown by Admin or Admin MCP
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  cutover:
+    if: github.actor == 'rahulshahepic' && github.triggering_actor == 'rahulshahepic' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/staging')
+    runs-on: ubuntu-latest
+    environment: ${{ github.ref_name == 'main' && 'production' || 'staging' }}
+    steps:
+      - name: Apply approved candidate
+        uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2
+        env:
+          RECOVERY_JOB: ${{ inputs.candidate }}
+          RECOVERY_BRANCH: ${{ github.ref_name }}
+          RECOVERY_SHA: ${{ github.sha }}
+          RECOVERY_PATH: ${{ vars.DEPLOY_PATH }}
+          RECOVERY_OPERATION: ${{ inputs.operation }}
+        with:
+          envs: RECOVERY_JOB,RECOVERY_BRANCH,RECOVERY_SHA,RECOVERY_PATH,RECOVERY_OPERATION
+          host: ${{ vars.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          command_timeout: 45m
+          script: |
+            set -euo pipefail
+            [[ "$RECOVERY_JOB" =~ ^[0-9a-f]{32}$ ]]
+            [[ "$RECOVERY_SHA" =~ ^[0-9a-f]{40}$ ]]
+            [[ "$RECOVERY_OPERATION" == recover || "$RECOVERY_OPERATION" == cleanup ]]
+            cd "$RECOVERY_PATH"
+            git_dir=$(git rev-parse --absolute-git-dir)
+            exec 9>>"$git_dir/epic-stocks-deploy.lock"
+            flock -w 300 9
+            case "$RECOVERY_BRANCH" in
+              main) environment=production ;;
+              staging) environment=staging ;;
+              *) exit 1 ;;
+            esac
+            git fetch origin "refs/heads/$RECOVERY_BRANCH"
+            [[ "$(git rev-parse FETCH_HEAD)" == "$RECOVERY_SHA" ]]
+            [[ "$(git rev-parse HEAD)" == "$RECOVERY_SHA" ]]
+            if [ "$RECOVERY_OPERATION" == cleanup ]; then
+              python3 /usr/local/lib/epic-stocks/recovery_cutover.py "$environment" "$RECOVERY_JOB" --cleanup-retained
+            else
+              python3 /usr/local/lib/epic-stocks/recovery_cutover.py "$environment" "$RECOVERY_JOB"
+            fi

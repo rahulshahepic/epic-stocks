@@ -35,6 +35,7 @@ for (const theme of ['light', 'dark'] as const) {
     const date = form.getByLabel('Comparison retirement date')
     const rate = form.getByRole('spinbutton', { name: 'Annual Epic appreciation (%)' })
     const submit = form.getByRole('button', { name: 'Run comparison' })
+    await expect(summary).toBeVisible()
     await expect(form).toBeHidden()
     await audit('#retirement-appreciation')
 

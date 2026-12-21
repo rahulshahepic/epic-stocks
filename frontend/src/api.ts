@@ -1063,7 +1063,7 @@ export interface RecoveryStatus {
     environment: 'staging' | 'production'
     recover_available?: boolean
     challenge: { id: string; public_key: string; expires_at: string } | null
-    job: { id: string; run_id: string; destination_id: string; state: 'queued' | 'checking' | 'restoring' | 'verifying' | 'succeeded' | 'awaiting_approval' | 'cutover' | 'recovered' | 'rolled_back' | 'failed'; updated_at: string; error: string | null } | null
+    job: { id: string; run_id: string; destination_id: string; source?: 'fixture'; state: 'queued' | 'checking' | 'restoring' | 'verifying' | 'succeeded' | 'awaiting_approval' | 'cutover' | 'recovered' | 'rolled_back' | 'failed'; updated_at: string; error: string | null } | null
   } | null
 }
 

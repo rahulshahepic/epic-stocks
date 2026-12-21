@@ -311,6 +311,36 @@ def summary(**fields):
             output.write("\n\n" + "\n".join(f"- **{k}:** {v}" for k, v in fields.items()) + "\n")
 
 
+def publish_fixture(repo, scratch, credentials, recipient, bucket=""):
+    """Publish only the hosted runner's fictional database. The operator keeps the identity offline."""
+    from recovery_worker import FixtureStore
+    from services.backup_protocol import validate_settings
+    if not recipient:
+        summary(deployed_fixture="Skipped: configure the staging BACKUP_AGE_RECIPIENT public key")
+        return
+    settings = validate_settings({
+        "version": 1, "environment": "staging", "enabled": True,
+        "account_id": credentials["BACKUP_R2_ACCOUNT_ID"], "bucket": bucket or BUCKET,
+        "recipient": recipient, "retention_days": 7,
+    }, "staging")
+    env = {**credentials, "BACKUP_BUCKET": settings["bucket"], "BACKUP_AGE_RECIPIENT": recipient,
+           "BACKUP_RETENTION_DAYS": "7"}
+    cfg = backup.config(env, settings)
+    store = FixtureStore(cfg, settings)
+    assert_users("vesting", [SURVIVOR])
+    clock = datetime.now(timezone.utc)
+    stamp = clock.strftime(backup.STAMP_FORMAT)
+    path = scratch / "fixture-backup-status.json"
+    with patch.object(backup, "Store", return_value=store):
+        backup.run("staging", repo, status_path=path, env=env, now=clock)
+    status = read_status(path)
+    if (status["last_result"] != "success" or status["prune_error"]
+            or stamp not in backup.complete_runs(store, "staging")):
+        raise ValueError("Staging fictional backup publication failed")
+    backup.fetch(store, "staging", stamp, scratch / "published-fixture-readback")
+    summary(deployed_fixture=stamp, fixture_note="Fictional data only; staging Test restore card")
+
+
 def drill(mode):
     validate_runner(os.environ, mode)
     repo = Path.cwd()
@@ -326,6 +356,8 @@ def drill(mode):
     if run("docker", "ps", "-aq", "--filter", "name=epic-stocks-app", capture=True):
         raise ValueError("Refusing a Docker daemon with an existing application")
 
+    fixture_recipient = os.environ.pop("RECOVERY_FIXTURE_AGE_RECIPIENT", "")
+    fixture_bucket = os.environ.pop("RECOVERY_FIXTURE_BUCKET", "")
     storage = {name: os.environ.pop(name, "") for name in SECRET_NAMES}
     if mode == "r2":
         if not re.fullmatch(r"[a-f0-9]{32}", storage["BACKUP_R2_ACCOUNT_ID"]):
@@ -534,6 +566,8 @@ sys.exit(main(sys.argv[1]))
             summary(backup_run=stamp, storage=mode, restore="passed", removed_restored_accounts=1,
                     secret_archive="verified; KEK recovered from encrypted archive",
                     lost_host_ledger="missing ledger refused; independent fictional copy verified")
+            if mode == "r2":
+                publish_fixture(repo, scratch, credentials, fixture_recipient, fixture_bucket)
         finally:
             try:
                 store.cleanup()

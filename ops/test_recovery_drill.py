@@ -8,8 +8,10 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 
-from recovery_drill import DrillStore, LocalStore, checked_key, revision, validate_runner
+from recovery_drill import DrillStore, LocalStore, checked_key, publish_fixture, revision, validate_runner, BUCKET
 import backup_database as backup
+from recovery_worker import RecoveryStore
+from services.recovery_protocol import fixture_destination
 from services.backup_protocol import destination_id, revision as settings_revision, safe_inventory
 from services import backup_admin
 from services.tombstone_protocol import read_entries
@@ -66,6 +68,65 @@ class RecoveryGuardTests(unittest.TestCase):
                 return ["staging/real/manifest.json"]
         with self.assertRaises(ValueError):
             DrillStore(BadStore(), "1-1").cleanup()
+
+
+class FixturePublisherTests(unittest.TestCase):
+    def test_publish_uses_only_fictional_namespace_and_reads_back_bundle(self):
+        recipient = "age1" + "q" * 58
+        env = {"BACKUP_R2_ACCOUNT_ID": "a" * 32, "BACKUP_ACCESS_KEY_ID": "fixture",
+               "BACKUP_SECRET_ACCESS_KEY": "fixture"}
+        for override in ("", "explicit-fixture-bucket"):
+            with self.subTest(bucket=override), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                store = LocalStore(root / "objects")
+                bucket = override or BUCKET
+                store.put_bytes("staging/20260101T000000Z/manifest.json", b"ordinary backup")
+                target = fixture_destination({"environment": "staging", "account_id": env["BACKUP_R2_ACCOUNT_ID"],
+                                              "bucket": bucket, "recipient": recipient})
+                prefix = f"recovery-fixtures/{target}/staging/"
+                buckets = set()
+
+                def dump(_cmd, key, path):
+                    self.assertEqual(key, recipient)
+                    path.write_bytes(b"fictional ciphertext")
+                    return 5
+
+                def put_file(source, key, path, digest):
+                    buckets.add(source.bucket)
+                    store.put_file(key, path, digest)
+
+                with patch("recovery_drill.assert_users") as assert_users, \
+                     patch.object(backup, "encrypted_dump", side_effect=dump), \
+                     patch.object(backup, "encrypted_secrets", return_value=(b"fictional encrypted secrets", [])), \
+                     patch.object(RecoveryStore, "put_file", put_file), \
+                     patch.object(RecoveryStore, "put_bytes", lambda _, *args: store.put_bytes(*args)), \
+                     patch.object(RecoveryStore, "list", lambda _, key: store.list(key)), \
+                     patch.object(RecoveryStore, "download", lambda _, *args: store.download(*args)):
+                    publish_fixture(root, root, env, recipient, override)
+                    assert_users.assert_called_once()
+                self.assertEqual(buckets, {bucket})
+                self.assertEqual(len(store.list(prefix)), 3)
+                self.assertEqual(len(store.list("staging/")), 1)
+                self.assertEqual((root / "published-fixture-readback/database.dump.age").read_bytes(),
+                                 b"fictional ciphertext")
+
+    def test_missing_recipient_skips_and_invalid_publication_fails(self):
+        with patch("recovery_drill.assert_users") as assert_users:
+            publish_fixture(None, None, {}, "")
+            assert_users.assert_not_called()
+        env = {"BACKUP_R2_ACCOUNT_ID": "a" * 32, "BACKUP_ACCESS_KEY_ID": "fixture",
+               "BACKUP_SECRET_ACCESS_KEY": "fixture"}
+        for status, runs in (
+            ({"last_result": "failed", "prune_error": None}, ["unused"]),
+            ({"last_result": "success", "prune_error": "storage failure"}, ["unused"]),
+            ({"last_result": "success", "prune_error": None}, []),
+        ):
+            with self.subTest(status=status), patch("recovery_drill.assert_users"), \
+                 patch("recovery_drill.read_status", return_value=status), patch.object(backup, "run"), \
+                 patch.object(backup, "complete_runs", return_value=runs), patch.object(backup, "fetch") as fetch:
+                with self.assertRaisesRegex(ValueError, "publication failed"):
+                    publish_fixture(Path("."), Path("."), env, "age1" + "q" * 58)
+                fetch.assert_not_called()
 
 
 class RecoveryMetadataTests(unittest.TestCase):

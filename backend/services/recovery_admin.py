@@ -5,7 +5,7 @@ from pathlib import Path
 
 from services import backup_admin
 from services.backup_protocol import read_json
-from services.recovery_protocol import REQUEST, STATUS, safe_status, validate_request
+from services.recovery_protocol import REQUEST, STATUS, fixture_destination, safe_status, validate_request
 
 
 def status():
@@ -17,12 +17,20 @@ def status():
         current = None
     backups = backup_admin.status()
     inventory = backups["restore_inventory"]
+    fixture = current["fixture_inventory"] if current else None
+    settings = backups["settings"]
+    fixture_target = (fixture_destination({**settings, "environment": "staging"})
+                      if backup_admin.environment() == "staging" and settings["enabled"] else None)
+    if fixture and fixture["destination_id"] != fixture_target:
+        fixture = None
     if current and current["job"]:
         # Keep a completed test bound to its original destination; do not
         # present it as proof for a different backup key or bucket.
-        if not inventory or current["job"]["destination_id"] != inventory["destination_id"]:
+        target = (fixture_target if current["job"].get("source") == "fixture"
+                  else (inventory or {}).get("destination_id"))
+        if current["job"]["destination_id"] != target:
             current["job"] = None
-    return {"environment": backup_admin.environment(), "inventory": inventory,
+    return {"environment": backup_admin.environment(), "inventory": inventory, "fixture_inventory": fixture,
             "worker": current, "controls_available": backups["controls_available"]}
 
 
@@ -30,7 +38,8 @@ def request_test(document):
     request = validate_request(document, backup_admin.environment())
     with backup_admin.locked() as folder:
         current = status()
-        inventory, worker = current["inventory"], current["worker"]
+        inventory = current["fixture_inventory" if request.get("source") == "fixture" else "inventory"]
+        worker = current["worker"]
         if (not inventory or request["destination_id"] != inventory["destination_id"]
                 or request["run_id"] not in inventory["runs"]):
             raise ValueError("Refresh and select an exact retained backup run")

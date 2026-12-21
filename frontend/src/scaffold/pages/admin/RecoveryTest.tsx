@@ -78,7 +78,7 @@ export function RecoveryTest() {
         <p className="font-medium text-cs-text">Environment: {status.environment}</p>
         {job && <div role="status" className="rounded-md border border-cs-border p-3">
           <p className="font-medium">{STATES[job.state] ?? 'Unknown worker state'}</p>
-          <p>Run: {job.run_id}</p>
+          <p>Run: {job.run_id}{job.source === 'fixture' && ' · Fictional test backup'}</p>
           {(job.state === 'awaiting_approval' || job.error === 'rollback_failed') && <>
             <p>Candidate ID: <code className="break-all">{job.id}</code></p>
             <p>Run Recover backup in GitHub Actions on {status.environment === 'production' ? 'main' : 'staging'} with this candidate ID.

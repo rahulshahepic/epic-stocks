@@ -5,7 +5,7 @@ from pathlib import Path
 
 from services import backup_admin
 from services.backup_protocol import read_json
-from services.recovery_protocol import REQUEST, STATUS, safe_status, validate_request
+from services.recovery_protocol import REQUEST, STATUS, fixture_destination, safe_status, validate_request
 
 
 def status():
@@ -18,11 +18,17 @@ def status():
     backups = backup_admin.status()
     inventory = backups["restore_inventory"]
     fixture = current["fixture_inventory"] if current else None
+    settings = backups["settings"]
+    fixture_target = (fixture_destination({**settings, "environment": "staging"})
+                      if backup_admin.environment() == "staging" and settings["enabled"] else None)
+    if fixture and fixture["destination_id"] != fixture_target:
+        fixture = None
     if current and current["job"]:
         # Keep a completed test bound to its original destination; do not
         # present it as proof for a different backup key or bucket.
-        target = fixture if current["job"].get("source") == "fixture" else inventory
-        if not target or current["job"]["destination_id"] != target["destination_id"]:
+        target = (fixture_target if current["job"].get("source") == "fixture"
+                  else (inventory or {}).get("destination_id"))
+        if current["job"]["destination_id"] != target:
             current["job"] = None
     return {"environment": backup_admin.environment(), "inventory": inventory, "fixture_inventory": fixture,
             "worker": current, "controls_available": backups["controls_available"]}

@@ -86,3 +86,13 @@ it('prepares recovery with a distinct sealed mode and shows the approval ID', as
   expect(screen.getByText(CHALLENGE)).toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Prepare recovery' })).toBeDisabled()
 })
+
+it('identifies a fictional restore in the announced job status', async () => {
+  const fixture = status()
+  fixture.worker!.job = { id: CHALLENGE, run_id: RUN, destination_id: TARGET,
+    source: 'fixture', state: 'succeeded', updated_at: new Date().toISOString(), error: null }
+  vi.mocked(api.adminRecoveryStatus).mockResolvedValue(fixture)
+  render(<RecoveryTest />)
+  await userEvent.click(screen.getByRole('button', { name: 'Open recovery test' }))
+  expect(await screen.findByRole('status')).toHaveTextContent('Fictional test backup')
+})

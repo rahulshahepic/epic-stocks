@@ -1,6 +1,8 @@
 """Local and CI regression tests for the sealed host handoff; no real data."""
 import base64
 import json
+from http.client import HTTPException
+from xml.etree.ElementTree import ParseError
 import os
 import subprocess
 import tempfile
@@ -13,7 +15,7 @@ import recovery_worker as worker_module
 
 from recovery_worker import new_challenge, open_identity, process, rsa_label, Refusal, atomic_json
 from services.backup_protocol import destination_id, revision
-from services.recovery_protocol import STATUS, REQUEST, fixture_destination, validate_request
+from services.recovery_protocol import STATUS, REQUEST, VERSION, fixture_destination, safe_status, validate_request
 from services import recovery_admin
 
 IDENTITY = b"AGE-SECRET-KEY-1" + b"A" * 58
@@ -104,14 +106,17 @@ class WorkerTests(unittest.TestCase):
 
     def test_fictional_inventory_queues_sealed_test_only_in_staging(self):
         self.clock = datetime.now(timezone.utc)
-        settings = {"environment": "staging", "bucket": "staging-fixture"}
+        settings = {"environment": "staging", "bucket": "staging-fixture", "enabled": True}
         inventory = {"runs": [RUN], "destination_id": fixture_destination(settings),
                      "observed_at_utc": self.clock.isoformat(), "truncated": False}
         with patch.object(worker_module, "fixture_inventory", return_value=inventory):
             challenge = self.execute()["challenge"]
             request = seal(challenge, self.root, destination=inventory["destination_id"], fixture=True)
             with patch.dict(os.environ, {"APP_ENV": "staging", "BACKUP_SETTINGS_DIR": str(self.controls),
-                                         "DIAGNOSTICS_HOST_FILE": str(self.root / "host.json")}):
+                                         "DIAGNOSTICS_HOST_FILE": str(self.root / "host.json")}), \
+                 patch.object(recovery_admin.backup_admin, "status", return_value={
+                     "settings": settings, "restore_inventory": None, "controls_available": True,
+                 }):
                 self.assertEqual(recovery_admin.status()["fixture_inventory"], inventory)
                 for invalid in ({**request, "mode": "recover"}, {**request, "destination_id": TARGET},
                                 {**request, "run_id": "20261220T031701Z"}):
@@ -125,8 +130,59 @@ class WorkerTests(unittest.TestCase):
                              ("succeeded", "fixture", "test"))
             self.assertEqual(self.calls, [challenge["id"]])
 
+    def test_fixture_inventory_cache_and_refusal(self):
+        current = {"environment": "staging", "bucket": "staging-fixture"}
+        older = "20261219T031700Z"
+        with patch.object(worker_module, "storage", return_value=(current, {})) as storage, \
+             patch.object(worker_module, "FixtureStore"), \
+             patch.object(worker_module.backup, "complete_runs", return_value=[RUN, older]) as listing:
+            self.assertIsNone(worker_module.fixture_inventory("production", self.controls, {}, self.clock, None))
+            storage.assert_not_called()
+            first = worker_module.fixture_inventory("staging", self.controls, {}, self.clock, None)
+            self.assertEqual(first["runs"], [RUN])
+            self.assertEqual(first["destination_id"], fixture_destination(current))
+            self.assertFalse(first["truncated"])
+            second = worker_module.fixture_inventory("staging", self.controls, {},
+                                                     self.clock + timedelta(minutes=4), first)
+            self.assertEqual(second, first)
+            listing.assert_called_once()
+            rotated = {**current, "bucket": "staging-other"}
+            storage.return_value = (rotated, {})
+            third = worker_module.fixture_inventory("staging", self.controls, {},
+                                                    self.clock + timedelta(minutes=4), second)
+            self.assertEqual(third["destination_id"], fixture_destination(rotated))
+            for error in (worker_module.backup.BackupError("storage"), ParseError("bad listing"), HTTPException()):
+                listing.side_effect = error
+                self.assertIsNone(worker_module.fixture_inventory("staging", self.controls, {},
+                                                                  self.clock + timedelta(minutes=9), second))
+
+    def test_expired_inventory_cannot_queue_but_existing_job_stays_visible(self):
+        clock = datetime.now(timezone.utc)
+        settings = {"environment": "staging", "bucket": "staging-fixture", "enabled": True}
+        target = fixture_destination(settings)
+        inventory = {"destination_id": target, "observed_at_utc": (clock - timedelta(minutes=7)).isoformat(),
+                     "runs": [RUN], "truncated": False}
+        job = {"id": "b" * 32, "run_id": RUN, "destination_id": target, "state": "verifying",
+               "error": None, "source": "fixture", "updated_at": clock.isoformat()}
+        value = {"environment": "staging", "version": VERSION, "collected_at": clock.isoformat(),
+                 "fixture_inventory": inventory, "job": job}
+        self.assertIsNone(safe_status(value, "staging", clock)["fixture_inventory"])
+        fresh = {**inventory, "observed_at_utc": clock.isoformat()}
+        production = {**value, "environment": "production", "fixture_inventory": fresh}
+        self.assertIsNone(safe_status(production, "production", clock)["fixture_inventory"])
+        atomic_json(self.public, value)
+        with patch.dict(os.environ, {"APP_ENV": "staging", "DIAGNOSTICS_HOST_FILE": str(self.root / "host.json")}), \
+             patch.object(recovery_admin.backup_admin, "status", return_value={
+                 "settings": settings, "restore_inventory": None, "controls_available": True,
+             }) as diagnostics:
+            status = recovery_admin.status()
+            self.assertIsNone(status["fixture_inventory"])
+            self.assertEqual(status["worker"]["job"]["id"], job["id"])
+            diagnostics.return_value["settings"] = {**settings, "bucket": "staging-other"}
+            self.assertIsNone(recovery_admin.status()["worker"]["job"])
+
     def test_fixture_worker_is_confined_to_its_namespace(self):
-        settings = {"environment": "staging", "bucket": "staging-fixture"}
+        settings = {"environment": "staging", "bucket": "staging-fixture", "enabled": True}
         cfg = {"bucket": "staging-fixture", "endpoint": "https://example.invalid",
                "access_key": "fictional", "secret_key": "fictional"}
         request = {"source": "fixture", "environment": "staging", "run_id": RUN,

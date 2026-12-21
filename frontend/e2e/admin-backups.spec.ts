@@ -222,6 +222,14 @@ test('automated test restore seals a fictional identity and waits for host verif
   expect((await new AxeBuilder({ page }).include('#admin-backup-panel')
     .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()).violations).toEqual([])
 
+  job = { id: challenge, run_id: run, destination_id: destination, source: 'fixture',
+    state: 'succeeded', error: null, updated_at: new Date().toISOString() }
+  await refresh.click()
+  await expect(panel.getByRole('status').filter({ hasText: 'Isolated restore verified' }))
+    .toContainText('Fictional test backup')
+  expect((await new AxeBuilder({ page }).include('#admin-backup-panel')
+    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()).violations).toEqual([])
+
   job = { id: challenge, run_id: run, destination_id: destination, state: 'awaiting_approval', error: null,
     updated_at: new Date().toISOString() }
   await refresh.click()

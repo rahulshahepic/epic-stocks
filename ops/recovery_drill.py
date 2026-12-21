@@ -311,7 +311,7 @@ def summary(**fields):
             output.write("\n\n" + "\n".join(f"- **{k}:** {v}" for k, v in fields.items()) + "\n")
 
 
-def publish_fixture(repo, scratch, credentials, recipient):
+def publish_fixture(repo, scratch, credentials, recipient, bucket=""):
     """Publish only the hosted runner's fictional database. The operator keeps the identity offline."""
     from recovery_worker import FixtureStore
     from services.backup_protocol import validate_settings
@@ -320,10 +320,11 @@ def publish_fixture(repo, scratch, credentials, recipient):
         return
     settings = validate_settings({
         "version": 1, "environment": "staging", "enabled": True,
-        "account_id": credentials["BACKUP_R2_ACCOUNT_ID"], "bucket": credentials["BACKUP_BUCKET"],
+        "account_id": credentials["BACKUP_R2_ACCOUNT_ID"], "bucket": bucket or BUCKET,
         "recipient": recipient, "retention_days": 7,
     }, "staging")
-    env = {**credentials, "BACKUP_AGE_RECIPIENT": recipient, "BACKUP_RETENTION_DAYS": "7"}
+    env = {**credentials, "BACKUP_BUCKET": settings["bucket"], "BACKUP_AGE_RECIPIENT": recipient,
+           "BACKUP_RETENTION_DAYS": "7"}
     cfg = backup.config(env, settings)
     store = FixtureStore(cfg, settings)
     assert_users("vesting", [SURVIVOR])
@@ -566,8 +567,7 @@ sys.exit(main(sys.argv[1]))
                     secret_archive="verified; KEK recovered from encrypted archive",
                     lost_host_ledger="missing ledger refused; independent fictional copy verified")
             if mode == "r2":
-                publish_fixture(repo, scratch, {**credentials, "BACKUP_BUCKET": fixture_bucket or BUCKET},
-                                fixture_recipient)
+                publish_fixture(repo, scratch, credentials, fixture_recipient, fixture_bucket)
         finally:
             try:
                 store.cleanup()

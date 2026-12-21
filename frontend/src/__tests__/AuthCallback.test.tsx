@@ -562,7 +562,7 @@ it('waits for consent after login and preserves the original destination', async
     status: 'confirmation_required', message: '', invitation_id: 9, invitee_account_email: 'guest@example.org',
   })
   renderCallback(true)
-  expect(await screen.findByRole('button', { name: 'Request access' })).toHaveFocus()
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Request access' })).toHaveFocus())
   expect(navigate).not.toHaveBeenCalled()
   expect(await platform.storage.get('invite_code')).toBeNull()
   await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))

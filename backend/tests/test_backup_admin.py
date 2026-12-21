@@ -43,7 +43,8 @@ def observed(path, settings=None, **changes):
 
 
 @pytest.mark.parametrize("method,path,body", [("GET", "", None), ("PUT", "/settings", SETTINGS),
-                                               ("POST", "/run", None), ("POST", "/restore-test", {"run_id": RUN, "confirmed": True})])
+                                               ("POST", "/run", None), ("POST", "/restore-test", {"run_id": RUN, "confirmed": True}),
+                                               ("GET", "/recovery/status", None), ("POST", "/recovery/test", {})])
 def test_every_backup_endpoint_requires_admin(client, host_settings, method, path, body):
     assert client.request(method, "/api/admin/backups" + path, json=body).status_code == 401
     client.post("/api/auth/test-login", json={"email": "regular@example.com"})
@@ -412,3 +413,28 @@ def test_bad_inventory_not_selectable(client, host_settings, fault):
     assert "private-test-value" not in response.text
     assert client.post("/api/admin/backups/restore-test",
                        json={"run_id": older, "confirmed": True}).status_code == 400
+
+def test_recovery_refuses_plaintext_without_echoing_it(client, host_settings):
+    admin_login(client)
+    fictional = "AGE-SECRET-KEY-1" + "A" * 58
+    response = client.post("/api/admin/backups/recovery/test", json={"identity": fictional})
+    assert response.status_code == 400
+    assert fictional not in response.text
+    assert not (host_settings[0] / "recovery-request.json").exists()
+
+
+def test_recovery_card_requires_operator_scope(client, host_settings):
+    from tests.test_mcp_admin import _admin_session, _rpc
+    from tests.test_admin_operations import OPERATOR
+    from app.mcp.recovery_ui import URI
+
+    tokens, call = _admin_session(client)
+    assert _rpc(client, tokens["access_token"], "resources/list")["resources"] == []
+    assert "not granted" in call("admin_show_recovery", ok=False)
+    tokens, call = _admin_session(client, OPERATOR)
+    resources = _rpc(client, tokens["access_token"], "resources/list")["resources"]
+    assert [resource["uri"] for resource in resources] == [URI]
+    assert "text/html" in _rpc(client, tokens["access_token"], "resources/read", {"uri": URI})["contents"][0]["mimeType"]
+    assert call("admin_show_recovery")["environment"] == "staging"
+    assert call("admin_submit_sealed_recovery_test", {"identity": "fictional"}, ok=False)
+    assert not (host_settings[0] / "recovery-request.json").exists()

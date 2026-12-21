@@ -1,0 +1,118 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { api, type RecoveryStatus } from '../../../api.ts'
+import { sealRecoveryIdentity } from './recoverySeal.ts'
+
+const BUTTON = 'min-h-11 rounded-md border border-cs-border-strong px-3 py-2 text-sm font-medium text-cs-text hover:bg-cs-raised disabled:opacity-50'
+const INPUT = 'min-h-11 w-full rounded-md border border-cs-border-strong bg-cs-base px-3 py-2 text-sm text-cs-text'
+
+const STATES: Record<string, string> = {
+  queued: 'Queued', checking: 'Checking the selected encrypted backup',
+  restoring: 'Restoring into an isolated database', verifying: 'Opening recovered application keys and data',
+  succeeded: 'Isolated restore verified', failed: 'Restore test failed',
+}
+const ERRORS: Record<string, string> = {
+  expired: 'The one-time key submission expired. Refresh and try again.',
+  key_failed: 'The supplied identity could not open the recovered key archive.',
+  archive_failed: 'The selected backup is missing or failed its archive checks.',
+  destination_changed: 'The configured backup destination changed.',
+  candidate_failed: 'The isolated candidate could not be opened or verified.',
+  interrupted: 'The worker was interrupted. Start another test.',
+  unavailable: 'The host is not ready or lacks enough scratch space.',
+  invalid_request: 'The request was refused.',
+}
+
+export function RecoveryTest() {
+  const [open, setOpen] = useState(false)
+  const [status, setStatus] = useState<RecoveryStatus | null>(null)
+  const [run, setRun] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [pending, setPending] = useState<{ job_id: string; run_id: string } | null>(null)
+  const [error, setError] = useState('')
+  const input = useRef<HTMLInputElement>(null)
+  const context = useRef('')
+
+  const refresh = useCallback(async () => {
+    try {
+      const next = await api.adminRecoveryStatus()
+      const nextContext = [next.environment, next.inventory?.destination_id, next.worker?.challenge?.id].join('|')
+      if (nextContext !== context.current && input.current) input.current.value = ''
+      context.current = nextContext
+      setStatus(next)
+      setRun(previous => next.inventory?.runs.includes(previous) ? previous : next.inventory?.runs[0] ?? '')
+      setPending(previous => previous && next.worker?.job?.id !== previous.job_id ? previous : null)
+    } catch {
+      setStatus(null)
+      setError('Recovery status is unavailable. Refresh before submitting another key.')
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!open) return
+    void refresh()
+    const timer = window.setInterval(() => { void refresh() }, 5000)
+    return () => window.clearInterval(timer)
+  }, [open, refresh])
+
+  const job = status?.worker?.job
+  const active = job && !['succeeded', 'failed'].includes(job.state)
+  const ready = !!status?.worker?.challenge && !!status.inventory?.runs.includes(run)
+    && status.controls_available && !busy && !pending && !active
+  const clearKey = () => { if (input.current) input.current.value = '' }
+
+  return <div className="rounded-md border border-cs-border p-3">
+    <h3 className="font-medium text-cs-text">Automated test restore</h3>
+    <p className="mt-1 text-cs-text-2">Verify an exact encrypted backup in a disposable database. The live application and database are not changed.</p>
+    {!open && <button type="button" className={`${BUTTON} mt-3`} onClick={() => setOpen(true)}>Open recovery test</button>}
+    {open && <div className="mt-3 space-y-3">
+      <div className="flex gap-2">
+        <button type="button" className={BUTTON} onClick={() => { setError(''); void refresh() }}>Refresh recovery status</button>
+        <button type="button" className={BUTTON} onClick={() => { clearKey(); setOpen(false) }}>Close</button>
+      </div>
+      {error && <p role="alert" className="text-red-700 dark:text-red-300">{error}</p>}
+      {!status && !error && <p role="status">Checking recovery worker…</p>}
+      {status && <>
+        <p className="font-medium text-cs-text">Environment: {status.environment}</p>
+        {job && <div role="status" className="rounded-md border border-cs-border p-3">
+          <p className="font-medium">{STATES[job.state] ?? 'Unknown worker state'}</p>
+          <p>Run: {job.run_id}</p>
+          {job.error && <p>{ERRORS[job.error] ?? 'The recovery worker refused the request.'}</p>}
+        </div>}
+        {pending && <p role="status">Test request queued for {pending.run_id}. Waiting for the host result.</p>}
+        {!status.worker && <p>Recovery worker not available on this build.</p>}
+        {!status.inventory && <p>No current retained-run inventory. Wait for a successful backup inventory.</p>}
+        {status.inventory && status.worker && <form className="space-y-3" onSubmit={event => {
+          event.preventDefault()
+          if (!ready || !input.current) return
+          const identity = input.current.value.trim()
+          clearKey()
+          setBusy(true)
+          setError('')
+          void (async () => {
+            try {
+              const sealed = await sealRecoveryIdentity(status, run, identity)
+              setPending(await api.adminRecoveryTest(sealed))
+              await refresh()
+            } catch {
+              setError('The key could not be sealed or submitted. Refresh, select the backup, and enter the identity again.')
+            } finally { setBusy(false) }
+          })()
+        }}>
+          <label className="block space-y-1"><span>Exact backup run (UTC)</span>
+            <select className={INPUT} value={run} disabled={!!busy || !!active || !!pending}
+              onChange={event => { clearKey(); setRun(event.target.value) }}>
+              {status.inventory.runs.map(value => <option key={value} value={value}>{value}</option>)}
+            </select>
+          </label>
+          <label className="block space-y-1"><span>Offline decryption identity</span>
+            <input ref={input} type="password" className={INPUT} autoComplete="off" spellCheck={false}
+              maxLength={74} required disabled={!ready} />
+          </label>
+          <p className="text-xs text-cs-muted">Paste only the AGE-SECRET-KEY line. The browser seals it to a short-lived host key before submission.
+            The identity is cleared immediately and never entered in chat.</p>
+          <button type="submit" className={BUTTON} disabled={!ready}>{busy ? 'Sealing…' : 'Test restore'}</button>
+        </form>}
+        <p className="text-xs text-cs-muted">Live recovery is not enabled from this test interface. A successful test is not approval to replace the live database.</p>
+      </>}
+    </div>}
+  </div>
+}

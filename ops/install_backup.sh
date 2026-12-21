@@ -32,6 +32,10 @@ install -d -m 700 -o 1000 -g 1000 /var/lib/epic-stocks-backup-config
 install -d -m 755 /usr/local/lib/epic-stocks/services
 install -m 644 "$script_dir/backup_database.py" /usr/local/lib/epic-stocks/backup_database.py
 install -m 644 "$script_dir/../backend/services/backup_protocol.py" /usr/local/lib/epic-stocks/services/backup_protocol.py
+install -m 644 "$script_dir/recovery_worker.py" /usr/local/lib/epic-stocks/recovery_worker.py
+install -m 644 "$script_dir/../backend/services/recovery_protocol.py" /usr/local/lib/epic-stocks/services/recovery_protocol.py
+install -d -m 755 /var/lib/epic-stocks-diagnostics
+install -d -m 700 /var/lib/epic-stocks-recovery
 
 config_file=$(mktemp)
 unit_file=$(mktemp)
@@ -48,6 +52,11 @@ sed -e "s|@APP_ENV@|$backup_env|g" -e "s|@DEPLOY_PATH@|$deploy_path|g" \
 install -m 644 "$unit_file" /etc/systemd/system/epic-stocks-backup.service
 install -m 644 "$script_dir/systemd/epic-stocks-backup.timer" /etc/systemd/system/epic-stocks-backup.timer
 install -m 644 "$script_dir/systemd/epic-stocks-backup.path" /etc/systemd/system/epic-stocks-backup.path
+sed -e "s|@APP_ENV@|$backup_env|g" \
+  "$script_dir/systemd/epic-stocks-recovery.service" > "$unit_file"
+install -m 644 "$unit_file" /etc/systemd/system/epic-stocks-recovery.service
+install -m 644 "$script_dir/systemd/epic-stocks-recovery.timer" /etc/systemd/system/epic-stocks-recovery.timer
+install -m 644 "$script_dir/systemd/epic-stocks-recovery.path" /etc/systemd/system/epic-stocks-recovery.path
 systemctl daemon-reload
 if ! command -v age >/dev/null 2>&1; then
   # Install before Admin can enable encryption later, with a bounded pre-deploy wait.
@@ -56,6 +65,8 @@ if ! command -v age >/dev/null 2>&1; then
 fi
 systemctl enable --now epic-stocks-backup.timer
 systemctl enable --now epic-stocks-backup.path
+systemctl enable --now epic-stocks-recovery.timer
+systemctl enable --now epic-stocks-recovery.path
 # Until one backup has succeeded (first install, newly added credentials, a fix after a
 # failure), take one now rather than waiting for the night, without delaying the deploy.
 if ! grep -q '"last_result": "success"' /var/lib/epic-stocks-backup/status.json 2>/dev/null; then

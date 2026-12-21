@@ -407,6 +407,18 @@ sys.exit(main(sys.argv[1]))
                 os.environ.pop("DATABASE_URL", None)
             assert_users("restore_test", [SURVIVOR])
             assert_users("vesting", [SURVIVOR])
+            # Run the actual Admin/MCP test worker's isolated candidate
+            # implementation against the fictional bundle, not the live DB.
+            from recovery_worker import isolated_test, AGE_IDENTITY
+            import uuid
+            fixture_identity = next(line for line in key.read_bytes().splitlines()
+                                    if AGE_IDENTITY.fullmatch(line)) + b"\n"
+            phases = []
+            isolated_test(bundle, fixture_identity, uuid.uuid4().hex, phases.append)
+            if phases != ["restoring", "verifying"]:
+                raise ValueError("Unexpected isolated worker phases")
+            assert_users("vesting", [SURVIVOR])
+            summary(admin_recovery_worker="passed in disposable isolated candidate")
             summary(backup_run=stamp, storage=mode, restore="passed", removed_restored_accounts=1,
                     secret_archive="verified; KEK recovered from encrypted archive",
                     lost_host_ledger="missing ledger refused; independent fictional copy verified")

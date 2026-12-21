@@ -154,3 +154,50 @@ test('retained backup selection requires confirmation for the new exact run', as
   await expect(panel.getByText(/Successful test restore recorded by an admin on/)).toBeVisible()
   expect(recorded).toEqual({ run_id: older, confirmed: true })
 })
+
+test('automated test restore seals a fictional identity and waits for host verification', async ({ page }) => {
+  const { generateKeyPairSync } = await import('node:crypto')
+  const keys = generateKeyPairSync('rsa', { modulusLength: 2048 })
+  const run = '20261114T031700Z'
+  const challenge = 'b'.repeat(32)
+  const destination = 'a'.repeat(64)
+  const identity = 'AGE-SECRET-KEY-1' + 'A'.repeat(58)
+  let job: unknown = null
+  let submitted = false
+  await page.route('**/api/admin/backups**', async route => {
+    const path = new URL(route.request().url()).pathname
+    if (path.endsWith('/recovery/status')) return route.fulfill({ json: {
+      environment: 'staging', controls_available: true,
+      inventory: { observed_at_utc: new Date().toISOString(), destination_id: destination, runs: [run], truncated: false },
+      worker: { environment: 'staging', collected_at: new Date().toISOString(), job,
+        challenge: { id: challenge, public_key: keys.publicKey.export({ type: 'spki', format: 'der' }).toString('base64'),
+          expires_at: new Date(Date.now() + 600000).toISOString() } },
+    } })
+    if (path.endsWith('/recovery/test')) {
+      const body = route.request().postDataJSON()
+      expect(JSON.stringify(body)).not.toContain(identity)
+      expect(body).toMatchObject({ environment: 'staging', destination_id: destination, run_id: run, challenge_id: challenge })
+      expect(body.sealed_identity).toHaveLength(344)
+      submitted = true
+      return route.fulfill({ json: { queued: true, job_id: challenge, run_id: run } })
+    }
+    return route.fulfill({ json: backupStatus })
+  })
+  const panel = await openBackups(page)
+  await panel.getByRole('button', { name: 'Open recovery test' }).click()
+  const key = panel.getByLabel('Offline decryption identity')
+  await expect(key).toBeEditable()
+  await panel.evaluate(element => { element.id = 'admin-backup-panel' })
+  const audit = await new AxeBuilder({ page }).include('#admin-backup-panel')
+    .withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()
+  expect(audit.violations).toEqual([])
+  await key.fill(identity)
+  await panel.getByRole('button', { name: 'Test restore', exact: true }).click()
+  await expect(panel.getByText(/Test request queued/)).toBeVisible()
+  expect(submitted).toBe(true)
+  await expect(key).toHaveValue('')
+  await expect(panel.getByText('Isolated restore verified')).toHaveCount(0)
+  job = { id: challenge, run_id: run, destination_id: destination, state: 'succeeded', error: null, updated_at: new Date().toISOString() }
+  await panel.getByRole('button', { name: 'Refresh recovery status' }).click()
+  await expect(panel.getByText('Isolated restore verified')).toBeVisible()
+})

@@ -140,11 +140,15 @@ class Store:
         _, _, conn = self._request("DELETE", key)
         conn.close()
 
-    def download(self, key, dest):
+    def download(self, key, dest, *, max_bytes=None):
         _, resp, conn = self._request("GET", key)
         try:
             with dest.open("wb") as out:
+                total = 0
                 while chunk := resp.read(CHUNK):
+                    total += len(chunk)
+                    if max_bytes is not None and total > max_bytes:
+                        raise BackupError("Backup download exceeds the recovery size limit")
                     out.write(chunk)
         finally:
             conn.close()

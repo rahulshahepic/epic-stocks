@@ -767,6 +767,9 @@ export const api = {
   adminDeploymentStatus: () => apiFetch<DeploymentStatus>('/api/admin/deployment-status'),
   adminEdgeSummary: () => apiFetch<EdgeSummary>('/api/admin/edge-summary'),
   adminBackupStatus: () => apiFetch<BackupStatus>('/api/admin/backups'),
+  adminRecoveryStatus: () => apiFetch<RecoveryStatus>('/api/admin/backups/recovery/status'),
+  adminRecoveryTest: (request: SealedRecoveryRequest) => apiFetch<{ queued: boolean; job_id: string; run_id: string }>(
+    '/api/admin/backups/recovery/test', { method: 'POST', body: JSON.stringify(request) }),
   adminSaveBackupSettings: (settings: BackupSettings, expected_revision: string | null) =>
     apiFetch<BackupStatus>('/api/admin/backups/settings', { method: 'PUT', body: JSON.stringify({ ...settings, expected_revision }) }),
   adminRunBackup: () => apiFetch<{ queued: boolean }>('/api/admin/backups/run', { method: 'POST' }),
@@ -1039,6 +1042,27 @@ export interface EdgeSummary {
   records: { action: string; count: number }[]
   record_limit_reached: boolean
   cache_age_seconds: number | null
+}
+
+export interface SealedRecoveryRequest {
+  version: 1
+  environment: 'staging' | 'production'
+  run_id: string
+  destination_id: string
+  challenge_id: string
+  sealed_identity: string
+}
+
+export interface RecoveryStatus {
+  environment: 'staging' | 'production'
+  controls_available: boolean
+  inventory: { observed_at_utc: string; destination_id: string; runs: string[]; truncated: boolean } | null
+  worker: {
+    collected_at: string
+    environment: 'staging' | 'production'
+    challenge: { id: string; public_key: string; expires_at: string } | null
+    job: { id: string; run_id: string; destination_id: string; state: 'queued' | 'checking' | 'restoring' | 'verifying' | 'succeeded' | 'failed'; updated_at: string; error: string | null } | null
+  } | null
 }
 
 export interface BackupSettings {

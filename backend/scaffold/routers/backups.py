@@ -1,9 +1,9 @@
 """Host-backup status and non-secret settings for authenticated site admins."""
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from scaffold.auth import get_admin_user
-from services import backup_admin
+from services import backup_admin, recovery_admin
 
 router = APIRouter(prefix="/api/admin/backups", tags=["admin"], dependencies=[Depends(get_admin_user)])
 
@@ -55,3 +55,20 @@ def restore_test(body: RestoreTestRequest):
     if not body.confirmed:
         raise HTTPException(400, "Confirm that you successfully restored this backup before recording a test")
     return operation(lambda: backup_admin.record_restore(body.run_id))
+
+
+@router.get("/recovery/status")
+def get_recovery():
+    return recovery_admin.status()
+
+
+@router.post("/recovery/test")
+async def request_recovery_test(request: Request):
+    # Deliberate manual validation: the default request-validation response
+    # echoes invalid input, which must never happen on the sealed-key endpoint.
+    try:
+        document = await request.json()
+    except Exception:
+        raise HTTPException(400, "Invalid sealed test-restore request") from None
+    from starlette.concurrency import run_in_threadpool
+    return await run_in_threadpool(operation, lambda: recovery_admin.request_test(document))

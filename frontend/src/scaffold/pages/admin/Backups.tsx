@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api, type BackupSettings, type BackupStatus } from '../../../api.ts'
 import { AdminSection } from './AdminSection.tsx'
+import { RecoveryTest } from './RecoveryTest.tsx'
 import { formatLocalTime } from './deploymentTime.ts'
 
 const LABELS: Record<BackupStatus['state'], string> = {
@@ -142,8 +143,9 @@ export function Backups() {
           <p className="text-xs text-cs-muted">R2 credentials stay in the environment’s GitHub secrets: BACKUP_ACCESS_KEY_ID and BACKUP_SECRET_ACCESS_KEY. Add or replace them there, then redeploy. Keep the private decryption key in your password manager.</p>
           <div className="flex flex-wrap gap-2"><button className={BUTTON} disabled={busy} type="submit">{busy ? 'Saving…' : 'Save backup settings'}</button><button className={BUTTON} disabled={busy} type="button" onClick={() => setDraft(null)}>Cancel</button></div>
         </form>}
+        <RecoveryTest />
         <div className="rounded-md border border-cs-border p-3">
-          <p className="font-medium text-cs-text">Restore testing</p>
+          <p className="font-medium text-cs-text">Manual restore test record</p>
           <p className="mt-1 text-cs-text-2">{status.restore_test
             ? `Successful test restore recorded by an admin on ${time(status.restore_test.tested_at_utc)} for ${status.restore_test.run_id}.`
             : 'No successful test restore recorded for this destination and encryption key.'}</p>

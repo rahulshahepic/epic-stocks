@@ -93,6 +93,9 @@ def status():
         # Do not expose stale or destination-mismatched candidates in the
         # nested diagnostics object either (MCP callers may read either view).
         observed = {**observed, "inventory": inventory}
+        if (invalid_settings or state == "pending" or not settings["enabled"]
+                or observed.get("backup_destination_id") != destination_id(settings)):
+            observed["last_success_ledger_anchored"] = None
     restore = None
     if folder:
         try:

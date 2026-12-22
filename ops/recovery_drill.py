@@ -24,6 +24,7 @@ import backup_database as backup
 BUCKET = "epic-stocks-backup-staging"
 SURVIVOR = "recovery-survivor@example.invalid"
 DELETED = "recovery-deleted@example.invalid"
+ROLLBACK_MARKER = "recovery-rollback-marker@example.invalid"
 SECRET_NAMES = ("BACKUP_ACCESS_KEY_ID", "BACKUP_SECRET_ACCESS_KEY", "BACKUP_R2_ACCOUNT_ID")
 SHA = re.compile(r"[a-f0-9]{40}")
 SAFE_KEY = re.compile(r"[a-zA-Z0-9_.-]+(?:/[a-zA-Z0-9_.-]+)*")
@@ -81,6 +82,10 @@ def exercise_cutover(scratch, bundle, identity, run_id, ledger_bytes):
     image = worker.command(["docker", "inspect", "--format", "{{.Image}}", "epic-stocks-app"],
                            capture=True).decode().strip()
     public = scratch / "cutover-status.json"
+    # This account exists only in the disposable live scratch database and
+    # was created after the backup. A rollback must retain it; recovery must not.
+    exercise_user(ROLLBACK_MARKER)
+    assert_users("vesting", [SURVIVOR, ROLLBACK_MARKER])
 
     def stop():
         compose("stop", "app")
@@ -129,11 +134,15 @@ def exercise_cutover(scratch, bundle, identity, run_id, ledger_bytes):
             expected = "rolled_back" if should_fail else "recovered"
             if read_status(public)["job"]["state"] != expected:
                 raise ValueError("Unexpected cutover result")
-            assert_users("vesting", [SURVIVOR])
+            assert_users("vesting", [SURVIVOR, ROLLBACK_MARKER] if should_fail else [SURVIVOR])
             exercise_user(SURVIVOR)
-            if should_fail and (deploy / ".secrets/jwt_secret").read_bytes() != original_jwt:
-                raise ValueError("Rollback did not restore the previous credentials")
-    summary(guarded_cutover="passed", forced_cutover_failure="rolled back and app verified")
+            if should_fail:
+                exercise_user(ROLLBACK_MARKER)
+                if ((deploy / ".secrets/jwt_secret").read_bytes() != original_jwt
+                        or (deploy / ".secrets/key_encryption_key").read_bytes() != original_key):
+                    raise ValueError("Rollback did not restore the previous credentials")
+    summary(guarded_cutover="passed", forced_cutover_failure="rolled back and app verified",
+            rollback_marker="post-backup fictional account retained on rollback and absent after recovery")
 
 
 def read_status(path):

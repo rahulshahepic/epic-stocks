@@ -33,7 +33,20 @@ CPU and RAM are host readings from 96 samples per environment. Use them to choos
 | Backup, deletion ledger and recovery | Move host publication, status and recovery support to separately scoped workloads. Preserve the encrypted R2 archive, independently anchored deletion ledger, masked recovery entry and ability to recover without Hetzner. See the [recovery acceptance plan](backup-recovery-acceptance.md). |
 | Deploy control and rollback | Keep the [Deploy workflow](../.github/workflows/deploy.yml) and [Recover backup workflow](../.github/workflows/recover-backup.yml) through validation. Use an environment-scoped Railway deployment identity in GitHub Actions. Verify that production cannot deploy from a Railway source event and that GitHub retains the owner approval. Rehearse selecting the last healthy build from a phone and confirm the corresponding rollback tag resolves. |
 
-The production deploy feed showed [the last successful deployment](https://github.com/rahulshahepic/epic-stocks/actions/runs/51044768548) matching the live build and [a later deployment waiting](https://github.com/rahulshahepic/epic-stocks/actions/runs/51066657245). Staging's MCP deploy feed returned a provider error. GitHub showed successful Test and Branch Check runs on the branch point. Use GitHub Actions directly for the staging Deploy record and exact rollback tag.
+## Deployment, recovery and scheduler evidence
+
+Verified on December 22, 2026, at approximately 4 p.m. Central. The resource measurements above remain the earlier snapshot.
+
+| Environment | Successful GitHub Deploy | Rollback tag | Live Admin MCP build |
+| --- | --- | --- | --- |
+| Staging | [51091993545](https://github.com/rahulshahepic/epic-stocks/actions/runs/51091993545) | `deployed/staging/51091993545` | `414edbc2df7acb6dd5ef66bf8640c6d1326caad0` |
+| Production | [51096923630](https://github.com/rahulshahepic/epic-stocks/actions/runs/51096923630) | `deployed/production/51096923630` | `8859af58a8fcfe6e8c4160f1ebfc763c20f05fe8` |
+
+The rollback tags resolve to the listed builds. The live GitHub [production environment](https://github.com/rahulshahepic/epic-stocks/settings/environments) requires `rahulshahepic` to approve and accepts only the `main` branch. GitHub's prevent-self-review setting is off. Staging accepts protected branches and has no required reviewer.
+
+Both schedulers reported healthy. Maintenance completed at about 9 p.m. Central on December 21. Notifications and the admin digest completed at about 1 a.m. Central on December 22. On both current builds the host collector verified that Redis uses tmpfs, persistence is disabled and the active cache has zero persistent volume bytes. PostgreSQL version, extensions and filesystem volume measurements still need provider evidence.
+
+Staging recorded a successful December 22 backup with a deletion-ledger anchor. Production's host status still reports backups as unconfigured. The [read-only bucket check](https://github.com/rahulshahepic/epic-stocks/issues/1136#issuecomment-7967454058) found zero objects in the named production bucket, which was created after the last production deploy. Verify the production environment values and scoped R2 writer, apply through the owner-approved deploy, then confirm a fresh ordinary archive with its ledger anchor in both the operator view and R2 before cutover.
 
 ## Fictional staging connector timing
 
@@ -47,14 +60,14 @@ On December 22, the staging User MCP used the isolated `established` scenario, f
 
 The save changed the fictional annual spending setting from 65 to 66, then a second preview and confirmation restored 65. A fresh read verified the restoration on the same fixture. Browser sign-in and page rendering still need their own timings.
 
-The production rollback tag `deployed/production/51044768548` resolves to `ae00b0a52d184db47d0857fce11f1b8d26fc970b`. GitHub Actions showed the production deploy job in the next run waiting while its staging evidence job had passed. Check the environment's configured reviewer directly before cutover.
+The production rollback tag `deployed/production/51044768548` resolves to `ae00b0a52d184db47d0857fce11f1b8d26fc970b`. GitHub Actions showed the production deploy job in the next run waiting while its staging evidence job had passed. The current environment gate and rollback tags are recorded above.
 
 ## Remaining milestone 1 measurements
 
 - Verify machine and volume sizes, disk utilization, network traffic, PostgreSQL extensions, other Caddy sites, metered costs and which resources each VPS owns. Prefer provider dashboards or existing read-only diagnostics.
-- Verify the live GitHub environment approval and identities, environment-scoped secret names, and the staging rollback tag. Record the private DNS rollback values and backup artifact identifiers in an approved private location.
+- Verify the deployment identities and environment-scoped secret names using authorized access. Record the private DNS rollback values and backup artifact identifiers in an approved private location.
 - Extend the fictional staging baseline with browser sign-in and render timings, a larger connector sample and repeated save/read-back timings. Run the same browser and connector workloads from the same client against Railway staging. Restore the fixture and verify it.
-- Check actual scheduled-job completion timestamps and alert destinations. Resolve the production backup status. Verify a current, ledger-anchored backup before any production cutover.
+- Verify where operational alerts are delivered. Resolve the production backup status. Verify a current, ledger-anchored backup before any production cutover.
 - For the first Railway rehearsal, start with these proposed thresholds: staging dashboard, save and fixed simulation p95 at most 20% over Hetzner; zero lost acknowledged saves or duplicate job deliveries in the rehearsal; a ledger-anchored backup no more than 26 hours old and a fresh migration backup before production cutover; and write pause of at most five minutes in a timed staging cutover rehearsal. Revisit timing and the acceptable user-visible error rate after measuring the baseline.
 
 ## Provider references

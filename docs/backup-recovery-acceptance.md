@@ -2,6 +2,36 @@
 
 This checklist tracks the implementation in [#820](https://github.com/rahulshahepic/epic-stocks/issues/820). The existing [scratch restore procedure](../OPERATIONS.md#test-restore-in-a-codespace-phone-friendly) remains available during implementation.
 
+## Test boundary and evidence
+
+All recovery drills, induced failure, and restore testing use isolated scratch
+or staging environments with fictional data. Never perform a recovery drill
+against production. An actual production incident follows the separate owner's
+approval process; a normal production deploy may be checked read-only.
+
+- The [scratch rollback and restore](https://github.com/rahulshahepic/epic-stocks/issues/820#issuecomment-7912011441)
+  verified a code-only rollback in 31.1 seconds and a fictional guarded
+  cutover/forced failure. The disposable runner additionally distinguishes
+  the former live database from the candidate using a post-backup fictional
+  account: it must survive rollback and disappear after recovery.
+- The [deployed staging Admin MCP test](https://github.com/rahulshahepic/epic-stocks/issues/820#issuecomment-7934730683)
+  completed an isolated restore through the masked card.
+- The [controlled staging restore read-back](https://github.com/rahulshahepic/epic-stocks/issues/820#issuecomment-7948684852)
+  verified the restored fictional fixture and absence of a post-backup price
+  marker. This is not a byte-for-byte whole database comparison.
+- For Site Admin, the browser test in `frontend/e2e/admin-backups.spec.ts`
+  exercises the masked test flow, keyboard order, status/error roles, and axe
+  across light and dark themes; the MCP card has separate browser coverage.
+  Automated accessibility assertions are not a substitute for a deployed
+  manual screen-reader check.
+- After the next ordinary staging backup, read Admin/MCP backup status for
+  the exact successful run. `last_success_ledger_anchored` is true only when
+  the host successfully wrote and verified the immutable anchor for that
+  backup manifest before publishing it. False means no anchor was established;
+  null means there is no applicable record. This flag is historical: check
+  `last_result`, `last_success_run`, the current destination and freshness as
+  well. A successful upload alone does not prove an anchor or recovery readiness.
+
 ## Operator workflows
 
 - [ ] Site Admin and the Admin MCP card let an authorized operator choose an exact backup run. Both show the environment, selected run, progress, and final result.

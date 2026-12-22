@@ -320,7 +320,8 @@ def write_status(path, **fields):
         pass
     status = {k: previous.get(k) for k in ("last_success_utc", "last_success_run", "database_plaintext_bytes",
                                          "database_encrypted_bytes", "secrets_encrypted_bytes", "last_success_duration_seconds",
-                                         "backup_destination_id", "prune_error", "pruned_runs")}
+                                         "backup_destination_id", "prune_error", "pruned_runs",
+                                         "last_success_ledger_anchored")}
     status.update(fields)
     fd, tmp = tempfile.mkstemp(dir=path.parent)
     with os.fdopen(fd, "w") as stream:
@@ -426,7 +427,8 @@ def run(environment, deploy_path, status_path=STATUS_FILE, env=os.environ, now=N
                  database_encrypted_bytes=encrypted_size, pruned_runs=deleted, prune_error=prune_error,
                  oldest_retained_utc=oldest, inventory=inventory,
                  secrets_encrypted_bytes=len(secrets_blob), duration_seconds=duration, last_success_duration_seconds=duration,
-                 backup_destination_id=destination_id(settings) if settings else None)
+                 backup_destination_id=destination_id(settings) if settings else None,
+                 last_success_ledger_anchored=ledger is not None)
     print(f"Uploaded {prefix} ({plain_size} database bytes); "
           + ("retention cleanup incomplete." if prune_error else f"pruned {deleted} old run(s)."))
     return 0

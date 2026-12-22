@@ -150,6 +150,10 @@ def safe_status(value, environment):
     for key in ("last_run", "last_success_run"):
         text = value.get(key)
         result[key] = text if isinstance(text, str) and STAMP_RE.fullmatch(text) else None
+    # This bounded boolean refers only to the recorded last successful run.
+    anchored = value.get("last_success_ledger_anchored")
+    result["last_success_ledger_anchored"] = (anchored if type(anchored) is bool
+        and result["last_success_run"] and result["last_success_utc"] else None)
     result["error"] = error_summary(value.get("error"))
     result["prune_error"] = error_summary(value.get("prune_error"))
     result["inventory"] = safe_inventory(value.get("inventory"))

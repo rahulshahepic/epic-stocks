@@ -180,8 +180,61 @@ def test_run_uploads_encrypted_dump_and_secrets_with_kek_manifest_last(host):
     assert b"THE-KEK" not in status_path.read_bytes()
     status = json.loads(status_path.read_text())
     assert status["last_result"] == "success" and status["last_success_utc"] == NOW.isoformat()
+    assert status["last_success_ledger_anchored"] is False
     assert oct(status_path.stat().st_mode & 0o777) == "0o644"
     assert "TOP-SECRET-VALUE" not in status_path.read_text() and "AKID" not in status_path.read_text()
+
+
+def test_last_success_ledger_anchor_is_reported_only_after_verified_anchor(host, monkeypatch):
+    from types import SimpleNamespace
+    from services.backup_protocol import safe_status
+    deploy, env, status_path = host
+    env.update(BACKUP_R2_ACCOUNT_ID="a" * 32, RECOVERY_LEDGER_EPOCH="b" * 32)
+    seen = []
+    fail = False
+
+    def anchor(run, destination, manifest):
+        # The ledger's own tests verify lock and read-back behavior. This
+        # checks that the upload path binds its result to the exact manifest.
+        assert f"staging/{run}/manifest.json" not in FakeS3.objects
+        seen.append((run, destination, manifest))
+        if fail:
+            raise backup.BackupError("fixture ledger refused")
+
+    ledger = SimpleNamespace(anchor=anchor)
+    monkeypatch.setitem(sys.modules, "recovery_ledger", SimpleNamespace(
+        Ledger=SimpleNamespace(configured=lambda environment, config: ledger)))
+    actual_run = backup.subprocess.run
+
+    def command(args, *pos, **kwargs):
+        if args[0] == "docker":
+            return SimpleNamespace(returncode=0, stdout=env["RECOVERY_LEDGER_EPOCH"].encode())
+        return actual_run(args, *pos, **kwargs)
+
+    monkeypatch.setattr(backup.subprocess, "run", command)
+    backup.run("staging", deploy, status_path, env=env, now=NOW, cmd=dump_cmd())
+    observed = safe_status(json.loads(status_path.read_text()), "staging")
+    stamp = NOW.strftime(backup.STAMP_FORMAT)
+    assert observed["last_success_run"] == stamp
+    assert observed["last_success_ledger_anchored"] is True
+    assert seen == [(stamp, observed["backup_destination_id"],
+                     FakeS3.objects[f"staging/{stamp}/manifest.json"])]
+
+    fail = True
+    later = NOW + timedelta(days=1)
+    with pytest.raises(backup.BackupError, match="fixture ledger refused"):
+        backup.run("staging", deploy, status_path, env=env, now=later, cmd=dump_cmd())
+    observed = safe_status(json.loads(status_path.read_text()), "staging")
+    assert observed["last_result"] == "failed"
+    assert observed["last_success_run"] == stamp
+    assert observed["last_success_ledger_anchored"] is True
+    assert f"staging/{later.strftime(backup.STAMP_FORMAT)}/manifest.json" not in FakeS3.objects
+
+    env.pop("RECOVERY_LEDGER_EPOCH")
+    backup.run("staging", deploy, status_path, env=env,
+               now=later + timedelta(days=1), cmd=dump_cmd())
+    observed = safe_status(json.loads(status_path.read_text()), "staging")
+    assert observed["last_success_ledger_anchored"] is False
 
 
 @pytest.mark.parametrize("kind", ["missing", "blank", "symlink"])

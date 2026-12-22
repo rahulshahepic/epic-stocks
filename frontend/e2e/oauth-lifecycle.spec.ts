@@ -227,6 +227,36 @@ async function adminJournal(request: APIRequestContext, action: string) {
 }
 
 test.describe('AI authorization lifecycle (browser)', () => {
+  for (const theme of ['light', 'dark'] as const) {
+    test(`stale recovery cookies no longer skip connector sign-in — ${theme}`, async ({ page }) => {
+      await page.emulateMedia({ colorScheme: theme })
+      await page.route('**/api/auth/providers', route => route.fulfill({
+        json: [{ name: 'google', label: 'Google' }],
+      }))
+      const clientId = await registerClient(page.request, 'Recovery Test Assistant')
+      const { url } = authorizeUrl(clientId, 'equity:read')
+      // Use the frontend origin so its login route and the proxied OAuth
+      // response operate on the same browser cookies, as they do in staging.
+      const authorize = new URL(url)
+      const origin = new URL(BASE).origin
+      const entry = new URL(authorize.pathname + authorize.search, origin)
+      await page.context().addCookies([
+        { name: 'session', value: 'invalidated-session', url: origin, httpOnly: true },
+        { name: 'auth_hint', value: '1', url: origin },
+      ])
+
+      await page.goto(entry.href)
+      const signIn = page.getByRole('button', { name: 'Sign in with Google' })
+      await expect(signIn).toBeVisible()
+      expect(new URL(page.url()).searchParams.get('next')).toMatch(/^\/oauth\/authorize\/resume\?request=/)
+      const cookies = await page.context().cookies(origin)
+      expect(cookies.filter(cookie => ['session', 'auth_hint'].includes(cookie.name))).toEqual([])
+      await signIn.focus()
+      await expect(signIn).toBeFocused()
+      expect((await axe(page)).violations).toEqual([])
+    })
+  }
+
   test('denying consent returns access_denied, mints no code and connects nothing', async ({ page }) => {
     await loginAs(page, uniqueEmail('oauth-deny'))
     const clientId = await registerClient(page.request, 'Deny Path Assistant')

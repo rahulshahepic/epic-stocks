@@ -235,6 +235,30 @@ def test_authorize_sends_a_signed_out_user_to_login_and_back(client):
     assert "%2Foauth%2Fauthorize%2Fresume" in location
 
 
+@pytest.mark.parametrize("server,scope", [("oauth", "equity:read"), ("admin-oauth", "admin:read")])
+def test_authorize_clears_stale_browser_cookies_before_redirecting_to_login(client, server, scope):
+    registration = client.post(f"/{server}/register", json={
+        "client_name": "ChatGPT", "redirect_uris": [REDIRECT], "scope": scope,
+    })
+    assert registration.status_code == 201
+    _, challenge = pkce_pair()
+    client.cookies.set("session", "invalidated-session", domain="testserver.local", path="/")
+    client.cookies.set("auth_hint", "1", domain="testserver.local", path="/")
+    response = client.get(f"/{server}/authorize", params={
+        "response_type": "code", "client_id": registration.json()["client_id"],
+        "redirect_uri": REDIRECT, "scope": scope, "state": "restore",
+        "code_challenge": challenge, "code_challenge_method": "S256",
+    }, follow_redirects=False)
+
+    assert response.status_code == 302
+    destination = parse_qs(urlparse(response.headers["location"]).query)["next"][0]
+    assert destination.startswith(f"/{server}/authorize/resume?request=")
+    cleared = response.headers.get_list("set-cookie")
+    for name in ("session", "auth_hint"):
+        assert any(cookie.startswith(f"{name}=") and "Max-Age=0" in cookie for cookie in cleared)
+        assert client.cookies.get(name) is None
+
+
 def test_authorize_refuses_an_unregistered_redirect_uri_without_redirecting(client):
     register_user(client)
     reg = register_client(client)

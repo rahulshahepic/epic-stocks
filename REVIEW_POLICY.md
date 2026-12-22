@@ -52,7 +52,9 @@ routine is a short bootstrap, not another copy of the rules.
   preparers; independently cleared carried features are verified separately.
 - Dispatch implementation/recovery separately for the current head if it has
   corroborated blocking findings, failed CI, conflicts, a missing request after
-  a completed fix, or an authorized merge/promotion action. Confirm ownership
+  a completed fix, an authorized merge/promotion action, or a still-open PR
+  with worthwhile non-blocking feedback that the authorized implementer has
+  agreed to address. Confirm ownership
   and that the same verdict was not already answered. A stale `Waiting for
   Changes` alongside a valid current-head request is not a new fix. Never
   take over another implementer's active work or edit another implementer's
@@ -108,7 +110,8 @@ routine is a short bootstrap, not another copy of the rules.
   policy, make it non-draft when ready and request independent review. Subscribe
   to PR activity if supported. Address every blocking finding, reply with
   evidence on the existing thread, and request review of the new exact head;
-  leave reviewer thread resolution to the claimant. Keep the issue current,
+  leave reviewer thread resolution to the claimant. Address non-blocking findings
+  under **Non-blocking review feedback** below. Keep the issue current,
   close only after the final required branch and all acceptance criteria are
   verified, and continue the backlog across runs.
 - Never ignore authorized ready promotions because earlier production runs
@@ -401,6 +404,24 @@ lives in the conversation.
   On an older PR with no claim comment, use the latest reviewer's activity
   and status to identify the active reviewer. Ask Rahul to assign a reviewer
   if ownership is unclear.
+- **Non-blocking review feedback.** Reviewers should identify worthwhile,
+  actionable improvements and distinguish them from findings that actually
+  prevent safe merging. Implementers should normally fix small, low-risk,
+  in-scope non-blocking findings in the current PR, especially useful test,
+  documentation, clarity, or correctness improvements; do not defer all
+  non-blocking feedback simply because it is not a merge gate. Coordinate
+  any voluntary fixes through the existing implementation claim, separate from
+  independent review, and refresh relevant evidence and request exact-head
+  re-review after a push. If a suggestion would materially increase scope,
+  risk, complexity, or delay, the implementer may decline or defer it with
+  a concrete reason and a tracked follow-up when one is warranted. Reviewers
+  should accept a reasonable explanation rather than insist on every
+  preference, repeat the same request, or upgrade an optional suggestion to
+  a blocker just to force agreement. An unresolved genuine merge blocker
+  remains blocking. Non-blocking feedback alone does not justify
+  `Waiting for Changes`, withholding clearance, or overriding an existing
+  claim; do not start a new review or implementation run just to repeat an
+  already answered suggestion.
 - **Record the verdict.** Recheck ownership, head and the pending request.
   Record blocking findings before setting `Waiting for Changes`. Post exact-head
   clearance and verification evidence and resolve addressed threads before

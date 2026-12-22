@@ -253,12 +253,17 @@ test('a genuinely time-expired session is rejected by the server and lands on a 
     const jar = await context.cookies()
     expect(jar.find(c => c.name === 'session')?.value).toContain('.')
     expect(jar.find(c => c.name === 'auth_hint')?.value).toBe('1')
-    const rejection = page.waitForResponse(
-      r => r.status() === 401 && /\/api\/(me|auth\/refresh)/.test(r.url()),
-      { timeout: 15_000 },
-    )
-    await page.reload().catch(() => {})
-    await rejection
+    // Planning starts several authenticated API requests. Any of their
+    // 401s can trigger sign-in and cancel the other in-flight requests.
+    const appOrigin = new URL(page.url()).origin
+    await Promise.all([
+      page.waitForResponse(response => {
+        const url = new URL(response.url())
+        return response.status() === 401 && url.origin === appOrigin && url.pathname.startsWith('/api/')
+      }, { timeout: 15_000 }),
+      // The sign-in redirect can abort the reload itself.
+      page.reload().catch(() => {}),
+    ])
     await expect(page).toHaveURL(/\/login\?next=%2Fplanning/, { timeout: 15_000 })
     await expect(page.getByText('Connect an AI assistant')).toBeVisible({ timeout: 15_000 })
     await page.waitForTimeout(1_500)

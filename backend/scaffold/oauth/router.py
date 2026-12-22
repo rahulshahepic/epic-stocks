@@ -26,7 +26,7 @@ from sqlalchemy.orm import Session
 
 from database import get_db
 from scaffold.auth import (
-    JWT_SECRET, decode_jwt, get_admin_emails, get_current_user, sign_jwt, token_type,
+    JWT_SECRET, clear_session_cookies, decode_jwt, get_admin_emails, get_current_user, sign_jwt, token_type,
     TOKEN_TYPE_SESSION, _token_from_request,
 )
 from scaffold.client_ip import client_ip
@@ -350,7 +350,12 @@ def authorize(request: Request, db: Session = Depends(get_db)):
         # Sign in, then come back to exactly this request. The SPA login honours
         # `next` for same-origin paths only.
         nxt = f"/{'admin-oauth' if _admin(request) else 'oauth'}/authorize/resume?request={request_token}"
-        return RedirectResponse(f"/login?next={quote(nxt, safe='')}", status_code=302)
+        response = RedirectResponse(f"/login?next={quote(nxt, safe='')}", status_code=302)
+        # A stale browser hint would make Login skip sign-in and resume OAuth
+        # without a valid session, for example after a recovery rotates the key.
+        if "auth_hint" in request.cookies or "session" in request.cookies:
+            clear_session_cookies(response)
+        return response
 
     if scope_defs.is_admin_scope(granted) and not _is_site_admin(user):
         return _redirect_error(redirect_uri, state, "access_denied", "Site admin access required")

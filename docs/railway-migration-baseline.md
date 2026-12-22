@@ -35,11 +35,25 @@ CPU and RAM are host readings from 96 samples per environment. Use them to choos
 
 The production deploy feed showed [the last successful deployment](https://github.com/rahulshahepic/epic-stocks/actions/runs/51044768548) matching the live build and [a later deployment waiting](https://github.com/rahulshahepic/epic-stocks/actions/runs/51066657245). Staging's MCP deploy feed returned a provider error. GitHub showed successful Test and Branch Check runs on the branch point. Use GitHub Actions directly for the staging Deploy record and exact rollback tag.
 
+## Fictional staging connector timing
+
+On December 22, the staging User MCP used the isolated `established` scenario, fixture version 3, on the Hetzner staging build listed above. Timings are elapsed connector-call times from the same Work session, including transport and connector overhead. Calls within each read series were sequential. The two series ran concurrently. With eight samples per operation the nearest-rank p95 is the maximum, so repeat with a larger sample before treating the p95 as a cutover gate.
+
+| Operation | Successful samples | Median | p95 |
+| --- | ---: | ---: | ---: |
+| Dashboard read, signed-in fixture | 8/8 | 608 ms | 2,116 ms |
+| Retirement simulation, 10,000 paths, seed 1136 | 8/8 | 2,413 ms | 2,781 ms |
+| Confirmed retirement setting save plus read-back | 1/1 | 5,493 ms | Pending more samples |
+
+The save changed the fictional annual spending setting from 65 to 66, then a second preview and confirmation restored 65. A fresh read verified the restoration on the same fixture. Browser sign-in and page rendering still need their own timings.
+
+The production rollback tag `deployed/production/51044768548` resolves to `ae00b0a52d184db47d0857fce11f1b8d26fc970b`. GitHub Actions showed the production deploy job in the next run waiting while its staging evidence job had passed. Check the environment's configured reviewer directly before cutover.
+
 ## Remaining milestone 1 measurements
 
 - Verify machine and volume sizes, disk utilization, network traffic, PostgreSQL extensions, other Caddy sites, metered costs and which resources each VPS owns. Prefer provider dashboards or existing read-only diagnostics.
-- Verify the live GitHub environment approval and identities, environment-scoped secret names, and the rollback tag for each last healthy build. Record the private DNS rollback values and backup artifact identifiers in an approved private location.
-- Establish the signed-in baseline on existing staging with a disposable fictional account. Measure dashboard after login and on a warm load, save with read-back, and the retirement simulation with fixed inputs and seed. Record sample count and median/p95. Run the same workload from the same client against the Railway staging build. Restore the fixture and verify it.
+- Verify the live GitHub environment approval and identities, environment-scoped secret names, and the staging rollback tag. Record the private DNS rollback values and backup artifact identifiers in an approved private location.
+- Extend the fictional staging baseline with browser sign-in and render timings, a larger connector sample and repeated save/read-back timings. Run the same browser and connector workloads from the same client against Railway staging. Restore the fixture and verify it.
 - Check actual scheduled-job completion timestamps and alert destinations. Resolve the production backup status. Verify a current, ledger-anchored backup before any production cutover.
 - For the first Railway rehearsal, start with these proposed thresholds: staging dashboard, save and fixed simulation p95 at most 20% over Hetzner; zero lost acknowledged saves or duplicate job deliveries in the rehearsal; a ledger-anchored backup no more than 26 hours old and a fresh migration backup before production cutover; and write pause of at most five minutes in a timed staging cutover rehearsal. Revisit timing and the acceptable user-visible error rate after measuring the baseline.
 

@@ -55,7 +55,7 @@ class LockedFixtureStore:
         return None, None, connection
 
 
-def exercise_cutover(scratch, bundle, identity, run_id, ledger_bytes):
+def exercise_cutover(scratch, bundle, identity, run_id, ledger_bytes, backup_key):
     import uuid
     from recovery_ledger import Ledger
     import recovery_cutover as cut
@@ -77,6 +77,9 @@ def exercise_cutover(scratch, bundle, identity, run_id, ledger_bytes):
     (deploy / ".env").write_text("FIXTURE=1\n")
     original_key = os.environ["KEY_ENCRYPTION_KEY"].encode()
     original_jwt = os.environ["JWT_SECRET"].encode()
+    expected_backup_key = backup_key.encode()
+    if original_key == expected_backup_key:
+        raise ValueError("Cutover requires distinct live and backup fixture keys")
     (deploy / ".secrets/key_encryption_key").write_bytes(original_key)
     (deploy / ".secrets/jwt_secret").write_bytes(original_jwt)
     image = worker.command(["docker", "inspect", "--format", "{{.Image}}", "epic-stocks-app"],
@@ -110,10 +113,13 @@ def exercise_cutover(scratch, bundle, identity, run_id, ledger_bytes):
                         "state": "awaiting_approval", "error": None, "updated_at": worker.now().isoformat()}})
             real_restart = cut.restart_app
             attempts = 0
+            candidate_key_verified = False
 
             def restart():
-                nonlocal attempts
+                nonlocal attempts, candidate_key_verified
                 attempts += 1
+                if attempts == 1:
+                    candidate_key_verified = (deploy / ".secrets/key_encryption_key").read_bytes() == expected_backup_key
                 if should_fail and attempts == 1:
                     raise worker.Refusal("candidate_failed")
                 os.environ["KEY_ENCRYPTION_KEY"] = (deploy / ".secrets/key_encryption_key").read_text()
@@ -131,6 +137,8 @@ def exercise_cutover(scratch, bundle, identity, run_id, ledger_bytes):
                     raise
             finally:
                 worker.cleanup(job)
+            if not candidate_key_verified:
+                raise ValueError("Candidate did not install the backup fixture key")
             expected = "rolled_back" if should_fail else "recovered"
             if read_status(public)["job"]["state"] != expected:
                 raise ValueError("Unexpected cutover result")
@@ -141,8 +149,11 @@ def exercise_cutover(scratch, bundle, identity, run_id, ledger_bytes):
                 if ((deploy / ".secrets/jwt_secret").read_bytes() != original_jwt
                         or (deploy / ".secrets/key_encryption_key").read_bytes() != original_key):
                     raise ValueError("Rollback did not restore the previous credentials")
+            elif (deploy / ".secrets/key_encryption_key").read_bytes() != expected_backup_key:
+                raise ValueError("Recovery did not retain the backup fixture key")
     summary(guarded_cutover="passed", forced_cutover_failure="rolled back and app verified",
-            rollback_marker="post-backup fictional account retained on rollback and absent after recovery")
+            rollback_marker="post-backup fictional account retained on rollback and absent after recovery",
+            fixture_keys="distinct live and backup keys; candidate, rollback and recovery verified")
 
 
 def read_status(path):
@@ -571,7 +582,17 @@ sys.exit(main(sys.argv[1]))
                 raise ValueError("Unexpected isolated worker phases")
             assert_users("vesting", [SURVIVOR])
             summary(admin_recovery_worker="passed in disposable isolated candidate")
-            exercise_cutover(scratch, bundle, fixture_identity, stamp, independent.read_bytes())
+            # Start a fresh disposable live fixture under a different key.
+            # The verified backup and independent ledger remain in scratch,
+            # outside the Compose volumes. Never change a key on an existing DB.
+            compose("down", "-v", "--remove-orphans")
+            os.environ["KEY_ENCRYPTION_KEY"] = secrets.token_hex(32)
+            if os.environ["KEY_ENCRYPTION_KEY"] == recovered_kek:
+                raise ValueError("Expected distinct fixture keys")
+            compose("up", "-d", "--wait", "--wait-timeout", "120")
+            exercise_user(SURVIVOR)
+            assert_users("vesting", [SURVIVOR])
+            exercise_cutover(scratch, bundle, fixture_identity, stamp, independent.read_bytes(), recovered_kek)
             summary(backup_run=stamp, storage=mode, restore="passed", removed_restored_accounts=1,
                     secret_archive="verified; KEK recovered from encrypted archive",
                     lost_host_ledger="missing ledger refused; independent fictional copy verified")

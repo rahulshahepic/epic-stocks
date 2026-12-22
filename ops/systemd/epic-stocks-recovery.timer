@@ -1,0 +1,10 @@
+[Unit]
+Description=Refresh the short-lived recovery challenge and process isolated requests
+
+[Timer]
+OnBootSec=30s
+OnUnitInactiveSec=30s
+Unit=epic-stocks-recovery.service
+
+[Install]
+WantedBy=timers.target

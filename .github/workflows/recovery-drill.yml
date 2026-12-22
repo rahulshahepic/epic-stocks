@@ -6,6 +6,16 @@ on:
       - 'ops/recovery_drill.py'
       - 'ops/test_recovery_drill.py'
       - 'ops/backup_database.py'
+      - 'ops/recovery_worker.py'
+      - 'ops/recovery_cutover.py'
+      - 'ops/recovery_ledger.py'
+      - 'ops/test_recovery_cutover.py'
+      - '.github/workflows/recover-backup.yml'
+      - 'ops/test_recovery_worker.py'
+      - 'backend/recovery_candidate.py'
+      - 'backend/services/recovery_protocol.py'
+      - 'backend/services/recovery_admin.py'
+      - 'backend/app/mcp/recovery.html'
       - '.github/workflows/recovery-drill.yml'
   push:
     branches: [staging]
@@ -13,6 +23,16 @@ on:
       - 'ops/recovery_drill.py'
       - 'ops/test_recovery_drill.py'
       - 'ops/backup_database.py'
+      - 'ops/recovery_worker.py'
+      - 'ops/recovery_cutover.py'
+      - 'ops/recovery_ledger.py'
+      - 'ops/test_recovery_cutover.py'
+      - '.github/workflows/recover-backup.yml'
+      - 'ops/test_recovery_worker.py'
+      - 'backend/recovery_candidate.py'
+      - 'backend/services/recovery_protocol.py'
+      - 'backend/services/recovery_admin.py'
+      - 'backend/app/mcp/recovery.html'
       - '.github/workflows/recovery-drill.yml'
 
 permissions:
@@ -22,7 +42,7 @@ jobs:
   scratch:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -34,7 +54,7 @@ jobs:
           sudo apt-get install -y -q age
           test ! -e /var/lib/epic-stocks-backup-config
           sudo install -d -m 0700 -o 1000 -g 1000 /var/lib/epic-stocks-backup-config
-          python3 -m unittest discover -s ops -p test_recovery_drill.py
+          python3 -m unittest discover -s ops -p 'test_recovery*.py'
       - name: Run scratch recovery with fictional data
         env:
           RECOVERY_PREVIOUS_SHA: ${{ github.event.pull_request.base.sha }}
@@ -44,7 +64,7 @@ jobs:
     if: github.event_name == 'push' && github.ref == 'refs/heads/staging'
     runs-on: ubuntu-latest
     environment: staging
-    timeout-minutes: 35
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -56,10 +76,12 @@ jobs:
           sudo apt-get install -y -q age
           test ! -e /var/lib/epic-stocks-backup-config
           sudo install -d -m 0700 -o 1000 -g 1000 /var/lib/epic-stocks-backup-config
-          python3 -m unittest discover -s ops -p test_recovery_drill.py
+          python3 -m unittest discover -s ops -p 'test_recovery*.py'
       - name: Run isolated recovery using R2
         env:
           RECOVERY_PREVIOUS_SHA: ${{ github.event.before }}
+          RECOVERY_FIXTURE_BUCKET: ${{ vars.BACKUP_BUCKET }}
+          RECOVERY_FIXTURE_AGE_RECIPIENT: ${{ vars.BACKUP_AGE_RECIPIENT }}
           BACKUP_R2_ACCOUNT_ID: ${{ vars.BACKUP_R2_ACCOUNT_ID }}
           BACKUP_ACCESS_KEY_ID: ${{ secrets.BACKUP_ACCESS_KEY_ID }}
           BACKUP_SECRET_ACCESS_KEY: ${{ secrets.BACKUP_SECRET_ACCESS_KEY }}

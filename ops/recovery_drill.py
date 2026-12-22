@@ -5,6 +5,7 @@ push additionally exercises real R2 in a run-specific drills/ namespace.
 """
 import argparse
 from datetime import datetime, timezone
+import hashlib
 import io
 import json
 import os
@@ -26,6 +27,117 @@ DELETED = "recovery-deleted@example.invalid"
 SECRET_NAMES = ("BACKUP_ACCESS_KEY_ID", "BACKUP_SECRET_ACCESS_KEY", "BACKUP_R2_ACCOUNT_ID")
 SHA = re.compile(r"[a-f0-9]{40}")
 SAFE_KEY = re.compile(r"[a-zA-Z0-9_.-]+(?:/[a-zA-Z0-9_.-]+)*")
+
+
+class LockedFixtureStore:
+    """Uncredentialed simulation of R2 conditional writes and immutable objects."""
+    def __init__(self):
+        self.objects = {}
+        self.locked = True
+
+    def list(self, prefix):
+        return sorted(name for name in self.objects if name.startswith(prefix))
+
+    def _request(self, method, key, *, body=b"", extra=None):
+        from types import SimpleNamespace
+        connection = SimpleNamespace(close=lambda: None)
+        if method == "GET":
+            if key not in self.objects:
+                raise backup.BackupError("GET failed: HTTP 404")
+            return None, io.BytesIO(self.objects[key]), connection
+        if method != "PUT" or extra != {"if-none-match": "*"}:
+            raise ValueError("Unexpected ledger request")
+        if key in self.objects:
+            from recovery_ledger import LOCKED
+            raise backup.BackupError(LOCKED if self.locked else "PUT failed: HTTP 412")
+        self.objects[key] = body
+        return None, None, connection
+
+
+def exercise_cutover(scratch, bundle, identity, run_id, ledger_bytes):
+    import uuid
+    from recovery_ledger import Ledger
+    import recovery_cutover as cut
+    import recovery_worker as worker
+    from services.backup_protocol import destination_id
+
+    settings = {"environment": "staging", "bucket": "fictional"}
+    destination = destination_id(settings)
+    manifest = (bundle / "manifest.json").read_bytes()
+    ledger = Ledger(LockedFixtureStore(), "staging/fictional/")
+    ledger.anchor(run_id, destination, manifest)
+    for entry in json.loads(ledger_bytes)["entries"]:
+        ledger.record(entry)
+    verified = ledger.verified_entries(run_id, destination, manifest)
+    root = scratch / "cutover-state"
+    root.mkdir()
+    deploy = scratch / "deploy-state"
+    (deploy / ".secrets").mkdir(parents=True)
+    (deploy / ".env").write_text("FIXTURE=1\n")
+    original_key = os.environ["KEY_ENCRYPTION_KEY"].encode()
+    original_jwt = os.environ["JWT_SECRET"].encode()
+    (deploy / ".secrets/key_encryption_key").write_bytes(original_key)
+    (deploy / ".secrets/jwt_secret").write_bytes(original_jwt)
+    image = worker.command(["docker", "inspect", "--format", "{{.Image}}", "epic-stocks-app"],
+                           capture=True).decode().strip()
+    public = scratch / "cutover-status.json"
+
+    def stop():
+        compose("stop", "app")
+
+    # These are the only host operations substituted. The database copy,
+    # renames, health check, state journal and credential writes are real.
+    with patch.object(cut, "maintenance"), patch.object(cut, "require_open_site"), \
+         patch.object(cut, "pause_services", side_effect=stop), \
+         patch.object(cut.Ledger, "configured", return_value=ledger), \
+         patch.object(worker, "storage", return_value=(settings, {})), \
+         patch.object(cut, "finish", side_effect=lambda directory, journal, job: (
+             shutil.rmtree(directory / worker.PENDING), worker.cleanup(job), shutil.rmtree(journal)
+         )):
+        for should_fail in (True, False):
+            job = uuid.uuid4().hex
+            coords = {"challenge_id": job, "environment": "staging", "run_id": run_id, "destination_id": destination}
+            worker.isolated_test(bundle, identity, job, lambda _: None,
+                                 prepare={"directory": root / worker.PENDING, "coordinates": coords,
+                                          "manifest": manifest, "ledger": verified})
+            worker.atomic_json(root / "state.json", {"environment": "staging", "version": 1,
+                "job": {"id": job, "run_id": run_id, "destination_id": destination, "mode": "recover",
+                        "state": "awaiting_approval", "error": None, "updated_at": worker.now().isoformat()}})
+            real_restart = cut.restart_app
+            attempts = 0
+
+            def restart():
+                nonlocal attempts
+                attempts += 1
+                if should_fail and attempts == 1:
+                    raise worker.Refusal("candidate_failed")
+                os.environ["KEY_ENCRYPTION_KEY"] = (deploy / ".secrets/key_encryption_key").read_text()
+                os.environ["JWT_SECRET"] = (deploy / ".secrets/jwt_secret").read_text()
+                real_restart()
+                if worker.command(["docker", "inspect", "--format", "{{.Image}}", "epic-stocks-app"],
+                                  capture=True).decode().strip() != image:
+                    raise ValueError("Unexpected recovered image")
+
+            try:
+                with patch.object(cut, "restart_app", side_effect=restart):
+                    cut.cutover("staging", job, deploy, directory=root, public=public, config={})
+            except worker.Refusal:
+                if not should_fail:
+                    raise
+            finally:
+                worker.cleanup(job)
+            expected = "rolled_back" if should_fail else "recovered"
+            if read_status(public)["job"]["state"] != expected:
+                raise ValueError("Unexpected cutover result")
+            assert_users("vesting", [SURVIVOR])
+            exercise_user(SURVIVOR)
+            if should_fail and (deploy / ".secrets/jwt_secret").read_bytes() != original_jwt:
+                raise ValueError("Rollback did not restore the previous credentials")
+    summary(guarded_cutover="passed", forced_cutover_failure="rolled back and app verified")
+
+
+def read_status(path):
+    return json.loads(path.read_bytes())
 
 
 def checked_key(key):
@@ -199,6 +311,36 @@ def summary(**fields):
             output.write("\n\n" + "\n".join(f"- **{k}:** {v}" for k, v in fields.items()) + "\n")
 
 
+def publish_fixture(repo, scratch, credentials, recipient, bucket=""):
+    """Publish only the hosted runner's fictional database. The operator keeps the identity offline."""
+    from recovery_worker import FixtureStore
+    from services.backup_protocol import validate_settings
+    if not recipient:
+        summary(deployed_fixture="Skipped: configure the staging BACKUP_AGE_RECIPIENT public key")
+        return
+    settings = validate_settings({
+        "version": 1, "environment": "staging", "enabled": True,
+        "account_id": credentials["BACKUP_R2_ACCOUNT_ID"], "bucket": bucket or BUCKET,
+        "recipient": recipient, "retention_days": 7,
+    }, "staging")
+    env = {**credentials, "BACKUP_BUCKET": settings["bucket"], "BACKUP_AGE_RECIPIENT": recipient,
+           "BACKUP_RETENTION_DAYS": "7"}
+    cfg = backup.config(env, settings)
+    store = FixtureStore(cfg, settings)
+    assert_users("vesting", [SURVIVOR])
+    clock = datetime.now(timezone.utc)
+    stamp = clock.strftime(backup.STAMP_FORMAT)
+    path = scratch / "fixture-backup-status.json"
+    with patch.object(backup, "Store", return_value=store):
+        backup.run("staging", repo, status_path=path, env=env, now=clock)
+    status = read_status(path)
+    if (status["last_result"] != "success" or status["prune_error"]
+            or stamp not in backup.complete_runs(store, "staging")):
+        raise ValueError("Staging fictional backup publication failed")
+    backup.fetch(store, "staging", stamp, scratch / "published-fixture-readback")
+    summary(deployed_fixture=stamp, fixture_note="Fictional data only; staging Test restore card")
+
+
 def drill(mode):
     validate_runner(os.environ, mode)
     repo = Path.cwd()
@@ -214,6 +356,8 @@ def drill(mode):
     if run("docker", "ps", "-aq", "--filter", "name=epic-stocks-app", capture=True):
         raise ValueError("Refusing a Docker daemon with an existing application")
 
+    fixture_recipient = os.environ.pop("RECOVERY_FIXTURE_AGE_RECIPIENT", "")
+    fixture_bucket = os.environ.pop("RECOVERY_FIXTURE_BUCKET", "")
     storage = {name: os.environ.pop(name, "") for name in SECRET_NAMES}
     if mode == "r2":
         if not re.fullmatch(r"[a-f0-9]{32}", storage["BACKUP_R2_ACCOUNT_ID"]):
@@ -293,8 +437,24 @@ def drill(mode):
             status = json.loads(status_path.read_text())
             if status["last_result"] != "success" or status["last_success_run"] != stamp or status["prune_error"]:
                 raise ValueError("Backup run or inventory did not succeed")
+            if backup.complete_runs(store, "staging") != [stamp]:
+                raise ValueError("Scratch backup was not listed as a complete exact run")
             delete_fixture()
             assert_users("vesting", [SURVIVOR])
+            # Only fictional markers: create an independently stored snapshot
+            # after the deletion, separate from the earlier encrypted backup.
+            ledger = compose("exec", "-T", "app", "python", "-c",
+                             "from pathlib import Path; import os; "
+                             "print((Path(os.environ['BACKUP_SETTINGS_DIR'])/'deleted-accounts.json').read_bytes().hex())",
+                             capture=True)
+            ledger_bytes = bytes.fromhex(ledger)
+            from services.tombstone_protocol import validate_document
+            if len(validate_document(json.loads(ledger_bytes))) != 1:
+                raise ValueError("Expected one fictional deletion marker")
+            ledger_digest = hashlib.sha256(ledger_bytes).hexdigest()
+            ledger_key = "recovery-ledger/deleted-accounts.json"
+            store.put_bytes(ledger_key, ledger_bytes)
+            del ledger, ledger_bytes
 
             started = time.monotonic()
             if database_revision() != older:
@@ -314,6 +474,15 @@ def drill(mode):
             exercise_user(SURVIVOR)
             summary(rollback_seconds=round(time.monotonic() - started, 2), newer=current,
                     previous=previous, revision=older, rollback="passed (code-only, no downgrade)")
+
+            # Return to the current release for testing the new recovery
+            # controls; the rollback above deliberately exercised the OLD image.
+            run("git", "switch", "--detach", current)
+            os.environ.update(COMMIT_SHA=current, RUN_MIGRATIONS_ON_STARTUP="1")
+            compose("up", "-d", "--build", "--wait", "--wait-timeout", "120")
+            if compose("exec", "-T", "app", "printenv", "COMMIT_SHA", capture=True) != current:
+                raise ValueError("Wrong recovery test build")
+            exercise_user(SURVIVOR)
 
             bundle = scratch / "verified-restore"
             backup.fetch(store, "staging", stamp, bundle)
@@ -351,14 +520,54 @@ try:
 finally:
     db.close()
 """)
-                compose("run", "--rm", "--no-deps", "-e", "DATABASE_URL",
-                        "app", "python", "-m", "tombstone_reapply")
+                # A newly created scratch container simulates a lost host:
+                # no original ledger is available in its candidate directory.
+                candidate = ("run", "--rm", "--no-deps", "-T", "-e", "DATABASE_URL",
+                             "-e", "BACKUP_SETTINGS_DIR=/tmp/candidate-tombstones", "app", "python")
+                try:
+                    compose(*candidate, "-m", "tombstone_reapply", "--expected-ledger-sha256", ledger_digest)
+                except subprocess.CalledProcessError as exc:
+                    if exc.returncode != 1:
+                        raise
+                else:
+                    raise ValueError("Recovery accepted a missing deletion ledger")
+                assert_users("restore_test", [SURVIVOR, DELETED])
+                independent = scratch / "independent-ledger.json"
+                store.download(ledger_key, independent)
+                if hashlib.sha256(independent.read_bytes()).hexdigest() != ledger_digest:
+                    raise ValueError("Independent fictional deletion ledger did not match")
+                script = """
+from pathlib import Path
+import os, sys
+from tombstone_reapply import main
+folder = Path(os.environ['BACKUP_SETTINGS_DIR'])
+folder.mkdir(mode=0o700)
+(folder / 'deleted-accounts.json').write_bytes(bytes.fromhex(sys.stdin.read()))
+sys.exit(main(sys.argv[1]))
+"""
+                compose(*candidate, "-c", script, ledger_digest, input=independent.read_bytes().hex())
             finally:
                 os.environ.pop("DATABASE_URL", None)
             assert_users("restore_test", [SURVIVOR])
             assert_users("vesting", [SURVIVOR])
+            # Run the actual Admin/MCP test worker's isolated candidate
+            # implementation against the fictional bundle, not the live DB.
+            from recovery_worker import isolated_test, AGE_IDENTITY
+            import uuid
+            fixture_identity = next(line for line in key.read_bytes().splitlines()
+                                    if AGE_IDENTITY.fullmatch(line)) + b"\n"
+            phases = []
+            isolated_test(bundle, fixture_identity, uuid.uuid4().hex, phases.append)
+            if phases != ["restoring", "verifying"]:
+                raise ValueError("Unexpected isolated worker phases")
+            assert_users("vesting", [SURVIVOR])
+            summary(admin_recovery_worker="passed in disposable isolated candidate")
+            exercise_cutover(scratch, bundle, fixture_identity, stamp, independent.read_bytes())
             summary(backup_run=stamp, storage=mode, restore="passed", removed_restored_accounts=1,
-                    secret_archive="verified; KEK recovered from encrypted archive")
+                    secret_archive="verified; KEK recovered from encrypted archive",
+                    lost_host_ledger="missing ledger refused; independent fictional copy verified")
+            if mode == "r2":
+                publish_fixture(repo, scratch, credentials, fixture_recipient, fixture_bucket)
         finally:
             try:
                 store.cleanup()

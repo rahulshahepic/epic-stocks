@@ -33,7 +33,7 @@ from scaffold.oauth.settings import mcp_enabled
 from scaffold.errors import PublicValidationError
 from scaffold.rate_limit import check_rate_shared
 from . import admin_tools, admin_operations, comp_tools, equity_tools, import_tools, read_tools, ui_tools, retirement_tools, test_account_tools  # noqa: F401
-from . import compensation_calculator, staging_review_tools  # noqa: F401
+from . import compensation_calculator, staging_review_tools, recovery_ui  # noqa: F401
 from . import admin_groups  # noqa: F401  (after all original registrations)
 from .import_guide import CASH_BONUS_NOTICE
 from .ui_tools import RESOURCE_URIS, resource_contents, resource_descriptor
@@ -284,7 +284,8 @@ def _dispatch(method: str, params: dict, request_id: Any, ctx: ToolContext, *, a
 
     if method == "resources/list":
         if admin:
-            return _result(request_id, {"resources": []})
+            resources = [recovery_ui.descriptor()] if mcp_enabled() and recovery_ui.allowed(connector) else []
+            return _result(request_id, {"resources": resources})
         resources = []
         if "equity:read" in connector.scopes:
             resources.append(resource_descriptor())
@@ -300,6 +301,8 @@ def _dispatch(method: str, params: dict, request_id: Any, ctx: ToolContext, *, a
 
     if method == "resources/read":
         if admin:
+            if mcp_enabled() and recovery_ui.allowed(connector) and params.get("uri") == recovery_ui.URI:
+                return _result(request_id, {"contents": [recovery_ui.contents()]})
             return _error(request_id, INVALID_PARAMS, "Unknown resource")
         uri = params.get("uri")
         if not isinstance(uri, str):

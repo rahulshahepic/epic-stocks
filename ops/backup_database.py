@@ -26,7 +26,8 @@ from pathlib import Path
 from urllib.parse import quote, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "backend"))
-from services.backup_protocol import CONFIG_DIR, EMPTY_SETTINGS, destination_id, read_json, revision, validate_settings
+from services.backup_protocol import (CONFIG_DIR, EMPTY_SETTINGS, INVENTORY_LIMIT, destination_id,
+                                      read_json, revision, run_timestamp, validate_settings)
 
 STATUS_FILE = Path("/var/lib/epic-stocks-backup/status.json")
 STAMP_FORMAT = "%Y%m%dT%H%M%SZ"
@@ -94,6 +95,7 @@ class Store:
             resp = conn.getresponse()
             data = resp.read() if method != "GET" or resp.status >= 300 else resp
             if resp.status >= 300:
+                conn.close()
                 code = re.search(rb"<Code>([A-Za-z]{1,64})</Code>", data or b"")
                 raise BackupError(f"{method} failed: HTTP {resp.status}" + (f" {code.group(1).decode()}" if code else ""))
             return resp, data, conn
@@ -139,11 +141,15 @@ class Store:
         _, _, conn = self._request("DELETE", key)
         conn.close()
 
-    def download(self, key, dest):
+    def download(self, key, dest, *, max_bytes=None):
         _, resp, conn = self._request("GET", key)
         try:
             with dest.open("wb") as out:
+                total = 0
                 while chunk := resp.read(CHUNK):
+                    total += len(chunk)
+                    if max_bytes is not None and total > max_bytes:
+                        raise BackupError("Backup download exceeds the recovery size limit")
                     out.write(chunk)
         finally:
             conn.close()
@@ -257,6 +263,24 @@ def sha256_file(path):
     return digest.hexdigest()
 
 
+def complete_runs(store, environment):
+    """List exact run IDs with all three expected objects, not mere manifests.
+
+    Object presence is a catalogue, not proof of successful decryption or restore.
+    Ignore unrelated prefixes and malformed calendar dates.
+    """
+    if environment not in ("staging", "production"):
+        raise BackupError("Invalid backup environment")
+    required = {"manifest.json", "database.dump.age", "secrets.tar.age"}
+    found = {}
+    for key in store.list(f"{environment}/"):
+        parts = key.split("/")
+        if (len(parts) == 3 and parts[0] == environment
+                and run_timestamp(parts[1]) and parts[2] in required):
+            found.setdefault(parts[1], set()).add(parts[2])
+    return sorted((run for run, names in found.items() if names == required), reverse=True)
+
+
 def prune(store, environment, now, retention_days):
     """Delete complete runs past retention (always keeping the newest MIN_KEEP) and stale partial runs."""
     runs = {}
@@ -349,6 +373,17 @@ def run(environment, deploy_path, status_path=STATUS_FILE, env=os.environ, now=N
         with tempfile.TemporaryDirectory(prefix="epic-stocks-backup-") as tmp:
             os.chmod(tmp, 0o700)
             dump_path = Path(tmp) / "database.dump.age"
+            ledger = None
+            if env.get("RECOVERY_LEDGER_EPOCH") and settings is not None:
+                from recovery_ledger import Ledger
+                coverage = subprocess.run(
+                    ["docker", "compose", "--project-directory", str(deploy_path),
+                     "exec", "-T", "app", "printenv", "RECOVERY_LEDGER_EPOCH"],
+                    capture_output=True, check=False, timeout=15,
+                )
+                if coverage.returncode == 0 and coverage.stdout.decode().strip() == env["RECOVERY_LEDGER_EPOCH"]:
+                    ledger = Ledger.configured(environment, {**env,
+                        "BACKUP_R2_ACCOUNT_ID": settings["account_id"], "BACKUP_BUCKET": settings["bucket"]})
             plain_size = encrypted_dump(cmd or dump_command(deploy_path), cfg["recipient"], dump_path)
             dump_hash = sha256_file(dump_path)
             encrypted_size = dump_path.stat().st_size
@@ -360,8 +395,11 @@ def run(environment, deploy_path, status_path=STATUS_FILE, env=os.environ, now=N
                         "database_encrypted_sha256": dump_hash,
                         "secrets_encrypted_sha256": hashlib.sha256(secrets_blob).hexdigest(),
                         "secret_files": secret_names, "kek_included": RECOVERY_KEY_FILE in secret_names}
-            store.put_bytes(f"{prefix}/manifest.json", json.dumps(manifest, indent=2).encode())
-    except (BackupError, OSError, ValueError, ET.ParseError) as exc:
+            manifest_bytes = json.dumps(manifest, indent=2).encode()
+            if ledger is not None:
+                ledger.anchor(stamp, destination_id(settings), manifest_bytes)
+            store.put_bytes(f"{prefix}/manifest.json", manifest_bytes)
+    except (BackupError, OSError, ValueError, ET.ParseError, subprocess.SubprocessError) as exc:
         write_status(status_path, **context, last_attempt_utc=attempt, duration_seconds=round(time.monotonic() - started, 3),
                      last_result="failed", error=str(exc)[:120] if isinstance(exc, BackupError) else type(exc).__name__)
         raise
@@ -371,11 +409,22 @@ def run(environment, deploy_path, status_path=STATUS_FILE, env=os.environ, now=N
     except (BackupError, OSError, ValueError, ET.ParseError) as exc:
         prune_error = str(exc)[:120] if isinstance(exc, BackupError) else type(exc).__name__
         print(f"Backup uploaded; retention cleanup failed: {prune_error}", file=sys.stderr)
+    # Read back the retained inventory after cleanup. Failure must not make a
+    # successful upload appear failed, or publish a stale or incomplete list.
+    inventory = None
+    if settings is not None and not prune_error:
+        try:
+            retained = complete_runs(store, environment)
+            if stamp in retained:
+                inventory = {"observed_at_utc": now.isoformat(), "destination_id": destination_id(settings),
+                             "runs": retained[:INVENTORY_LIMIT], "truncated": len(retained) > INVENTORY_LIMIT}
+        except (BackupError, OSError, ValueError, ET.ParseError, http.client.HTTPException):
+            pass
     duration = round(time.monotonic() - started, 3)
     write_status(status_path, **context, last_attempt_utc=attempt, last_result="success", last_success_utc=attempt,
                  last_run=stamp, last_success_run=stamp, error=None, database_plaintext_bytes=plain_size,
                  database_encrypted_bytes=encrypted_size, pruned_runs=deleted, prune_error=prune_error,
-                 oldest_retained_utc=oldest,
+                 oldest_retained_utc=oldest, inventory=inventory,
                  secrets_encrypted_bytes=len(secrets_blob), duration_seconds=duration, last_success_duration_seconds=duration,
                  backup_destination_id=destination_id(settings) if settings else None)
     print(f"Uploaded {prefix} ({plain_size} database bytes); "
@@ -396,6 +445,8 @@ def _commit(deploy_path):
 
 def fetch(store, environment, stamp, dest):
     """Publish the whole verified run in one same-filesystem rename."""
+    if environment not in ("staging", "production") or not run_timestamp(stamp):
+        raise BackupError("Invalid backup environment or run")
     if dest.is_symlink() or (dest.exists() and (not dest.is_dir() or any(dest.iterdir()))):
         raise BackupError("Choose a new or empty restore directory with --dest")
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -406,7 +457,7 @@ def fetch(store, environment, stamp, dest):
         path = bundle / "manifest.json"
         store.download(f"{prefix}/manifest.json", path)
         try:
-            manifest = json.loads(path.read_text(encoding="utf-8"))
+            manifest = read_json(path)
             created = datetime.fromisoformat(manifest["created_at_utc"])
         except (ValueError, KeyError, TypeError) as exc:
             raise BackupError("Invalid backup manifest") from exc
@@ -446,8 +497,7 @@ def main(argv=None):
         if cfg is None:
             raise BackupError("Set BACKUP_R2_ACCOUNT_ID, BACKUP_BUCKET, BACKUP_ACCESS_KEY_ID and BACKUP_SECRET_ACCESS_KEY")
         store = Store(cfg["endpoint"], cfg["bucket"], cfg["access_key"], cfg["secret_key"])
-        keys = store.list(f"{args.environment}/")
-        complete = sorted({k.split("/")[1] for k in keys if k.endswith("/manifest.json")}, reverse=True)
+        complete = complete_runs(store, args.environment)
         if args.command == "list":
             print("\n".join(complete) or "No complete backups.")
             return 0

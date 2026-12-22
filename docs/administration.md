@@ -142,7 +142,17 @@ Admin → **Backups** shows the last attempt and successful upload, backup age, 
 
 **Configure backups** edits the Cloudflare account ID, bucket, public `age1…` encryption key, retention and enabled state without redeploying. **Back up now** requests a host run; it does not claim the backup completed. R2 access credentials stay in the environment's `BACKUP_ACCESS_KEY_ID` and `BACKUP_SECRET_ACCESS_KEY` GitHub secrets and are deployed to the host, never into the app. The private decryption key stays in your password manager. New encrypted archives include the KEK, so that identity plus the R2 backup can recover all encrypted financial records; older archives require the original environment KEK separately. Deployment remains safe with none of these configured.
 
-Upload success and restore testing are separate. After following the [test-restore procedure](../OPERATIONS.md#test-restore-in-a-codespace-phone-friendly), explicitly confirm the restored run in Admin. This is an admin-recorded test, not an automatic restore check; changing destination or encryption key invalidates the displayed confirmation.
+Upload success and restore testing are separate. **Automated test restore** in Admin (or the `admin_show_recovery` card with the `admin:operate` scope) selects an exact retained run and reports the host worker's progress. Enter only the offline AGE-SECRET-KEY line in the masked recovery form, never in a chat message. The form seals it against the host's short-lived public key, tied to the environment, destination and run, and clears the input. The worker uses an isolated disposable PostgreSQL candidate with no live database access; success means the candidate opened its recovered application keys and checked stored encrypted grant fields. A failure, missing worker, or expired request is not a successful restore. The candidate has a bounded scratch database and may refuse a large backup. A test does not replace the live service, authorize cutover, or prove deletion-ledger completeness.
+
+**Prepare recovery** restores and verifies the same candidate and checks the independent deletion ledger. The screen or card displays a candidate ID. Rahul enters it into **Recover backup** in GitHub Actions within 30 minutes, choosing `staging` or `main` for the corresponding environment and the `recover` operation. GitHub's production environment still requires Rahul's approval. Recovery signs everyone out. A successful cutover retains the database that was live immediately beforehand for salvage; it is deleted only by a later, separately owner-confirmed `cleanup` operation with the same candidate ID. See [recovery setup and acceptance](backup-recovery-acceptance.md).
+
+![Fictional Admin MCP recovery candidate awaiting owner approval on a phone](../screenshots/admin-recovery-card-mobile.png)
+
+To verify the deployed staging Admin MCP card, select **Fictional test backup** and choose **Test restore**. The hosted staging drill publishes this backup from its own disposable database. Use the offline identity matching the staging public recipient in the masked field and wait for **Isolated restore verified · Fictional test backup**. The fictional backup is only available for tests on staging. [Fixture setup and verification](backup-recovery-acceptance.md#fictional-backup-for-deployed-staging-tests).
+
+![Staging Admin MCP card with a fictional backup selected for Test restore](../screenshots/admin-recovery-fixture-mobile.png)
+
+After following the [test-restore procedure](../OPERATIONS.md#test-restore-in-a-codespace-phone-friendly), explicitly confirm the restored run in Admin. This is an admin-recorded test, not an automatic restore check; changing destination or encryption key invalidates the displayed confirmation.
 
 Deleting an account also writes a deletion tombstone — a hash of the account's sign-in subject only (email is mutable and deliberately not recorded) — to `deleted-accounts.json` in the same host handoff directory, outside the database backup set. The restore procedure re-applies the tombstones (`python -m tombstone_reapply`, also run at app startup) so a restored backup cannot reactivate an account its owner deleted. When recording a deletion, the app keeps at least the newest seven markers and all markers within the configured retention period. It also keeps markers dating back to the oldest complete backup the host retained. A missed schedule can leave a much older backup among the seven newest runs.
 
@@ -225,6 +235,7 @@ Call `admin_read_errors` with those arguments. For a legacy tool name in the det
 | `admin_grant_fictional_access` | `admin:operate` | `grant_reviewer_access`, `grant_test_user_access` |
 | `admin_operate_fictional_account` | `admin:operate` | `manage_reviewer`, `manage_test_user` |
 | `admin_manage_backups` | `admin:operate` | `set_backup_settings`, `run_backup`, `record_backup_restore_test` |
+| `admin_read_operator_status` | `admin:operate` | `get_backups`, `get_site_switches`, `get_rotation_status`, `get_client_ip` |
 | `admin_read_site_statistics` | `admin:operate` | `get_overview_stats`, `get_db_tables`, `get_tips_report`, `get_trial_funnel` |
 | `admin_read_accounts` | `admin:operate` | `list_users`, `get_user_details`, `email_lookup`, `list_blocked_emails` |
 | `admin_purge_triage_records` | `admin:operate` | `clear_errors`, `delete_report` |

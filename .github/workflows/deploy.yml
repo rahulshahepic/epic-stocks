@@ -125,6 +125,11 @@ jobs:
               exit 1
             fi
 
+            if [ -e /var/lib/epic-stocks-recovery/cutover ]; then
+              echo "::error::Resolve the active recovery before deploying."
+              exit 1
+            fi
+
             # The production approval belongs to this workflow run's commit.
             deploy_sha='${{ github.sha }}'
             git fetch origin "refs/heads/${{ github.ref_name }}"
@@ -138,7 +143,7 @@ jobs:
 
             # ── Server-side secrets (generated once, persisted on disk) ──────
             # All secrets live in .secrets/.  None are stored in GitHub.
-            # Backed up nightly (except the KEK) by ops/backup_database.py; see OPERATIONS.md §6.
+            # Backed up nightly in the encrypted archive by ops/backup_database.py; see OPERATIONS.md §6.
             SECRETS_DIR=${{ vars.DEPLOY_PATH }}/.secrets
             mkdir -p "$SECRETS_DIR" && chmod 700 "$SECRETS_DIR"
 
@@ -175,20 +180,35 @@ jobs:
             VAPID_PRIVATE=$(seed_or_migrate_vapid vapid_private_key VAPID_PRIVATE_KEY)
             VAPID_PUBLIC=$(seed_or_migrate_vapid vapid_public_key VAPID_PUBLIC_KEY)
 
-            # KEY_ENCRYPTION_KEY (KEK): wraps the operational master key stored in the DB.
-            # Must be identical on every host that shares the same database.
-            # Set this GitHub Secret once (generate with: openssl rand -hex 32).
-            # Never auto-generate on the server — silent per-server generation breaks
-            # multi-server and multi-replica deployments.
-            if [ -z "${{ secrets.KEY_ENCRYPTION_KEY }}" ]; then
-              echo "ERROR: KEY_ENCRYPTION_KEY GitHub Secret is not set." >&2
-              echo "Generate one with: openssl rand -hex 32" >&2
-              echo "Then add it to GitHub → Settings → Secrets → Actions." >&2
+            # Seed the KEK on a new host. An approved recovery updates the
+            # persisted value and subsequent deployments read it verbatim.
+            KEY_ENCRYPTION_KEY=$(cat "$SECRETS_DIR/key_encryption_key" 2>/dev/null || true)
+            CONFIGURED_KEY_ENCRYPTION_KEY="${{ secrets.KEY_ENCRYPTION_KEY }}"
+            if [ -f "$SECRETS_DIR/key_encryption_key" ] && \
+               [ -n "$CONFIGURED_KEY_ENCRYPTION_KEY" ] && \
+               [ "$CONFIGURED_KEY_ENCRYPTION_KEY" != "$KEY_ENCRYPTION_KEY" ]; then
+              echo "::warning::The GitHub KEY_ENCRYPTION_KEY differs from the authoritative persisted host key; the persisted key is being retained."
+            fi
+            if [ ! -f "$SECRETS_DIR/key_encryption_key" ]; then
+              KEY_ENCRYPTION_KEY="$CONFIGURED_KEY_ENCRYPTION_KEY"
+            fi
+            if ! [[ "$KEY_ENCRYPTION_KEY" =~ ^[0-9a-fA-F]{64}$ ]]; then
+              echo "::error::A valid persisted or initial encryption key is required."
               exit 1
             fi
-            KEY_ENCRYPTION_KEY="${{ secrets.KEY_ENCRYPTION_KEY }}"
-            printf '%s' "$KEY_ENCRYPTION_KEY" > "$SECRETS_DIR/key_encryption_key"
-            chmod 600 "$SECRETS_DIR/key_encryption_key"
+            if [ ! -f "$SECRETS_DIR/key_encryption_key" ]; then
+              (umask 077; printf '%s' "$KEY_ENCRYPTION_KEY" > "$SECRETS_DIR/key_encryption_key")
+            fi
+            RECOVERY_LEDGER_EPOCH='${{ vars.RECOVERY_LEDGER_EPOCH }}'
+            ledger_epoch_file="$SECRETS_DIR/recovery_ledger_epoch"
+            if [ -e "$ledger_epoch_file" ] && [ "$(cat "$ledger_epoch_file")" != "$RECOVERY_LEDGER_EPOCH" ]; then
+              echo "::error::An enrolled recovery ledger epoch cannot be changed by a deploy."
+              exit 1
+            fi
+            if [ -n "$RECOVERY_LEDGER_EPOCH" ]; then
+              [[ "$RECOVERY_LEDGER_EPOCH" =~ ^[0-9a-f]{32}$ ]]
+              (umask 077; printf '%s' "$RECOVERY_LEDGER_EPOCH" > "$ledger_epoch_file")
+            fi
 
             # LEGACY_MASTER_KEY: one-time migration aid.  On first boot after this deploy
             # the app stores the existing master key encrypted by KEY_ENCRYPTION_KEY in the
@@ -245,6 +265,7 @@ jobs:
             CACHE_INVALIDATE_SECRET=${CACHE_INVALIDATE_SECRET}
             ACME_EMAIL=${{ vars.ACME_EMAIL }}
             COMMIT_SHA=${{ github.sha }}
+            RECOVERY_LEDGER_EPOCH=${RECOVERY_LEDGER_EPOCH}
             RUN_MIGRATIONS_ON_STARTUP=0
             DB_POOL_SIZE=${{ vars.DB_POOL_SIZE || '10' }}
             DB_MAX_OVERFLOW=${{ vars.DB_MAX_OVERFLOW || '20' }}
@@ -310,6 +331,11 @@ jobs:
                  BACKUP_SECRET_ACCESS_KEY='${{ secrets.BACKUP_SECRET_ACCESS_KEY }}' \
                  BACKUP_AGE_RECIPIENT='${{ vars.BACKUP_AGE_RECIPIENT }}' \
                  BACKUP_RETENTION_DAYS='${{ vars.BACKUP_RETENTION_DAYS }}' \
+                 RECOVERY_LEDGER_EPOCH="$RECOVERY_LEDGER_EPOCH" \
+                 RECOVERY_LEDGER_ACCOUNT_ID='${{ vars.RECOVERY_LEDGER_ACCOUNT_ID }}' \
+                 RECOVERY_LEDGER_BUCKET='${{ vars.RECOVERY_LEDGER_BUCKET }}' \
+                 RECOVERY_LEDGER_ACCESS_KEY_ID='${{ secrets.RECOVERY_LEDGER_ACCESS_KEY_ID }}' \
+                 RECOVERY_LEDGER_SECRET_ACCESS_KEY='${{ secrets.RECOVERY_LEDGER_SECRET_ACCESS_KEY }}' \
                  bash ops/install_backup.sh "$(sed -n 's/^APP_ENV=//p' .env)" "${{ vars.DEPLOY_PATH }}"; then
               echo "::warning::Off-site backup setup failed; deployment will continue. Check backup state in Admin diagnostics."
             fi

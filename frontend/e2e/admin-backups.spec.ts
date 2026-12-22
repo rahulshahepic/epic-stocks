@@ -28,7 +28,7 @@ test('Admin can configure backups on a phone and sees cleanup and restore status
   await expect(panel.getByLabel('Public encryption key')).toHaveValue(backupStatus.settings.recipient)
   await expect(panel.locator('input[type=password]')).toHaveCount(0)
   await panel.evaluate(element => { element.id = 'admin-backup-panel' })
-  const audit = await new AxeBuilder({ page }).include('#admin-backup-panel').withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()
+  const audit = await new AxeBuilder({ page }).include('#admin-backup-panel').withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
   expect(audit.violations).toEqual([])
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
   await panel.getByRole('button', { name: 'Save backup settings' }).click()
@@ -118,4 +118,136 @@ test('recording a test restore requires the exact confirmation and reads back', 
   await expect(panel.getByText(/Successful test restore recorded by an admin on/)).toBeVisible()
   await expect(panel.getByText('Test restore recorded as an admin confirmation.')).toBeVisible()
   expect(recorded).toEqual({ run_id: '20261114T031700Z', confirmed: true })
+})
+
+test('retained backup selection requires confirmation for the new exact run', async ({ page }) => {
+  const older = '20261113T031700Z'
+  const latest = '20261114T031700Z'
+  const status = { ...backupStatus, restore_inventory: {
+    observed_at_utc: '2026-11-14T12:00:00Z', destination_id: 'a'.repeat(64),
+    runs: [latest, older], truncated: false,
+  } }
+  let recorded: unknown = null
+  await page.route('**/api/admin/backups**', async route => {
+    if (route.request().method() === 'POST') {
+      recorded = route.request().postDataJSON()
+      return route.fulfill({ json: { ...status, restore_test: {
+        run_id: older, tested_at_utc: '2026-11-15T10:00:00Z', source: 'admin_recorded',
+      } } })
+    }
+    return route.fulfill({ json: status })
+  })
+  const panel = await openBackups(page)
+  await panel.getByText('Record a successful test restore').click()
+  const record = panel.getByRole('button', { name: 'Record test restore' })
+  await panel.getByRole('checkbox', { name: new RegExp(latest) }).check()
+  await expect(record).toBeEnabled()
+  await panel.getByLabel('Backup run (staging, UTC)').selectOption(older)
+  await expect(record).toBeDisabled()
+  await panel.getByRole('checkbox', { name: new RegExp(older) }).check()
+  await panel.evaluate(element => { element.id = 'admin-backup-panel' })
+  const audit = await new AxeBuilder({ page }).include('#admin-backup-panel')
+    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
+  expect(audit.violations).toEqual([])
+  await expect(page.getByLabel('Backup run (staging, UTC)')).toHaveValue(older)
+  await record.click()
+  await expect(panel.getByText(/Successful test restore recorded by an admin on/)).toBeVisible()
+  expect(recorded).toEqual({ run_id: older, confirmed: true })
+})
+
+test('automated test restore seals a fictional identity and waits for host verification', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'dark' })
+  const { generateKeyPairSync } = await import('node:crypto')
+  const keys = generateKeyPairSync('rsa', { modulusLength: 2048 })
+  const run = '20261114T031700Z'
+  const challenge = 'b'.repeat(32)
+  const destination = 'a'.repeat(64)
+  const identity = 'AGE-SECRET-KEY-1' + 'A'.repeat(58)
+  let job: unknown = null
+  let submitted = false
+  let recoveryUnavailable = false
+  await page.route('**/api/admin/backups**', async route => {
+    const path = new URL(route.request().url()).pathname
+    if (path.endsWith('/recovery/status')) {
+      if (recoveryUnavailable) return route.fulfill({ status: 503, json: { detail: 'fixture unavailable' } })
+      return route.fulfill({ json: {
+        environment: 'staging', controls_available: true,
+        inventory: { observed_at_utc: new Date().toISOString(), destination_id: destination, runs: [run], truncated: false },
+        worker: { environment: 'staging', collected_at: new Date().toISOString(), job,
+          recover_available: true,
+          challenge: { id: challenge, public_key: keys.publicKey.export({ type: 'spki', format: 'der' }).toString('base64'),
+            expires_at: new Date(Date.now() + 600000).toISOString() } },
+      } })
+    }
+    if (path.endsWith('/recovery/test')) {
+      const body = route.request().postDataJSON()
+      expect(JSON.stringify(body)).not.toContain(identity)
+      expect(body).toMatchObject({ environment: 'staging', destination_id: destination, run_id: run, challenge_id: challenge })
+      expect(body.sealed_identity).toHaveLength(344)
+      submitted = true
+      return route.fulfill({ json: { queued: true, job_id: challenge, run_id: run } })
+    }
+    return route.fulfill({ json: backupStatus })
+  })
+  const panel = await openBackups(page)
+  await panel.getByRole('button', { name: 'Open recovery test' }).click()
+  const key = panel.getByLabel('Offline decryption identity')
+  await expect(key).toBeEditable()
+  await panel.evaluate(element => { element.id = 'admin-backup-panel' })
+  const audit = await new AxeBuilder({ page }).include('#admin-backup-panel')
+    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
+  expect(audit.violations).toEqual([])
+  const refresh = panel.getByRole('button', { name: 'Refresh recovery status' })
+  await refresh.focus()
+  await page.keyboard.press('Tab')
+  await expect(panel.getByRole('button', { name: 'Close' })).toBeFocused()
+  await page.keyboard.press('Tab')
+  await expect(panel.getByLabel('Exact backup run (UTC)')).toBeFocused()
+  await page.keyboard.press('Tab')
+  await expect(key).toBeFocused()
+  await page.keyboard.press('Tab')
+  await expect(panel.getByRole('button', { name: 'Test restore', exact: true })).toBeFocused()
+  await page.keyboard.press('Tab')
+  await expect(panel.getByRole('button', { name: 'Prepare recovery' })).toBeFocused()
+  await key.fill(identity)
+  await key.press('Enter')
+  await expect(panel.getByText(/Test request queued/)).toBeVisible()
+  expect(submitted).toBe(true)
+  await expect(key).toHaveValue('')
+  await expect(panel.getByText('Isolated restore verified')).toHaveCount(0)
+  job = { id: challenge, run_id: run, destination_id: destination, state: 'succeeded', error: null, updated_at: new Date().toISOString() }
+  await refresh.click()
+  await expect(panel.getByText('Isolated restore verified')).toBeVisible()
+  await expect(panel.getByRole('status').filter({ hasText: 'Isolated restore verified' })).toBeVisible()
+  expect((await new AxeBuilder({ page }).include('#admin-backup-panel')
+    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()).violations).toEqual([])
+
+  job = { id: challenge, run_id: run, destination_id: destination, source: 'fixture',
+    state: 'succeeded', error: null, updated_at: new Date().toISOString() }
+  await refresh.click()
+  await expect(panel.getByRole('status').filter({ hasText: 'Isolated restore verified' }))
+    .toContainText('Fictional test backup')
+  expect((await new AxeBuilder({ page }).include('#admin-backup-panel')
+    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()).violations).toEqual([])
+
+  job = { id: challenge, run_id: run, destination_id: destination, state: 'awaiting_approval', error: null,
+    updated_at: new Date().toISOString() }
+  await refresh.click()
+  await expect(panel.getByRole('status').filter({ hasText: 'awaiting owner approval' })).toBeVisible()
+  await expect(panel.getByText(/Run Recover backup in GitHub Actions/)).toBeVisible()
+  expect((await new AxeBuilder({ page }).include('#admin-backup-panel')
+    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()).violations).toEqual([])
+
+  job = { id: challenge, run_id: run, destination_id: destination, state: 'failed', error: 'candidate_failed',
+    updated_at: new Date().toISOString() }
+  await refresh.click()
+  await expect(panel.getByRole('status').filter({ hasText: 'Recovery request failed' })).toBeVisible()
+  await expect(panel.getByText(/could not be opened or verified/)).toBeVisible()
+  expect((await new AxeBuilder({ page }).include('#admin-backup-panel')
+    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()).violations).toEqual([])
+
+  recoveryUnavailable = true
+  await refresh.click()
+  await expect(panel.getByRole('alert').filter({ hasText: 'Recovery status is unavailable' }))
+    .toContainText('Recovery status is unavailable')
 })

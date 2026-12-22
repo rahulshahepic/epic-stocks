@@ -189,6 +189,22 @@ def test_unverified_inventory_keeps_markers(host_settings, fault):
     assert _pruning_window(now) is None
 
 
+@pytest.mark.parametrize("value, expected", [(True, True), (False, False), ("true", None), (None, None)])
+def test_admin_backup_anchor_status_is_bounded_and_current_destination(client, host_settings, value, expected):
+    admin_login(client)
+    directory, snapshot = host_settings
+    settings = {"version": 1, "environment": "staging", **SETTINGS}
+    backup_admin.write_json(directory / "settings.json", settings)
+    observed(snapshot, last_success_ledger_anchored=value)
+    result = client.get("/api/admin/backups").json()
+    assert result["backup"]["last_success_run"] == RUN
+    assert result["backup"]["last_success_ledger_anchored"] is expected
+    observed(snapshot, last_success_ledger_anchored=True, last_success_run=None)
+    assert client.get("/api/admin/backups").json()["backup"]["last_success_ledger_anchored"] is None
+    observed(snapshot, last_success_ledger_anchored=True, backup_destination_id="f" * 64)
+    assert client.get("/api/admin/backups").json()["backup"]["last_success_ledger_anchored"] is None
+
+
 def test_admin_mcp_and_http_report_same_retained_archive(client, host_settings):
     from tests.test_mcp_admin import _admin_session
     from scaffold.oauth.scopes import ADMIN_READ, ADMIN_OPERATE

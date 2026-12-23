@@ -62,13 +62,22 @@ On December 22, the staging User MCP used the isolated `established` scenario, f
 
 The save changed the fictional annual spending setting from 65 to 66, then a second preview and confirmation restored 65. A fresh read verified the restoration on the same fixture. Browser sign-in and page rendering still need their own timings.
 
+A second read-only sample at approximately 7:08 p.m. Central used the same scenario, fixture generation and staging build (`414edbc2df7acb6dd5ef66bf8640c6d1326caad0`). Within each operation the calls ran sequentially, with the two series running concurrently. The p95 is the 23rd of 24 sorted observations. The measurements include connector and transport overhead.
+
+| Operation | Successful samples | Median | p95 |
+| --- | ---: | ---: | ---: |
+| Dashboard read | 24/24 | 820 ms | 1,480 ms |
+| Retirement simulation, 10,000 paths, seed 1136 | 24/24 | 2,625 ms | 3,372 ms |
+
+The staging pairing page required a separate signed-out browser because the available profile already had a staging session. Browser timings still require an isolated profile.
+
 The production rollback tag `deployed/production/51044768548` resolves to `ae00b0a52d184db47d0857fce11f1b8d26fc970b`. GitHub Actions showed the production deploy job in the next run waiting while its staging evidence job had passed. The current environment gate and rollback tags are recorded above.
 
 ## Remaining milestone 1 measurements
 
 - Map the billed server plans to staging and production. Verify volume sizes, disk utilization, network traffic, PostgreSQL extensions, other Caddy sites and which resources each VPS owns. Prefer provider dashboards or existing read-only diagnostics.
 - Finish verifying the deployment identities and staging environment-scoped secret names using authorized access. The private DNS rollback record includes the staging backup reference.
-- Extend the fictional staging baseline with browser sign-in and render timings, a larger connector sample and repeated save/read-back timings. Run the same browser and connector workloads from the same client against Railway staging. Restore the fixture and verify it.
+- Extend the fictional staging baseline with browser sign-in and render timings and repeated save/read-back timings. Run the same browser and connector workloads from the same client against Railway staging. Restore the fixture and verify it.
 - Verify where operational alerts are delivered. Resolve the production backup status. Verify a current, ledger-anchored backup before any production cutover.
 - For the first Railway rehearsal, start with these proposed thresholds: staging dashboard, save and fixed simulation p95 at most 20% over Hetzner; zero lost acknowledged saves or duplicate job deliveries in the rehearsal; a ledger-anchored backup no more than 26 hours old and a fresh migration backup before production cutover; and write pause of at most five minutes in a timed staging cutover rehearsal. Revisit timing and the acceptable user-visible error rate after measuring the baseline.
 

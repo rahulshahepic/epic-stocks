@@ -1,0 +1,88 @@
+name: Check staging Railway Google sign-in inputs
+on:
+  push:
+    branches: [staging]
+    paths: [.github/workflows/railway-staging-oidc-preflight.yml]
+permissions: {}
+
+jobs:
+  preflight:
+    if: github.repository == 'rahulshahepic/epic-stocks' && github.ref == 'refs/heads/staging'
+    environment: staging
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Validate the Google configuration and Railway token scope
+        env:
+          RAILWAY_PROJECT_TOKEN: ${{ secrets.RAILWAY_STAGING_TRANSFER_TOKEN }}
+          OIDC_PROVIDERS: ${{ secrets.OIDC_PROVIDERS }}
+        run: |
+          node --input-type=module <<'JS'
+          const projectId = '75826cc1-c4ec-48d6-823a-328195cdd422';
+          const environmentId = '63ab966c-ebbd-4d19-b695-c76642c7059b';
+          const clientId = '113544699348-l61u50geehdg6ln85gd4cuja99qsn8gh.apps.googleusercontent.com';
+          const { RAILWAY_PROJECT_TOKEN, OIDC_PROVIDERS } = process.env;
+
+          async function check() {
+            if (!RAILWAY_PROJECT_TOKEN) return 'Missing Railway project token.';
+            if (!OIDC_PROVIDERS) return 'Missing Google sign-in configuration.';
+
+            let providers;
+            try {
+              providers = JSON.parse(OIDC_PROVIDERS);
+            } catch {
+              return 'Google sign-in configuration is not valid JSON.';
+            }
+            if (!Array.isArray(providers)) return 'Sign-in configuration is not a provider array.';
+            const google = providers.filter(provider => provider?.name === 'google');
+            if (!google.length) return 'Google provider is missing.';
+            const matching = google.filter(provider => provider.client_id === clientId);
+            if (!matching.length) return 'Google client ID does not match the expected staging client.';
+            if (!matching.some(provider => typeof provider.client_secret === 'string' &&
+                                           provider.client_secret.trim())) {
+              return 'The matching Google provider has no client secret.';
+            }
+
+            let response;
+            try {
+              response = await fetch('https://backboard.railway.com/graphql/v2', {
+                method: 'POST',
+                redirect: 'error',
+                headers: {
+                  'Content-Type': 'application/json',
+                  'Project-Access-Token': RAILWAY_PROJECT_TOKEN,
+                },
+                body: JSON.stringify({ query: 'query { projectToken { projectId environmentId } }' }),
+                signal: AbortSignal.timeout(15000),
+              });
+            } catch {
+              return 'Railway token lookup could not reach the API.';
+            }
+            if (response.status === 401 || response.status === 403) {
+              return 'Railway denied the token lookup at the HTTP layer.';
+            }
+            if (!response.ok) return 'Railway token lookup returned an HTTP error.';
+
+            let result;
+            try {
+              result = await response.json();
+            } catch {
+              return 'Railway token lookup returned invalid JSON.';
+            }
+            if (result?.errors?.length) return 'Railway rejected the GraphQL token lookup.';
+            const scope = result?.data?.projectToken;
+            if (!scope) return 'Railway token lookup returned no scope.';
+            if (scope.projectId !== projectId || scope.environmentId !== environmentId) {
+              return 'Railway project token is scoped to a different project or environment.';
+            }
+            return null;
+          }
+
+          const failure = await check().catch(() => 'Unexpected staging preflight error.');
+          if (failure) {
+            console.error(failure);
+            process.exitCode = 1;
+          } else {
+            console.log('Google configuration and Railway staging token scope passed.');
+          }
+          JS

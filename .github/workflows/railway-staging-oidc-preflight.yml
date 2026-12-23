@@ -25,6 +25,11 @@ jobs:
 
           async function check() {
             if (!RAILWAY_PROJECT_TOKEN) return 'Missing Railway project token.';
+            const railwayToken = RAILWAY_PROJECT_TOKEN.trim();
+            if (!railwayToken) return 'Missing Railway project token.';
+            if (!/^[\x21-\x7e]+$/.test(railwayToken)) {
+              return 'Railway project token contains unsupported characters.';
+            }
             if (!OIDC_PROVIDERS) return 'Missing Google sign-in configuration.';
 
             let providers;
@@ -50,7 +55,7 @@ jobs:
                 redirect: 'error',
                 headers: {
                   'Content-Type': 'application/json',
-                  'Project-Access-Token': RAILWAY_PROJECT_TOKEN,
+                  'Project-Access-Token': railwayToken,
                 },
                 body: JSON.stringify({ query: 'query { projectToken { projectId environmentId } }' }),
                 signal: AbortSignal.timeout(15000),

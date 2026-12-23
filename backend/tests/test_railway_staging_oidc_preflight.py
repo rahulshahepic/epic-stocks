@@ -84,6 +84,11 @@ class RailwayStagingOidcPreflightTests(unittest.TestCase):
         cases = [
             ("success", PROVIDERS, TOKEN, 1, "Google configuration and Railway staging token scope passed."),
             ("success", PROVIDERS, "", 0, "Missing Railway project token."),
+            ("success", PROVIDERS, "   ", 0, "Missing Railway project token."),
+            ("success", PROVIDERS, TOKEN + "\ninside", 0,
+             "Railway project token contains unsupported characters."),
+            ("success", PROVIDERS, TOKEN + "\N{RIGHT SINGLE QUOTATION MARK}", 0,
+             "Railway project token contains unsupported characters."),
             ("success", "", TOKEN, 0, "Missing Google sign-in configuration."),
             ("success", "{", TOKEN, 0, "Google sign-in configuration is not valid JSON."),
             ("success", "null", TOKEN, 0, "Sign-in configuration is not a provider array."),

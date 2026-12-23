@@ -13,6 +13,7 @@ ENVIRONMENT_ID = "63ab966c-ebbd-4d19-b695-c76642c7059b"
 SERVICE_ID = "636871ae-f36d-48b4-8475-fcc1f498a227"
 CLIENT_ID = "113544699348-l61u50geehdg6ln85gd4cuja99qsn8gh.apps.googleusercontent.com"
 SECRET = "synthetic-secret-must-not-appear"
+MISSING = object()
 
 
 def read_workflow():
@@ -62,9 +63,10 @@ process.on('exit', () => console.log('MOCK_CALLS=' + JSON.stringify(calls)));
         os.environ,
         MOCK_SCENARIO=scenario,
         RAILWAY_PROJECT_TOKEN="synthetic-token",
-        OIDC_PROVIDERS=json.dumps(providers),
         SYNTHETIC_SECRET=SECRET,
     )
+    if providers is not MISSING:
+        env["OIDC_PROVIDERS"] = json.dumps(providers)
     result = subprocess.run(
         ["node", "--input-type=module", "-e", mock + script],
         env=env,
@@ -116,7 +118,9 @@ class RailwayStagingOidcWorkflowTests(unittest.TestCase):
         cases = [
             ("wrong-project", None, 1),
             ("wrong-environment", None, 1),
+            ("success", MISSING, 0),
             ("success", [], 0),
+            ("success", "not-an-array", 0),
             ("success", [{"name": "google", "client_id": "wrong", "client_secret": SECRET}], 0),
             ("success", [{"name": "google", "client_id": CLIENT_ID, "client_secret": ""}], 0),
         ]

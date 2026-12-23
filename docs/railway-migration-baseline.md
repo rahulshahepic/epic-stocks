@@ -69,15 +69,25 @@ A second read-only sample at approximately 7:08 p.m. Central used the same scena
 | Dashboard read | 24/24 | 820 ms | 1,480 ms |
 | Retirement simulation, 10,000 paths, seed 1136 | 24/24 | 2,625 ms | 3,372 ms |
 
-The staging pairing page required a separate signed-out browser because the available profile already had a staging session. Browser timings still require an isolated profile.
-
 The production rollback tag `deployed/production/51044768548` resolves to `ae00b0a52d184db47d0857fce11f1b8d26fc970b`. GitHub Actions showed the production deploy job in the next run waiting while its staging evidence job had passed. The current environment gate and rollback tags are recorded above.
+
+## Fictional staging browser timing
+
+On December 22 at approximately 8:13 p.m. Central, staging Admin MCP paired a fresh Chromium 158 profile with fictional review account 5 (established scenario) for #1139 at head `5ae9f7b273883357d23ff05e25c3725f1940866e`. The deployed API build was `414edbc2df7acb6dd5ef66bf8640c6d1326caad0`. The browser used a 375 × 812 mobile viewport with service workers disabled. The first attempt reached the populated dashboard but hit a transport error during save read-back. Its cleanup check verified the original parameters. The table uses the second, complete run.
+
+| Browser operation | Successful samples | Median | Maximum |
+| --- | ---: | ---: | ---: |
+| Paired sign-in to populated dashboard | 1/1 | 1,458 ms | 1,458 ms |
+| Signed-in dashboard reload to populated summary | 8/8 | 830 ms | 866 ms |
+| Retirement spending edit through autosave and a fresh read-back | 8/8 | 767 ms | 925 ms |
+
+Dashboard timing starts at reload and ends when the dated dashboard response succeeds and the populated summary appears. Saves start with a field edit and include the UI debounce and an independent same-origin read. The fixture alternated between its original and temporary fictional values. A fresh read verified the full retirement parameter set matched the original after the run. Repeat the same workload against Railway staging. These are small samples from one runner; use larger samples before enforcing p95 cutover thresholds.
 
 ## Remaining milestone 1 measurements
 
 - Map the billed server plans to staging and production. Verify volume sizes, disk utilization, network traffic, PostgreSQL extensions, other Caddy sites and which resources each VPS owns. Prefer provider dashboards or existing read-only diagnostics.
 - Finish verifying the deployment identities and staging environment-scoped secret names using authorized access. The private DNS rollback record includes the staging backup reference.
-- Extend the fictional staging baseline with browser sign-in and render timings and repeated save/read-back timings. Run the same browser and connector workloads from the same client against Railway staging. Restore the fixture and verify it.
+- Repeat the browser and connector workloads from the same client against Railway staging as part of milestone 2. Use larger samples for the cutover thresholds.
 - Verify where operational alerts are delivered. Resolve the production backup status. Verify a current, ledger-anchored backup before any production cutover.
 - For the first Railway rehearsal, start with these proposed thresholds: staging dashboard, save and fixed simulation p95 at most 20% over Hetzner; zero lost acknowledged saves or duplicate job deliveries in the rehearsal; a ledger-anchored backup no more than 26 hours old and a fresh migration backup before production cutover; and write pause of at most five minutes in a timed staging cutover rehearsal. Revisit timing and the acceptable user-visible error rate after measuring the baseline.
 

@@ -12,13 +12,14 @@ CLIENT_ID = "113544699348-l61u50geehdg6ln85gd4cuja99qsn8gh.apps.googleuserconten
 SECRET = "synthetic-oauth-secret-must-not-appear"
 TOKEN = "synthetic-railway-token-must-not-appear"
 PROVIDERS = json.dumps([{"name": "google", "client_id": CLIENT_ID, "client_secret": SECRET}])
-MOCK = """
+MOCK = r"""
 const scenario = process.env.MOCK_SCENARIO;
+const expectedToken = process.env.RAILWAY_PROJECT_TOKEN.replace(/^[\t\n\r ]+|[\t\n\r ]+$/g, '');
 globalThis.fetch = async (url, options) => {
   console.log('API call');
   if (url !== 'https://backboard.railway.com/graphql/v2' ||
       options.method !== 'POST' || options.redirect !== 'error' ||
-      options.headers['Project-Access-Token'] !== process.env.RAILWAY_PROJECT_TOKEN ||
+      options.headers['Project-Access-Token'] !== expectedToken ||
       options.body.includes(process.env.SYNTHETIC_SECRET) ||
       JSON.parse(options.body).query !== 'query { projectToken { projectId environmentId } }') {
     console.log('Unexpected API request');
@@ -85,9 +86,13 @@ class RailwayStagingOidcPreflightTests(unittest.TestCase):
             ("success", PROVIDERS, TOKEN, 1, "Google configuration and Railway staging token scope passed."),
             ("success", PROVIDERS, "", 0, "Missing Railway project token."),
             ("success", PROVIDERS, "   ", 0, "Missing Railway project token."),
+            ("success", PROVIDERS, TOKEN + "\n", 1,
+             "Google configuration and Railway staging token scope passed."),
             ("success", PROVIDERS, TOKEN + "\ninside", 0,
              "Railway project token contains unsupported characters."),
             ("success", PROVIDERS, TOKEN + "\N{RIGHT SINGLE QUOTATION MARK}", 0,
+             "Railway project token contains unsupported characters."),
+            ("success", PROVIDERS, "\N{ZERO WIDTH NO-BREAK SPACE}" + TOKEN, 0,
              "Railway project token contains unsupported characters."),
             ("success", "", TOKEN, 0, "Missing Google sign-in configuration."),
             ("success", "{", TOKEN, 0, "Google sign-in configuration is not valid JSON."),

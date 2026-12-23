@@ -25,7 +25,7 @@ jobs:
 
           async function check() {
             if (!RAILWAY_PROJECT_TOKEN) return 'Missing Railway project token.';
-            const railwayToken = RAILWAY_PROJECT_TOKEN.trim();
+            const railwayToken = RAILWAY_PROJECT_TOKEN.replace(/^[\t\n\r ]+|[\t\n\r ]+$/g, '');
             if (!railwayToken) return 'Missing Railway project token.';
             if (!/^[\x21-\x7e]+$/.test(railwayToken)) {
               return 'Railway project token contains unsupported characters.';

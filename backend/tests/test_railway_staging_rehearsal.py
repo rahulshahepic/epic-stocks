@@ -2,9 +2,13 @@ import hashlib
 import importlib.util
 import json
 import os
+import runpy
 import subprocess
+import sys
 import unittest
 import uuid
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
@@ -38,6 +42,78 @@ DISPATCH_ENV = {
 
 
 class RailwayStagingRehearsalTests(unittest.TestCase):
+    def run_worker_import(self, inputs, restored, stdout):
+        def run_command(command, **_kwargs):
+            output = restored if command[0] == "psql" else b""
+            return subprocess.CompletedProcess(command, 0, output)
+
+        script = str(ROOT / "ops/railway_staging_rehearsal.py")
+        with (
+            patch.dict(os.environ, inputs, clear=True),
+            patch.object(os, "umask"),
+            patch.object(sys, "argv", [script, "import"]),
+            patch.object(subprocess, "run", side_effect=run_command) as run,
+            patch.object(subprocess, "Popen") as popen,
+            redirect_stdout(stdout),
+        ):
+            popen.return_value.__enter__.return_value.wait.return_value = 0
+            runpy.run_path(script, run_name="__main__")
+        return run
+
+    def test_worker_checks_attested_oauth_records_after_restoring(self):
+        with patch.object(sys, "path", [str(ROOT / "ops"), *sys.path]):
+            import staging_backup_migration as backup
+
+            counts = dict.fromkeys(backup.EXCLUDED_TABLES, 0) | dict.fromkeys(backup.OAUTH_TABLES, 1)
+            tables = sorted(backup.REQUIRED_TABLES | set(backup.EXCLUDED_TABLES))
+            rows = [["public", name, "a" * 64] for name in tables]
+            original = "\n".join(json.dumps(row) for row in [*rows, counts]).encode()
+            candidate = backup.parse_snapshot(original)
+            manifest = {"environment": "staging", "format": 1, "secret_files": list(backup.KEY_FILES),
+                        "staging_migration": {"version": 1, "state": "candidate", "excluded_tables": [],
+                                              "snapshot": candidate}}
+            url = ("https://" + "a" * 32 + ".r2.cloudflarestorage.com/bucket/rehearsal/"
+                   "epic_stocks_rehearsal_12345_1.age?signed")
+            inputs = {
+                "RAILWAY_PROJECT_ID": migration.PROJECT_ID, "RAILWAY_ENVIRONMENT_ID": migration.ENVIRONMENT_ID,
+                "RAILWAY_ENVIRONMENT_NAME": "staging", "RAILWAY_SERVICE_NAME": migration.WORKER_NAME,
+                "RAILWAY_SERVICE_ID": WORKER, "REHEARSAL_WORKER_ID": WORKER,
+                "REHEARSAL_RUN_ID": "12345", "REHEARSAL_RUN_ATTEMPT": "1", "REHEARSAL_OBJECT_URL": url,
+                "REHEARSAL_AGE_IDENTITY": "fictional", "PGHOST": "postgres.railway.internal",
+                "PGPORT": "5432", "PGUSER": "test", "PGPASSWORD": "fictional",
+                "REHEARSAL_BACKUP_MANIFEST": json.dumps(manifest),
+            }
+
+            stdout = StringIO()
+            run = self.run_worker_import(inputs, original, stdout)
+            self.assertEqual(stdout.getvalue(), "Staging R2 backup rehearsal matched: epic_stocks_rehearsal_12345_1.\n")
+            self.assertEqual(run.call_args.args[0][-1], backup.SNAPSHOT_SQL)
+            restore = run.call_args_list[-2].args[0]
+            self.assertIn("--single-transaction", restore)
+            self.assertIn("--dbname=epic_stocks_rehearsal_12345_1", restore)
+
+            changed_rows = [[schema, name, "b" * 64 if name == "oauth_grants" else digest]
+                            for schema, name, digest in rows]
+            changed = "\n".join(json.dumps(row) for row in [*changed_rows, counts]).encode()
+            stdout = StringIO()
+            with self.assertRaisesRegex(SystemExit, "did not match the staging backup"):
+                self.run_worker_import(inputs, changed, stdout)
+            self.assertEqual(stdout.getvalue(), "")
+
+            invalid_inputs = {
+                "production": {"REHEARSAL_BACKUP_MANIFEST": json.dumps({**manifest, "environment": "production"})},
+                "malformed": {"REHEARSAL_BACKUP_MANIFEST": "malformed"},
+                "oversized": {"REHEARSAL_BACKUP_MANIFEST": json.dumps(manifest) + " " * 16384},
+                "ambiguous": {"REHEARSAL_SOURCE_DIGEST": "a" * 64},
+            }
+            for reason, invalid in invalid_inputs.items():
+                with self.subTest(reason=reason), patch.object(
+                    migration, "check", side_effect=AssertionError("Invalid evidence ran a worker command"),
+                ) as check:
+                    with self.assertRaisesRegex(migration.RehearsalError, "Invalid staging backup restore evidence"):
+                        migration.import_snapshot({**inputs, **invalid})
+                    check.assert_not_called()
+
     def test_other_repositories_branches_and_actors_stop_before_ssh(self):
         for key, value in [
             ("GITHUB_REPOSITORY", "somewhere/else"),
@@ -104,18 +180,20 @@ class RailwayStagingRehearsalTests(unittest.TestCase):
             "REHEARSAL_AGE_IDENTITY": "fictional", "PGHOST": "postgres.railway.internal",
             "PGPORT": "5432", "PGUSER": "test", "PGPASSWORD": "fictional",
         }
-        for restored in (b"snapshot", b"different"):
-            with self.subTest(restored=restored), patch.object(
-                migration, "check", side_effect=[None, None, None, restored],
-            ) as check, patch.object(migration, "restore_stream") as copy:
-                if restored == b"snapshot":
-                    self.assertEqual(migration.import_snapshot(inputs), "epic_stocks_rehearsal_12345_1")
-                else:
-                    with self.assertRaisesRegex(migration.RehearsalError, "did not match"):
-                        migration.import_snapshot(inputs)
-                self.assertEqual([c.args[0][0] for c in check.call_args_list], ["curl", "age", "createdb", "psql"])
-                self.assertIn("--single-transaction", copy.call_args.args[1])
-                self.assertNotIn("--clean", copy.call_args.args[1])
+        stdout = StringIO()
+        run = self.run_worker_import(inputs, b"snapshot", stdout)
+        self.assertEqual(stdout.getvalue(), "Staging PostgreSQL rehearsal matched: epic_stocks_rehearsal_12345_1.\n")
+        commands = [call.args[0] for call in run.call_args_list]
+        self.assertEqual([command[0] for command in commands], ["curl", "age", "createdb", "pg_restore", "psql"])
+        self.assertEqual(commands[-1][-1], migration.FINGERPRINT_SQL)
+        self.assertIn("--single-transaction", commands[3])
+        self.assertNotIn("--clean", commands[3])
+
+        stdout = StringIO()
+        with self.assertRaisesRegex(SystemExit, "did not match the Hetzner snapshot"):
+            self.run_worker_import(inputs, b"different", stdout)
+        self.assertEqual(stdout.getvalue(), "")
+
         for k, value in [("PGHOST", "public.example"), ("RAILWAY_ENVIRONMENT_NAME", "production"),
                          ("REHEARSAL_OBJECT_URL", url.replace("12345", "12346"))]:
             with self.subTest(k=k), patch.object(migration, "check") as check:
@@ -176,6 +254,7 @@ class RailwayStagingRehearsalTests(unittest.TestCase):
                 migration.rehearse(DISPATCH_ENV)
         self.assertIn("rm", check.call_args.args[0])
         self.assertEqual(variables.call_count, 2)
+        self.assertEqual(variables.call_args_list[0].args[2]["REHEARSAL_BACKUP_MANIFEST"], "")
         self.assertEqual(variables.call_args.args[2], dict.fromkeys(migration.REHEARSAL_FIELDS, ""))
 
     def test_real_pipe_passes_bytes_and_detects_failure_at_either_end(self):

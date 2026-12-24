@@ -124,6 +124,7 @@ RAILWAY_API = "https://backboard.railway.com/graphql/v2"
 REHEARSAL_FIELDS = (
     "REHEARSAL_RUN_ID", "REHEARSAL_RUN_ATTEMPT", "REHEARSAL_WORKER_ID",
     "REHEARSAL_SOURCE_DIGEST", "REHEARSAL_AGE_IDENTITY", "REHEARSAL_OBJECT_URL",
+    "REHEARSAL_BACKUP_MANIFEST",
 )
 
 
@@ -276,7 +277,9 @@ def rehearse(environ):
             url = check(s3 + ["presign", object_path, "--expires-in", "1200"],
                         "snapshot link creation", capture=True).decode().strip()
             validate_object_url(url, run, attempt)
-            values = dict(zip(REHEARSAL_FIELDS, (run, attempt, worker, digest, identity.read_text(), url), strict=True))
+            values = dict(zip(
+                REHEARSAL_FIELDS, (run, attempt, worker, digest, identity.read_text(), url, ""), strict=True,
+            ))
             configured = True
             set_worker_variables(graphql, worker, values)
             result = graphql(
@@ -305,6 +308,37 @@ def validate_object_url(url, run, attempt):
         raise RehearsalError("The snapshot link is not a signed staging R2 object URL.")
 
 
+def restore_evidence(environ):
+    manifest_text = environ.get("REHEARSAL_BACKUP_MANIFEST", "")
+    if not manifest_text:
+        expected = setting(environ, "REHEARSAL_SOURCE_DIGEST", r"[0-9a-f]{64}")
+
+        def verify(output):
+            if hashlib.sha256(output).hexdigest() != expected:
+                raise RehearsalError("The Railway database did not match the Hetzner snapshot.")
+
+        return FINGERPRINT_SQL, verify
+
+    # The staging backup module also imports FINGERPRINT_SQL from this file.
+    from staging_backup_migration import SNAPSHOT_SQL, backup_snapshot, parse_snapshot, verify_backup_parity
+
+    if environ.get("REHEARSAL_SOURCE_DIGEST") or len(manifest_text) > 16384:
+        raise RehearsalError("Invalid staging backup restore evidence.")
+    try:
+        manifest = json.loads(manifest_text)
+        backup_snapshot(manifest)
+    except (ValueError, RecursionError):
+        raise RehearsalError("Invalid staging backup restore evidence.") from None
+
+    def verify(output):
+        try:
+            verify_backup_parity(manifest, parse_snapshot(output))
+        except (ValueError, RecursionError):
+            raise RehearsalError("The Railway database did not match the staging backup.") from None
+
+    return SNAPSHOT_SQL, verify
+
+
 def import_snapshot(environ):
     if tuple(environ.get(k) for k in ("RAILWAY_PROJECT_ID", "RAILWAY_ENVIRONMENT_ID",
                                       "RAILWAY_ENVIRONMENT_NAME", "RAILWAY_SERVICE_NAME")) != (
@@ -317,7 +351,7 @@ def import_snapshot(environ):
     run = setting(environ, "REHEARSAL_RUN_ID", r"[0-9]{1,20}")
     attempt = setting(environ, "REHEARSAL_RUN_ATTEMPT", r"[0-9]{1,5}")
     database = database_name(run, attempt)
-    expected = setting(environ, "REHEARSAL_SOURCE_DIGEST", r"[0-9a-f]{64}")
+    query, verify = restore_evidence(environ)
     url = environ.get("REHEARSAL_OBJECT_URL", "")
     validate_object_url(url, run, attempt)
     if environ.get("PGHOST") != "postgres.railway.internal" or environ.get("PGPORT") != "5432":
@@ -337,10 +371,9 @@ def import_snapshot(environ):
               "isolated database creation")
         restore_stream(decrypt, ["pg_restore", "--exit-on-error", "--single-transaction",
                                  "--no-owner", "--no-privileges", f"--dbname={database}"])
-        restored = check(["psql", "-XqAt", "-v", "ON_ERROR_STOP=1", "-d", database, "-c", FINGERPRINT_SQL],
+        restored = check(["psql", "-XqAt", "-v", "ON_ERROR_STOP=1", "-d", database, "-c", query],
                          "Railway fingerprint", capture=True)
-        if hashlib.sha256(restored).hexdigest() != expected:
-            raise RehearsalError("The Railway database did not match the Hetzner snapshot.")
+        verify(restored)
     return database
 
 
@@ -357,4 +390,7 @@ if __name__ == "__main__":
         raise SystemExit(str(exc)) from None
     except (OSError, KeyError, ValueError, subprocess.TimeoutExpired):
         raise SystemExit("A staging rehearsal command could not complete.") from None
-    print(f"Staging PostgreSQL rehearsal matched: {candidate}.")
+    if os.environ.get("REHEARSAL_BACKUP_MANIFEST"):
+        print(f"Staging R2 backup rehearsal matched: {candidate}.")
+    else:
+        print(f"Staging PostgreSQL rehearsal matched: {candidate}.")

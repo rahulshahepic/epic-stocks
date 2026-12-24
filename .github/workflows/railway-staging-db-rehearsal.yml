@@ -1,10 +1,5 @@
 name: Rehearse the staging database copy to Railway
 on:
-  push:
-    branches: [staging]
-    paths:
-      - .github/workflows/railway-staging-db-rehearsal.yml
-      - ops/railway_staging_rehearsal.py
   workflow_dispatch:
 
 permissions:
@@ -19,11 +14,13 @@ jobs:
     if: github.repository == 'rahulshahepic/epic-stocks' && github.ref == 'refs/heads/staging' && github.actor == 'rahulshahepic' && github.triggering_actor == 'rahulshahepic'
     runs-on: ubuntu-latest
     environment: staging
-    timeout-minutes: 12
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
           persist-credentials: false
+      - name: Install the age CLI
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq age
       - name: Verify a private Railway copy of the staging database
         env:
           STAGING_VPS_HOST: ${{ vars.VPS_HOST }}
@@ -31,24 +28,28 @@ jobs:
           STAGING_DEPLOY_PATH: ${{ vars.DEPLOY_PATH }}
           HETZNER_KEY: ${{ secrets.VPS_SSH_KEY }}
           HETZNER_HOSTS: ${{ vars.STAGING_VPS_KNOWN_HOSTS }}
-          RAILWAY_KEY: ${{ secrets.RAILWAY_STAGING_DB_SSH_KEY }}
-          RAILWAY_HOSTS: ${{ vars.RAILWAY_SSH_KNOWN_HOSTS }}
-          RAILWAY_STAGING_DB_SSH_USER: ${{ vars.RAILWAY_STAGING_DB_SSH_USER }}
+          GH_TOKEN: ${{ github.token }}
+          RAILWAY_STAGING_DEPLOY_TOKEN: ${{ secrets.RAILWAY_STAGING_DEPLOY_TOKEN || secrets.RAILWAY_STAGING_TRANSFER_TOKEN }}
+          RAILWAY_REHEARSAL_WORKER_ID: ${{ vars.RAILWAY_REHEARSAL_WORKER_ID }}
+          REHEARSAL_R2_ENDPOINT: ${{ vars.REHEARSAL_R2_ENDPOINT }}
+          REHEARSAL_R2_BUCKET: ${{ vars.REHEARSAL_R2_BUCKET }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.REHEARSAL_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.REHEARSAL_R2_SECRET_ACCESS_KEY }}
         run: |
           set -euo pipefail
           umask 077
-          for name in HETZNER_KEY HETZNER_HOSTS RAILWAY_KEY RAILWAY_HOSTS; do
+          for name in HETZNER_KEY HETZNER_HOSTS AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY; do
             if [ -z "${!name}" ]; then
-              echo "Missing required SSH configuration: $name" >&2
+              echo "Missing staging rehearsal configuration: $name" >&2
               exit 1
             fi
           done
           STAGING_SSH_DIRECTORY=$(mktemp -d)
           export STAGING_SSH_DIRECTORY
-          trap 'rm -f "$STAGING_SSH_DIRECTORY/hetzner" "$STAGING_SSH_DIRECTORY/hetzner.hosts" "$STAGING_SSH_DIRECTORY/railway" "$STAGING_SSH_DIRECTORY/railway.hosts"; rmdir "$STAGING_SSH_DIRECTORY"' EXIT
+          export AWS_CONFIG_FILE="$STAGING_SSH_DIRECTORY/aws-config"
+          trap 'rm -f "$STAGING_SSH_DIRECTORY/hetzner" "$STAGING_SSH_DIRECTORY/hetzner.hosts" "$AWS_CONFIG_FILE"; rmdir "$STAGING_SSH_DIRECTORY"' EXIT
           printf '%s\n' "$HETZNER_KEY" > "$STAGING_SSH_DIRECTORY/hetzner"
           printf '%s\n' "$HETZNER_HOSTS" > "$STAGING_SSH_DIRECTORY/hetzner.hosts"
-          printf '%s\n' "$RAILWAY_KEY" > "$STAGING_SSH_DIRECTORY/railway"
-          printf '%s\n' "$RAILWAY_HOSTS" > "$STAGING_SSH_DIRECTORY/railway.hosts"
-          unset HETZNER_KEY HETZNER_HOSTS RAILWAY_KEY RAILWAY_HOSTS
-          python3 ops/railway_staging_rehearsal.py
+          printf '[default]\ns3 =\n    addressing_style = path\n    signature_version = s3v4\n' > "$AWS_CONFIG_FILE"
+          unset HETZNER_KEY HETZNER_HOSTS
+          python3 ops/railway_staging_rehearsal.py orchestrate

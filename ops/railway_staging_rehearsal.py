@@ -259,16 +259,21 @@ def verify_staging_tip(sha, token):
 
 
 def dispatch_snapshot(graphql, worker, sha, run, attempt, identity, snapshot, *,
-                      s3, object_path, digest="", manifest="", aws_env=None):
+                      object_path, digest="", manifest="", s3=None, store=None):
     database = database_name(run, attempt)
     if manifest:
         restore_evidence({"REHEARSAL_BACKUP_MANIFEST": manifest, "REHEARSAL_SOURCE_DIGEST": digest})
     identity_text = identity.read_text()
     configured = False
     try:
-        check(s3 + ["cp", str(snapshot), object_path, "--only-show-errors"], "encrypted snapshot upload", env=aws_env)
-        url = check(s3 + ["presign", object_path, "--expires-in", "1200"],
-                    "snapshot link creation", capture=True, env=aws_env).decode().strip()
+        if store is None:
+            check(s3 + ["cp", str(snapshot), object_path, "--only-show-errors"], "encrypted snapshot upload")
+            url = check(s3 + ["presign", object_path, "--expires-in", "1200"],
+                        "snapshot link creation", capture=True).decode().strip()
+        else:
+            from backup_database import sha256_file
+            store.put_file(object_path, snapshot, sha256_file(snapshot))
+            url = store.presign_rehearsal_get(object_path)
         validate_object_url(url, run, attempt)
         values = dict(zip(REHEARSAL_FIELDS, (run, attempt, worker, digest, identity_text, url, manifest), strict=True))
         configured = True
@@ -284,7 +289,10 @@ def dispatch_snapshot(graphql, worker, sha, run, attempt, identity, snapshot, *,
         wait_for_worker(graphql, worker, deployment, database, from_backup=bool(manifest))
     finally:
         try:
-            check(s3 + ["rm", object_path, "--only-show-errors"], "encrypted snapshot cleanup", env=aws_env)
+            if store is None:
+                check(s3 + ["rm", object_path, "--only-show-errors"], "encrypted snapshot cleanup")
+            else:
+                store.delete(object_path)
         finally:
             if configured:
                 set_worker_variables(graphql, worker, dict.fromkeys(REHEARSAL_FIELDS, ""))

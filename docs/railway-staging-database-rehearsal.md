@@ -89,6 +89,12 @@ credentials. The production environment is outside the migration.
    encryption keys and the existing Google settings directly in the private
    Railway web configuration. Railway answers readiness while its public API
    and scheduler are paused.
+   The existing staging-only Railway project token is installed in the root-only
+   backup environment on Hetzner. The masked path uses the installed Python R2
+   client and gives Railway only an encrypted object and a short-lived GET URL.
+   The web retains its Railway proxy trust settings because its proxy topology
+   differs from Hetzner's. The move transfers the original unsubscribe key, mode
+   and ChatGPT UI origin along with the login configuration.
 3. Take a Railway volume backup of the prepared target. Switch only the
    canonical staging hostname to Railway and verify that exact build through
    the canonical URL. Before activation, the original DNS record and
@@ -98,7 +104,15 @@ credentials. The production environment is outside the migration.
    existing account data, Google sign-in, and both an authenticated read and a
    token refresh through each existing User and Admin MCP connection. Record
    the new source of writes before the next dual deploy.
+   The dedicated Railway cron service runs `python -m scheduled_jobs` every
+   15 minutes. The web's readiness check also verifies access to the private
+   deletion-ledger service at the same epoch. Only the private ledger service
+   holds the independent R2 credentials for recording deletions.
 5. Keep the Hetzner database and application as a standby. After activation
    starts, any recovery must preserve Railway writes and refreshed grants.
    The deploy guard leaves the Hetzner site's public route and scheduled
    writers paused during subsequent dual deploys.
+
+The staging merge tip can advance while the public hostname is switching.
+Activation and abort use the protected source journal's prepared commit so the
+release operator can finish or recover the held move from the current workflow.

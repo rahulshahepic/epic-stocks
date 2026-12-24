@@ -394,7 +394,7 @@ def process(environment, controls=CONFIG_DIR, directory=STATE_DIR, public=PUBLIC
 
         try:
             railway_config(env)
-            railway_available = bool(shutil.which("aws") and shutil.which("age-keygen"))
+            railway_available = bool(shutil.which("age-keygen"))
         except Refusal:
             pass
 

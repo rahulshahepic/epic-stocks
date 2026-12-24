@@ -50,21 +50,30 @@ def _sign(key, msg):
     return hmac.new(key, msg.encode(), hashlib.sha256).digest()
 
 
+def _signature(secret_key, date, region, canonical):
+    day = date[:8]
+    scope = f"{day}/{region}/s3/aws4_request"
+    message = "\n".join(["AWS4-HMAC-SHA256", date, scope, hashlib.sha256(canonical.encode()).hexdigest()])
+    key = _sign(_sign(_sign(_sign(("AWS4" + secret_key).encode(), day), region), "s3"), "aws4_request")
+    return hmac.new(key, message.encode(), hashlib.sha256).hexdigest()
+
+
+def _canonical_query(query):
+    return "&".join(f"{quote(k, safe='-_.~')}={quote(v, safe='-_.~')}" for k, v in sorted(query.items()))
+
+
 def sign_headers(method, url, *, access_key, secret_key, payload_hash, now, region="auto", query=None, extra=None):
     parts = urlsplit(url)
     amz_date = now.strftime("%Y%m%dT%H%M%SZ")
     day = amz_date[:8]
     headers = {"host": parts.netloc, "x-amz-content-sha256": payload_hash, "x-amz-date": amz_date,
                **{k.lower(): v for k, v in (extra or {}).items()}}
-    canonical_query = "&".join(f"{quote(k, safe='-_.~')}={quote(v, safe='-_.~')}"
-                               for k, v in sorted((query or {}).items()))
+    canonical_query = _canonical_query(query or {})
     signed = ";".join(sorted(headers))
     canonical = "\n".join([method, quote(parts.path or "/", safe="/-_.~"), canonical_query,
                            "".join(f"{k}:{headers[k].strip()}\n" for k in sorted(headers)), signed, payload_hash])
     scope = f"{day}/{region}/s3/aws4_request"
-    to_sign = "\n".join(["AWS4-HMAC-SHA256", amz_date, scope, hashlib.sha256(canonical.encode()).hexdigest()])
-    key = _sign(_sign(_sign(_sign(("AWS4" + secret_key).encode(), day), region), "s3"), "aws4_request")
-    signature = hmac.new(key, to_sign.encode(), hashlib.sha256).hexdigest()
+    signature = _signature(secret_key, amz_date, region, canonical)
     headers["authorization"] = (f"AWS4-HMAC-SHA256 Credential={access_key}/{scope}, "
                                 f"SignedHeaders={signed}, Signature={signature}")
     return headers
@@ -111,6 +120,22 @@ class Store:
             _, _, conn = self._request("PUT", key, body=stream, payload_hash=sha256, length=size)
         conn.close()
         self.verify(key, size)
+
+    def presign_rehearsal_get(self, key, *, now=None):
+        """Issue one short-lived HTTPS GET for the encrypted rehearsal object."""
+        if (self.scheme != "https" or not re.fullmatch(r"[0-9a-f]{32}\.r2\.cloudflarestorage\.com", self.netloc)
+                or not re.fullmatch(r"rehearsal/epic_stocks_rehearsal_[0-9]{1,20}_[0-9]{1,5}\.age", key)):
+            raise BackupError("Invalid staging rehearsal object")
+        date = (now or datetime.now(timezone.utc)).strftime("%Y%m%dT%H%M%SZ")
+        query = _canonical_query({
+            "X-Amz-Algorithm": "AWS4-HMAC-SHA256",
+            "X-Amz-Credential": f"{self.access_key}/{date[:8]}/{self.region}/s3/aws4_request",
+            "X-Amz-Date": date, "X-Amz-Expires": "1200", "X-Amz-SignedHeaders": "host",
+        })
+        path = quote(f"/{self.bucket}/{key}", safe="/-_.~")
+        canonical = "\n".join(["GET", path, query, f"host:{self.netloc}\n", "host", "UNSIGNED-PAYLOAD"])
+        signature = _signature(self.secret_key, date, self.region, canonical)
+        return f"https://{self.netloc}{path}?{query}&X-Amz-Signature={signature}"
 
     def put_bytes(self, key, data):
         _, _, conn = self._request("PUT", key, body=data)

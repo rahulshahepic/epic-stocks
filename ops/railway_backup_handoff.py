@@ -28,14 +28,10 @@ def railway_config(environ):
     return worker, token, Path(deploy)
 
 
-def snapshot_transport(cfg, scratch, database):
-    aws_config = scratch / "aws-config"
-    aws_config.write_text("[default]\ns3 =\n    addressing_style = path\n    signature_version = s3v4\n")
+def snapshot_transport(cfg, database):
     return {
-        "s3": ["aws", "--endpoint-url", cfg["endpoint"], "--region", "auto", "s3"],
-        "object_path": f"s3://{cfg['bucket']}/rehearsal/{database}.age",
-        "aws_env": {"PATH": os.defpath, "AWS_CONFIG_FILE": str(aws_config), "AWS_EC2_METADATA_DISABLED": "true",
-                    "AWS_ACCESS_KEY_ID": cfg["access_key"], "AWS_SECRET_ACCESS_KEY": cfg["secret_key"]},
+        "store": backup.Store(cfg["endpoint"], cfg["bucket"], cfg["access_key"], cfg["secret_key"]),
+        "object_path": f"rehearsal/{database}.age",
     }
 
 
@@ -80,7 +76,7 @@ def restore_railway_backup(request, identity, controls, env, scratch, report):
     report("restoring")
     dispatch_snapshot(
         graphql, worker, sha, run, attempt, transfer_key, snapshot, manifest=manifest.decode(),
-        **snapshot_transport(cfg, scratch, database),
+        **snapshot_transport(cfg, database),
     )
     atomic_json(scratch.parent / "railway-verified.json", {
         "version": 1, "environment": "staging", "commit": sha, "job_id": transfer_id,

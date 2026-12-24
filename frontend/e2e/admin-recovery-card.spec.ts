@@ -10,11 +10,12 @@ if (process.env.RECOVERY_CHROMIUM) {
 const cases = [
   { fixture: false, railway: false, width: 375, theme: 'dark' },
   { fixture: false, railway: true, width: 375, theme: 'light' },
+  { fixture: false, railway: true, width: 375, theme: 'dark' },
   ...(['light', 'dark'] as const).flatMap(theme => [375, 1200].map(width => ({ fixture: true, railway: false, width, theme }))),
 ] as const
 for (const { fixture, railway, width, theme } of cases) {
   test(fixture ? `Admin MCP card tests a fictional backup (${width}px, ${theme})`
-    : railway ? 'Admin MCP card seals a Railway staging backup request'
+    : railway ? `Admin MCP card seals a Railway staging backup request (${theme})`
       : 'Admin MCP card seals a recovery candidate and displays owner approval', async ({ page }) => {
     await page.setViewportSize({ width, height: 812 })
     await page.emulateMedia({ colorScheme: theme as 'light' | 'dark' })
@@ -29,6 +30,7 @@ for (const { fixture, railway, width, theme } of cases) {
     let envelope: Record<string, unknown> | undefined
     let displayedJob: Record<string, unknown> | null = null
     let failRefresh = false
+    let railwayAvailable = railway
     const state = {
       environment: 'staging',
       railway_card: railway,
@@ -37,7 +39,7 @@ for (const { fixture, railway, width, theme } of cases) {
       fixture_inventory: fixture ? { destination_id: fictionalDestination, runs: [run] } : null,
       worker: {
         recover_available: true,
-        railway_available: railway,
+        railway_available: railwayAvailable,
         challenge: { id: candidate, public_key: key, expires_at: new Date(Date.now() + 600000).toISOString() },
         job: null,
       },
@@ -50,11 +52,11 @@ for (const { fixture, railway, width, theme } of cases) {
       if (failRefresh) return { __error: true }
       return envelope ? {
         ...state,
-        worker: { ...state.worker, challenge: null,
+        worker: { ...state.worker, challenge: null, railway_available: railwayAvailable,
           job: displayedJob ?? (railway ? { id: candidate, run_id: run, state: 'railway_verified' } : fixture
             ? { id: candidate, run_id: run, state: 'succeeded', source: 'fixture' }
             : { id: candidate, run_id: run, state: 'awaiting_approval' }) },
-      } : { ...state, worker: { ...state.worker, recover_available: true } }
+      } : { ...state, worker: { ...state.worker, recover_available: true, railway_available: railwayAvailable } }
     })
     await page.route('https://recovery-card.test/card', route => route.fulfill({ body: card, contentType: 'text/html' }))
     await page.route('https://recovery-card.test/', route => route.fulfill({ contentType: 'text/html', body: `
@@ -84,7 +86,7 @@ for (const { fixture, railway, width, theme } of cases) {
     if (railway) {
       await expect(frame.getByRole('heading', { name: 'Railway staging database' })).toBeVisible()
       await expect(frame.getByRole('button', { name: 'Prepare recovery' })).toBeHidden()
-      if (process.env.RECOVERY_CARD_CAPTURE === '1') {
+      if (process.env.RECOVERY_CARD_CAPTURE === '1' && theme === 'light') {
         await frame.locator('main').screenshot({ path: '../screenshots/railway-staging-recovery-card.png' })
       }
       await keyField.fill(identity)
@@ -96,6 +98,19 @@ for (const { fixture, railway, width, theme } of cases) {
       expect(privateDecrypt({ key: keys.privateKey, padding: constants.RSA_PKCS1_OAEP_PADDING,
         oaepHash: 'sha256', oaepLabel: Buffer.from(['staging', run, destination, candidate, 'railway'].join('|')) },
       Buffer.from(String(envelope?.sealed_identity), 'base64')).toString()).toBe(identity)
+      expect((await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()).violations).toEqual([])
+
+      displayedJob = { id: candidate, run_id: run, state: 'failed', error: 'candidate_failed' }
+      await refresh.click()
+      await expect(frame.getByRole('status').filter({ hasText: /Recovery request failed/ })).toBeVisible()
+      await expect(frame.getByText(/could not be verified/)).toBeVisible()
+      await expect(keyField).toBeDisabled()
+      expect((await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()).violations).toEqual([])
+
+      railwayAvailable = false
+      await refresh.click()
+      await expect(frame.getByRole('status').filter({ hasText: /Railway staging restore is unavailable/ })).toBeVisible()
+      await expect(frame.getByRole('button', { name: 'Verify backup on Railway' })).toBeDisabled()
       expect((await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()).violations).toEqual([])
       return
     }

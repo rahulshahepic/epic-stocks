@@ -59,10 +59,6 @@ if [[ "$backup_env" == staging && -n "${RAILWAY_STAGING_DEPLOY_TOKEN:-}" ]]; the
   printf '%s\n' "RAILWAY_SOURCE_DEPLOY_PATH=$deploy_path" \
       "RAILWAY_REHEARSAL_WORKER_ID=${RAILWAY_REHEARSAL_WORKER_ID:-}" \
       "RAILWAY_STAGING_DEPLOY_TOKEN=$RAILWAY_STAGING_DEPLOY_TOKEN" >> "$config_file"
-  if ! command -v aws >/dev/null 2>&1; then
-    timeout 120 bash -c 'export DEBIAN_FRONTEND=noninteractive
-      apt-get install -y -q awscli >/dev/null || { apt-get update -q >/dev/null && apt-get install -y -q awscli >/dev/null; }'
-  fi
 fi
 install -m 600 "$config_file" /etc/epic-stocks/backup.env
 

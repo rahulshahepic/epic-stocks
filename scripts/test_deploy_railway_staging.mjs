@@ -53,6 +53,7 @@ for (const selected of ['both', 'railway']) {
       if (url.startsWith('https://backboard.railway.com/')) {
         const { query, variables } = JSON.parse(options.body);
         if (query.includes('projectToken')) return ok({ data: { projectToken: { projectId, environmentId } } });
+        if (query.includes('cronSchedule')) return ok({ data: { serviceInstance: { cronSchedule: null } } });
         if (query.startsWith('mutation')) {
           assert.equal(variables.commitSha, sha);
           assert.equal(variables.environmentId, environmentId);
@@ -93,8 +94,40 @@ test('transient status and old-instance readiness responses get bounded retries'
     ok({ data: { projectToken: { projectId, environmentId } } }), ok({ object: { sha } }),
     ok({ data: { serviceInstanceDeployV2: id } }), { ok: false },
     ok(pending), { ok: false }, ok(pending), ok({ status: 'ok', commit: sha }),
+    ok({ data: { serviceInstance: { cronSchedule: null } } }),
   ];
   const result = await deploy({ ...env, STAGING_DEPLOY_TARGET: 'both' }, async () => responses.shift(), sleep);
   assert.equal(result, id);
   assert.equal(responses.length, 0);
+});
+
+test('normal staging CI deploys the exact commit to an active scheduler and private ledger', async () => {
+  const cron = '03f57be4-e895-4d6d-bb8e-c62863638e75';
+  const ledger = '0520571c-41ed-4340-ac3c-10e9b328b111';
+  const web = '636871ae-f36d-48b4-8475-fcc1f498a227';
+  const deployed = [];
+  const result = await deploy({ ...env, STAGING_DEPLOY_TARGET: 'both' }, async (url, options) => {
+    if (url.startsWith('https://api.github.com/')) return ok({ object: { sha } });
+    if (!url.startsWith('https://backboard.railway.com/')) return ok({ status: 'ok', commit: sha });
+    const { query, variables } = JSON.parse(options.body);
+    if (query.includes('projectToken')) return ok({ data: { projectToken: { projectId, environmentId } } });
+    assert.equal(variables.environmentId, environmentId);
+    if (query.includes('cronSchedule')) {
+      const scheduled = variables.id === cron;
+      assert.equal(variables.id, scheduled ? cron : ledger);
+      return ok({ data: {
+        service: { id: variables.id, name: scheduled ? 'staging-scheduled-jobs' : 'staging-deletion-ledger' },
+        serviceInstance: { cronSchedule: scheduled ? '*/15 * * * *' : null,
+          source: { repo: env.GITHUB_REPOSITORY } },
+      } });
+    }
+    if (query.startsWith('mutation')) {
+      assert.equal(variables.commitSha, sha);
+      deployed.push(variables.serviceId);
+      return ok({ data: { serviceInstanceDeployV2: id } });
+    }
+    return ok({ data: { serviceInstance: { latestDeployment: { id, status: 'SUCCESS' } } } });
+  }, sleep);
+  assert.equal(result, id);
+  assert.deepEqual(deployed, [web, ledger, cron]);
 });

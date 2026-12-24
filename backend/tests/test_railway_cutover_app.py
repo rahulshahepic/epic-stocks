@@ -1,0 +1,56 @@
+import base64
+from contextlib import nullcontext
+from unittest.mock import Mock
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+import main
+from app.mcp import recovery_ui
+from scaffold.errors import PublicValidationError
+from scaffold.railway_readiness import pause_http
+from services import recovery_admin
+
+
+def test_prepared_staging_skips_startup_and_accepts_only_health(monkeypatch):
+    for key, value in {
+        "APP_ENV": "staging", "RAILWAY_ENVIRONMENT_ID": "63ab966c-ebbd-4d19-b695-c76642c7059b",
+        "RAILWAY_SERVICE_ID": "636871ae-f36d-48b4-8475-fcc1f498a227", "STAGING_RAILWAY_PAUSED": "1",
+    }.items():
+        monkeypatch.setenv(key, value)
+    startup = Mock(side_effect=AssertionError("A paused staging app attempted database writes"))
+    monkeypatch.setattr(main, "_prepare_database", startup)
+    monkeypatch.setattr(main, "_bootstrap_system", startup)
+    app = FastAPI(lifespan=main.lifespan)
+    app.add_api_route("/api/health", lambda: {"status": "ok"})
+    app.add_api_route("/api/mcp", startup, methods=["POST"])
+    with TestClient(pause_http(app)) as client:
+        assert client.get("/api/health").json() == {"status": "ok"}
+        assert client.post("/api/mcp", json={}).status_code == 503
+        assert client.get("/api/status").status_code == 503
+    startup.assert_not_called()
+    monkeypatch.setenv("APP_ENV", "production")
+    assert not main._railway_staging("STAGING_RAILWAY_PAUSED")
+
+
+def test_production_admin_cannot_open_the_railway_card(monkeypatch):
+    monkeypatch.setattr(recovery_admin, "status", lambda: {"environment": "production"})
+    with pytest.raises(PublicValidationError, match="only on staging"):
+        recovery_ui.read(None, {"railway": True})
+    assert recovery_ui.read(None, {}) == {"environment": "production"}
+
+
+def test_unavailable_worker_refuses_the_railway_request_before_touching_queue(monkeypatch, tmp_path):
+    run, destination, challenge = "20260101T000000Z", "b" * 64, "a" * 32
+    monkeypatch.setattr(recovery_admin.backup_admin, "environment", lambda: "staging")
+    monkeypatch.setattr(recovery_admin.backup_admin, "locked", lambda: nullcontext(tmp_path))
+    monkeypatch.setattr(recovery_admin, "status", lambda: {
+        "inventory": {"destination_id": destination, "runs": [run]},
+        "worker": {"railway_available": False, "challenge": {"id": challenge}},
+    })
+    payload = {"version": 1, "environment": "staging", "run_id": run, "destination_id": destination,
+               "challenge_id": challenge, "sealed_identity": base64.b64encode(b"a" * 256).decode(), "mode": "railway"}
+    with pytest.raises(ValueError, match="unavailable"):
+        recovery_admin.request_test(payload)
+    assert not list(tmp_path.iterdir())

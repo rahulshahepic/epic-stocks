@@ -6,6 +6,8 @@ const repository = 'rahulshahepic/epic-stocks';
 const projectId = '75826cc1-c4ec-48d6-823a-328195cdd422';
 const environmentId = '63ab966c-ebbd-4d19-b695-c76642c7059b';
 const serviceId = '636871ae-f36d-48b4-8475-fcc1f498a227';
+const ledgerServiceId = '0520571c-41ed-4340-ac3c-10e9b328b111';
+const cronServiceId = '03f57be4-e895-4d6d-bb8e-c62863638e75';
 const api = 'https://backboard.railway.com/graphql/v2';
 const healthUrls = {
   candidate: 'https://web-staging-74ab2b68.up.railway.app/api/health',
@@ -76,6 +78,35 @@ export async function deploy(env, fetcher = fetch, pause = wait) {
   }, 'GitHub staging tip check');
   if (ref?.object?.sha !== sha) throw new DeploymentError('Staging advanced past this tested commit.');
 
+  const deployment = await deployInstance(graphql, serviceId, sha, async () => {
+    const health = await json(fetcher, `${healthUrls[selected]}?railway_commit=${sha}`, {
+      headers: { 'Cache-Control': 'no-cache' },
+    }, 'Staging HTTP readiness check').catch(() => null);
+    return health?.status === 'ok' && health?.commit === sha;
+  }, pause);
+  if (selected !== 'candidate') await syncActiveAuxiliaries(graphql, sha, pause);
+  return deployment;
+}
+
+async function syncActiveAuxiliaries(graphql, sha, pause) {
+  const query = 'query ($id: String!, $environmentId: String!) { service(id: $id) { id name } '
+    + 'serviceInstance(serviceId: $id, environmentId: $environmentId) { cronSchedule source { repo } } }';
+  const cron = await graphql(query, { id: cronServiceId, environmentId }, 'Staging scheduler state');
+  if (!cron.serviceInstance?.cronSchedule) return;
+  if (cron.service?.id !== cronServiceId || cron.service.name !== 'staging-scheduled-jobs'
+      || cron.serviceInstance.source?.repo !== repository || cron.serviceInstance.cronSchedule !== '*/15 * * * *') {
+    throw new DeploymentError('The active Railway scheduler does not match Epic Stocks staging.');
+  }
+  const ledger = await graphql(query, { id: ledgerServiceId, environmentId }, 'Staging deletion ledger state');
+  if (ledger.service?.id !== ledgerServiceId || ledger.service.name !== 'staging-deletion-ledger'
+      || ledger.serviceInstance?.source?.repo !== repository) {
+    throw new DeploymentError('The Railway deletion ledger does not match Epic Stocks staging.');
+  }
+  await deployInstance(graphql, ledgerServiceId, sha, () => true, pause);
+  await deployInstance(graphql, cronServiceId, sha, () => true, pause);
+}
+
+async function deployInstance(graphql, serviceId, sha, ready, pause) {
   const instance = { serviceId, environmentId };
   const started = await graphql(
     'mutation ($serviceId: String!, $environmentId: String!, $commitSha: String!) { serviceInstanceDeployV2(serviceId: $serviceId, environmentId: $environmentId, commitSha: $commitSha) }',
@@ -106,10 +137,7 @@ export async function deploy(env, fetcher = fetch, pause = wait) {
     if (latest?.id === id) {
       observed = true;
       if (latest.status === 'SUCCESS') {
-        const health = await json(fetcher, `${healthUrls[selected]}?railway_commit=${sha}`, {
-          headers: { 'Cache-Control': 'no-cache' },
-        }, 'Staging HTTP readiness check').catch(() => null);
-        if (health?.status === 'ok' && health?.commit === sha) return id;
+        if (await ready()) return id;
         if (++readinessAttempts >= 5) {
           throw new DeploymentError('Staging readiness did not confirm the tested commit.');
         }

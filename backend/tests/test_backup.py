@@ -237,6 +237,35 @@ def test_last_success_ledger_anchor_is_reported_only_after_verified_anchor(host,
     assert observed["last_success_ledger_anchored"] is False
 
 
+@pytest.mark.parametrize(("environment", "frozen_epoch", "anchored", "probe"), [
+    ("staging", "b" * 32, True, False),
+    ("staging", "c" * 32, False, False),
+    ("production", "b" * 32, False, True),
+])
+def test_frozen_epoch_only_anchors_exact_staging_source(host, monkeypatch, environment, frozen_epoch, anchored, probe):
+    from types import SimpleNamespace
+
+    deploy, env, status_path = host
+    env.update(BACKUP_R2_ACCOUNT_ID="a" * 32, RECOVERY_LEDGER_EPOCH="b" * 32)
+    anchors, docker = [], []
+    ledger = SimpleNamespace(anchor=lambda *values: anchors.append(values))
+    monkeypatch.setitem(sys.modules, "recovery_ledger", SimpleNamespace(
+        Ledger=SimpleNamespace(configured=lambda kind, config: ledger)))
+    actual_run = backup.subprocess.run
+
+    def command(args, *pos, **kwargs):
+        if args[0] == "docker":
+            docker.append(args)
+            return SimpleNamespace(returncode=1, stdout=b"")
+        return actual_run(args, *pos, **kwargs)
+
+    monkeypatch.setattr(backup.subprocess, "run", command)
+    backup.run(environment, deploy, status_path, env=env, now=NOW, cmd=dump_cmd(), frozen_staging_epoch=frozen_epoch)
+    assert bool(anchors) is anchored
+    assert bool(docker) is probe
+    assert json.loads(status_path.read_text())["last_success_ledger_anchored"] is anchored
+
+
 @pytest.mark.parametrize("kind", ["missing", "blank", "symlink"])
 def test_incomplete_kek_never_publishes_manifest(host, kind, tmp_path):
     deploy, env, status_path = host

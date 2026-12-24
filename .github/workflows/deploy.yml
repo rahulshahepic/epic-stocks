@@ -122,7 +122,7 @@ jobs:
         env:
           APPROVED_LEGACY_COUNT: ${{ inputs.production_legacy_count }}
           APPROVED_LEGACY_BYTES: ${{ inputs.production_legacy_bytes }}
-          RAILWAY_STAGING_DEPLOY_TOKEN: ${{ github.ref == 'refs/heads/staging' && secrets.RAILWAY_STAGING_DEPLOY_TOKEN || '' }}
+          RAILWAY_STAGING_DEPLOY_TOKEN: ${{ github.ref == 'refs/heads/staging' && (secrets.RAILWAY_STAGING_DEPLOY_TOKEN || secrets.RAILWAY_STAGING_TRANSFER_TOKEN) || '' }}
           RAILWAY_REHEARSAL_WORKER_ID: ${{ github.ref == 'refs/heads/staging' && vars.RAILWAY_REHEARSAL_WORKER_ID || '' }}
         with:
           envs: APPROVED_LEGACY_COUNT,APPROVED_LEGACY_BYTES,RAILWAY_STAGING_DEPLOY_TOKEN,RAILWAY_REHEARSAL_WORKER_ID
@@ -154,7 +154,7 @@ jobs:
               exit 1
             fi
             railway_standby=false
-            if [ '${{ github.ref }}' = refs/heads/staging ] && [ -e /var/lib/epic-stocks-recovery/railway-source-hold ]; then
+            if [ '${{ github.ref }}' = refs/heads/staging ] && { [ -e /var/lib/epic-stocks-recovery/railway-source-hold ] || [ -e /var/lib/epic-stocks-recovery/railway-cutover.json ]; }; then
               if ! python3 -c 'import json; assert json.load(open("/var/lib/epic-stocks-recovery/railway-cutover.json"))["phase"] == "live"'; then
                 echo "::error::The staging database move is in progress. Finish or abort it before deploying another build."
                 exit 1
@@ -480,6 +480,7 @@ jobs:
     environment: staging
     steps:
       - name: Verify the requested commit is still trusted staging
+        if: inputs.railway_cutover_phase == 'prepare'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

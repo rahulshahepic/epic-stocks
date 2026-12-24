@@ -1,0 +1,92 @@
+import http.client
+import json
+import sys
+import threading
+import unittest
+from http.server import HTTPServer
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+from services import railway_ledger, tombstones
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ops"))
+import railway_deletion_ledger as server
+
+
+TOKEN = "x" * 43
+EPOCH = "a" * 32
+ENTRY = {
+    "subject_hash": "e" * 64,
+    "account_created_at": "2026-12-23T08:00:00+00:00",
+    "deleted_at": "2026-12-24T10:00:00+00:00",
+}
+WEB_ENV = {
+    "APP_ENV": "staging", "RAILWAY_ENVIRONMENT_ID": server.ENVIRONMENT,
+    "RAILWAY_SERVICE_ID": railway_ledger.WEB_SERVICE_ID, "RECOVERY_LEDGER_EPOCH": EPOCH,
+    "RAILWAY_STAGING_LEDGER_TOKEN": TOKEN,
+}
+
+
+class RailwayLedgerTests(unittest.TestCase):
+    def setUp(self):
+        ledger = server.Ledger(Mock(), "staging/test/")
+        self.append = self.enterContext(patch.object(ledger, "append"))
+        self.server = self.enterContext(HTTPServer(("127.0.0.1", 0), server.handler(ledger, TOKEN, EPOCH)))
+        thread = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(self.server.shutdown)
+        self.enterContext(patch.object(railway_ledger, "LEDGER_HOST", "127.0.0.1"))
+        self.enterContext(patch.object(railway_ledger, "LEDGER_PORT", self.server.server_port))
+        self.env = self.enterContext(patch.dict("os.environ", WEB_ENV, clear=True))
+
+    def test_authenticated_readiness_and_durable_append(self):
+        self.assertTrue(railway_ledger.ready_for_epoch(EPOCH))
+        self.assertFalse(railway_ledger.ready_for_epoch("b" * 32))
+        railway_ledger.retain(ENTRY)
+        self.append.assert_called_once()
+        self.assertEqual(json.loads(self.append.call_args.args[1]), ENTRY)
+
+    def test_authentication_length_and_entry_schema_precede_the_write(self):
+        with patch.dict("os.environ", {"RAILWAY_STAGING_LEDGER_TOKEN": "0" * 43}):
+            self.assertFalse(railway_ledger.ready_for_epoch(EPOCH))
+            with self.assertRaises(OSError):
+                railway_ledger.retain(ENTRY)
+        for entry in ({"invalid": "entry"}, {**ENTRY, "excess": "x" * 2048}):
+            with self.subTest(entry_keys=entry.keys()), self.assertRaises(OSError):
+                railway_ledger.retain(entry)
+        self.append.assert_not_called()
+
+    def test_public_health_omits_ledger_epoch(self):
+        connection = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=3)
+        try:
+            connection.request("GET", "/health")
+            response = connection.getresponse()
+            self.assertEqual(response.status, 200)
+            self.assertEqual(json.load(response), {"status": "ok"})
+        finally:
+            connection.close()
+
+    def test_unavailable_ledger_blocks_account_deletion(self):
+        from datetime import datetime, timezone
+
+        from fastapi import HTTPException
+        from backup_database import BackupError
+
+        self.append.side_effect = BackupError("fictional private failure")
+        with self.assertRaises(HTTPException) as refusal:
+            tombstones.retain_deletion_intent("google", "fictional", datetime(2026, 12, 23, tzinfo=timezone.utc))
+        self.assertEqual(refusal.exception.status_code, 503)
+        self.assertNotIn("private failure", str(refusal.exception))
+
+    def test_server_and_client_require_their_exact_staging_services(self):
+        env = {**WEB_ENV, "RAILWAY_PROJECT_ID": server.PROJECT, "RAILWAY_SERVICE_ID": server.SERVICE}
+        self.assertEqual(server.config(env), (TOKEN, EPOCH))
+        for key in ("APP_ENV", "RAILWAY_ENVIRONMENT_ID", "RAILWAY_PROJECT_ID", "RAILWAY_SERVICE_ID"):
+            with self.subTest(scope=key), self.assertRaises(ValueError):
+                server.config({**env, key: "other"})
+        with patch.dict("os.environ", {"RAILWAY_SERVICE_ID": "other"}), patch.object(
+            railway_ledger.http.client, "HTTPConnection",
+        ) as call:
+            self.assertFalse(railway_ledger.ready_for_epoch(EPOCH))
+            call.assert_not_called()

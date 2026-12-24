@@ -24,3 +24,43 @@ A failed restore or parity check can leave a scratch database. Record its name f
 3. Quiesce Hetzner application writes and scheduled writers. Keep the original database for rollback. Take and verify the final consistent snapshot in a new destination database while the source remains quiesced. Verify schema parity separately, including the migration revision, constraints, indexes, and required extensions. Point only the Railway staging web service at that verified database. Check decryption of existing data and the canonical-domain certificate before accepting traffic.
 4. Switch only the staging DNS record. Verify the Google callback, an existing session where available, an authenticated read of existing staging data, and a read and token refresh through each existing User and Admin MCP connection. Keep the source quiesced so a fallback cannot split writes. If these checks fail before writes resume, restore the prior staging DNS record and resume the source. After Railway accepts writes, preserve the new authoritative database before any rollback.
 5. Verify one scheduler owner, the Railway staging backup and ledger path, and the next normal deploy. Revoke the temporary identity and remove unused rehearsal resources after checking that neither environment uses them.
+
+## Reusing the existing R2 backup for migration
+
+A normal disaster recovery is **not** a transparent migration. Recovery
+intentionally deletes restored OAuth authorization codes and grants and
+rotates the JWT signing key so old disconnected sessions cannot become valid
+again. Keep those disaster-recovery protections. For the Railway move, use a
+distinct exact-source migration path and preserve the active User and Admin
+MCP registrations, grants, retired refresh-token verifiers, user session
+versions, redirect policy, canonical issuer URLs and actual signing key from
+the encrypted secrets archive. The KEK must also match; generating either
+key anew is not valid migration.
+
+A staging backup now attempts a read-only fingerprint of its complete
+database and checks the signing and encryption key files before and after
+creating the encrypted archive. The manifest's `staging_migration` record
+reports whether the source matched at both observations, the normal backup's
+excluded tables were empty, and the required key files and ledger anchor were
+present. If the hosts are still serving writes, the result may be
+`source_changed`. Missing evidence, an unverified ledger, missing key files
+or any excluded data must block relying on that backup alone for zero-loss
+migration; the regular backup still succeeds when its normal requirements
+are satisfied. The five excluded tables remain excluded: private support
+material must never be added to ordinary off-site backups. Admin backup
+status exposes only the bounded result and the names of nonempty excluded
+tables for the last successful staging run, not row data, fingerprints or
+secrets.
+
+The new `ops/staging_backup_migration.py` parity check compares an isolated
+restore against the authenticated manifest before applying recovery-specific
+mutations. The fingerprint includes all OAuth rows, not just a connection
+count. It rejects older backups with missing evidence and any changed or
+missing retained connection state. This is a prerequisite only: it does not
+yet route the masked recovery card to Railway or switch the live application.
+The final move also requires a write and scheduler freeze and a new anchored
+backup, verification of the still-current source and the deletion ledger,
+preservation of the original keys without displaying them, and reads **and
+refreshes through the same existing User and Admin MCP connections** on the
+unchanged canonical staging URL. Do not accept a new registration as proof of
+continuity. Do not use the existing disaster-recovery cutover for this move.

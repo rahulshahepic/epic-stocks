@@ -3,6 +3,7 @@ import importlib.util
 import json
 import os
 import subprocess
+import sys
 import unittest
 import uuid
 from pathlib import Path
@@ -38,6 +39,56 @@ DISPATCH_ENV = {
 
 
 class RailwayStagingRehearsalTests(unittest.TestCase):
+    def test_worker_checks_attested_oauth_records_after_restoring(self):
+        with patch.object(sys, "path", [str(ROOT / "ops"), *sys.path]):
+            import staging_backup_migration as backup
+
+            counts = dict.fromkeys(backup.EXCLUDED_TABLES, 0) | dict.fromkeys(backup.OAUTH_TABLES, 1)
+            tables = sorted(backup.REQUIRED_TABLES | set(backup.EXCLUDED_TABLES))
+            rows = [["public", name, "a" * 64] for name in tables]
+            original = "\n".join(json.dumps(row) for row in [*rows, counts]).encode()
+            candidate = backup.parse_snapshot(original)
+            manifest = {"environment": "staging", "format": 1, "secret_files": list(backup.KEY_FILES),
+                        "staging_migration": {"version": 1, "state": "candidate", "excluded_tables": [],
+                                              "snapshot": candidate}}
+            url = ("https://" + "a" * 32 + ".r2.cloudflarestorage.com/bucket/rehearsal/"
+                   "epic_stocks_rehearsal_12345_1.age?signed")
+            inputs = {
+                "RAILWAY_PROJECT_ID": migration.PROJECT_ID, "RAILWAY_ENVIRONMENT_ID": migration.ENVIRONMENT_ID,
+                "RAILWAY_ENVIRONMENT_NAME": "staging", "RAILWAY_SERVICE_NAME": migration.WORKER_NAME,
+                "RAILWAY_SERVICE_ID": WORKER, "REHEARSAL_WORKER_ID": WORKER,
+                "REHEARSAL_RUN_ID": "12345", "REHEARSAL_RUN_ATTEMPT": "1", "REHEARSAL_OBJECT_URL": url,
+                "REHEARSAL_AGE_IDENTITY": "fictional", "PGHOST": "postgres.railway.internal",
+                "PGPORT": "5432", "PGUSER": "test", "PGPASSWORD": "fictional",
+                "REHEARSAL_BACKUP_MANIFEST": json.dumps(manifest),
+            }
+
+            with patch.object(migration, "check", side_effect=[None, None, None, original]) as check, \
+                    patch.object(migration, "restore_stream") as restore:
+                self.assertEqual(migration.import_snapshot(inputs), "epic_stocks_rehearsal_12345_1")
+                self.assertEqual(check.call_args.args[0][-1], backup.SNAPSHOT_SQL)
+                self.assertIn("--single-transaction", restore.call_args.args[1])
+                self.assertIn("--dbname=epic_stocks_rehearsal_12345_1", restore.call_args.args[1])
+
+            changed_rows = [[schema, name, "b" * 64 if name == "oauth_grants" else digest]
+                            for schema, name, digest in rows]
+            changed = "\n".join(json.dumps(row) for row in [*changed_rows, counts]).encode()
+            with patch.object(migration, "check", side_effect=[None, None, None, changed]), \
+                    patch.object(migration, "restore_stream"):
+                with self.assertRaisesRegex(migration.RehearsalError, "did not match the staging backup"):
+                    migration.import_snapshot(inputs)
+
+            for invalid in (
+                {"REHEARSAL_BACKUP_MANIFEST": json.dumps({**manifest, "environment": "production"})},
+                {"REHEARSAL_BACKUP_MANIFEST": "malformed"},
+                {"REHEARSAL_BACKUP_MANIFEST": "x" * 16385},
+                {"REHEARSAL_SOURCE_DIGEST": "a" * 64},
+            ):
+                with self.subTest(invalid=invalid.keys()), patch.object(migration, "check") as check:
+                    with self.assertRaisesRegex(migration.RehearsalError, "Invalid staging backup restore evidence"):
+                        migration.import_snapshot({**inputs, **invalid})
+                    check.assert_not_called()
+
     def test_other_repositories_branches_and_actors_stop_before_ssh(self):
         for key, value in [
             ("GITHUB_REPOSITORY", "somewhere/else"),
@@ -176,6 +227,7 @@ class RailwayStagingRehearsalTests(unittest.TestCase):
                 migration.rehearse(DISPATCH_ENV)
         self.assertIn("rm", check.call_args.args[0])
         self.assertEqual(variables.call_count, 2)
+        self.assertEqual(variables.call_args_list[0].args[2]["REHEARSAL_BACKUP_MANIFEST"], "")
         self.assertEqual(variables.call_args.args[2], dict.fromkeys(migration.REHEARSAL_FIELDS, ""))
 
     def test_real_pipe_passes_bytes_and_detects_failure_at_either_end(self):

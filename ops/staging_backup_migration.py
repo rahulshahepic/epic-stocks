@@ -113,13 +113,8 @@ def assess(before, after, secret_names, *, anchored):
     return result
 
 
-def verify_backup_parity(manifest, restored):
-    """Check an isolated restore before any recovery-specific mutations.
-
-    The caller must independently authenticate the selected manifest against
-    the deletion ledger, verify the archive and keys, and later recheck the
-    frozen source. Passing this check is not permission to open traffic.
-    """
+def backup_snapshot(manifest):
+    """Read expected evidence from a manifest the caller has authenticated."""
     evidence = manifest.get("staging_migration") if isinstance(manifest, dict) else None
     if (not isinstance(evidence, dict) or manifest.get("environment") != "staging"
             or type(manifest.get("format")) is not int or manifest["format"] != 1
@@ -136,8 +131,19 @@ def verify_backup_parity(manifest, restored):
             or set(expected["excluded_rows"]) != set(EXCLUDED_TABLES)
             or any(type(n) is not int or n != 0 for n in expected["excluded_rows"].values())
             or not isinstance(expected["oauth_rows"], dict) or set(expected["oauth_rows"]) != set(OAUTH_TABLES)
-            or any(type(n) is not int or n < 0 for n in expected["oauth_rows"].values())
-            or not isinstance(restored, dict) or expected != restored
+            or any(type(n) is not int or n < 0 for n in expected["oauth_rows"].values())):
+        raise MigrationRefusal("The backup migration evidence is invalid.")
+    return expected
+
+
+def verify_backup_parity(manifest, restored):
+    """Check an isolated restore before any recovery-specific mutations.
+
+    The caller must independently authenticate the selected manifest against
+    the deletion ledger, verify the archive and keys, and later recheck the
+    frozen source. Passing this check is not permission to open traffic.
+    """
+    if (not isinstance(restored, dict) or backup_snapshot(manifest) != restored
             or any(not isinstance(restored.get(field), dict)
                    or any(type(n) is not int for n in restored[field].values())
                    for field in ("excluded_rows", "oauth_rows"))):

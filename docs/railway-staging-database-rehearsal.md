@@ -52,12 +52,21 @@ status exposes only the bounded result and the names of nonempty excluded
 tables for the last successful staging run, not row data, fingerprints or
 secrets.
 
-The new `ops/staging_backup_migration.py` parity check compares an isolated
-restore against the authenticated manifest before applying recovery-specific
-mutations. The fingerprint includes all OAuth rows, not just a connection
-count. It rejects older backups with missing evidence and any changed or
-missing retained connection state. This is a prerequisite only: it does not
-yet route the masked recovery card to Railway or switch the live application.
+The dedicated Railway rehearsal worker can compare an isolated restore against
+the staging backup manifest. It checks the complete fingerprint, including
+OAuth rows, and stops if the copy differs. The existing owner-dispatched SSH
+rehearsal continues to compare its raw source fingerprint.
+
+The masked recovery workflow still needs a sender that independently
+authenticates the manifest against the deletion ledger, checks the backup
+and original keys, and sends a one-time encrypted copy to the dedicated
+worker. The worker accepts the manifest privately as
+`REHEARSAL_BACKUP_MANIFEST`, with `REHEARSAL_SOURCE_DIGEST` unset. Do not set
+either from user input, put a backup identity into Railway settings, or
+dispatch the existing SSH workflow as a substitute for the masked handoff.
+The sender must check the returned deployment and the exact scratch database
+name in the `Staging R2 backup rehearsal matched` message, then clear the
+worker's one-time settings and expire the transfer object.
 The final move also requires a write and scheduler freeze and a new anchored
 backup, verification of the still-current source and the deletion ledger,
 preservation of the original keys without displaying them, and reads **and

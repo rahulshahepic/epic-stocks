@@ -295,6 +295,10 @@ This recovers unexpected container exits while respecting an explicit operator s
 PostgreSQL data stays on `pg_data`; the proxy's maintenance files stay on the shared
 `caddy_appdata` volume defined in the infrastructure Compose file.
 
+### Railway staging database transfer
+
+Follow the [Railway staging database rehearsal](docs/railway-staging-database-rehearsal.md) before switching staging to an existing data copy on Railway.
+
 ### Redis cache persistence verification
 
 Redis is a cache only: it holds decrypted timelines. Compose disables RDB and

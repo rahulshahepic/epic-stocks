@@ -192,6 +192,8 @@ Set secrets as GitHub Actions variables — the deploy workflow writes `.env` au
 | `DIAGNOSTICS_CF_API_TOKEN` | Secret | Optional zone-scoped Analytics read token; never a write/global token |
 | `BACKUP_R2_ACCOUNT_ID`, `BACKUP_BUCKET`, `BACKUP_AGE_RECIPIENT`, `BACKUP_RETENTION_DAYS` | Variable | Optional deployment defaults for off-site backups. Admin → Backups overrides them after its first save; see [OPERATIONS.md §6](../OPERATIONS.md#6-backups) |
 | `BACKUP_ACCESS_KEY_ID`, `BACKUP_SECRET_ACCESS_KEY` | Secret | R2 key scoped to that environment's backup bucket only |
+| `STAGING_DEPLOY_TARGET` | Variable | Staging only. Use `hetzner` (default), `both`, or `railway`. |
+| `RAILWAY_STAGING_DEPLOY_TOKEN` | Secret | Project token scoped to the Epic Stocks Railway staging environment. |
 | `VPS_HOST` | Variable | VPS hostname or IP |
 | `DOMAIN` | Variable | Your domain name |
 | `TRUSTED_PROXY_IPS` | Variable | Cloudflare IP ranges for real-IP forwarding |
@@ -201,6 +203,10 @@ Set secrets as GitHub Actions variables — the deploy workflow writes `.env` au
 JWT, VAPID, and Postgres credentials are generated on the server on first deploy and stored in `/opt/epic-stocks/.secrets/`. Configure `KEY_ENCRYPTION_KEY` in the GitHub environment to seed a new hosted installation; after that, the persisted host file is authoritative so a recovered database keeps its matching key. A mismatch is warned about rather than silently overwriting the host key. For a standalone Compose installation, put the key in the local `.env` before running Compose.
 
 #### What the deploy workflow does
+
+GitHub tests the exact staging commit before deployment. During the transition, `both` sends that commit to the Hetzner VPS and the Railway candidate. The Railway step waits for the requested deployment and verifies the serving commit and PostgreSQL readiness. The owner can test only the Railway candidate using the `railway_candidate` input without recording a deployment of shared staging. See [Railway staging deployment in OPERATIONS.md](../OPERATIONS.md#railway-staging-deploy-during-the-migration).
+
+For the VPS target, the workflow:
 
 1. Takes a lock for the VPS checkout, then checks that the remote branch tip matches the workflow run’s commit. A run whose commit is stale exits before changing the application.
 2. Generates any missing server-side secrets and creates a 2 GB swapfile if needed.

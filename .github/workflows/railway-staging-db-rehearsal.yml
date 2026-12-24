@@ -1,0 +1,54 @@
+name: Rehearse the staging database copy to Railway
+on:
+  push:
+    branches: [staging]
+    paths:
+      - .github/workflows/railway-staging-db-rehearsal.yml
+      - ops/railway_staging_rehearsal.py
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: epic-deploy-staging
+  queue: max
+
+jobs:
+  rehearse:
+    if: github.repository == 'rahulshahepic/epic-stocks' && github.ref == 'refs/heads/staging' && github.actor == 'rahulshahepic' && github.triggering_actor == 'rahulshahepic'
+    runs-on: ubuntu-latest
+    environment: staging
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Verify a private Railway copy of the staging database
+        env:
+          STAGING_VPS_HOST: ${{ vars.VPS_HOST }}
+          STAGING_VPS_USER: ${{ secrets.VPS_USER }}
+          STAGING_DEPLOY_PATH: ${{ vars.DEPLOY_PATH }}
+          HETZNER_KEY: ${{ secrets.VPS_SSH_KEY }}
+          HETZNER_HOSTS: ${{ vars.STAGING_VPS_KNOWN_HOSTS }}
+          RAILWAY_KEY: ${{ secrets.RAILWAY_STAGING_DB_SSH_KEY }}
+          RAILWAY_HOSTS: ${{ vars.RAILWAY_SSH_KNOWN_HOSTS }}
+          RAILWAY_STAGING_DB_SSH_USER: ${{ vars.RAILWAY_STAGING_DB_SSH_USER }}
+        run: |
+          set -euo pipefail
+          umask 077
+          for name in HETZNER_KEY HETZNER_HOSTS RAILWAY_KEY RAILWAY_HOSTS; do
+            if [ -z "${!name}" ]; then
+              echo "Missing required SSH configuration: $name" >&2
+              exit 1
+            fi
+          done
+          STAGING_SSH_DIRECTORY=$(mktemp -d)
+          export STAGING_SSH_DIRECTORY
+          trap 'rm -f "$STAGING_SSH_DIRECTORY/hetzner" "$STAGING_SSH_DIRECTORY/hetzner.hosts" "$STAGING_SSH_DIRECTORY/railway" "$STAGING_SSH_DIRECTORY/railway.hosts"; rmdir "$STAGING_SSH_DIRECTORY"' EXIT
+          printf '%s\n' "$HETZNER_KEY" > "$STAGING_SSH_DIRECTORY/hetzner"
+          printf '%s\n' "$HETZNER_HOSTS" > "$STAGING_SSH_DIRECTORY/hetzner.hosts"
+          printf '%s\n' "$RAILWAY_KEY" > "$STAGING_SSH_DIRECTORY/railway"
+          printf '%s\n' "$RAILWAY_HOSTS" > "$STAGING_SSH_DIRECTORY/railway.hosts"
+          unset HETZNER_KEY HETZNER_HOSTS RAILWAY_KEY RAILWAY_HOSTS
+          python3 ops/railway_staging_rehearsal.py

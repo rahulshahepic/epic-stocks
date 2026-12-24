@@ -1,0 +1,85 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { deploy, target } from './deploy_railway_staging.mjs';
+
+const sha = 'a'.repeat(40);
+const id = '69e84b5c-37eb-4725-91b5-c6b2d6934c55';
+const projectId = '75826cc1-c4ec-48d6-823a-328195cdd422';
+const environmentId = '63ab966c-ebbd-4d19-b695-c76642c7059b';
+const env = {
+  GITHUB_REPOSITORY: 'rahulshahepic/epic-stocks', GITHUB_REF: 'refs/heads/staging',
+  GITHUB_SHA: sha, GH_TOKEN: 'synthetic-github', RAILWAY_STAGING_DEPLOY_TOKEN: 'synthetic-railway',
+};
+const ok = value => ({ ok: true, json: async () => value });
+const sleep = async () => {};
+
+test('staging target defaults to VPS and supports both providers', () => {
+  assert.equal(target(env), 'hetzner');
+  assert.equal(target({ ...env, STAGING_DEPLOY_TARGET: 'both' }), 'both');
+  assert.equal(target({ ...env, STAGING_DEPLOY_TARGET: 'railway' }), 'railway');
+  assert.throws(() => target({ ...env, STAGING_DEPLOY_TARGET: 'candidate' }), /Invalid staging/);
+  assert.throws(() => target({ ...env, GITHUB_REF: 'refs/heads/main' }), /Wrong repository or branch/);
+  assert.throws(() => target({ ...env, STAGING_DEPLOY_TARGET: 'both', REMOVE_STAGING_REDIS_LEGACY: 'true' }), /maintenance/);
+});
+
+test('candidate dispatch needs the owner, including on rerun', () => {
+  const candidate = { ...env, RAILWAY_CANDIDATE: 'true', GITHUB_EVENT_NAME: 'workflow_dispatch',
+    GITHUB_ACTOR: 'rahulshahepic', GITHUB_TRIGGERING_ACTOR: 'rahulshahepic' };
+  assert.equal(target(candidate), 'candidate');
+  assert.throws(() => target({ ...candidate, GITHUB_TRIGGERING_ACTOR: 'other' }), /Invalid Railway candidate/);
+  assert.throws(() => target({ ...candidate, GITHUB_EVENT_NAME: 'push' }), /Invalid Railway candidate/);
+});
+
+test('wrong scope and stale staging tip both stop before deployment', async () => {
+  const both = { ...env, STAGING_DEPLOY_TARGET: 'both' };
+  let calls = 0;
+  await assert.rejects(deploy(both, async () => {
+    calls++;
+    return ok({ data: { projectToken: { projectId, environmentId: 'other' } } });
+  }, sleep), /staging environment/);
+  assert.equal(calls, 1);
+  calls = 0;
+  await assert.rejects(deploy(both, async () => ++calls === 1
+    ? ok({ data: { projectToken: { projectId, environmentId } } })
+    : ok({ object: { sha: 'b'.repeat(40) } }), sleep), /Staging advanced/);
+  assert.equal(calls, 2);
+});
+
+for (const selected of ['both', 'railway']) {
+  test(`${selected} waits for the requested deployment and verifies the correct endpoint`, async () => {
+    let polls = 0;
+    const result = await deploy({ ...env, STAGING_DEPLOY_TARGET: selected }, async (url, options) => {
+      if (url.startsWith('https://api.github.com/')) return ok({ object: { sha } });
+      if (url.startsWith('https://backboard.railway.com/')) {
+        const { query, variables } = JSON.parse(options.body);
+        if (query.includes('projectToken')) return ok({ data: { projectToken: { projectId, environmentId } } });
+        if (query.startsWith('mutation')) {
+          assert.equal(variables.commitSha, sha);
+          assert.equal(variables.environmentId, environmentId);
+          return ok({ data: { serviceInstanceDeployV2: id } });
+        }
+        return ok({ data: { serviceInstance: { latestDeployment: { id, status: ++polls === 1 ? 'BUILDING' : 'SUCCESS' } } } });
+      }
+      const health = new URL(url);
+      assert.equal(health.hostname, selected === 'both' ? 'web-staging-74ab2b68.up.railway.app' : 'staging.epic-stocks.com');
+      assert.equal(health.searchParams.get('railway_commit'), sha);
+      return ok({ status: 'ok', commit: sha });
+    }, sleep);
+    assert.equal(result, id);
+    assert.equal(polls, 2);
+  });
+}
+
+test('a different deployment or an old responding host cannot pass', async () => {
+  for (const mode of ['superseded', 'wrong-origin', 'failed']) {
+    const responses = [
+      { data: { projectToken: { projectId, environmentId } } }, { object: { sha } },
+      { data: { serviceInstanceDeployV2: id } },
+      { data: { serviceInstance: { latestDeployment: { id, status: mode === 'failed' ? 'FAILED' : 'BUILDING' } } } },
+      { data: { serviceInstance: { latestDeployment: { id: mode === 'superseded' ? 'other' : id, status: 'SUCCESS' } } } },
+      { status: 'ok' },
+    ];
+    await assert.rejects(deploy({ ...env, STAGING_DEPLOY_TARGET: 'both' }, async () => ok(responses.shift()), sleep),
+      /replaced|did not confirm|did not complete/);
+  }
+});

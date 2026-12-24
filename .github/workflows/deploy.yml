@@ -5,6 +5,10 @@ on:
     branches: [main, staging]
   workflow_dispatch:
     inputs:
+      railway_candidate:
+        description: Verify the Railway candidate without changing shared staging
+        type: boolean
+        default: false
       remove_staging_redis_legacy:
         description: Remove validated legacy Redis snapshots from the dedicated staging host
         type: boolean
@@ -74,6 +78,10 @@ jobs:
     needs: [caddy-validate, staging-evidence, test-deploy-commit]
     if: >-
       ${{ !cancelled() && needs.caddy-validate.result == 'success' &&
+          (github.event_name != 'workflow_dispatch' || !inputs.railway_candidate ||
+           (github.ref == 'refs/heads/staging' && github.actor == 'rahulshahepic' &&
+            github.triggering_actor == 'rahulshahepic' && !inputs.remove_staging_redis_legacy &&
+            !inputs.remove_production_redis_legacy)) &&
           (github.event_name != 'workflow_dispatch' || !inputs.remove_staging_redis_legacy ||
            github.ref == 'refs/heads/staging') &&
           (github.event_name != 'workflow_dispatch' || !inputs.remove_production_redis_legacy ||
@@ -90,7 +98,20 @@ jobs:
     runs-on: ubuntu-latest
     environment: ${{ github.ref_name == 'main' && 'production' || 'staging' }}
     steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        if: github.ref == 'refs/heads/staging'
+        with:
+          persist-credentials: false
+      - name: Select staging target
+        if: github.ref == 'refs/heads/staging'
+        id: staging-route
+        env:
+          STAGING_DEPLOY_TARGET: ${{ vars.STAGING_DEPLOY_TARGET }}
+          RAILWAY_CANDIDATE: ${{ inputs.railway_candidate }}
+          REMOVE_STAGING_REDIS_LEGACY: ${{ inputs.remove_staging_redis_legacy }}
+        run: node scripts/deploy_railway_staging.mjs target
       - name: Deploy to VPS
+        if: github.ref != 'refs/heads/staging' || steps.staging-route.outputs.target == 'hetzner' || steps.staging-route.outputs.target == 'both'
         uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2  # v1.2.5
         env:
           APPROVED_LEGACY_COUNT: ${{ inputs.production_legacy_count }}
@@ -412,9 +433,19 @@ jobs:
               docker compose exec -T app python -m directory_reviewer_smoke
             fi
 
+      - name: Deploy the tested staging commit to Railway
+        if: github.ref == 'refs/heads/staging' && steps.staging-route.outputs.target != 'hetzner'
+        env:
+          STAGING_DEPLOY_TARGET: ${{ vars.STAGING_DEPLOY_TARGET }}
+          RAILWAY_CANDIDATE: ${{ inputs.railway_candidate }}
+          REMOVE_STAGING_REDIS_LEGACY: ${{ inputs.remove_staging_redis_legacy }}
+          RAILWAY_STAGING_DEPLOY_TOKEN: ${{ secrets.RAILWAY_STAGING_DEPLOY_TOKEN || secrets.RAILWAY_STAGING_TRANSFER_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/deploy_railway_staging.mjs deploy
+
   record-deployment:
     needs: deploy
-    if: ${{ !cancelled() && needs.deploy.result == 'success' && github.ref_type == 'branch' }}
+    if: ${{ !cancelled() && needs.deploy.result == 'success' && github.ref_type == 'branch' && !inputs.railway_candidate }}
     runs-on: ubuntu-latest
     permissions:
       contents: write

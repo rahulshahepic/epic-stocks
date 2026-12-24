@@ -295,6 +295,14 @@ This recovers unexpected container exits while respecting an explicit operator s
 PostgreSQL data stays on `pg_data`; the proxy's maintenance files stay on the shared
 `caddy_appdata` volume defined in the infrastructure Compose file.
 
+### Railway staging deploy during the migration
+
+The staging environment's `STAGING_DEPLOY_TARGET` variable selects `hetzner` (default), `both`, or `railway`. A push to `staging` uses the existing Deploy workflow and its exact-commit tests. In `both`, the workflow deploys to Hetzner first and then deploys the same tested SHA to the Railway candidate. It records the shared staging deployment only after both steps succeed. The candidate uses isolated PostgreSQL and Redis, and its notifications and periodic jobs stay disabled while Hetzner owns staging traffic and writes.
+
+The Railway web service must be linked to the repository and use the staging environment. Keep provider-side GitHub auto-deploy disabled so GitHub Actions is the single deployment trigger. Use a dedicated staging-environment Railway project token in `RAILWAY_STAGING_DEPLOY_TOKEN`. The existing `RAILWAY_STAGING_TRANSFER_TOKEN` can supply temporary access while rehearsing; remove it after a dedicated deploy token is verified. Keep Railway's staging deployment health check at `/api/health` and configure a single staging web replica with `RUN_MIGRATIONS_ON_STARTUP=1` unless migrations run in an explicit pre-deploy step.
+
+To verify credentials and the Railway deployment before enabling both targets, the owner can dispatch Deploy on the current `staging` commit with `railway_candidate`. This verifies Railway's deployment ID, the app's serving commit, and a PostgreSQL round trip on the candidate URL. A candidate-only run leaves the shared staging deploy tag untouched. After it succeeds, set `STAGING_DEPLOY_TARGET=both` and verify a normal deployment to both hosts. Switch to `railway` only after the database cutover, staging DNS, existing sign-ins and MCP connections are verified.
+
 ### Redis cache persistence verification
 
 Redis is a cache only: it holds decrypted timelines. Compose disables RDB and

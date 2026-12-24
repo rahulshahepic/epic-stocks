@@ -833,8 +833,27 @@ _fastapi_app.include_router(mcp_transport.router)
 
 @_fastapi_app.get("/api/health")
 @_fastapi_app.head("/api/health")
-def health():
-    return {"status": "ok"}
+def health(railway_commit: str | None = None):
+    if railway_commit is None:
+        return {"status": "ok"}
+
+    from sqlalchemy import text
+    from sqlalchemy.exc import SQLAlchemyError
+    from scaffold.railway_readiness import ready
+
+    def postgres_ready():
+        if database.engine.dialect.name != "postgresql":
+            return False
+        try:
+            with database.engine.connect() as connection:
+                return connection.execute(text("SELECT 1")).scalar_one() == 1
+        except SQLAlchemyError:
+            return False
+
+    headers = {"Cache-Control": "no-store"}
+    if not ready(railway_commit, os.environ, postgres_ready):
+        return JSONResponse({"status": "unready"}, status_code=503, headers=headers)
+    return JSONResponse({"status": "ok", "commit": railway_commit}, headers=headers)
 
 
 @_fastapi_app.get("/api/status")

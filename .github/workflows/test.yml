@@ -114,7 +114,9 @@ jobs:
           sudo apt-get install -y age
       - name: Test staging deployment evidence selection
         if: ${{ env.REUSE_STAGING_TESTS != 'true' }}
-        run: python3 scripts/test_staging_deploy_evidence.py
+        run: |
+          python3 scripts/test_staging_deploy_evidence.py
+          node --test scripts/test_deploy_railway_staging.mjs
       - name: Run tests and collect backend coverage
         if: ${{ env.REUSE_STAGING_TESTS != 'true' }}
         run: |

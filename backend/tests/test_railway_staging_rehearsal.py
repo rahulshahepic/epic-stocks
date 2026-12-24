@@ -1,3 +1,4 @@
+import hashlib
 import importlib.util
 import json
 import os
@@ -5,7 +6,8 @@ import subprocess
 import unittest
 import uuid
 from pathlib import Path
-from unittest.mock import patch
+from tempfile import TemporaryDirectory
+from unittest.mock import Mock, patch
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -17,12 +19,13 @@ ENV = {
     "GITHUB_REPOSITORY": "rahulshahepic/epic-stocks",
     "GITHUB_REF": "refs/heads/staging",
     "GITHUB_ACTOR": "rahulshahepic",
+    "GITHUB_TRIGGERING_ACTOR": "rahulshahepic",
+    "GITHUB_EVENT_NAME": "workflow_dispatch",
     "GITHUB_RUN_ID": "12345",
     "GITHUB_RUN_ATTEMPT": "1",
     "STAGING_DEPLOY_PATH": "/opt/epic-stocks",
     "STAGING_VPS_HOST": "vps.example.invalid",
     "STAGING_VPS_USER": "deploy",
-    "RAILWAY_STAGING_DB_SSH_USER": "synthetic-db-instance",
     "STAGING_SSH_DIRECTORY": "/tmp/synthetic-ssh",
 }
 
@@ -33,41 +36,97 @@ class RailwayStagingRehearsalTests(unittest.TestCase):
             ("GITHUB_REPOSITORY", "somewhere/else"),
             ("GITHUB_REF", "refs/heads/main"),
             ("GITHUB_ACTOR", "other"),
-            ("STAGING_DEPLOY_PATH", "/opt/a;id"),
-            ("RAILWAY_STAGING_DB_SSH_USER", "option@elsewhere"),
+            ("GITHUB_TRIGGERING_ACTOR", "other"),
+            ("GITHUB_EVENT_NAME", "push"),
         ]:
             with self.subTest(key=key), patch.object(migration, "check") as check:
                 with self.assertRaises(migration.RehearsalError):
                     migration.rehearse({**ENV, key: value})
                 check.assert_not_called()
 
-    def test_restore_targets_an_unused_database_after_validating_both_endpoints(self):
-        with patch.object(migration, "check", side_effect=[None, b"snapshot", None, b"snapshot", b"snapshot"]) as check:
-            with patch.object(migration, "restore_stream") as copy:
-                result = migration.rehearse(ENV)
-        self.assertEqual(result, "epic_stocks_rehearsal_12345_1")
-        self.assertIn("SELECT 1", check.call_args_list[0].args[0][-1])
-        self.assertIn("APP_ENV=staging", check.call_args_list[1].args[0][-1])
-        self.assertIn("createdb --template=template0 -- epic_stocks_rehearsal_12345_1", check.call_args_list[2].args[0][-1])
-        source, target = copy.call_args.args
-        self.assertIn("StrictHostKeyChecking=yes", source)
-        self.assertIn("StrictHostKeyChecking=yes", target)
-        self.assertIn("pg_dump -Fc", source[-1])
-        self.assertIn(migration.DATABASE_SERVICE_ID, target[-1])
-        self.assertIn("--single-transaction", target[-1])
-        self.assertNotIn("--clean", target[-1])
-        self.assertNotIn("--dbname=railway", target[-1])
+    def test_source_access_remains_pinned_to_verified_staging(self):
+        fingerprint, dump = migration.source_commands(ENV)
+        self.assertIn("StrictHostKeyChecking=yes", dump)
+        self.assertIn("APP_ENV=staging", dump[-1])
+        self.assertIn("DOMAIN=staging.epic-stocks.com", dump[-1])
+        self.assertIn("pg_dump -Fc", dump[-1])
+        self.assertIn("psql", fingerprint[-1])
 
-    def test_source_writes_and_target_discrepancies_each_fail_parity(self):
-        for after, restore, expected in [
-            (b"changed", b"before", "changed during the copy"),
-            (b"before", b"wrong", "did not match"),
-        ]:
-            with self.subTest(expected=expected):
-                with patch.object(migration, "check", side_effect=[None, b"before", None, after, restore]):
-                    with patch.object(migration, "restore_stream"):
-                        with self.assertRaisesRegex(migration.RehearsalError, expected):
-                            migration.rehearse(ENV)
+    def test_export_rejects_a_snapshot_that_changed(self):
+        with TemporaryDirectory() as temp, patch.object(
+            migration, "check", side_effect=[None, b"recipient", b"before", b"after"],
+        ), patch.object(migration, "restore_stream") as export:
+            with self.assertRaisesRegex(migration.RehearsalError, "database changed"):
+                migration.encrypted_snapshot(ENV, Path(temp))
+            self.assertEqual(export.call_args.args[1][:2], ["age", "-r"])
+
+    def test_import_authenticates_before_creating_a_fresh_database(self):
+        worker = "1" * 36
+        expected = hashlib.sha256(b"snapshot").hexdigest()
+        url = "https://" + "a" * 32 + ".r2.cloudflarestorage.com/bucket/rehearsal/epic_stocks_rehearsal_12345_1.age?signed"
+        inputs = {
+            "RAILWAY_PROJECT_ID": migration.PROJECT_ID,
+            "RAILWAY_ENVIRONMENT_NAME": "staging",
+            "RAILWAY_ENVIRONMENT_ID": migration.ENVIRONMENT_ID,
+            "RAILWAY_SERVICE_NAME": migration.WORKER_NAME,
+            "RAILWAY_SERVICE_ID": worker, "REHEARSAL_WORKER_ID": worker,
+            "REHEARSAL_RUN_ID": "12345", "REHEARSAL_RUN_ATTEMPT": "1",
+            "REHEARSAL_SOURCE_DIGEST": expected, "REHEARSAL_OBJECT_URL": url,
+            "REHEARSAL_AGE_IDENTITY": "fictional", "PGHOST": "postgres.railway.internal",
+            "PGPORT": "5432", "PGUSER": "test", "PGPASSWORD": "fictional",
+        }
+        for restored in (b"snapshot", b"different"):
+            with self.subTest(restored=restored), patch.object(
+                migration, "check", side_effect=[None, None, None, restored],
+            ) as check, patch.object(migration, "restore_stream") as copy:
+                if restored == b"snapshot":
+                    self.assertEqual(migration.import_snapshot(inputs), "epic_stocks_rehearsal_12345_1")
+                else:
+                    with self.assertRaisesRegex(migration.RehearsalError, "did not match"):
+                        migration.import_snapshot(inputs)
+                self.assertEqual([c.args[0][0] for c in check.call_args_list], ["curl", "age", "createdb", "psql"])
+                self.assertIn("--single-transaction", copy.call_args.args[1])
+                self.assertNotIn("--clean", copy.call_args.args[1])
+        for k, value in [("PGHOST", "public.example"), ("RAILWAY_ENVIRONMENT_NAME", "production"),
+                         ("REHEARSAL_OBJECT_URL", url.replace("12345", "12346"))]:
+            with self.subTest(k=k), patch.object(migration, "check") as check:
+                with self.assertRaises(migration.RehearsalError):
+                    migration.import_snapshot({**inputs, k: value})
+                check.assert_not_called()
+
+    def test_deployed_worker_must_prove_parity_for_this_attempt(self):
+        deployment = "worker-deployment"
+        database = "epic_stocks_rehearsal_12345_1"
+        status = {"serviceInstance": {"latestDeployment": {"id": deployment, "status": "SUCCESS"}}}
+        graphql_results = [
+            status, {"deploymentLogs": [{"message": "Staging PostgreSQL rehearsal matched: wrong."}]},
+            status, {"deploymentLogs": [{"message": f"Staging PostgreSQL rehearsal matched: {database}."}]},
+        ]
+        graphql = Mock(side_effect=graphql_results)
+        pause = Mock()
+        migration.wait_for_worker(graphql, "worker", deployment, database, pause)
+        pause.assert_called_once()
+        self.assertEqual(graphql.call_args.args[1]["deploymentId"], deployment)
+
+    def test_receiver_failure_cleans_up_object_and_blanks_worker_inputs(self):
+        sha = "f" * 40
+        worker = "1" * 36
+        url = "https://" + "a" * 32 + ".r2.cloudflarestorage.com/bucket/rehearsal/epic_stocks_rehearsal_12345_1.age?signed"
+        env = {**ENV, "GITHUB_SHA": sha, "GH_TOKEN": "synthetic", "RAILWAY_REHEARSAL_WORKER_ID": worker,
+               "RAILWAY_STAGING_DEPLOY_TOKEN": "synthetic", "REHEARSAL_R2_BUCKET": "bucket",
+               "REHEARSAL_R2_ENDPOINT": url.split("/bucket/")[0]}
+        with patch.object(migration, "api_request", return_value={"object": {"sha": sha}}), patch.object(
+            migration, "verify_worker",
+        ), patch.object(migration, "encrypted_snapshot", return_value=(Mock(), "encrypted.age", "digest")), patch.object(
+            migration, "check", side_effect=[None, url.encode(), None],
+        ) as check, patch.object(migration, "set_worker_variables") as variables, patch.object(
+            migration, "railway", side_effect=migration.RehearsalError("dispatch failed"),
+        ):
+            with self.assertRaisesRegex(migration.RehearsalError, "dispatch failed"):
+                migration.rehearse(env)
+        self.assertIn("rm", check.call_args.args[0])
+        self.assertEqual(variables.call_count, 2)
+        self.assertEqual(variables.call_args.args[2], dict.fromkeys(migration.REHEARSAL_FIELDS, ""))
 
     def test_real_pipe_passes_bytes_and_detects_failure_at_either_end(self):
         import sys
@@ -86,7 +145,7 @@ class RailwayStagingRehearsalTests(unittest.TestCase):
 
     def test_workflow_is_staging_and_owner_only(self):
         workflow = (ROOT / ".github/workflows/railway-staging-db-rehearsal.yml").read_text()
-        self.assertIn("push:\n    branches: [staging]\n    paths:", workflow)
+        self.assertNotIn("push:", workflow)
         self.assertIn("  workflow_dispatch:\n", workflow)
         self.assertIn("github.ref == 'refs/heads/staging'", workflow)
         self.assertIn("github.actor == 'rahulshahepic'", workflow)

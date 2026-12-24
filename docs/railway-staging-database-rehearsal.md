@@ -1,20 +1,20 @@
 # Railway staging database rehearsal
 
-This GitHub Actions job copies the Hetzner staging database into a new, uniquely named database on the private Railway staging PostgreSQL service. The existing Railway app database and Hetzner stay in service during the rehearsal. The workflow does not route traffic, copy application keys, enable jobs, or change production.
+This GitHub Actions workflow makes an isolated copy of the Hetzner staging database in Railway. The staging app and PostgreSQL service keep their current configuration during the rehearsal.
 
-## Set up the SSH routes
+## Configure staging
 
-- Check both host keys through the providers' authenticated administrative interfaces. Put the pinned `known_hosts` entries in GitHub's staging `STAGING_VPS_KNOWN_HOSTS` and `RAILWAY_SSH_KNOWN_HOSTS` variables. The latter is for `ssh.railway.com`. Do not trust an unauthenticated scan as the source of either pin.
-- Confirm the Hetzner staging deploy account and directory. The workflow uses the existing staging `VPS_HOST`, `VPS_USER`, `VPS_SSH_KEY`, and `DEPLOY_PATH` configuration.
-- Register a short-lived SSH identity with permission to connect to the Railway staging **Postgres** service. Store the private identity in the GitHub staging environment secret `RAILWAY_STAGING_DB_SSH_KEY`. Set `RAILWAY_STAGING_DB_SSH_USER` to the Postgres service instance SSH username reported by Railway. The database does not need a public TCP proxy.
+- Verify the Hetzner host key using an authenticated console or an existing trusted record. Set GitHub’s staging variable `STAGING_VPS_KNOWN_HOSTS` to the corresponding OpenSSH entry for `VPS_HOST`. The workflow uses the existing staging `VPS_USER`, `VPS_SSH_KEY` and `DEPLOY_PATH`.
+- Provide a private R2 bucket dedicated to short-lived migration snapshots with an expiry rule for `rehearsal/`. GitHub’s staging variables `REHEARSAL_R2_ENDPOINT` and `REHEARSAL_R2_BUCKET` specify its HTTPS account endpoint and bucket. Store the bucket-scoped Object Read & Write key in the staging secrets `REHEARSAL_R2_ACCESS_KEY_ID` and `REHEARSAL_R2_SECRET_ACCESS_KEY`.
+- Create a dedicated Railway service named `staging-db-rehearsal` in the Epic Stocks staging project, with no public domain, TCP proxy or persistent volume. Connect it to the repository’s staging branch, disable automatic deploys, and use `/ops/railway-staging-db-rehearsal.toml` as its Railway configuration file. Set `PGHOST` to `postgres.railway.internal`, `PGPORT` to `5432`, and `PGUSER` and `PGPASSWORD` to references to the staging Postgres service. Set GitHub’s staging variable `RAILWAY_REHEARSAL_WORKER_ID` to the dedicated service ID. Use the existing staging Railway project token; the workflow verifies the token scope and worker name before taking a snapshot.
+
+Railway does not publish stable SSH gateway fingerprints. The worker uses the private PostgreSQL address, and the snapshot crosses between providers as age-encrypted ciphertext in R2.
 
 ## Run and interpret the rehearsal
 
-**Rehearse the staging database copy to Railway** runs when the owner merges a change to the workflow or transfer script into `staging`. If it fails before SSH due to missing configuration, configure the staged credentials and rerun the failed job as the owner. The workflow also accepts manual dispatch on `staging` when GitHub makes the workflow available for dispatch. It checks both endpoints, generates a read-only PostgreSQL dump on Hetzner, and streams it into a fresh Railway database over the pinned SSH connections. The dump is not uploaded as an artifact or written to a runner file. The SSH routes and destination environment, project and service are explicitly checked before import. A failed restore rolls back its transaction and may leave an empty scratch database. Do not reuse that database on a retry.
+Dispatch **Rehearse the staging database copy to Railway** on `staging` as the repository owner. The workflow checks the requested commit is still the staging tip and shares the staging deploy lock. For each attempt it creates a one-time age key and streams the source dump into age. The encrypted object has a 20-minute signed download link. The worker verifies the complete encrypted archive before creating a uniquely named scratch database, restores in one transaction, and compares fingerprints of its tables and sequences with the source. The workflow checks the exact worker deployment for the current run and attempt’s success message. It removes the encrypted object and blanks the worker’s per-run inputs on exit. The R2 expiry rule covers interrupted runs.
 
-The run passes only when the source fingerprints before and after the snapshot match the destination. It covers table contents and sequence definitions and values in application schemas, including OAuth tables, without publishing row data or fingerprints. A changed source invalidates the comparison. A successful restore leaves a complete scratch copy even if a later parity check fails. Record its database name from the workflow run ID and attempt number and remove that copy as soon as the rehearsal evidence is recorded and its use has ended. Verify the exact database is a rehearsal database and that no service points at it before removing it. Hetzner account deletions are not replayed into rehearsal databases.
-
-The Railway application still points to its original database, even when the rehearsal passes.
+A failed restore or parity check can leave a scratch database. Record its name from the run ID and attempt number, verify that no service points at it, and remove it once its evidence is captured. Hetzner account deletions do not propagate into a scratch copy. The Railway app continues to use its original database after a passing rehearsal.
 
 ## Before the live cutover
 

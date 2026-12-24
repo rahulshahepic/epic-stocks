@@ -303,6 +303,10 @@ The Railway web service must be linked to the repository and use the staging env
 
 To verify credentials and the Railway deployment before enabling both targets, the owner can dispatch Deploy on the current `staging` commit with `railway_candidate`. This verifies Railway's deployment ID, the app's serving commit, and a PostgreSQL round trip on the candidate URL. A candidate-only run leaves the shared staging deploy tag untouched. Record the candidate result in [#1136](https://github.com/rahulshahepic/epic-stocks/issues/1136), including whether the API-deployed app reported the expected `RAILWAY_GIT_COMMIT_SHA`. After it succeeds, set `STAGING_DEPLOY_TARGET=both` and verify a normal deployment to both hosts. Switch to `railway` only after the database cutover, staging DNS, existing sign-ins and MCP connections are verified.
 
+### Railway staging database transfer
+
+Follow the [Railway staging database rehearsal](docs/railway-staging-database-rehearsal.md) before switching staging to an existing data copy on Railway.
+
 ### Redis cache persistence verification
 
 Redis is a cache only: it holds decrypted timelines. Compose disables RDB and

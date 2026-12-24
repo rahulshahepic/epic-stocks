@@ -57,19 +57,48 @@ the staging backup manifest. It checks the complete fingerprint, including
 OAuth rows, and stops if the copy differs. The existing owner-dispatched SSH
 rehearsal continues to compare its raw source fingerprint.
 
-The masked recovery workflow still needs a sender that independently
-authenticates the manifest against the deletion ledger, checks the backup
-and original keys, and sends a one-time encrypted copy to the dedicated
-worker. The worker accepts the manifest privately as
-`REHEARSAL_BACKUP_MANIFEST`, with `REHEARSAL_SOURCE_DIGEST` unset. Do not set
-either from user input, put a backup identity into Railway settings, or
-dispatch the existing SSH workflow as a substitute for the masked handoff.
-The sender must check the returned deployment and the exact scratch database
-name in the `Staging R2 backup rehearsal matched` message, then clear the
-worker's one-time settings and expire the transfer object.
-The final move also requires a write and scheduler freeze and a new anchored
-backup, verification of the still-current source and the deletion ledger,
-preservation of the original keys without displaying them, and reads **and
-refreshes through the same existing User and Admin MCP connections** on the
-unchanged canonical staging URL. Do not accept a new registration as proof of
-continuity. Do not use the existing disaster-recovery cutover for this move.
+## Staging migration from the masked card
+
+The staging Admin MCP opens the dedicated card with
+`admin_show_recovery({"railway": true})`. The card preselects the newest retained
+backup. The only action for the owner is to paste the offline decryption
+identity into the masked field and submit it.
+
+![Masked Railway staging recovery card on a phone](../screenshots/railway-staging-recovery-card.png)
+
+The staging recovery host checks the exact backup, the independent deletion
+records, and the matching source keys. It creates a separate one-use transfer
+identity, restores into an isolated Railway database, verifies the database and
+OAuth fingerprints, and clears the temporary transfer. The original
+decryption identity stays in the recovery process. The card displays
+**Railway backup restore verified** when the exact worker confirms parity.
+
+The release operator handles the remaining steps using the existing connected
+GitHub, Railway, Cloudflare, and staging MCP accounts. All Deploy phases below
+run on `staging` through the existing staging approval and deployment
+credentials. The production environment is outside the migration.
+
+1. Verify the staging deploy, the masked restore result, and the dedicated
+   Railway PostgreSQL volume and backup schedule. Save the existing staging DNS
+   record and verify the Railway custom domain configuration before freezing
+   writes.
+2. Dispatch **Deploy** with `railway_cutover_phase=prepare`. The job holds the
+   Hetzner writer and scheduled jobs, uploads a fresh anchored R2 backup, and
+   verifies the final isolated Railway restore against the frozen source,
+   including every recorded OAuth table. It stages the original signing and
+   encryption keys and the existing Google settings directly in the private
+   Railway web configuration. Railway answers readiness while its public API
+   and scheduler are paused.
+3. Take a Railway volume backup of the prepared target. Switch only the
+   canonical staging hostname to Railway and verify that exact build through
+   the canonical URL. Before activation, the original DNS record and
+   `railway_cutover_phase=abort` return the source to service.
+4. Dispatch **Deploy** with `railway_cutover_phase=activate`. It verifies
+   canonical readiness, opens Railway, and starts the scheduler there. Verify
+   existing account data, Google sign-in, and both an authenticated read and a
+   token refresh through each existing User and Admin MCP connection. Record
+   the new source of writes before the next dual deploy.
+5. Keep the Hetzner database and application as a standby. After activation
+   starts, any recovery must preserve Railway writes and refreshed grants.
+   The deploy guard leaves the Hetzner site's public route and scheduled
+   writers paused during subsequent dual deploys.

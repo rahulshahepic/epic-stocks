@@ -288,27 +288,18 @@ class RailwayStagingRehearsalTests(unittest.TestCase):
         }
         url = "https://" + "a" * 32 + ".r2.cloudflarestorage.com/bucket/rehearsal/epic_stocks_rehearsal_12345_1.age?signed"
 
-        def handoff(directory):
-            identity, archive = directory / "identity", directory / "copy.age"
-            identity.write_text("fictional")
-            archive.write_bytes(b"fictional encrypted snapshot")
-            return identity, archive, json.dumps(manifest).encode()
-
+        identity = Mock()
+        identity.read_text.return_value = "fictional"
         with (
             patch.object(sys, "path", [str(ROOT / "ops"), *sys.path]),
-            patch.object(migration, "api_request", return_value={"object": {"sha": SHA}}) as ref,
-            patch.object(migration, "verify_worker") as verify_worker,
-            patch.object(migration, "encrypted_snapshot") as ssh,
             patch.object(migration, "check", side_effect=[None, url.encode(), None]) as check,
             patch.object(migration, "set_worker_variables") as variables,
-            patch.object(migration, "railway", return_value={"serviceInstanceDeployV2": "d" * 36}),
             patch.object(migration, "wait_for_worker", side_effect=migration.RehearsalError("receipt missing")) as wait,
         ):
             with self.assertRaisesRegex(migration.RehearsalError, "receipt missing"):
-                migration.rehearse(DISPATCH_ENV, backup_handoff=handoff)
-            verify_worker.assert_called_once()
-            self.assertEqual(ref.call_count, 2)
-            ssh.assert_not_called()
+                migration.dispatch_snapshot(Mock(return_value={"serviceInstanceDeployV2": "d" * 36}),
+                                            WORKER, SHA, "12345", "1", identity, "copy.age",
+                                            s3=["aws", "s3"], object_path="fixture", manifest=json.dumps(manifest))
             self.assertIn("rm", check.call_args.args[0])
             supplied = variables.call_args_list[0].args[2]
             self.assertEqual(json.loads(supplied["REHEARSAL_BACKUP_MANIFEST"]), manifest)
@@ -319,15 +310,14 @@ class RailwayStagingRehearsalTests(unittest.TestCase):
     def test_backup_dispatch_refuses_malformed_manifest_before_upload(self):
         with (
             patch.object(sys, "path", [str(ROOT / "ops"), *sys.path]),
-            patch.object(migration, "api_request", return_value={"object": {"sha": SHA}}),
-            patch.object(migration, "verify_worker"),
             patch.object(migration, "check") as check,
             patch.object(migration, "set_worker_variables") as variables,
         ):
-            for evidence in (b"", b"\xff", b"{}", b" " * 16385):
+            for evidence in ("{", "{}", " " * 16385):
                 with self.subTest(evidence_size=len(evidence)):
                     with self.assertRaisesRegex(migration.RehearsalError, "Invalid staging backup restore evidence"):
-                        migration.rehearse(DISPATCH_ENV, backup_handoff=lambda _directory: (None, None, evidence))
+                        migration.dispatch_snapshot(Mock(), WORKER, SHA, "12345", "1", None, None,
+                                                    s3=["aws", "s3"], object_path="fixture", manifest=evidence)
             check.assert_not_called()
             variables.assert_not_called()
 

@@ -15,7 +15,7 @@ SEALED_REQUEST_SCHEMA = object_schema({
     "destination_id": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
     "challenge_id": {"type": "string", "pattern": "^[0-9a-f]{32}$"},
     "source": {"type": "string", "const": "fixture"},
-    "mode": {"type": "string", "enum": ["test", "recover"]},
+    "mode": {"type": "string", "enum": ["test", "recover", "railway"]},
     "sealed_identity": {"type": "string", "maxLength": 344},
 }, ["version", "environment", "run_id", "destination_id", "challenge_id", "sealed_identity"])
 
@@ -37,9 +37,14 @@ def contents():
 
 
 def read(ctx, args):
-    if args:
+    if args.keys() - {"railway"} or ("railway" in args and args["railway"] is not True):
         raise PublicValidationError("Unexpected argument")
-    return recovery_admin.status()
+    result = recovery_admin.status()
+    if args.get("railway"):
+        if result["environment"] != "staging":
+            raise PublicValidationError("Railway migration is available only on staging")
+        result["railway_card"] = True
+    return result
 
 
 def submit(ctx, args):
@@ -55,8 +60,9 @@ def submit(ctx, args):
 SCOPE = ADMIN_OPERATE
 OUTPUT = {"type": "object"}
 register(Tool(name="admin_show_recovery", title="Show backup recovery",
-              description="Open the backup recovery card to test a restore or prepare a candidate for separate owner approval. Never request or accept the private decryption identity in chat. It is entered only in the recovery interface.",
-              scope=SCOPE, input_schema=object_schema({}), output_schema=OUTPUT, handler=read, blocking_io=True,
+              description="Open the backup recovery card. Use railway=true to open the staging Railway backup card. Never request or accept the private decryption identity in chat. It is entered only in the recovery interface.",
+              scope=SCOPE, input_schema=object_schema({"railway": {"type": "boolean", "const": True}}),
+              output_schema=OUTPUT, handler=read, blocking_io=True,
               metadata={"ui": {"resourceUri": URI, "visibility": ["model", "app"]},
                         "openai/toolInvocation/invoking": "Opening backup recovery…",
                         "openai/toolInvocation/invoked": "Recovery status ready"}))

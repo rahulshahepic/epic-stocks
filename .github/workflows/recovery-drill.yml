@@ -10,6 +10,9 @@ on:
       - 'ops/recovery_cutover.py'
       - 'ops/recovery_ledger.py'
       - 'ops/test_recovery_cutover.py'
+      - 'ops/test_recovery_railway_cutover.py'
+      - 'ops/railway_staging_cutover.py'
+      - 'ops/railway_backup_handoff.py'
       - '.github/workflows/recover-backup.yml'
       - 'ops/test_recovery_worker.py'
       - 'backend/recovery_candidate.py'
@@ -27,6 +30,9 @@ on:
       - 'ops/recovery_cutover.py'
       - 'ops/recovery_ledger.py'
       - 'ops/test_recovery_cutover.py'
+      - 'ops/test_recovery_railway_cutover.py'
+      - 'ops/railway_staging_cutover.py'
+      - 'ops/railway_backup_handoff.py'
       - '.github/workflows/recover-backup.yml'
       - 'ops/test_recovery_worker.py'
       - 'backend/recovery_candidate.py'
@@ -54,7 +60,7 @@ jobs:
           sudo apt-get install -y -q age
           test ! -e /var/lib/epic-stocks-backup-config
           sudo install -d -m 0700 -o 1000 -g 1000 /var/lib/epic-stocks-backup-config
-          python3 -m unittest discover -s ops -p 'test_recovery*.py'
+          PYTHONPATH=backend python3 -m unittest discover -s ops -p 'test_recovery*.py'
       - name: Run scratch recovery with fictional data
         env:
           RECOVERY_PREVIOUS_SHA: ${{ github.event.pull_request.base.sha }}
@@ -76,7 +82,7 @@ jobs:
           sudo apt-get install -y -q age
           test ! -e /var/lib/epic-stocks-backup-config
           sudo install -d -m 0700 -o 1000 -g 1000 /var/lib/epic-stocks-backup-config
-          python3 -m unittest discover -s ops -p 'test_recovery*.py'
+          PYTHONPATH=backend python3 -m unittest discover -s ops -p 'test_recovery*.py'
       - name: Run isolated recovery using R2
         env:
           RECOVERY_PREVIOUS_SHA: ${{ github.event.before }}

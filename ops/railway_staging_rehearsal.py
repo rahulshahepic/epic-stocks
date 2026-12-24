@@ -90,10 +90,10 @@ def fingerprint(database, user=None):
     return shell_command(args)
 
 
-def check(command, stage, capture=False):
+def check(command, stage, capture=False, env=None):
     result = subprocess.run(
         command, stdout=subprocess.PIPE if capture else subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, check=False, timeout=120,
+        stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, check=False, timeout=120, env=env,
     )
     if result.returncode or (capture and not result.stdout.strip()):
         raise RehearsalError(f"Staging rehearsal stopped at {stage}.")
@@ -258,13 +258,40 @@ def verify_staging_tip(sha, token):
         raise RehearsalError("Staging advanced beyond this rehearsal run.")
 
 
-def rehearse(environ, *, backup_handoff=None):
-    """Restore an isolated copy using either SSH or a verified encrypted backup.
+def dispatch_snapshot(graphql, worker, sha, run, attempt, identity, snapshot, *,
+                      s3, object_path, digest="", manifest="", aws_env=None):
+    database = database_name(run, attempt)
+    if manifest:
+        restore_evidence({"REHEARSAL_BACKUP_MANIFEST": manifest, "REHEARSAL_SOURCE_DIGEST": digest})
+    identity_text = identity.read_text()
+    configured = False
+    try:
+        check(s3 + ["cp", str(snapshot), object_path, "--only-show-errors"], "encrypted snapshot upload", env=aws_env)
+        url = check(s3 + ["presign", object_path, "--expires-in", "1200"],
+                    "snapshot link creation", capture=True, env=aws_env).decode().strip()
+        validate_object_url(url, run, attempt)
+        values = dict(zip(REHEARSAL_FIELDS, (run, attempt, worker, digest, identity_text, url, manifest), strict=True))
+        configured = True
+        set_worker_variables(graphql, worker, values)
+        result = graphql(
+            "mutation ($serviceId: String!, $environmentId: String!, $commitSha: String!) { "
+            "serviceInstanceDeployV2(serviceId: $serviceId, environmentId: $environmentId, commitSha: $commitSha) }",
+            {"serviceId": worker, "environmentId": ENVIRONMENT_ID, "commitSha": sha}, "Railway worker dispatch",
+        )
+        deployment = result.get("serviceInstanceDeployV2")
+        if not isinstance(deployment, str) or not re.fullmatch(r"[0-9a-f-]{36}", deployment):
+            raise RehearsalError("Railway did not return the worker deployment identifier.")
+        wait_for_worker(graphql, worker, deployment, database, from_backup=bool(manifest))
+    finally:
+        try:
+            check(s3 + ["rm", object_path, "--only-show-errors"], "encrypted snapshot cleanup", env=aws_env)
+        finally:
+            if configured:
+                set_worker_variables(graphql, worker, dict.fromkeys(REHEARSAL_FIELDS, ""))
+    return database
 
-    The staging backup coordinator provides the encrypted snapshot, its
-    one-use identity file, and the manifest verified by the recovery host.
-    The coordinator writes the two files inside the private run directory.
-    """
+
+def rehearse(environ):
     if tuple(environ.get(k) for k in (
         "GITHUB_REPOSITORY", "GITHUB_REF", "GITHUB_ACTOR", "GITHUB_TRIGGERING_ACTOR", "GITHUB_EVENT_NAME",
     )) != (REPOSITORY, STAGING_REF, OWNER, OWNER, "workflow_dispatch"):
@@ -287,50 +314,11 @@ def rehearse(environ, *, backup_handoff=None):
     database = database_name(run, attempt)
     object_path = f"s3://{bucket}/rehearsal/{database}.age"
     with tempfile.TemporaryDirectory(prefix="staging-rehearsal-") as temp:
-        if backup_handoff is None:
-            identity, snapshot, digest = encrypted_snapshot(environ, Path(temp))
-            manifest = ""
-        else:
-            identity, snapshot, manifest_bytes = backup_handoff(Path(temp))
-            if not 0 < len(manifest_bytes) <= MAX_MANIFEST_BYTES:
-                raise RehearsalError("Invalid staging backup restore evidence.")
-            try:
-                manifest = manifest_bytes.decode("utf-8")
-            except UnicodeDecodeError:
-                raise RehearsalError("Invalid staging backup restore evidence.") from None
-            digest = ""
-            restore_evidence({"REHEARSAL_BACKUP_MANIFEST": manifest})
-            if not 0 < snapshot.stat().st_size <= MAX_DUMP_BYTES:
-                raise RehearsalError("The encrypted snapshot is outside the rehearsal size limit.")
-            verify_staging_tip(sha, gh_token)
-        identity_text = identity.read_text()
-        configured = False
-        try:
-            check(s3 + ["cp", str(snapshot), object_path, "--only-show-errors"], "encrypted snapshot upload")
-            url = check(s3 + ["presign", object_path, "--expires-in", "1200"],
-                        "snapshot link creation", capture=True).decode().strip()
-            validate_object_url(url, run, attempt)
-            values = dict(zip(
-                REHEARSAL_FIELDS, (run, attempt, worker, digest, identity_text, url, manifest), strict=True,
-            ))
-            configured = True
-            set_worker_variables(graphql, worker, values)
-            result = graphql(
-                "mutation ($serviceId: String!, $environmentId: String!, $commitSha: String!) { "
-                "serviceInstanceDeployV2(serviceId: $serviceId, environmentId: $environmentId, commitSha: $commitSha) }",
-                {"serviceId": worker, "environmentId": ENVIRONMENT_ID, "commitSha": sha}, "Railway worker dispatch",
-            )
-            deployment = result.get("serviceInstanceDeployV2")
-            if not isinstance(deployment, str) or not re.fullmatch(r"[0-9a-f-]{36}", deployment):
-                raise RehearsalError("Railway did not return the worker deployment identifier.")
-            wait_for_worker(graphql, worker, deployment, database, from_backup=backup_handoff is not None)
-        finally:
-            try:
-                check(s3 + ["rm", object_path, "--only-show-errors"], "encrypted snapshot cleanup")
-            finally:
-                if configured:
-                    set_worker_variables(graphql, worker, dict.fromkeys(REHEARSAL_FIELDS, ""))
-    return database
+        identity, snapshot, digest = encrypted_snapshot(environ, Path(temp))
+        return dispatch_snapshot(
+            graphql, worker, sha, run, attempt, identity, snapshot,
+            s3=s3, object_path=object_path, digest=digest,
+        )
 
 
 def validate_object_url(url, run, attempt):

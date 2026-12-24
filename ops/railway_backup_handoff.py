@@ -10,11 +10,82 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import backup_database as backup
-from recovery_ledger import Ledger
-from recovery_worker import MAX_ARCHIVE, RecoveryStore, Refusal, recovered_secrets, storage
+from railway_staging_rehearsal import check, database_name, dispatch_snapshot, railway, verify_worker
+from recovery_ledger import Ledger, encode
+from recovery_worker import MAX_ARCHIVE, RecoveryStore, Refusal, atomic_json, recovered_secrets, storage
 from services.backup_protocol import destination_id, run_timestamp, timestamp
 from services.tombstone_protocol import validate_document
 from staging_backup_migration import KEY_FILES, backup_snapshot, source_snapshot
+
+
+def railway_config(environ):
+    worker = environ.get("RAILWAY_REHEARSAL_WORKER_ID", "")
+    token = environ.get("RAILWAY_STAGING_DEPLOY_TOKEN", "")
+    deploy = environ.get("RAILWAY_SOURCE_DEPLOY_PATH", "")
+    if (worker != "1ba2578f-46b6-4570-a013-acec8bfb6371" or not re.fullmatch(r"[!-~]+", token)
+            or not re.fullmatch(r"/opt/[A-Za-z0-9/._-]+", deploy)):
+        raise Refusal("unavailable")
+    return worker, token, Path(deploy)
+
+
+def snapshot_transport(cfg, scratch, database):
+    aws_config = scratch / "aws-config"
+    aws_config.write_text("[default]\ns3 =\n    addressing_style = path\n    signature_version = s3v4\n")
+    return {
+        "s3": ["aws", "--endpoint-url", cfg["endpoint"], "--region", "auto", "s3"],
+        "object_path": f"s3://{cfg['bucket']}/rehearsal/{database}.age",
+        "aws_env": {"PATH": os.defpath, "AWS_CONFIG_FILE": str(aws_config), "AWS_EC2_METADATA_DISABLED": "true",
+                    "AWS_ACCESS_KEY_ID": cfg["access_key"], "AWS_SECRET_ACCESS_KEY": cfg["secret_key"]},
+    }
+
+
+def new_transport_identity(scratch):
+    identity = scratch / "transfer-identity"
+    check(["age-keygen", "-o", str(identity)], "one-time transfer identity")
+    recipient = check(["age-keygen", "-y", str(identity)], "one-time recipient", capture=True).decode().strip()
+    return identity, recipient
+
+
+def restore_railway_backup(request, identity, controls, env, scratch, report):
+    """Send the masked request's selected backup to the private staging worker."""
+    if request.get("environment") != "staging" or request.get("mode") != "railway":
+        raise Refusal("invalid_request")
+    worker, token, deploy = railway_config(env)
+    sha = backup._commit(deploy)
+    if not sha or not re.fullmatch(r"[0-9a-f]{40}", sha):
+        raise Refusal("unavailable")
+
+    def graphql(query, variables, step):
+        return railway(token, query, variables, step)
+
+    verify_worker(graphql, worker)
+    settings, cfg = storage("staging", controls, env)
+    destination = destination_id(settings)
+    if request["destination_id"] != destination:
+        raise Refusal("destination_changed")
+    ledger = Ledger.configured("staging", {**env, "BACKUP_R2_ACCOUNT_ID": settings["account_id"],
+                                           "BACKUP_BUCKET": settings["bucket"]})
+    transfer_id = request["challenge_id"]
+    run, attempt = str(int(transfer_id[:16], 16)), "1"
+    database = database_name(run, attempt)
+    snapshot = scratch / "snapshot.age"
+    transfer_key, recipient = new_transport_identity(scratch)
+    ledger.append(f"railway-transfers/{transfer_id}", encode({
+        "version": 1, "environment": "staging", "run_id": request["run_id"], "destination_id": destination,
+        "recipient": recipient, "expires_at": (datetime.now(timezone.utc) + timedelta(minutes=18)).isoformat(),
+    }))
+    manifest = prepare_transfer(request, identity, controls, env, deploy, transfer_id, snapshot)
+    if len(manifest) > 16384 or backup._commit(deploy) != sha:
+        raise Refusal("candidate_failed")
+    report("restoring")
+    dispatch_snapshot(
+        graphql, worker, sha, run, attempt, transfer_key, snapshot, manifest=manifest.decode(),
+        **snapshot_transport(cfg, scratch, database),
+    )
+    atomic_json(scratch.parent / "railway-verified.json", {
+        "version": 1, "environment": "staging", "commit": sha, "job_id": transfer_id,
+        "database": database, "manifest": json.loads(manifest),
+    })
 
 
 def assert_deletions_covered(ledger, run, destination, manifest, created):

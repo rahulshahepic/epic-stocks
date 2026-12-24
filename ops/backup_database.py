@@ -329,7 +329,8 @@ def write_status(path, **fields):
     os.replace(tmp, path)
 
 
-def run(environment, deploy_path, status_path=STATUS_FILE, env=os.environ, now=None, cmd=None, settings_path=None):
+def run(environment, deploy_path, status_path=STATUS_FILE, env=os.environ, now=None, cmd=None, settings_path=None,
+        *, frozen_staging_epoch=None):
     started = time.monotonic()
     now = now or datetime.now(timezone.utc)
     attempt = now.isoformat()
@@ -376,12 +377,19 @@ def run(environment, deploy_path, status_path=STATUS_FILE, env=os.environ, now=N
             ledger = None
             if env.get("RECOVERY_LEDGER_EPOCH") and settings is not None:
                 from recovery_ledger import Ledger
-                coverage = subprocess.run(
-                    ["docker", "compose", "--project-directory", str(deploy_path),
-                     "exec", "-T", "app", "printenv", "RECOVERY_LEDGER_EPOCH"],
-                    capture_output=True, check=False, timeout=15,
-                )
-                if coverage.returncode == 0 and coverage.stdout.decode().strip() == env["RECOVERY_LEDGER_EPOCH"]:
+                epoch = env["RECOVERY_LEDGER_EPOCH"]
+                if environment == "staging" and frozen_staging_epoch is not None:
+                    # The migration has verified the running app's ledger
+                    # epoch before stopping it under the staging deploy lock.
+                    covered = frozen_staging_epoch == epoch
+                else:
+                    coverage = subprocess.run(
+                        ["docker", "compose", "--project-directory", str(deploy_path),
+                         "exec", "-T", "app", "printenv", "RECOVERY_LEDGER_EPOCH"],
+                        capture_output=True, check=False, timeout=15,
+                    )
+                    covered = coverage.returncode == 0 and coverage.stdout.decode().strip() == epoch
+                if covered:
                     ledger = Ledger.configured(environment, {**env,
                         "BACKUP_R2_ACCOUNT_ID": settings["account_id"], "BACKUP_BUCKET": settings["bucket"]})
             before = source_snapshot(deploy_path) if environment == "staging" and cmd is None else None

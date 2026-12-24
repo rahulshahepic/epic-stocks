@@ -75,8 +75,8 @@ def command(args, *, input=None, capture=False, timeout=120):
 
 def rsa_label(request):
     fields = [request[field] for field in ("environment", "run_id", "destination_id", "challenge_id")]
-    if request.get("mode") == "recover":
-        fields.append("recover")
+    if request.get("mode") in {"recover", "railway"}:
+        fields.append(request["mode"])
     if request.get("source") == "fixture":
         fields.append("fixture")
     return "|".join(fields).encode("ascii")
@@ -388,6 +388,16 @@ def process(environment, controls=CONFIG_DIR, directory=STATE_DIR, public=PUBLIC
     except (backup.BackupError, OSError, ValueError):
         recover_available = False
 
+    railway_available = False
+    if environment == "staging" and recover_available and env.get("RAILWAY_STAGING_DEPLOY_TOKEN"):
+        from railway_backup_handoff import railway_config
+
+        try:
+            railway_config(env)
+            railway_available = bool(shutil.which("aws") and shutil.which("age-keygen"))
+        except Refusal:
+            pass
+
     inventory = fixture_inventory(environment, controls, env, clock(), safe_inventory(saved.get("fixture_inventory")))
 
     def publish():
@@ -395,6 +405,7 @@ def process(environment, controls=CONFIG_DIR, directory=STATE_DIR, public=PUBLIC
             state = {"version": VERSION, "environment": environment, "challenge": challenge,
                      "job": job, "collected_at": clock().isoformat()}
             state["recover_available"] = recover_available
+            state["railway_available"] = railway_available
             state["fixture_inventory"] = inventory
             atomic_json(state_path, state)
             atomic_json(public, state, 0o644)
@@ -406,7 +417,7 @@ def process(environment, controls=CONFIG_DIR, directory=STATE_DIR, public=PUBLIC
         cleanup(job["id"])
         shutil.rmtree(directory / PENDING, ignore_errors=True)
         job.update(state="failed", error="expired", updated_at=clock().isoformat())
-    if job and job["state"] not in {"succeeded", "failed", "recovered", "rolled_back"}:
+    if job and job["state"] not in {"succeeded", "failed", "recovered", "rolled_back", "railway_verified"}:
         cleanup(job["id"])
         shutil.rmtree(directory / PENDING, ignore_errors=True)
         job.update(state="failed", error="interrupted", updated_at=clock().isoformat())
@@ -418,9 +429,10 @@ def process(environment, controls=CONFIG_DIR, directory=STATE_DIR, public=PUBLIC
         request = None
     if (request and challenge and request["challenge_id"] == challenge.get("id")
             and (not job or job["id"] != request["challenge_id"])):
+        mode = request.get("mode", "test")
         job = {"id": request["challenge_id"], "run_id": request["run_id"],
                "destination_id": request["destination_id"], "state": "checking",
-               "mode": request.get("mode", "test"),
+               "mode": mode,
                **({"source": "fixture"} if request.get("source") == "fixture" else {}),
                "error": None, "updated_at": clock().isoformat()}
         valid = safe_challenge(challenge, clock()) and private.is_file()
@@ -429,6 +441,8 @@ def process(environment, controls=CONFIG_DIR, directory=STATE_DIR, public=PUBLIC
         try:
             if not valid:
                 raise Refusal("expired")
+            if mode == "railway" and not railway_available:
+                raise Refusal("unavailable")
             identity = open_identity(private, request)
 
             def report(state):
@@ -448,11 +462,15 @@ def process(environment, controls=CONFIG_DIR, directory=STATE_DIR, public=PUBLIC
             thread.start()
             try:
                 with tempfile.TemporaryDirectory(prefix="test-", dir=directory) as temp:
-                    action(request, identity, controls, env, Path(temp), report)
+                    if mode == "railway":
+                        from railway_backup_handoff import restore_railway_backup
+                        restore_railway_backup(request, identity, controls, env, Path(temp), report)
+                    else:
+                        action(request, identity, controls, env, Path(temp), report)
             finally:
                 stopped.set()
                 thread.join()
-            state = "awaiting_approval" if request.get("mode") == "recover" else "succeeded"
+            state = {"recover": "awaiting_approval", "railway": "railway_verified"}.get(mode, "succeeded")
             job.update(state=state, error=None, updated_at=clock().isoformat())
         except Refusal as exc:
             job.update(state="failed", error=exc.code, updated_at=clock().isoformat())
@@ -468,6 +486,7 @@ def process(environment, controls=CONFIG_DIR, directory=STATE_DIR, public=PUBLIC
         # browser waiting indefinitely. Do not consume the current challenge.
         job = {"id": request["challenge_id"], "run_id": request["run_id"],
                "destination_id": request["destination_id"], "state": "failed",
+               "mode": request.get("mode", "test"),
                "error": "expired", "updated_at": clock().isoformat()}
     if not safe_challenge(challenge, clock()) or not private.is_file():
         challenge = new_challenge(private, clock())

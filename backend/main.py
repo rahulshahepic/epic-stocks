@@ -40,6 +40,11 @@ STATIC_DIR = Path(__file__).resolve().parent / "static"
 
 @asynccontextmanager
 async def lifespan(app):
+    if _railway_staging("STAGING_RAILWAY_PAUSED"):
+        # A prepared migration may answer readiness probes only. Even startup
+        # seeders can write, so wait to run them until the new site is active.
+        yield
+        return
     _prepare_database()
     # Ensure system_settings seed rows exist and load/generate the master encryption key
     _bootstrap_system()
@@ -57,11 +62,33 @@ async def lifespan(app):
     # directly (see test_admin_metrics.py).
     test_mode = os.getenv("E2E_TEST") == "1"
     metrics_task = None if test_mode or os.getenv("SAMPLE_SYSTEM_METRICS", "1") == "0" else _start_metrics_sampler()
-    yield
-    from app.event_cache import close as _redis_close
-    _redis_close()
-    if metrics_task:
-        metrics_task.cancel()
+    jobs_task = asyncio.create_task(_railway_jobs()) if _railway_staging("STAGING_RAILWAY_SCHEDULER") else None
+    try:
+        yield
+    finally:
+        from app.event_cache import close as _redis_close
+        _redis_close()
+        for task in (metrics_task, jobs_task):
+            if task:
+                task.cancel()
+
+
+def _railway_staging(flag):
+    return (os.getenv(flag) == "1" and os.getenv("APP_ENV") == "staging"
+            and os.getenv("RAILWAY_ENVIRONMENT_ID") == "63ab966c-ebbd-4d19-b695-c76642c7059b"
+            and os.getenv("RAILWAY_SERVICE_ID") == "636871ae-f36d-48b4-8475-fcc1f498a227")
+
+
+async def _railway_jobs():
+    from scheduled_jobs import run_due
+
+    while True:
+        # The existing runner coordinates overlapping replicas in PostgreSQL.
+        try:
+            await asyncio.to_thread(run_due)
+        except Exception:
+            logger.error("Railway staging scheduled jobs failed")
+        await asyncio.sleep(15 * 60)
 
 
 def _prepare_database():
@@ -1083,3 +1110,13 @@ app = CORSMiddleware(
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type"],
 )
+
+
+if _railway_staging("STAGING_RAILWAY_PAUSED"):
+    _prepared_app = app
+
+    async def app(scope, receive, send):
+        if scope["type"] == "http" and scope["path"] != "/api/health":
+            await JSONResponse({"detail": "Staging database move in progress"}, status_code=503)(scope, receive, send)
+            return
+        await _prepared_app(scope, receive, send)

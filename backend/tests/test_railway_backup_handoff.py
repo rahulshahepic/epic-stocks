@@ -53,6 +53,7 @@ class RailwayBackupHandoffTests(unittest.TestCase):
         self.ticket_read = ledger.read
         self.ticket_read.side_effect = lambda _name: json.dumps(self.ticket).encode()
         self.ticket_lock = ledger.assert_locked
+        self.register = ledger.append
         self.source = self.enterContext(patch.object(handoff, "source_snapshot", return_value={
             "keys": [hashlib.sha256(self.secrets[name]).digest() for name in handoff.KEY_FILES],
         }))
@@ -131,6 +132,32 @@ class RailwayBackupHandoffTests(unittest.TestCase):
             self.prepare()
         self.open_keys.assert_not_called()
         self.seal.assert_not_called()
+
+    def test_masked_request_publishes_verified_candidate_only_after_worker_receipt(self):
+        request = {**self.request, "mode": "railway", "challenge_id": self.transfer_id}
+        with (
+            tempfile.TemporaryDirectory(dir=self.output.parent) as scratch,
+            patch.object(handoff, "railway_config", return_value=("worker", "secret", Path(scratch))),
+            patch.object(handoff.backup, "_commit", return_value="c" * 40),
+            patch.object(handoff, "verify_worker") as scope,
+            patch.object(handoff, "new_transport_identity", return_value=(Path(scratch) / "key", self.ticket["recipient"])),
+            patch.object(handoff, "prepare_transfer", return_value=json.dumps(self.manifest).encode()) as prepare,
+            patch.object(handoff, "dispatch_snapshot") as dispatch,
+        ):
+            report = Mock()
+            marker = self.output.parent / "railway-verified.json"
+            dispatch.side_effect = RuntimeError("missing worker receipt")
+            with self.assertRaisesRegex(RuntimeError, "missing worker receipt"):
+                handoff.restore_railway_backup(request, b"fictional key", None, {}, Path(scratch), report)
+            self.assertFalse(marker.exists())
+            scope.assert_called_once()
+            self.assertEqual(self.register.call_args.args[0], f"railway-transfers/{self.transfer_id}")
+            self.assertEqual(prepare.call_args.args[1], b"fictional key")
+            self.assertNotIn("fictional key", str(dispatch.call_args))
+            dispatch.side_effect = None
+            handoff.restore_railway_backup(request, b"fictional key", None, {}, Path(scratch), report)
+            self.assertEqual(json.loads(marker.read_text())["job_id"], self.transfer_id)
+            self.assertNotIn("fictional key", marker.read_text())
 
 
 class SealedDumpTests(unittest.TestCase):

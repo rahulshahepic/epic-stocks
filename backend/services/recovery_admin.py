@@ -46,6 +46,8 @@ def request_test(document):
         challenge = worker["challenge"] if worker else None
         if worker and request.get("mode") == "recover" and not worker["recover_available"]:
             raise ValueError("Independent recovery storage is unavailable")
+        if request.get("mode") == "railway" and (not worker or not worker["railway_available"]):
+            raise ValueError("Railway staging restore is unavailable")
         if not challenge or request["challenge_id"] != challenge["id"]:
             raise ValueError("Recovery key submission expired. Refresh and try again.")
         if worker["job"] and worker["job"]["state"] in {"queued", "checking", "restoring", "verifying", "awaiting_approval", "cutover"}:

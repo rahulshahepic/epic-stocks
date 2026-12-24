@@ -16,7 +16,8 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "ops"))
 import staging_backup_migration as migration  # noqa: E402
 import backup_database as backup  # noqa: E402
-from services.backup_protocol import safe_status  # noqa: E402
+from services import backup_admin  # noqa: E402
+from services.backup_protocol import destination_id, revision, safe_status  # noqa: E402
 
 
 def sample_output(changed=None, omitted=None, excluded=None):
@@ -122,6 +123,85 @@ class MigrationEvidenceTests(unittest.TestCase):
             )):
                 self.assertIsNone(migration.source_snapshot(path))
 
+    def test_source_probe_detects_each_rotated_key_and_refuses_invalid_files(self):
+        with TemporaryDirectory() as temp:
+            path = Path(temp)
+            (path / ".env").write_text("APP_ENV=staging\nDOMAIN=staging.epic-stocks.com\n")
+            secrets = path / ".secrets"
+            secrets.mkdir()
+            originals = {"jwt_secret": b"x" * 64, "key_encryption_key": b"a" * 64}
+            for name, content in originals.items():
+                (secrets / name).write_bytes(content)
+            with patch.object(migration.subprocess, "run", return_value=subprocess.CompletedProcess(
+                [], 0, stdout=sample_output(),
+            )):
+                baseline = migration.source_snapshot(path)
+                self.assertEqual(migration.assess(baseline, baseline, self.names, anchored=True)["state"],
+                                 "candidate")
+                for name in originals:
+                    with self.subTest(rotated=name):
+                        key_file = secrets / name
+                        key_file.write_bytes(b"b" * 64)
+                        changed = migration.source_snapshot(path)
+                        self.assertNotEqual(changed["keys"], baseline["keys"])
+                        self.assertEqual(changed["database_sha256"], baseline["database_sha256"])
+                        self.assertEqual(migration.assess(
+                            baseline, changed, self.names, anchored=True)["state"], "source_changed")
+                        key_file.write_bytes(originals[name])
+                key_file = secrets / "key_encryption_key"
+                target = path / "valid-key"
+                target.write_bytes(originals[key_file.name])
+                for case in ("missing", "symlink", "short", "non-hex"):
+                    with self.subTest(invalid=case):
+                        key_file.unlink(missing_ok=True)
+                        if case == "symlink":
+                            key_file.symlink_to(target)
+                        elif case == "short":
+                            key_file.write_bytes(b"a" * 16)
+                        elif case == "non-hex":
+                            key_file.write_bytes(b"z" * 64)
+                        invalid = migration.source_snapshot(path)
+                        self.assertIsNone(invalid["keys"])
+                        result = migration.assess(invalid, invalid, self.names, anchored=True)
+                        self.assertEqual(result["state"], "keys_missing")
+                        self.assertNotIn("snapshot", result)
+
+    def test_admin_migration_evidence_requires_current_enabled_destination(self):
+        with TemporaryDirectory() as temp:
+            folder = Path(temp)
+            settings_path = folder / "settings.json"
+            snapshot_path = folder / "host.json"
+            settings = {"environment": "staging", "version": 1, "enabled": True,
+                        "account_id": "a" * 32, "bucket": "test-backup", "retention_days": 30,
+                        "recipient": "age1" + "q" * 58}
+            now = datetime.now(timezone.utc).isoformat()
+            candidate = {
+                "environment": "staging", "last_result": "success", "configured": True,
+                "last_success_run": "20261224T194541Z", "last_success_utc": now,
+                "last_success_ledger_anchored": True, "last_success_migration_state": "candidate",
+                "last_success_migration_excluded_tables": [],
+            }
+            with patch.dict(os.environ, {"APP_ENV": "staging", "BACKUP_SETTINGS_DIR": str(folder),
+                                         "DIAGNOSTICS_HOST_FILE": str(snapshot_path)}):
+                for case, current, observed_rev, observed_destination, visible in (
+                    ("current", settings, revision(settings), destination_id(settings), True),
+                    ("wrong destination", settings, revision(settings), "f" * 64, False),
+                    ("pending", settings, None, destination_id(settings), False),
+                    ("disabled", {**settings, "enabled": False}, revision({**settings, "enabled": False}),
+                     destination_id({**settings, "enabled": False}), False),
+                    ("invalid settings", {}, revision(settings), destination_id(settings), False),
+                ):
+                    with self.subTest(case=case):
+                        settings_path.write_text(json.dumps(current))
+                        snapshot_path.write_text(json.dumps({
+                            "environment": "staging", "collected_at_utc": now,
+                            "backup": {**candidate, "settings_revision": observed_rev,
+                                       "backup_destination_id": observed_destination},
+                        }))
+                        status = backup_admin.status()["backup"]
+                        self.assertEqual(status["last_success_migration_state"], "candidate" if visible else None)
+                        self.assertEqual(status["last_success_migration_excluded_tables"], [] if visible else None)
+
     def test_only_bounded_staging_status_is_visible(self):
         record = {"environment": "staging", "last_success_run": "20261224T194541Z",
                   "last_success_utc": "2026-12-24T19:45:41+00:00",
@@ -149,6 +229,7 @@ class MigrationEvidenceTests(unittest.TestCase):
         for environment, states, expected in (
             ("staging", [self.source, self.source], "candidate"),
             ("staging", [None, None], "probe_unavailable"),
+            ("staging", [self.source, {**self.source, "database_sha256": "c" * 64}], "source_changed"),
             ("production", [], None),
         ):
             with self.subTest(environment=environment, expected=expected), TemporaryDirectory() as temp:
@@ -157,17 +238,28 @@ class MigrationEvidenceTests(unittest.TestCase):
                 account = Mock()
                 ledger = Mock()
                 anchor_calls = []
+                observed_order = []
+                snapshots = iter(states)
                 ledger.anchor.side_effect = lambda run, destination, manifest: anchor_calls.append(manifest)
 
+                def probe(path):
+                    observed_order.append("probe")
+                    return next(snapshots)
+
+                def write_secrets(path, recipient):
+                    observed_order.append("secrets")
+                    return b"encrypted fictional", self.names
+
                 def write_dump(command, recipient, path):
+                    observed_order.append("dump")
                     path.write_bytes(b"fictional encrypted dump")
                     return 123
 
                 with (
                     patch.object(backup, "Store", return_value=account),
-                    patch.object(backup, "source_snapshot", side_effect=states) as read,
+                    patch.object(backup, "source_snapshot", side_effect=probe),
                     patch.object(backup, "encrypted_dump", side_effect=write_dump),
-                    patch.object(backup, "encrypted_secrets", return_value=(b"encrypted fictional", self.names)),
+                    patch.object(backup, "encrypted_secrets", side_effect=write_secrets),
                     patch.object(backup, "prune", return_value=(0, now.isoformat())),
                     patch.object(backup, "complete_runs", return_value=[now.strftime(backup.STAMP_FORMAT)]),
                     patch.object(backup.subprocess, "run", return_value=SimpleNamespace(
@@ -176,7 +268,9 @@ class MigrationEvidenceTests(unittest.TestCase):
                         Ledger=SimpleNamespace(configured=lambda environment, config: ledger))}),
                 ):
                     backup.run(environment, directory, status, env=env, now=now)
-                    self.assertEqual(read.call_count, 2 if environment == "staging" else 0)
+                    expected_order = ["probe", "dump", "secrets", "probe"] if environment == "staging" else [
+                        "dump", "secrets"]
+                    self.assertEqual(observed_order, expected_order)
                 manifest_bytes = account.put_bytes.call_args.args[1]
                 self.assertEqual(anchor_calls, [manifest_bytes])
                 manifest = json.loads(manifest_bytes)

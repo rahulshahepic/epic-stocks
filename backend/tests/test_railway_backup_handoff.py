@@ -10,8 +10,8 @@ from unittest.mock import Mock, patch
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ops"))
-import railway_backup_handoff as handoff  # noqa: E402
-from staging_backup_migration import EXCLUDED_TABLES, OAUTH_TABLES  # noqa: E402
+import railway_backup_handoff as handoff
+from staging_backup_migration import EXCLUDED_TABLES, OAUTH_TABLES
 
 
 class RailwayBackupHandoffTests(unittest.TestCase):

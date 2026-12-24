@@ -25,9 +25,11 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import quote, urlsplit
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "backend"))
 from services.backup_protocol import (CONFIG_DIR, EMPTY_SETTINGS, INVENTORY_LIMIT, destination_id,
                                       read_json, revision, run_timestamp, validate_settings)
+from staging_backup_migration import EXCLUDED_TABLES, assess, source_snapshot
 
 STATUS_FILE = Path("/var/lib/epic-stocks-backup/status.json")
 STAMP_FORMAT = "%Y%m%dT%H%M%SZ"
@@ -186,11 +188,7 @@ def config(env=os.environ, settings=None):
 def dump_command(deploy_path):
     return ["docker", "compose", "--project-directory", str(deploy_path), "exec", "-T", "db",
             "pg_dump", "-U", "postgres", "-Fc",
-            "--exclude-table-data=public.sensitive_reports",
-            "--exclude-table-data=public.sensitive_report_documents",
-            "--exclude-table-data=public.product_usage_days",
-            "--exclude-table-data=public.email_announcements",
-            "--exclude-table-data=public.email_announcement_recipients", "vesting"]
+            *(f"--exclude-table-data=public.{table}" for table in EXCLUDED_TABLES), "vesting"]
 
 
 def encrypted_dump(cmd, recipient, dest):
@@ -321,7 +319,8 @@ def write_status(path, **fields):
     status = {k: previous.get(k) for k in ("last_success_utc", "last_success_run", "database_plaintext_bytes",
                                          "database_encrypted_bytes", "secrets_encrypted_bytes", "last_success_duration_seconds",
                                          "backup_destination_id", "prune_error", "pruned_runs",
-                                         "last_success_ledger_anchored")}
+                                         "last_success_ledger_anchored", "last_success_migration_state",
+                                         "last_success_migration_excluded_tables")}
     status.update(fields)
     fd, tmp = tempfile.mkstemp(dir=path.parent)
     with os.fdopen(fd, "w") as stream:
@@ -385,10 +384,12 @@ def run(environment, deploy_path, status_path=STATUS_FILE, env=os.environ, now=N
                 if coverage.returncode == 0 and coverage.stdout.decode().strip() == env["RECOVERY_LEDGER_EPOCH"]:
                     ledger = Ledger.configured(environment, {**env,
                         "BACKUP_R2_ACCOUNT_ID": settings["account_id"], "BACKUP_BUCKET": settings["bucket"]})
+            before = source_snapshot(deploy_path) if environment == "staging" and cmd is None else None
             plain_size = encrypted_dump(cmd or dump_command(deploy_path), cfg["recipient"], dump_path)
             dump_hash = sha256_file(dump_path)
             encrypted_size = dump_path.stat().st_size
             secrets_blob, secret_names = encrypted_secrets(Path(deploy_path) / ".secrets", cfg["recipient"])
+            after = source_snapshot(deploy_path) if environment == "staging" and cmd is None else None
             store.put_file(f"{prefix}/database.dump.age", dump_path, dump_hash)
             store.put_bytes(f"{prefix}/secrets.tar.age", secrets_blob)
             manifest = {"environment": environment, "created_at_utc": attempt, "format": 1,
@@ -396,6 +397,10 @@ def run(environment, deploy_path, status_path=STATUS_FILE, env=os.environ, now=N
                         "database_encrypted_sha256": dump_hash,
                         "secrets_encrypted_sha256": hashlib.sha256(secrets_blob).hexdigest(),
                         "secret_files": secret_names, "kek_included": RECOVERY_KEY_FILE in secret_names}
+            migration = None
+            if environment == "staging":
+                migration = assess(before, after, secret_names, anchored=ledger is not None)
+                manifest["staging_migration"] = migration
             manifest_bytes = json.dumps(manifest, indent=2).encode()
             if ledger is not None:
                 ledger.anchor(stamp, destination_id(settings), manifest_bytes)
@@ -428,7 +433,9 @@ def run(environment, deploy_path, status_path=STATUS_FILE, env=os.environ, now=N
                  oldest_retained_utc=oldest, inventory=inventory,
                  secrets_encrypted_bytes=len(secrets_blob), duration_seconds=duration, last_success_duration_seconds=duration,
                  backup_destination_id=destination_id(settings) if settings else None,
-                 last_success_ledger_anchored=ledger is not None)
+                 last_success_ledger_anchored=ledger is not None,
+                 last_success_migration_state=migration["state"] if migration else None,
+                 last_success_migration_excluded_tables=migration["excluded_tables"] if migration else None)
     print(f"Uploaded {prefix} ({plain_size} database bytes); "
           + ("retention cleanup incomplete." if prune_error else f"pruned {deleted} old run(s)."))
     return 0

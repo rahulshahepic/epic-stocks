@@ -32,8 +32,9 @@ install -d -m 755 /usr/local/lib/epic-stocks
 install -d -m 700 /etc/epic-stocks
 install -d -m 700 -o 1000 -g 1000 /var/lib/epic-stocks-backup-config
 install -d -m 755 /usr/local/lib/epic-stocks/services
-install -m 644 "$script_dir/backup_database.py" /usr/local/lib/epic-stocks/backup_database.py
+install -m 644 "$script_dir/staging_backup_migration.py" "$script_dir/railway_staging_rehearsal.py" /usr/local/lib/epic-stocks/
 install -m 644 "$script_dir/../backend/services/backup_protocol.py" /usr/local/lib/epic-stocks/services/backup_protocol.py
+install -m 644 "$script_dir/backup_database.py" /usr/local/lib/epic-stocks/backup_database.py
 install -m 644 "$script_dir/recovery_worker.py" /usr/local/lib/epic-stocks/recovery_worker.py
 install -m 644 "$script_dir/../backend/services/recovery_protocol.py" /usr/local/lib/epic-stocks/services/recovery_protocol.py
 install -m 644 "$script_dir/recovery_ledger.py" "$script_dir/recovery_cutover.py" /usr/local/lib/epic-stocks/

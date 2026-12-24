@@ -119,6 +119,7 @@ STAGING_REF = "refs/heads/staging"
 OWNER = "rahulshahepic"
 WORKER_NAME = "staging-db-rehearsal"
 MAX_DUMP_BYTES = 2 * 1024**3
+MAX_MANIFEST_BYTES = 16384
 R2_HOST = r"[0-9a-f]{32}\.r2\.cloudflarestorage\.com"
 RAILWAY_API = "https://backboard.railway.com/graphql/v2"
 REHEARSAL_FIELDS = (
@@ -212,7 +213,13 @@ def set_worker_variables(graphql, worker, values):
         raise RehearsalError("Railway did not confirm the worker configuration.")
 
 
-def wait_for_worker(graphql, worker, deployment, database, pause=time.sleep):
+def rehearsal_receipt(database, *, from_backup):
+    source = "R2 backup" if from_backup else "PostgreSQL"
+    return f"Staging {source} rehearsal matched: {database}."
+
+
+def wait_for_worker(graphql, worker, deployment, database, pause=time.sleep, *, from_backup=False):
+    evidence = rehearsal_receipt(database, from_backup=from_backup)
     consecutive_errors = 0
     for _ in range(60):
         try:
@@ -236,7 +243,6 @@ def wait_for_worker(graphql, worker, deployment, database, pause=time.sleep):
                     "deploymentLogs(deploymentId: $deploymentId, limit: $limit) { message } }",
                     {"deploymentId": deployment, "limit": 40}, "Railway rehearsal evidence",
                 )
-                evidence = f"Staging PostgreSQL rehearsal matched: {database}."
                 if any(log.get("message", "").strip() == evidence for log in logs.get("deploymentLogs", [])):
                     return
             elif latest.get("status") not in {"QUEUED", "INITIALIZING", "WAITING", "BUILDING", "DEPLOYING"}:
@@ -245,7 +251,20 @@ def wait_for_worker(graphql, worker, deployment, database, pause=time.sleep):
     raise RehearsalError("Timed out verifying the requested Railway worker deployment.")
 
 
-def rehearse(environ):
+def verify_staging_tip(sha, token):
+    ref = api_request(f"https://api.github.com/repos/{REPOSITORY}/git/ref/heads/staging",
+                      {"Authorization": f"Bearer {token}"}, step="GitHub staging tip check")
+    if ref.get("object", {}).get("sha") != sha:
+        raise RehearsalError("Staging advanced beyond this rehearsal run.")
+
+
+def rehearse(environ, *, backup_handoff=None):
+    """Restore an isolated copy using either SSH or a verified encrypted backup.
+
+    The staging backup coordinator provides the encrypted snapshot, its
+    one-use identity file, and the manifest verified by the recovery host.
+    The coordinator writes the two files inside the private run directory.
+    """
     if tuple(environ.get(k) for k in (
         "GITHUB_REPOSITORY", "GITHUB_REF", "GITHUB_ACTOR", "GITHUB_TRIGGERING_ACTOR", "GITHUB_EVENT_NAME",
     )) != (REPOSITORY, STAGING_REF, OWNER, OWNER, "workflow_dispatch"):
@@ -258,19 +277,33 @@ def rehearse(environ):
     token = setting(environ, "RAILWAY_STAGING_DEPLOY_TOKEN", r"[!-~]+")
     bucket = setting(environ, "REHEARSAL_R2_BUCKET", r"[a-z0-9][a-z0-9-]{2,62}")
     endpoint = setting(environ, "REHEARSAL_R2_ENDPOINT", "https://" + R2_HOST)
-    ref = api_request(f"https://api.github.com/repos/{REPOSITORY}/git/ref/heads/staging",
-                      {"Authorization": f"Bearer {gh_token}"}, step="GitHub staging tip check")
-    if ref.get("object", {}).get("sha") != sha:
-        raise RehearsalError("Staging advanced beyond this rehearsal run.")
+    verify_staging_tip(sha, gh_token)
 
     def graphql(query, variables, step):
         return railway(token, query, variables, step)
 
     verify_worker(graphql, worker)
     s3 = ["aws", "--endpoint-url", endpoint, "--region", "auto", "s3"]
-    object_path = f"s3://{bucket}/rehearsal/{database_name(run, attempt)}.age"
+    database = database_name(run, attempt)
+    object_path = f"s3://{bucket}/rehearsal/{database}.age"
     with tempfile.TemporaryDirectory(prefix="staging-rehearsal-") as temp:
-        identity, snapshot, digest = encrypted_snapshot(environ, Path(temp))
+        if backup_handoff is None:
+            identity, snapshot, digest = encrypted_snapshot(environ, Path(temp))
+            manifest = ""
+        else:
+            identity, snapshot, manifest_bytes = backup_handoff(Path(temp))
+            if not 0 < len(manifest_bytes) <= MAX_MANIFEST_BYTES:
+                raise RehearsalError("Invalid staging backup restore evidence.")
+            try:
+                manifest = manifest_bytes.decode("utf-8")
+            except UnicodeDecodeError:
+                raise RehearsalError("Invalid staging backup restore evidence.") from None
+            digest = ""
+            restore_evidence({"REHEARSAL_BACKUP_MANIFEST": manifest})
+            if not 0 < snapshot.stat().st_size <= MAX_DUMP_BYTES:
+                raise RehearsalError("The encrypted snapshot is outside the rehearsal size limit.")
+            verify_staging_tip(sha, gh_token)
+        identity_text = identity.read_text()
         configured = False
         try:
             check(s3 + ["cp", str(snapshot), object_path, "--only-show-errors"], "encrypted snapshot upload")
@@ -278,7 +311,7 @@ def rehearse(environ):
                         "snapshot link creation", capture=True).decode().strip()
             validate_object_url(url, run, attempt)
             values = dict(zip(
-                REHEARSAL_FIELDS, (run, attempt, worker, digest, identity.read_text(), url, ""), strict=True,
+                REHEARSAL_FIELDS, (run, attempt, worker, digest, identity_text, url, manifest), strict=True,
             ))
             configured = True
             set_worker_variables(graphql, worker, values)
@@ -290,14 +323,14 @@ def rehearse(environ):
             deployment = result.get("serviceInstanceDeployV2")
             if not isinstance(deployment, str) or not re.fullmatch(r"[0-9a-f-]{36}", deployment):
                 raise RehearsalError("Railway did not return the worker deployment identifier.")
-            wait_for_worker(graphql, worker, deployment, database_name(run, attempt))
+            wait_for_worker(graphql, worker, deployment, database, from_backup=backup_handoff is not None)
         finally:
             try:
                 check(s3 + ["rm", object_path, "--only-show-errors"], "encrypted snapshot cleanup")
             finally:
                 if configured:
                     set_worker_variables(graphql, worker, dict.fromkeys(REHEARSAL_FIELDS, ""))
-    return database_name(run, attempt)
+    return database
 
 
 def validate_object_url(url, run, attempt):
@@ -322,7 +355,7 @@ def restore_evidence(environ):
     # The staging backup module also imports FINGERPRINT_SQL from this file.
     from staging_backup_migration import SNAPSHOT_SQL, backup_snapshot, parse_snapshot, verify_backup_parity
 
-    if environ.get("REHEARSAL_SOURCE_DIGEST") or len(manifest_text) > 16384:
+    if environ.get("REHEARSAL_SOURCE_DIGEST") or len(manifest_text) > MAX_MANIFEST_BYTES:
         raise RehearsalError("Invalid staging backup restore evidence.")
     try:
         manifest = json.loads(manifest_text)
@@ -390,7 +423,5 @@ if __name__ == "__main__":
         raise SystemExit(str(exc)) from None
     except (OSError, KeyError, ValueError, subprocess.TimeoutExpired):
         raise SystemExit("A staging rehearsal command could not complete.") from None
-    if os.environ.get("REHEARSAL_BACKUP_MANIFEST"):
-        print(f"Staging R2 backup rehearsal matched: {candidate}.")
-    else:
-        print(f"Staging PostgreSQL rehearsal matched: {candidate}.")
+    from_backup = operation is import_snapshot and bool(os.environ.get("REHEARSAL_BACKUP_MANIFEST"))
+    print(rehearsal_receipt(candidate, from_backup=from_backup))

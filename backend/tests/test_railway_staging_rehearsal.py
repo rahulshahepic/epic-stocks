@@ -215,6 +215,23 @@ class RailwayStagingRehearsalTests(unittest.TestCase):
         pause.assert_called_once()
         self.assertEqual(graphql.call_args.args[1]["deploymentId"], deployment)
 
+    def test_backup_waits_for_the_exact_deployment_and_backup_receipt(self):
+        deployment = "worker-deployment"
+        database = "epic_stocks_rehearsal_12345_1"
+        success = {"serviceInstance": {"latestDeployment": {"id": deployment, "status": "SUCCESS"}}}
+        superseded = {"serviceInstance": {"latestDeployment": {"id": "old", "status": "SUCCESS"}}}
+        graphql = Mock(side_effect=[
+            superseded,
+            success, {"deploymentLogs": [{"message": f"Staging PostgreSQL rehearsal matched: {database}."}]},
+            success, {"deploymentLogs": [{"message": "Staging R2 backup rehearsal matched: wrong."}]},
+            success, {"deploymentLogs": [{"message": f"Staging R2 backup rehearsal matched: {database}."}]},
+        ])
+        pause = Mock()
+        migration.wait_for_worker(graphql, WORKER, deployment, database, pause, from_backup=True)
+        self.assertEqual(pause.call_count, 3)
+        for call in graphql.call_args_list[2::2]:
+            self.assertEqual(call.args[1], {"deploymentId": deployment, "limit": 40})
+
     def test_failed_deployment_is_rejected_without_polling_again(self):
         graphql = Mock(return_value={"serviceInstance": {"latestDeployment": {"id": "deployment", "status": "FAILED"}}})
         pause = Mock()
@@ -256,6 +273,63 @@ class RailwayStagingRehearsalTests(unittest.TestCase):
         self.assertEqual(variables.call_count, 2)
         self.assertEqual(variables.call_args_list[0].args[2]["REHEARSAL_BACKUP_MANIFEST"], "")
         self.assertEqual(variables.call_args.args[2], dict.fromkeys(migration.REHEARSAL_FIELDS, ""))
+
+    def test_backup_dispatch_uses_validated_manifest_and_cleans_up_after_failure(self):
+        with patch.object(sys, "path", [str(ROOT / "ops"), *sys.path]):
+            import staging_backup_migration as backup
+
+        tables = sorted(backup.REQUIRED_TABLES | set(backup.EXCLUDED_TABLES))
+        rows = [["public", name, "a" * 64] for name in tables]
+        counts = dict.fromkeys(backup.EXCLUDED_TABLES, 0) | dict.fromkeys(backup.OAUTH_TABLES, 1)
+        snapshot = backup.parse_snapshot("\n".join(json.dumps(row) for row in [*rows, counts]).encode())
+        manifest = {
+            "environment": "staging", "format": 1, "secret_files": list(backup.KEY_FILES),
+            "staging_migration": {"version": 1, "state": "candidate", "excluded_tables": [], "snapshot": snapshot},
+        }
+        url = "https://" + "a" * 32 + ".r2.cloudflarestorage.com/bucket/rehearsal/epic_stocks_rehearsal_12345_1.age?signed"
+
+        def handoff(directory):
+            identity, archive = directory / "identity", directory / "copy.age"
+            identity.write_text("fictional")
+            archive.write_bytes(b"fictional encrypted snapshot")
+            return identity, archive, json.dumps(manifest).encode()
+
+        with (
+            patch.object(sys, "path", [str(ROOT / "ops"), *sys.path]),
+            patch.object(migration, "api_request", return_value={"object": {"sha": SHA}}) as ref,
+            patch.object(migration, "verify_worker") as verify_worker,
+            patch.object(migration, "encrypted_snapshot") as ssh,
+            patch.object(migration, "check", side_effect=[None, url.encode(), None]) as check,
+            patch.object(migration, "set_worker_variables") as variables,
+            patch.object(migration, "railway", return_value={"serviceInstanceDeployV2": "d" * 36}),
+            patch.object(migration, "wait_for_worker", side_effect=migration.RehearsalError("receipt missing")) as wait,
+        ):
+            with self.assertRaisesRegex(migration.RehearsalError, "receipt missing"):
+                migration.rehearse(DISPATCH_ENV, backup_handoff=handoff)
+            verify_worker.assert_called_once()
+            self.assertEqual(ref.call_count, 2)
+            ssh.assert_not_called()
+            self.assertIn("rm", check.call_args.args[0])
+            supplied = variables.call_args_list[0].args[2]
+            self.assertEqual(json.loads(supplied["REHEARSAL_BACKUP_MANIFEST"]), manifest)
+            self.assertEqual(supplied["REHEARSAL_SOURCE_DIGEST"], "")
+            self.assertEqual(variables.call_args.args[2], dict.fromkeys(migration.REHEARSAL_FIELDS, ""))
+            self.assertEqual(wait.call_args.kwargs, {"from_backup": True})
+
+    def test_backup_dispatch_refuses_malformed_manifest_before_upload(self):
+        with (
+            patch.object(sys, "path", [str(ROOT / "ops"), *sys.path]),
+            patch.object(migration, "api_request", return_value={"object": {"sha": SHA}}),
+            patch.object(migration, "verify_worker"),
+            patch.object(migration, "check") as check,
+            patch.object(migration, "set_worker_variables") as variables,
+        ):
+            for evidence in (b"", b"\xff", b"{}", b" " * 16385):
+                with self.subTest(evidence_size=len(evidence)):
+                    with self.assertRaisesRegex(migration.RehearsalError, "Invalid staging backup restore evidence"):
+                        migration.rehearse(DISPATCH_ENV, backup_handoff=lambda _directory: (None, None, evidence))
+            check.assert_not_called()
+            variables.assert_not_called()
 
     def test_real_pipe_passes_bytes_and_detects_failure_at_either_end(self):
         import sys

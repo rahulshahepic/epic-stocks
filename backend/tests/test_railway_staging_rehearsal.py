@@ -28,6 +28,13 @@ ENV = {
     "STAGING_VPS_USER": "deploy",
     "STAGING_SSH_DIRECTORY": "/tmp/synthetic-ssh",
 }
+SHA = "f" * 40
+WORKER = "1" * 36
+DISPATCH_ENV = {
+    **ENV, "GITHUB_SHA": SHA, "GH_TOKEN": "synthetic", "RAILWAY_REHEARSAL_WORKER_ID": WORKER,
+    "RAILWAY_STAGING_DEPLOY_TOKEN": "synthetic", "REHEARSAL_R2_BUCKET": "bucket",
+    "REHEARSAL_R2_ENDPOINT": "https://" + "a" * 32 + ".r2.cloudflarestorage.com",
+}
 
 
 class RailwayStagingRehearsalTests(unittest.TestCase):
@@ -51,6 +58,28 @@ class RailwayStagingRehearsalTests(unittest.TestCase):
         self.assertIn("DOMAIN=staging.epic-stocks.com", dump[-1])
         self.assertIn("pg_dump -Fc", dump[-1])
         self.assertIn("psql", fingerprint[-1])
+
+    def test_invalid_railway_target_or_stale_head_stops_before_snapshot(self):
+        scope = {"projectToken": {"projectId": migration.PROJECT_ID, "environmentId": migration.ENVIRONMENT_ID}}
+        worker = {"service": {"name": migration.WORKER_NAME, "id": WORKER}}
+        for tip, responses, message, requests in (
+            ("b" * 40, [], "Staging advanced", 0),
+            (SHA, [{"projectToken": {**scope["projectToken"], "projectId": "wrong"}}, worker], "token does not belong", 1),
+            (SHA, [{"projectToken": {**scope["projectToken"], "environmentId": "wrong"}}, worker], "token does not belong", 1),
+            (SHA, [scope, {"service": {"name": "web", "id": WORKER}}], "not the dedicated", 2),
+        ):
+            with (
+                self.subTest(message=message, responses=responses),
+                patch.object(migration, "api_request", return_value={"object": {"sha": tip}}),
+                patch.object(migration, "railway", side_effect=responses) as api,
+                patch.object(migration, "encrypted_snapshot") as snapshot,
+                patch.object(migration, "set_worker_variables") as variables,
+            ):
+                with self.assertRaisesRegex(migration.RehearsalError, message):
+                    migration.rehearse(DISPATCH_ENV)
+                self.assertEqual(api.call_count, requests)
+                snapshot.assert_not_called()
+                variables.assert_not_called()
 
     def test_export_rejects_a_snapshot_that_changed(self):
         with TemporaryDirectory() as temp, patch.object(
@@ -108,14 +137,35 @@ class RailwayStagingRehearsalTests(unittest.TestCase):
         pause.assert_called_once()
         self.assertEqual(graphql.call_args.args[1]["deploymentId"], deployment)
 
+    def test_failed_deployment_is_rejected_without_polling_again(self):
+        graphql = Mock(return_value={"serviceInstance": {"latestDeployment": {"id": "deployment", "status": "FAILED"}}})
+        pause = Mock()
+        with self.assertRaisesRegex(migration.RehearsalError, "did not complete successfully"):
+            migration.wait_for_worker(graphql, WORKER, "deployment", "scratch", pause)
+        graphql.assert_called_once()
+        pause.assert_not_called()
+
+    def test_status_poll_recovers_from_two_consecutive_errors(self):
+        failure = migration.RehearsalError("status request failed")
+        building = {"serviceInstance": {"latestDeployment": {"id": "deployment", "status": "BUILDING"}}}
+        success = {"serviceInstance": {"latestDeployment": {"id": "deployment", "status": "SUCCESS"}}}
+        evidence = {"deploymentLogs": [{"message": "Staging PostgreSQL rehearsal matched: scratch."}]}
+        graphql = Mock(side_effect=[failure, failure, building, failure, failure, success, evidence])
+        pause = Mock()
+        migration.wait_for_worker(graphql, WORKER, "deployment", "scratch", pause)
+        self.assertEqual(pause.call_count, 5)
+
+    def test_status_poll_stops_after_third_consecutive_error(self):
+        graphql = Mock(side_effect=migration.RehearsalError("status request failed"))
+        pause = Mock()
+        with self.assertRaisesRegex(migration.RehearsalError, "status request failed"):
+            migration.wait_for_worker(graphql, WORKER, "deployment", "scratch", pause)
+        self.assertEqual(graphql.call_count, 3)
+        self.assertEqual(pause.call_count, 2)
+
     def test_receiver_failure_cleans_up_object_and_blanks_worker_inputs(self):
-        sha = "f" * 40
-        worker = "1" * 36
         url = "https://" + "a" * 32 + ".r2.cloudflarestorage.com/bucket/rehearsal/epic_stocks_rehearsal_12345_1.age?signed"
-        env = {**ENV, "GITHUB_SHA": sha, "GH_TOKEN": "synthetic", "RAILWAY_REHEARSAL_WORKER_ID": worker,
-               "RAILWAY_STAGING_DEPLOY_TOKEN": "synthetic", "REHEARSAL_R2_BUCKET": "bucket",
-               "REHEARSAL_R2_ENDPOINT": url.split("/bucket/")[0]}
-        with patch.object(migration, "api_request", return_value={"object": {"sha": sha}}), patch.object(
+        with patch.object(migration, "api_request", return_value={"object": {"sha": SHA}}), patch.object(
             migration, "verify_worker",
         ), patch.object(migration, "encrypted_snapshot", return_value=(Mock(), "encrypted.age", "digest")), patch.object(
             migration, "check", side_effect=[None, url.encode(), None],
@@ -123,7 +173,7 @@ class RailwayStagingRehearsalTests(unittest.TestCase):
             migration, "railway", side_effect=migration.RehearsalError("dispatch failed"),
         ):
             with self.assertRaisesRegex(migration.RehearsalError, "dispatch failed"):
-                migration.rehearse(env)
+                migration.rehearse(DISPATCH_ENV)
         self.assertIn("rm", check.call_args.args[0])
         self.assertEqual(variables.call_count, 2)
         self.assertEqual(variables.call_args.args[2], dict.fromkeys(migration.REHEARSAL_FIELDS, ""))

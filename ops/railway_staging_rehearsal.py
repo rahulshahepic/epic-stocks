@@ -212,12 +212,21 @@ def set_worker_variables(graphql, worker, values):
 
 
 def wait_for_worker(graphql, worker, deployment, database, pause=time.sleep):
+    consecutive_errors = 0
     for _ in range(60):
-        response = graphql(
-            "query ($serviceId: String!, $environmentId: String!) { "
-            "serviceInstance(serviceId: $serviceId, environmentId: $environmentId) { latestDeployment { id status } } }",
-            {"serviceId": worker, "environmentId": ENVIRONMENT_ID}, "Railway restore status",
-        )
+        try:
+            response = graphql(
+                "query ($serviceId: String!, $environmentId: String!) { "
+                "serviceInstance(serviceId: $serviceId, environmentId: $environmentId) { latestDeployment { id status } } }",
+                {"serviceId": worker, "environmentId": ENVIRONMENT_ID}, "Railway restore status",
+            )
+        except RehearsalError:
+            consecutive_errors += 1
+            if consecutive_errors == 3:
+                raise
+            pause(10)
+            continue
+        consecutive_errors = 0
         latest = (response.get("serviceInstance") or {}).get("latestDeployment") or {}
         if latest.get("id") == deployment:
             if latest.get("status") == "SUCCESS":
@@ -267,7 +276,7 @@ def rehearse(environ):
             url = check(s3 + ["presign", object_path, "--expires-in", "1200"],
                         "snapshot link creation", capture=True).decode().strip()
             validate_object_url(url, run, attempt)
-            values = dict(zip(REHEARSAL_FIELDS, (run, attempt, worker, digest, identity.read_text(), url)))
+            values = dict(zip(REHEARSAL_FIELDS, (run, attempt, worker, digest, identity.read_text(), url), strict=True))
             configured = True
             set_worker_variables(graphql, worker, values)
             result = graphql(

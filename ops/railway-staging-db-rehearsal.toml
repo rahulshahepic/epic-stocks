@@ -1,7 +1,0 @@
-[build]
-builder = "DOCKERFILE"
-dockerfilePath = "ops/railway-staging-db-rehearsal.Dockerfile"
-
-[deploy]
-numReplicas = 1
-restartPolicyType = "NEVER"

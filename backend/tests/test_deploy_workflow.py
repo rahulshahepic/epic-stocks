@@ -46,6 +46,10 @@ class DeployWorkflowTests(unittest.TestCase):
         self.assertEqual(
             " ".join(jobs["deploy"]["if"].split()),
             "${{ !cancelled() && needs.caddy-validate.result == 'success' && "
+            "(github.event_name != 'workflow_dispatch' || !inputs.railway_candidate || "
+            "(github.ref == 'refs/heads/staging' && github.actor == 'rahulshahepic' && "
+            "github.triggering_actor == 'rahulshahepic' && !inputs.remove_staging_redis_legacy && "
+            "!inputs.remove_production_redis_legacy)) && "
             "(github.event_name != 'workflow_dispatch' || !inputs.remove_staging_redis_legacy || "
             "github.ref == 'refs/heads/staging') && "
             "(github.event_name != 'workflow_dispatch' || !inputs.remove_production_redis_legacy || "
@@ -60,10 +64,34 @@ class DeployWorkflowTests(unittest.TestCase):
             "${{ github.ref_name == 'main' && 'production' || 'staging' }}",
         )
 
+    def test_staging_routing_keeps_the_vps_and_scopes_railway_token(self):
+        workflow = read_workflow("deploy.yml")
+        self.assertEqual(
+            workflow["on"]["workflow_dispatch"]["inputs"]["railway_candidate"],
+            {"description": "Verify the Railway candidate without changing shared staging", "type": "boolean", "default": "false"},
+        )
+        steps = workflow["jobs"]["deploy"]["steps"]
+        vps = next(step for step in steps if step.get("name") == "Deploy to VPS")
+        railway = next(step for step in steps if step.get("name") == "Deploy the tested staging commit to Railway")
+        self.assertLess(steps.index(vps), steps.index(railway))
+        self.assertEqual(
+            vps["if"],
+            "github.ref != 'refs/heads/staging' || steps.staging-route.outputs.target == 'hetzner' "
+            "|| steps.staging-route.outputs.target == 'both'",
+        )
+        self.assertEqual(railway["if"], "github.ref == 'refs/heads/staging' && steps.staging-route.outputs.target != 'hetzner'")
+        self.assertEqual(
+            railway["env"]["RAILWAY_STAGING_DEPLOY_TOKEN"],
+            "${{ secrets.RAILWAY_STAGING_DEPLOY_TOKEN || secrets.RAILWAY_STAGING_TRANSFER_TOKEN }}",
+        )
+        for step in steps:
+            if step != railway:
+                self.assertNotIn("RAILWAY_STAGING_DEPLOY_TOKEN", repr(step))
+
     def test_production_legacy_selection_requires_manual_main_owner_opt_in(self):
         import os
         import subprocess
-        step = read_workflow("deploy.yml")["jobs"]["deploy"]["steps"][0]
+        step = next(step for step in read_workflow("deploy.yml")["jobs"]["deploy"]["steps"] if step.get("name") == "Deploy to VPS")
         script = step["with"]["script"]
         selection = script[script.index("legacy_args=()"):script.index("# Serialize changes to this checkout")]
         self.assertEqual(step["with"]["envs"], "APPROVED_LEGACY_COUNT,APPROVED_LEGACY_BYTES")
@@ -141,7 +169,7 @@ class DeploymentRecordTests(unittest.TestCase):
             "group": "epic-deploy-${{ github.ref_name == 'main' && github.sha || 'staging' }}",
             "queue": "max",
         })
-        script = deploy["steps"][0]["with"]["script"]
+        script = next(step for step in deploy["steps"] if step.get("name") == "Deploy to VPS")["with"]["script"]
         self.assertLess(script.index("flock -w"), script.index("git fetch origin"))
         self.assertLess(script.index("git rev-parse FETCH_HEAD"), script.index("docker network create"))
 
@@ -149,7 +177,7 @@ class DeploymentRecordTests(unittest.TestCase):
         jobs = read_workflow("deploy.yml")["jobs"]
         tag = jobs["record-deployment"]
         self.assertEqual(tag["needs"], "deploy")
-        self.assertEqual(tag["if"], "${{ !cancelled() && needs.deploy.result == 'success' && github.ref_type == 'branch' }}")
+        self.assertEqual(tag["if"], "${{ !cancelled() && needs.deploy.result == 'success' && github.ref_type == 'branch' && !inputs.railway_candidate }}")
         self.assertEqual(tag["permissions"], {"contents": "write"})
         for name, job in jobs.items():
             if name != "record-deployment":

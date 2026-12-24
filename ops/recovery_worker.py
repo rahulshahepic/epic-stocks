@@ -184,7 +184,7 @@ def fixture_inventory(environment, controls, env, clock, previous):
         return None
 
 
-def recovered_key(bundle, identity):
+def recovered_secrets(bundle, identity, names):
     # The encrypted archive contains a tightly bounded set of small files.
     # Never extract paths from a tar archive or persist decrypted contents.
     try:
@@ -200,15 +200,22 @@ def recovered_key(bundle, identity):
             if proc.wait(timeout=60) != 0:
                 raise Refusal("key_failed")
         with tarfile.open(fileobj=io.BytesIO(plaintext), mode="r:") as archive:
-            members = [member for member in archive.getmembers() if member.name == "key_encryption_key"]
-            if len(members) != 1 or not members[0].isfile() or members[0].size != 64:
-                raise Refusal("key_failed")
-            key = archive.extractfile(members[0]).read()
-            if not re.fullmatch(rb"[0-9a-fA-F]{64}", key):
-                raise Refusal("key_failed")
-            return key
+            secrets = {}
+            for name in names:
+                members = [member for member in archive.getmembers() if member.name == name]
+                if len(members) != 1 or not members[0].isfile() or not 32 <= members[0].size <= 4096:
+                    raise Refusal("key_failed")
+                secrets[name] = archive.extractfile(members[0]).read()
+            return secrets
     except (OSError, ValueError, tarfile.TarError, subprocess.SubprocessError):
         raise Refusal("key_failed") from None
+
+
+def recovered_key(bundle, identity):
+    key = recovered_secrets(bundle, identity, ["key_encryption_key"])["key_encryption_key"]
+    if not re.fullmatch(rb"[0-9a-fA-F]{64}", key):
+        raise Refusal("key_failed")
+    return key
 
 
 def names(job_id):

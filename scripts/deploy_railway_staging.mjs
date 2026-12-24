@@ -87,22 +87,34 @@ export async function deploy(env, fetcher = fetch, pause = wait) {
   }
 
   let observed = false;
+  let statusErrors = 0;
+  let readinessAttempts = 0;
   for (let i = 0; i < 40; i++) {
-    const result = await graphql(
-      'query ($serviceId: String!, $environmentId: String!) { serviceInstance(serviceId: $serviceId, environmentId: $environmentId) { latestDeployment { id status } } }',
-      instance, 'Railway deployment status check',
-    );
+    let result;
+    try {
+      result = await graphql(
+        'query ($serviceId: String!, $environmentId: String!) { serviceInstance(serviceId: $serviceId, environmentId: $environmentId) { latestDeployment { id status } } }',
+        instance, 'Railway deployment status check',
+      );
+      statusErrors = 0;
+    } catch (error) {
+      if (++statusErrors >= 3) throw error;
+      await pause(15000);
+      continue;
+    }
     const latest = result.serviceInstance?.latestDeployment;
     if (latest?.id === id) {
       observed = true;
       if (latest.status === 'SUCCESS') {
         const health = await json(fetcher, `${healthUrls[selected]}?railway_commit=${sha}`, {
           headers: { 'Cache-Control': 'no-cache' },
-        }, 'Staging HTTP readiness check');
-        if (health?.status !== 'ok' || health?.commit !== sha) {
+        }, 'Staging HTTP readiness check').catch(() => null);
+        if (health?.status === 'ok' && health?.commit === sha) return id;
+        if (++readinessAttempts >= 5) {
           throw new DeploymentError('Staging readiness did not confirm the tested commit.');
         }
-        return id;
+        await pause(10000);
+        continue;
       }
       if (!pending.has(latest.status)) throw new DeploymentError('Railway did not complete the requested deployment.');
     } else if (observed || i >= 5) {

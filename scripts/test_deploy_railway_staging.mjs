@@ -79,7 +79,22 @@ test('a different deployment or an old responding host cannot pass', async () =>
       { data: { serviceInstance: { latestDeployment: { id: mode === 'superseded' ? 'other' : id, status: 'SUCCESS' } } } },
       { status: 'ok' },
     ];
+    if (mode === 'wrong-origin') {
+      for (let i = 0; i < 4; i++) responses.push(responses[4], responses[5]);
+    }
     await assert.rejects(deploy({ ...env, STAGING_DEPLOY_TARGET: 'both' }, async () => ok(responses.shift()), sleep),
       /replaced|did not confirm|did not complete/);
   }
+});
+
+test('transient status and old-instance readiness responses get bounded retries', async () => {
+  const pending = { data: { serviceInstance: { latestDeployment: { id, status: 'SUCCESS' } } } };
+  const responses = [
+    ok({ data: { projectToken: { projectId, environmentId } } }), ok({ object: { sha } }),
+    ok({ data: { serviceInstanceDeployV2: id } }), { ok: false },
+    ok(pending), { ok: false }, ok(pending), ok({ status: 'ok', commit: sha }),
+  ];
+  const result = await deploy({ ...env, STAGING_DEPLOY_TARGET: 'both' }, async () => responses.shift(), sleep);
+  assert.equal(result, id);
+  assert.equal(responses.length, 0);
 });

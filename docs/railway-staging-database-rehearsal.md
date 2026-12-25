@@ -89,7 +89,10 @@ credentials. The production environment is outside the migration.
 1. Verify the staging deploy, the masked restore result, and the dedicated
    Railway PostgreSQL volume. Save the existing staging DNS
    record and verify the Railway custom domain configuration before freezing
-   writes.
+   writes. With the authorized Railway account, connect the private deletion
+   ledger, scheduler, and backup services to the staging repository with
+   automatic deployments disabled. Prepare checks the repository and
+   automatic deployment settings before pausing Hetzner.
 2. Dispatch **Deploy** with `railway_cutover_phase=prepare`. The job accepts a
    verified masked rehearsal from the current staging build or an ancestor
    whose only differences are the cutover coordinator, its tests, and this

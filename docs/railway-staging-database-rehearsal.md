@@ -90,7 +90,11 @@ credentials. The production environment is outside the migration.
    Railway PostgreSQL volume. Save the existing staging DNS
    record and verify the Railway custom domain configuration before freezing
    writes.
-2. Dispatch **Deploy** with `railway_cutover_phase=prepare`. The job reads the
+2. Dispatch **Deploy** with `railway_cutover_phase=prepare`. The job accepts a
+   verified masked rehearsal from the current staging build or an ancestor
+   whose only differences are the cutover coordinator, its tests, and this
+   runbook. Changes to the app, restore worker, backup code, or other files
+   require a fresh rehearsal. The job reads the
    effective sign-in and email settings from the running staging app before
    pausing it. It then holds the Hetzner writer and scheduled jobs, uploads a fresh anchored
    R2 backup, and verifies the final isolated Railway restore against the frozen source,

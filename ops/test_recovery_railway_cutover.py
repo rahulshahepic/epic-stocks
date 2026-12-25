@@ -2,6 +2,7 @@
 import os
 import io
 import json
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -10,7 +11,7 @@ from unittest.mock import Mock, patch
 from railway_staging_cutover import (
     BACKUP, BACKUP_SCHEDULE, CANONICAL, CRON, ENVIRONMENT_ID, JOURNAL, LEDGER, PROJECT_ID, REPOSITORY, WEB,
     RehearsalError, connect_service, cutover, deploy_service, final_copy, prepare_auxiliaries, require_service,
-    source, stop_prepared_backup, verify_railway_archive, verify_railway_backup, web_settings,
+    source, stop_prepared_backup, verified_rehearsal, verify_railway_archive, verify_railway_backup, web_settings,
 )
 from recovery_worker import atomic_json
 from services.backup_protocol import read_json
@@ -59,10 +60,21 @@ class StagingCutoverTests(unittest.TestCase):
     def invoke(self, phase, commit=SHA):
         return cutover(commit, phase, {"RECOVERY_LEDGER_EPOCH": EPOCH}, self.folder, self.hold)
 
-    def available_rehearsal(self):
+    def available_rehearsal(self, sha=SHA):
         atomic_json(self.folder / "railway-verified.json", {
-            "version": 1, "environment": "staging", "commit": SHA, "job_id": "a" * 32,
+            "version": 1, "environment": "staging", "commit": sha, "job_id": "a" * 32,
         })
+
+    def test_reused_rehearsal_still_requires_the_frozen_source_copy(self):
+        self.available_rehearsal(NEXT_SHA)
+        self.command.return_value = b"ops/railway_staging_cutover.py\0"
+        with patch("railway_staging_cutover.final_copy", side_effect=RehearsalError("different data")) as copy:
+            with self.assertRaisesRegex(RehearsalError, "different data"):
+                self.invoke("prepare")
+        copy.assert_called_once()
+        self.assertEqual([c.args for c in self.freeze.call_args_list], [(True,), (False,)])
+        self.assertFalse(self.hold.exists())
+        self.target.assert_not_called()
 
     def test_scope_is_checked_before_touching_the_source(self):
         self.scope.side_effect = RehearsalError("wrong environment")
@@ -273,6 +285,55 @@ class StagingCutoverTests(unittest.TestCase):
         self.assertEqual([(call[0], call.args[1]) for call in ordered.mock_calls], [
             ("deploy", LEDGER), ("schedule", BACKUP), ("deploy", BACKUP), ("schedule", CRON), ("deploy", CRON),
         ])
+
+
+class RehearsalReuseTests(unittest.TestCase):
+    def test_reuse_requires_compatible_staging_history(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            folder = Path(scratch)
+            self.addCleanup(os.chdir, Path.cwd())
+            os.chdir(folder)
+
+            def git(*args):
+                return subprocess.check_output([
+                    "git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.net",
+                    "-c", "commit.gpgsign=false", *args,
+                ], stderr=subprocess.DEVNULL).decode().strip()
+
+            def commit(path, content):
+                file = folder / path
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_text(content)
+                git("add", "--", path)
+                git("commit", "-m", "fixture")
+                return git("rev-parse", "HEAD")
+
+            git("init")
+            base = commit("ops/railway_staging_rehearsal.py", "original worker")
+            coordinator = commit("ops/railway_staging_cutover.py", "new coordinator")
+            worker = commit("ops/railway_staging_rehearsal.py", "changed worker")
+            git("checkout", "--detach", base)
+            divergent = commit("ops/railway_staging_cutover.py", "divergent coordinator")
+
+            record = folder / "verified.json"
+            rehearsal = {"version": 1, "environment": "staging", "commit": base, "job_id": "a" * 32}
+            atomic_json(record, rehearsal)
+            self.assertEqual(verified_rehearsal(record, coordinator), base)
+            with self.assertRaisesRegex(RehearsalError, "requires a verified masked backup rehearsal"):
+                verified_rehearsal(record, worker)
+
+            atomic_json(record, {**rehearsal, "commit": coordinator})
+            self.assertEqual(verified_rehearsal(record, coordinator), coordinator)
+            with self.assertRaisesRegex(RehearsalError, "requires a verified masked backup rehearsal"):
+                verified_rehearsal(record, divergent)
+
+            for bad_record in ({**rehearsal, "commit": "invalid"},
+                               {**rehearsal, "commit": "0" * 40},
+                               {**rehearsal, "environment": "production"},
+                               {**rehearsal, "job_id": None}):
+                atomic_json(record, bad_record)
+                with self.assertRaisesRegex(RehearsalError, "requires a verified masked backup rehearsal"):
+                    verified_rehearsal(record, coordinator)
 
 
 class StagingCutoverPartsTests(unittest.TestCase):

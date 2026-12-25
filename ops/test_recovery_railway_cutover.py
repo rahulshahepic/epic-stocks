@@ -104,14 +104,33 @@ class StagingCutoverTests(unittest.TestCase):
         self.freeze.assert_not_called()
         self.assertFalse(self.journal.exists())
 
+    def test_prepare_requires_each_auxiliary_to_have_a_repository(self):
+        self.available_rehearsal()
+        for affected in (LEDGER, CRON, BACKUP):
+            with self.subTest(service=affected):
+                self.require.side_effect = lambda _, service, name, **kwargs: {
+                    "source": None if service == affected else {"repo": REPOSITORY},
+                }
+                with self.assertRaisesRegex(RehearsalError, "expected staging repository"):
+                    self.invoke("prepare")
+        self.freeze.assert_not_called()
+        self.assertFalse(self.hold.exists())
+        self.assertFalse(self.journal.exists())
+
     def test_prepare_requires_manual_deployments_before_touching_the_source(self):
         self.available_rehearsal()
-        self.autodeploy.side_effect = RehearsalError("Automatic deployments are enabled.")
-        with patch("railway_staging_cutover.final_copy") as copy:
-            with self.assertRaisesRegex(RehearsalError, "Automatic deployments are enabled"):
-                self.invoke("prepare")
+        for affected in (LEDGER, CRON, BACKUP):
+            with self.subTest(service=affected):
+                def check_autodeploy(_, service, name):
+                    if service == affected:
+                        raise RehearsalError("Automatic deployments are enabled.")
+
+                self.autodeploy.side_effect = check_autodeploy
+                with (patch("railway_staging_cutover.final_copy") as copy,
+                      self.assertRaisesRegex(RehearsalError, "Automatic deployments are enabled")):
+                    self.invoke("prepare")
+                copy.assert_not_called()
         self.freeze.assert_not_called()
-        copy.assert_not_called()
         self.assertFalse(self.hold.exists())
         self.assertFalse(self.journal.exists())
 
@@ -278,6 +297,9 @@ class StagingCutoverTests(unittest.TestCase):
         ordered.attach_mock(self.configure, "schedule")
         ordered.attach_mock(self.aux_deploy, "deploy")
         self.invoke("repair", NEXT_SHA)
+        self.assertEqual({call.args[1]: call.kwargs.get("idle_cron") for call in self.require.call_args_list
+                          if call.args[1] in (LEDGER, CRON, BACKUP)},
+                         dict.fromkeys((LEDGER, CRON, BACKUP), False))
         self.freeze.assert_not_called()
         self.assertTrue(self.hold.exists())
         self.assertEqual(read_json(self.journal), {"phase": "live", "commit": NEXT_SHA, "database": "scratch",

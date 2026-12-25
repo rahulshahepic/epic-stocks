@@ -33,8 +33,13 @@ class StagingCutoverTests(unittest.TestCase):
         self.folder = Path(scratch.name)
         self.hold = self.folder / "source-held"
         self.journal = self.folder / JOURNAL
+        private = self.folder / ".secrets"
+        private.mkdir()
+        (private / "jwt_secret").write_text("fictional-jwt")
+        (private / "key_encryption_key").write_text("fictional-kek")
         self.addCleanup(patch.stopall)
         self.freeze = patch("railway_staging_cutover.source.maintenance").start()
+        self.web_settings = patch("railway_staging_cutover.web_settings", return_value={}).start()
         patch("railway_staging_cutover.source.require_open_site").start()
         patch("railway_staging_cutover.source.compose", return_value=EPOCH.encode()).start()
         self.command = patch("railway_staging_cutover.command").start()
@@ -76,6 +81,25 @@ class StagingCutoverTests(unittest.TestCase):
         self.assertFalse(self.journal.exists())
         self.target.assert_not_called()
 
+    def test_bad_source_configuration_does_not_interrupt_staging(self):
+        self.available_rehearsal()
+        self.web_settings.side_effect = ValueError("private configuration")
+        with self.assertRaisesRegex(RehearsalError, "read the running staging app's configuration") as error:
+            self.invoke("prepare")
+        self.assertNotIn("private configuration", str(error.exception))
+        self.freeze.assert_not_called()
+        self.assertFalse(self.journal.exists())
+
+    def test_unexpected_failure_after_copy_reports_the_step_and_reopens_staging(self):
+        self.available_rehearsal()
+        with (patch("railway_staging_cutover.final_copy", return_value=("scratch", SNAPSHOT)),
+              patch("railway_staging_cutover.prepare_auxiliaries", side_effect=RuntimeError("private configuration"))):
+            with self.assertRaisesRegex(RehearsalError, "configure the private Railway ledger") as error:
+                self.invoke("prepare")
+        self.assertNotIn("private configuration", str(error.exception))
+        self.assertEqual([c.args for c in self.freeze.call_args_list], [(True,), (False,)])
+        self.assertFalse(self.journal.exists())
+
     def test_successful_prepare_keeps_source_held_and_publishes_the_exact_target(self):
         self.available_rehearsal()
         settings = {"STAGING_RAILWAY_PAUSED": "1", "UNSUBSCRIBE_SECRET": "fictional"}
@@ -93,6 +117,9 @@ class StagingCutoverTests(unittest.TestCase):
         self.assertEqual(self.verify_backup.call_args.args[-1], SHA)
         self.verify_archive.assert_called_once_with(BACKUP_RUN, SHA, {"RECOVERY_LEDGER_EPOCH": EPOCH})
         self.assertEqual(self.target.call_args.args[1:], (WEB, {**settings, **ledger}))
+        self.assertEqual(settings["JWT_SECRET"], "fictional-jwt")
+        self.assertEqual(settings["KEY_ENCRYPTION_KEY"], "fictional-kek")
+        self.assertEqual(settings["DATABASE_URL"].rsplit("/", 1)[-1], "scratch")
         self.invoke("abort")
         self.configure.assert_called_once()
         self.assertEqual(self.configure.call_args.args[1:], (BACKUP,))
@@ -371,31 +398,32 @@ class StagingCutoverPartsTests(unittest.TestCase):
     def test_web_carries_original_settings_and_refuses_missing_unsubscribe_key(self):
         with tempfile.TemporaryDirectory() as scratch:
             folder = Path(scratch)
-            secrets_dir = folder / ".secrets"
-            secrets_dir.mkdir()
-            (secrets_dir / "jwt_secret").write_text("fictional-jwt")
-            (secrets_dir / "key_encryption_key").write_text("fictional-kek")
             settings = {"APP_ENV": "staging", "DOMAIN": "staging.epic-stocks.com", "ADMIN_EMAIL": "ops@example.net",
                         "OIDC_PROVIDERS": '[{"name":"google","client_secret":"fixture"}]',
                         "UNSUBSCRIBE_SECRET": "fictional-unsubscribe", "EMAIL_PROVIDER": "fixture",
                         "VAPID_PRIVATE_KEY": "fictional-vapid", "EPIC_MODE": "true",
                         "CHATGPT_UI_ORIGIN": "https://chatgpt.com", "CLIENT_IP_HEADER": "CF-Connecting-IP",
                         "TRUSTED_PROXY_HOPS": "2"}
-            (folder / ".env").write_text("\n".join(f"{k}={v}" for k, v in settings.items()))
-            result = web_settings(folder, "verified_snapshot")
-            for name in ("ADMIN_EMAIL", "OIDC_PROVIDERS", "UNSUBSCRIBE_SECRET", "EMAIL_PROVIDER", "VAPID_PRIVATE_KEY",
+            # The raw Compose file can quote a JSON value. Use the actual setting
+            # the application receives, including when its JSON spans lines.
+            (folder / ".env").write_text("\n".join(f"{k}={v!r}" if k == "OIDC_PROVIDERS" else f"{k}={v}"
+                                                  for k, v in settings.items()))
+            runtime_oidc = json.dumps(json.loads(settings["OIDC_PROVIDERS"]), indent=2)
+            with patch("railway_staging_cutover.source.compose", return_value=runtime_oidc.encode()) as compose:
+                result = web_settings(folder)
+            compose.assert_called_once_with("exec", "-T", "app", "printenv", "OIDC_PROVIDERS", capture=True)
+            self.assertEqual(result["OIDC_PROVIDERS"], runtime_oidc)
+            for name in ("ADMIN_EMAIL", "UNSUBSCRIBE_SECRET", "EMAIL_PROVIDER", "VAPID_PRIVATE_KEY",
                          "EPIC_MODE", "CHATGPT_UI_ORIGIN"):
                 self.assertEqual(result[name], settings[name])
             self.assertNotIn("CLIENT_IP_HEADER", result)
             self.assertNotIn("TRUSTED_PROXY_HOPS", result)
-            self.assertEqual(result["JWT_SECRET"], "fictional-jwt")
-            self.assertEqual(result["KEY_ENCRYPTION_KEY"], "fictional-kek")
-            self.assertEqual(result["DATABASE_URL"].rsplit("/", 1)[-1], "verified_snapshot")
             self.assertEqual((result["STAGING_RAILWAY_PAUSED"], result["RUN_MIGRATIONS_ON_STARTUP"]), ("1", "0"))
             del settings["UNSUBSCRIBE_SECRET"]
             (folder / ".env").write_text("\n".join(f"{k}={v}" for k, v in settings.items()))
-            with self.assertRaisesRegex(RehearsalError, "unsubscribe"):
-                web_settings(folder, "verified_snapshot")
+            with patch("railway_staging_cutover.source.compose", return_value=runtime_oidc.encode()):
+                with self.assertRaisesRegex(RehearsalError, "unsubscribe"):
+                    web_settings(folder)
 
     def test_final_copy_anchors_frozen_backup_and_checks_deletions_after_restore(self):
         settings = {"account_id": "fixture", "bucket": "fixture"}

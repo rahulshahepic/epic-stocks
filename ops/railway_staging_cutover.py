@@ -20,6 +20,7 @@ from railway_staging_rehearsal import (
 from recovery_worker import STATE_DIR, atomic_json, command, storage
 from recovery_ledger import Ledger
 from services.backup_protocol import CONFIG_DIR, destination_id, read_json, run_timestamp
+from services.recovery_protocol import Refusal
 from staging_backup_migration import KEY_FILES, backup_snapshot, source_snapshot
 
 
@@ -249,7 +250,10 @@ def final_copy(graphql, worker, sha, deploy, env, state_dir, source_epoch):
     )}:
         raise RehearsalError("The frozen staging backup does not match the final source.")
     destination = destination_id(settings)
-    assert_deletions_covered(ledger, stamp, destination, manifest, date)
+    try:
+        assert_deletions_covered(ledger, stamp, destination, manifest, date)
+    except Refusal:
+        raise RehearsalError("The final backup could not verify its independent deletion records before transfer.") from None
     run = str(secrets.randbits(64))
     attempt = "2"
     database = database_name(run, attempt)
@@ -262,28 +266,35 @@ def final_copy(graphql, worker, sha, deploy, env, state_dir, source_epoch):
             raise RehearsalError("The frozen staging source changed or the final copy exceeded its limit.")
         dispatch_snapshot(graphql, worker, sha, run, attempt, identity, snapshot,
                           manifest=manifest.decode(), **snapshot_transport(cfg, database))
-    assert_deletions_covered(ledger, stamp, destination, manifest, date)
+    try:
+        assert_deletions_covered(ledger, stamp, destination, manifest, date)
+    except Refusal:
+        raise RehearsalError("The final backup could not recheck its independent deletion records after transfer.") from None
     return database, before
 
 
-def web_settings(deploy, database):
+def web_settings(deploy):
     source_env = dict(line.split("=", 1) for line in (deploy / ".env").read_text().splitlines() if "=" in line)
-    providers = json.loads(source_env.get("OIDC_PROVIDERS", "[]"))
+    # Compose resolves quoting and multiline values before giving them to the app.
+    # Read only the provider setting from the running staging app, before stopping it.
+    oidc = source.compose("exec", "-T", "app", "printenv", "OIDC_PROVIDERS", capture=True).decode().strip()
+    try:
+        providers = json.loads(oidc)
+    except ValueError:
+        raise RehearsalError("The running staging app has invalid Google sign-in configuration.") from None
     if (source_env.get("APP_ENV") != "staging" or source_env.get("DOMAIN") != "staging.epic-stocks.com"
             or not source_env.get("ADMIN_EMAIL") or not source_env.get("UNSUBSCRIBE_SECRET")
             or not isinstance(providers, list)
             or not any(isinstance(p, dict) and p.get("name") == "google" and p.get("client_secret") for p in providers)):
         raise RehearsalError("The source is missing staging sign-in or unsubscribe configuration.")
-    settings = {name: source_env[name] for name in ("OIDC_PROVIDERS", "ADMIN_EMAIL", "UNSUBSCRIBE_SECRET")}
-    for name in KEY_FILES:
-        settings[name.upper()] = (deploy / ".secrets" / name).read_text().strip()
+    settings = {name: source_env[name] for name in ("ADMIN_EMAIL", "UNSUBSCRIBE_SECRET")}
+    settings["OIDC_PROVIDERS"] = oidc
     for name in ("EMAIL_PROVIDER", "RESEND_API_KEY", "RESEND_FROM", "SMTP_HOST", "SMTP_PORT", "SMTP_USER",
                  "SMTP_PASSWORD", "SMTP_FROM", "VAPID_PRIVATE_KEY", "VAPID_PUBLIC_KEY", "EPIC_MODE", "CHATGPT_UI_ORIGIN",
                  "LEGACY_MASTER_KEY"):
         if name in source_env:
             settings[name] = source_env[name]
-    return {**settings, "DATABASE_URL": "postgresql://${{Postgres.PGUSER}}:${{Postgres.PGPASSWORD}}"
-            f"@postgres.railway.internal:5432/{database}", "APP_URL": CANONICAL, "DOMAIN": "staging.epic-stocks.com",
+    return {**settings, "APP_URL": CANONICAL, "DOMAIN": "staging.epic-stocks.com",
             "RUN_MIGRATIONS_ON_STARTUP": "0", "STAGING_RAILWAY_PAUSED": "1"}
 
 
@@ -388,27 +399,45 @@ def cutover(app_sha, operation, environ=os.environ, state_dir=STATE_DIR, hold=HO
         if not re.fullmatch(r"[0-9a-f]{32}", epoch) or epoch != environ.get("RECOVERY_LEDGER_EPOCH"):
             raise RehearsalError("The staging source does not confirm its independent recovery records.")
         source.require_open_site()
+        try:
+            settings = web_settings(deploy)
+        except RehearsalError:
+            raise
+        except (OSError, ValueError, Refusal):
+            raise RehearsalError("Could not read the running staging app's configuration.") from None
         atomic_json(path, {"phase": "preparing", "commit": app_sha})
+        step = "pause writes and scheduled jobs on Hetzner"
         try:
             hold.touch(mode=0o600, exist_ok=False)
             source.maintenance(True)
             command(["systemctl", "stop", source.TIMER, source.JOBS, *source.BACKUP_TRIGGERS, source.BACKUP])
             source.compose("stop", "app")
+            step = "copy the frozen database and verify its deletion records"
             database, before = final_copy(graphql, worker, app_sha, deploy, environ, state_dir, epoch)
-            settings = web_settings(deploy, database)
+            step = "read the frozen source's application keys"
+            settings.update({name.upper(): (deploy / ".secrets" / name).read_text().strip() for name in KEY_FILES})
+            settings["DATABASE_URL"] = ("postgresql://${{Postgres.PGUSER}}:${{Postgres.PGPASSWORD}}"
+                                        f"@postgres.railway.internal:5432/{database}")
+            step = "configure the private Railway ledger, scheduler and backup services"
             settings.update(prepare_auxiliaries(graphql, app_sha, settings, environ, database))
+            step = "deploy the paused Railway app"
             set_worker_variables(graphql, WEB, settings)
             deploy_web(graphql, app_sha)
             atomic_json(path, {"phase": "preparing", "commit": app_sha, "backup_armed": True})
+            step = "verify the Railway off-site backup and its independent record"
             receipt = verify_railway_backup(graphql, app_sha)
             verify_railway_archive(receipt, app_sha, environ)
+            step = "recheck the frozen source before switching the hostname"
             if source_snapshot(deploy) != before:
                 raise RehearsalError("The source changed while Railway was preparing staging.")
             atomic_json(path, {"phase": "prepared", "commit": app_sha, "database": database,
                                "backup_armed": True, "railway_backup_run": receipt})
-        except Exception:
+        except RehearsalError:
             abort_move(graphql, path, hold)
             raise
+        except Exception:
+            abort_move(graphql, path, hold)
+            raise RehearsalError(f"Could not {step}. Hetzner resumed serving staging.") from None
         return "Final staging snapshot and Railway off-site backup verified. Railway is ready for the hostname switch."
 
     for service, name in ((CRON, "staging-scheduled-jobs"), (BACKUP, "staging-r2-backups"), (LEDGER, "staging-deletion-ledger")):

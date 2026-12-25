@@ -16,7 +16,8 @@ const cases = [
 for (const { fixture, railway, width, theme } of cases) {
   test(fixture ? `Admin MCP card tests a fictional backup (${width}px, ${theme})`
     : railway ? `Admin MCP card seals a Railway staging backup request (${theme})`
-      : 'Admin MCP card seals a recovery candidate and displays owner approval', async ({ page }) => {
+      : 'Admin MCP card seals a recovery candidate and displays owner approval', async ({ page }, testInfo) => {
+    if (railway) test.slow()
     await page.setViewportSize({ width, height: 812 })
     await page.emulateMedia({ colorScheme: theme as 'light' | 'dark' })
     const run = '20261220T031700Z'
@@ -30,6 +31,9 @@ for (const { fixture, railway, width, theme } of cases) {
     let envelope: Record<string, unknown> | undefined
     let displayedJob: Record<string, unknown> | null = null
     let failRefresh = false
+    let submitFailure: 'limited' | 'unconfirmed' | null = null
+    let submits = 0
+    let statusReads = 0
     let railwayAvailable = railway
     const state = {
       environment: 'staging',
@@ -46,14 +50,18 @@ for (const { fixture, railway, width, theme } of cases) {
     }
     await page.exposeFunction('cardRequest', (name: string, args: Record<string, unknown>) => {
       if (name === 'admin_submit_sealed_recovery_test') {
+        submits++
+        if (submitFailure === 'limited') return { __rateLimit: true }
+        if (submitFailure === 'unconfirmed') return { __error: true }
         envelope = args
-        return { queued: true, job_id: candidate, run_id: run }
+        return { queued: true, job_id: args.challenge_id, run_id: run }
       }
+      statusReads++
       if (failRefresh) return { __error: true }
       return envelope ? {
         ...state,
         worker: { ...state.worker, challenge: null, railway_available: railwayAvailable,
-          job: displayedJob ?? (railway ? { id: candidate, run_id: run, state: 'railway_verified' } : fixture
+          job: displayedJob ?? (railway ? { id: envelope.challenge_id, run_id: run, state: 'railway_verified' } : fixture
             ? { id: candidate, run_id: run, state: 'succeeded', source: 'fixture' }
             : { id: candidate, run_id: run, state: 'awaiting_approval' }) },
       } : { ...state, worker: { ...state.worker, recover_available: true, railway_available: railwayAvailable } }
@@ -68,8 +76,9 @@ for (const { fixture, railway, width, theme } of cases) {
           if(!data.id) return;
           const value = data.method === 'ui/initialize' ? null :
             await window.cardRequest(data.params.name,data.params.arguments);
-          const result = data.method === 'ui/initialize' ? {} : value.__error ?
-            {isError:true} : {structuredContent:value};
+          const result = data.method === 'ui/initialize' ? {} : value.__rateLimit ?
+            {isError:true,content:[{type:'text',text:'Too many requests from your network'}]} :
+            value.__error ? {isError:true} : {structuredContent:value};
           source.postMessage({jsonrpc:'2.0',id:data.id,result},'*');
         });
       </script></html>` }))
@@ -89,18 +98,87 @@ for (const { fixture, railway, width, theme } of cases) {
       if (process.env.RECOVERY_CARD_CAPTURE === '1' && theme === 'light') {
         await frame.locator('main').screenshot({ path: '../screenshots/railway-staging-recovery-card.png' })
       }
+      const checkAlert = async (message: string, screenshot?: string) => {
+        await expect(frame.getByRole('alert')).toHaveText(message)
+        await expect(keyField).toHaveValue('')
+        expect((await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()).violations).toEqual([])
+        if (screenshot) await frame.locator('main').screenshot({ path: testInfo.outputPath(`mcp-card-recovery-${screenshot}-${theme}-mobile.png`) })
+      }
+      {
+        await page.clock.install()
+        const idleReads = statusReads
+        await page.clock.runFor(16000)
+        expect(statusReads).toBe(idleReads)
+        submitFailure = 'limited'
+        await keyField.fill(identity)
+        await keyField.press('Enter')
+        await checkAlert('Staging is limiting requests. This card will check again in one minute.', 'cooldown')
+        expect(envelope).toBeUndefined()
+        await expect(keyField).toHaveValue('')
+        await expect(keyField).toBeDisabled()
+        const backedOffReads = statusReads
+        await page.clock.fastForward(30000)
+        expect(statusReads).toBe(backedOffReads)
+        const visibility = (hidden: boolean) => frame.locator('html').evaluate((_, next) => {
+          Object.defineProperty(document, 'hidden', { configurable: true, value: next })
+          document.dispatchEvent(new Event('visibilitychange'))
+        }, hidden)
+        await visibility(true)
+        await page.clock.fastForward(32000)
+        expect(statusReads).toBe(backedOffReads)
+        await visibility(false)
+        await expect(keyField).toBeEditable()
+        expect(statusReads).toBe(backedOffReads + 1)
+        submitFailure = null
+      }
+      const callsAfterLimit = submits
+      const readsAfterLimit = statusReads
+      await keyField.fill('malformed identity')
+      await keyField.press('Enter')
+      await checkAlert('Paste the complete AGE-SECRET-KEY line into the masked field.')
+      expect(submits).toBe(callsAfterLimit)
+      expect(statusReads).toBe(readsAfterLimit)
+
+      submitFailure = 'unconfirmed'
+      await keyField.fill(identity)
+      await keyField.press('Enter')
+      await expect.poll(() => statusReads).toBe(readsAfterLimit + 2)
+      await expect(keyField).toBeEditable()
+      await checkAlert('Staging did not confirm this submission. Check for a new restore status before trying again.', 'unconfirmed')
+      await page.clock.fastForward(16000)
+      expect(submits).toBe(callsAfterLimit + 1)
+      submitFailure = null
+
+      state.inventory.destination_id = fictionalDestination
+      await keyField.fill(identity)
+      await keyField.press('Enter')
+      await checkAlert('Recovery is unavailable for this backup selection.')
+      expect(submits).toBe(callsAfterLimit + 1)
+
+      state.worker.challenge.expires_at = '2020-01-01T00:00:00Z'
+      await keyField.fill(identity)
+      await keyField.press('Enter')
+      await checkAlert('Recovery is unavailable for this backup selection.')
+      expect(submits).toBe(callsAfterLimit + 1)
+
+      const rotatedCandidate = 'd'.repeat(32)
+      const rotatedKeys = generateKeyPairSync('rsa', { modulusLength: 2048 })
+      state.worker.challenge = { id: rotatedCandidate,
+        public_key: rotatedKeys.publicKey.export({ type: 'spki', format: 'der' }).toString('base64'),
+        expires_at: new Date(Date.now() + 600000).toISOString() }
       await keyField.fill(identity)
       await keyField.press('Enter')
       await expect(frame.getByRole('status').filter({ hasText: /Railway backup restore verified/ })).toBeVisible()
       await expect(keyField).toHaveValue('')
-      expect(envelope).toMatchObject({ mode: 'railway', run_id: run, destination_id: destination })
+      expect(envelope).toMatchObject({ mode: 'railway', run_id: run,
+        destination_id: fictionalDestination, challenge_id: rotatedCandidate })
       expect(JSON.stringify(envelope)).not.toContain(identity)
-      expect(privateDecrypt({ key: keys.privateKey, padding: constants.RSA_PKCS1_OAEP_PADDING,
-        oaepHash: 'sha256', oaepLabel: Buffer.from(['staging', run, destination, candidate, 'railway'].join('|')) },
+      expect(privateDecrypt({ key: rotatedKeys.privateKey, padding: constants.RSA_PKCS1_OAEP_PADDING,
+        oaepHash: 'sha256', oaepLabel: Buffer.from(['staging', run, fictionalDestination, rotatedCandidate, 'railway'].join('|')) },
       Buffer.from(String(envelope?.sealed_identity), 'base64')).toString()).toBe(identity)
       expect((await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()).violations).toEqual([])
 
-      displayedJob = { id: candidate, run_id: run, state: 'failed', error: 'candidate_failed' }
+      displayedJob = { id: rotatedCandidate, run_id: run, state: 'failed', error: 'candidate_failed' }
       await refresh.click()
       await expect(frame.getByRole('status').filter({ hasText: /Recovery request failed/ })).toBeVisible()
       await expect(frame.getByText(/could not be verified/)).toBeVisible()

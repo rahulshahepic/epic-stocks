@@ -26,7 +26,7 @@ from pathlib import Path
 import backup_database as backup
 from services.backup_protocol import (CONFIG_DIR, EMPTY_SETTINGS, destination_id, read_json, safe_inventory,
                                       validate_settings)
-from services.recovery_protocol import (CHALLENGE_TTL, REQUEST, VERSION, HEX_32,
+from services.recovery_protocol import (CHALLENGE_TTL, REQUEST, VERSION, HEX_32, Refusal,
                                         fixture_destination, safe_challenge, safe_job, validate_request)
 
 STATE_DIR = Path("/var/lib/epic-stocks-recovery")
@@ -37,12 +37,6 @@ PUBLIC_STATUS = Path("/var/lib/epic-stocks-diagnostics/recovery.json")
 MAX_ARCHIVE = 2 * 1024**3
 MAX_SECRET = 1024 * 1024
 AGE_IDENTITY = re.compile(rb"AGE-SECRET-KEY-1[0-9A-Z]{58}")
-
-
-class Refusal(Exception):
-    def __init__(self, code):
-        self.code = code
-        super().__init__(code)
 
 
 def now():

@@ -10,10 +10,11 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import backup_database as backup
-from railway_staging_rehearsal import check, database_name, dispatch_snapshot, railway, verify_worker
+from railway_staging_rehearsal import RehearsalError, check, database_name, dispatch_snapshot, railway, verify_worker
 from recovery_ledger import Ledger, encode
-from recovery_worker import MAX_ARCHIVE, RecoveryStore, Refusal, atomic_json, recovered_secrets, storage
+from recovery_worker import MAX_ARCHIVE, RecoveryStore, atomic_json, recovered_secrets, storage
 from services.backup_protocol import destination_id, run_timestamp, timestamp
+from services.recovery_protocol import Refusal
 from services.tombstone_protocol import validate_document
 from staging_backup_migration import KEY_FILES, backup_snapshot, source_snapshot
 
@@ -54,30 +55,42 @@ def restore_railway_backup(request, identity, controls, env, scratch, report):
     def graphql(query, variables, step):
         return railway(token, query, variables, step)
 
-    verify_worker(graphql, worker)
+    try:
+        verify_worker(graphql, worker)
+    except RehearsalError:
+        raise Refusal("railway_worker_unavailable") from None
     settings, cfg = storage("staging", controls, env)
     destination = destination_id(settings)
     if request["destination_id"] != destination:
         raise Refusal("destination_changed")
-    ledger = Ledger.configured("staging", {**env, "BACKUP_R2_ACCOUNT_ID": settings["account_id"],
-                                           "BACKUP_BUCKET": settings["bucket"]})
+    try:
+        ledger = Ledger.configured("staging", {**env, "BACKUP_R2_ACCOUNT_ID": settings["account_id"],
+                                               "BACKUP_BUCKET": settings["bucket"]})
+    except (backup.BackupError, ValueError):
+        raise Refusal("ledger_unverified") from None
     transfer_id = request["challenge_id"]
     run, attempt = str(int(transfer_id[:16], 16)), "1"
     database = database_name(run, attempt)
     snapshot = scratch / "snapshot.age"
-    transfer_key, recipient = new_transport_identity(scratch)
-    ledger.append(f"railway-transfers/{transfer_id}", encode({
-        "version": 1, "environment": "staging", "run_id": request["run_id"], "destination_id": destination,
-        "recipient": recipient, "expires_at": (datetime.now(timezone.utc) + timedelta(minutes=18)).isoformat(),
-    }))
+    try:
+        transfer_key, recipient = new_transport_identity(scratch)
+        ledger.append(f"railway-transfers/{transfer_id}", encode({
+            "version": 1, "environment": "staging", "run_id": request["run_id"], "destination_id": destination,
+            "recipient": recipient, "expires_at": (datetime.now(timezone.utc) + timedelta(minutes=18)).isoformat(),
+        }))
+    except (backup.BackupError, OSError, RehearsalError, subprocess.SubprocessError):
+        raise Refusal("railway_transfer_failed") from None
     manifest = prepare_transfer(request, identity, controls, env, deploy, transfer_id, snapshot)
     if len(manifest) > 16384 or backup._commit(deploy) != sha:
         raise Refusal("candidate_failed")
     report("restoring")
-    dispatch_snapshot(
-        graphql, worker, sha, run, attempt, transfer_key, snapshot, manifest=manifest.decode(),
-        **snapshot_transport(cfg, database),
-    )
+    try:
+        dispatch_snapshot(
+            graphql, worker, sha, run, attempt, transfer_key, snapshot, manifest=manifest.decode(),
+            **snapshot_transport(cfg, database),
+        )
+    except (backup.BackupError, OSError, RehearsalError, subprocess.SubprocessError):
+        raise Refusal("railway_restore_failed") from None
     atomic_json(scratch.parent / "railway-verified.json", {
         "version": 1, "environment": "staging", "commit": sha, "job_id": transfer_id,
         "database": database, "manifest": json.loads(manifest),

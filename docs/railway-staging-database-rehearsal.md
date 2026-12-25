@@ -90,9 +90,10 @@ credentials. The production environment is outside the migration.
    Railway PostgreSQL volume. Save the existing staging DNS
    record and verify the Railway custom domain configuration before freezing
    writes.
-2. Dispatch **Deploy** with `railway_cutover_phase=prepare`. The job holds the
-   Hetzner writer and scheduled jobs, uploads a fresh anchored R2 backup, and
-   verifies the final isolated Railway restore against the frozen source,
+2. Dispatch **Deploy** with `railway_cutover_phase=prepare`. The job reads the
+   effective sign-in and email settings from the running staging app before
+   pausing it. It then holds the Hetzner writer and scheduled jobs, uploads a fresh anchored
+   R2 backup, and verifies the final isolated Railway restore against the frozen source,
    including every recorded OAuth table. It stages the original signing and
    encryption keys and the existing Google settings directly in the private
    Railway web configuration. Railway answers readiness while its public API
@@ -103,6 +104,8 @@ credentials. The production environment is outside the migration.
    The web retains its Railway proxy trust settings because its proxy topology
    differs from Hetzner's. The move transfers the original unsubscribe key, mode
    and ChatGPT UI origin along with the login configuration.
+   A failed preparation reports the affected step without printing private
+   configuration. Check that Hetzner is serving again before retrying.
 3. Prepare requires the dedicated Railway backup worker to publish an encrypted
    R2 archive from the verified final database and record its manifest in the
    independent ledger. Prepare verifies that exact receipt, archive and anchor

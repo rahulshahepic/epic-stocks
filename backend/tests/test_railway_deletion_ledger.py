@@ -101,6 +101,25 @@ class RailwayLedgerTests(unittest.TestCase):
             self.assertFalse(railway_ledger.ready_for_epoch(EPOCH))
             call.assert_not_called()
 
+    def test_production_server_requires_separate_exact_identity_and_tokens(self):
+        env = {
+            "APP_ENV": "production", "RAILWAY_PROJECT_ID": server.PRODUCTION_PROJECT,
+            "RAILWAY_ENVIRONMENT_ID": server.PRODUCTION_ENVIRONMENT,
+            "RAILWAY_SERVICE_ID": server.PRODUCTION_SERVICE,
+            "RAILWAY_PRODUCTION_LEDGER_TOKEN": TOKEN,
+            "RAILWAY_PRODUCTION_BACKUP_TOKEN": BACKUP_TOKEN,
+            "BACKUP_DESTINATION_ID": DESTINATION, "RECOVERY_LEDGER_EPOCH": EPOCH,
+        }
+        self.assertEqual(server.config(env), (TOKEN, EPOCH, BACKUP_TOKEN, DESTINATION))
+        for key in ("APP_ENV", "RAILWAY_PROJECT_ID", "RAILWAY_ENVIRONMENT_ID", "RAILWAY_SERVICE_ID"):
+            with self.subTest(scope=key), self.assertRaises(ValueError):
+                server.config({**env, key: "wrong"})
+        with self.assertRaises(ValueError):
+            server.config({**env, "RAILWAY_PRODUCTION_BACKUP_TOKEN": TOKEN})
+        with self.assertRaises(ValueError):
+            server.config({**env, "RAILWAY_PRODUCTION_LEDGER_TOKEN": "",
+                           "RAILWAY_STAGING_LEDGER_TOKEN": TOKEN})
+
     def test_only_backup_credential_anchors_in_the_selected_backup_destination(self):
         request = {"run_id": "20261224T100000Z", "destination_id": DESTINATION, "manifest_sha256": "a" * 64}
         for token, path, payload, status in (

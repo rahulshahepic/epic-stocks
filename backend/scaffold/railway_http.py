@@ -1,4 +1,4 @@
-"""HTTP policy for the staging Railway web service, without a proxy container.
+"""HTTP policy for the enrolled Railway web services, without a proxy container.
 
 Only the provider health check bypasses the origin proof, on its dedicated
 host and exact readiness route. Public edge rules must block *all* non-matching
@@ -71,11 +71,15 @@ def provider_probe(scope):
 
 
 class RailwayOriginMiddleware:
-    """Authenticate each Railway staging request before CORS, parsing or auth."""
+    """Authenticate each enrolled Railway request before CORS, parsing or auth."""
 
-    def __init__(self, app, enabled):
+    def __init__(self, app, enabled, *, canonical_host=CANONICAL_HOST,
+                 origin_digest=ORIGIN_DIGEST, previous_digest=PREVIOUS_DIGEST):
         self.app = app
         self.enabled = enabled
+        self.canonical_host = canonical_host
+        self.origin_digest = origin_digest
+        self.previous_digest = previous_digest
 
     async def __call__(self, scope, receive, send):
         if not self.enabled() or scope["type"] not in ("http", "websocket"):
@@ -86,12 +90,12 @@ class RailwayOriginMiddleware:
             await send({"type": "websocket.close", "code": 1008})
             return
         headers = scope.get("headers", ())
-        digest = os.getenv(ORIGIN_DIGEST, "")
-        previous = os.getenv(PREVIOUS_DIGEST, "")
+        digest = os.getenv(self.origin_digest, "")
+        previous = os.getenv(self.previous_digest, "")
         token = _one(headers, ORIGIN_HEADER)
         ip = _client_ip(headers)
         authenticated = (
-            _one(headers, b"host") == CANONICAL_HOST
+            _one(headers, b"host") == self.canonical_host
             and DIGEST.fullmatch(digest) is not None
             and token is not None
             and TOKEN.fullmatch(token) is not None
@@ -116,10 +120,10 @@ def _private_path(path):
     )
 
 
-def maintenance_response(scope):
+def maintenance_response(scope, detail="Staging database move in progress"):
     """The same maintenance page as Caddy, with an explicit one-policy CSP."""
     if _private_path(scope.get("path", "")):
-        return JSONResponse({"detail": "Staging database move in progress"}, status_code=503,
+        return JSONResponse({"detail": detail}, status_code=503,
                             headers={"Cache-Control": "no-store, no-cache", "CDN-Cache-Control": "no-store",
                                      "Surrogate-Control": "no-store"})
     return HTMLResponse(MAINTENANCE_HTML, status_code=503,

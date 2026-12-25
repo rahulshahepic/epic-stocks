@@ -31,7 +31,9 @@ from database import get_db
 from pydantic import BaseModel, Field
 
 from services.reviewer_fixtures import configure as configure_reviewer_fixtures
-from services.railway_ledger import is_staging_web
+from services.railway_ledger import is_staging_web, is_railway_web
+from scaffold import railway_production
+from scaffold.railway_readiness import pause_production_http
 from app.mcp.test_account_tools import _seed as seed_reviewer_fixture
 from app.demo import PROFILES as REVIEWER_PROFILES, VERSION as REVIEWER_FIXTURE_VERSION
 logger = logging.getLogger(__name__)
@@ -42,11 +44,15 @@ STATIC_DIR = Path(__file__).resolve().parent / "static"
 
 @asynccontextmanager
 async def lifespan(app):
-    if _railway_staging("STAGING_RAILWAY_PAUSED"):
+    if _railway_staging("STAGING_RAILWAY_PAUSED") or railway_production.candidate_paused():
         # A prepared migration may answer readiness probes only. Even startup
         # seeders can write, so wait to run them until the new site is active.
         yield
         return
+    if railway_production.is_production_web():
+        from services import railway_ledger
+        if not railway_ledger.ready_for_epoch(os.getenv("RECOVERY_LEDGER_EPOCH")):
+            raise RuntimeError("Production Railway requires the independent deletion ledger")
     _prepare_database()
     # Ensure system_settings seed rows exist and load/generate the master encryption key
     _bootstrap_system()
@@ -84,7 +90,7 @@ def _prepare_database():
         # Test environments use SQLite — skip Alembic, use create_all
         database.Base.metadata.create_all(bind=database.engine)
     else:
-        if not is_staging_web() and os.getenv("RUN_MIGRATIONS_ON_STARTUP", "1") != "0":
+        if not is_railway_web() and os.getenv("RUN_MIGRATIONS_ON_STARTUP", "1") != "0":
             # Local PostgreSQL starts without a deploy workflow; run migrations there.
             from alembic.config import Config
             from alembic import command as alembic_command
@@ -868,7 +874,9 @@ def health(railway_commit: str | None = None):
     epoch = os.environ.get("RECOVERY_LEDGER_EPOCH")
     has_railway_ledger = epoch or os.environ.get("RAILWAY_STAGING_LEDGER_TOKEN")
     if (not ready(railway_commit, os.environ, postgres_ready)
-            or (railway_ledger.is_staging_web() and has_railway_ledger and not railway_ledger.ready_for_epoch(epoch))):
+            or (railway_ledger.is_staging_web() and has_railway_ledger and not railway_ledger.ready_for_epoch(epoch))
+            or (railway_production.is_production_web() and not railway_production.candidate_paused()
+                and not railway_ledger.ready_for_epoch(epoch))):
         return JSONResponse({"status": "unready"}, status_code=503, headers=headers)
     return JSONResponse({"status": "ok", "commit": railway_commit}, headers=headers)
 
@@ -878,7 +886,7 @@ def railway_provider_readiness(request: Request):
     # The provider checks its private healthcheck Host, not a public domain.
     if not provider_probe(request.scope):
         raise HTTPException(status_code=404, detail="Not found")
-    if not is_staging_web():
+    if not is_railway_web():
         raise HTTPException(status_code=404, detail="Not found")
     response = health(os.getenv("RAILWAY_GIT_COMMIT_SHA", ""))
     if response.status_code == 200:
@@ -900,7 +908,7 @@ def railway_provider_readiness(request: Request):
 @_fastapi_app.get(READINESS_PATH)
 @_fastapi_app.head(READINESS_PATH)
 def health_endpoint(request: Request, railway_commit: str | None = None):
-    if is_staging_web() and provider_probe(request.scope):
+    if is_railway_web() and provider_probe(request.scope):
         return railway_provider_readiness(request)
     return health(railway_commit)
 
@@ -1140,8 +1148,19 @@ if _railway_staging("STAGING_RAILWAY_PAUSED"):
     app = pause_http(app)
 
 
-# These wrappers are a no-op on the retained Hetzner service and on production.
+# These wrappers are a no-op on the retained Hetzner services.
 # The security response policy is outermost, including origin rejection and
 # recovery pause responses. Origin verification precedes CORS and body parsing.
 app = BodyLimitMiddleware(app, preflight_only=True)
 app = RailwayHTTPPolicyMiddleware(RailwayOriginMiddleware(app, is_staging_web), is_staging_web)
+
+# The production candidate hold is not the ordinary admin maintenance switch.
+# Keep all public routes closed until final recovery and activation are authorized.
+app = RailwayHTTPPolicyMiddleware(
+    RailwayOriginMiddleware(
+        pause_production_http(app), railway_production.is_production_web,
+        canonical_host=railway_production.CANONICAL_HOST,
+        origin_digest=railway_production.ORIGIN_DIGEST,
+        previous_digest=railway_production.PREVIOUS_DIGEST,
+    ), railway_production.is_production_web,
+)

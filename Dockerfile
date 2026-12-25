@@ -10,10 +10,13 @@ RUN npm install -g npm@11.19.1 && npm ci --no-audit
 COPY frontend/ ./
 COPY backend/app/financial_terms.json /app/backend/app/financial_terms.json
 ARG COMMIT_SHA=dev
+ARG RAILWAY_GIT_COMMIT_SHA
 ENV VITE_COMMIT_SHA=$COMMIT_SHA
 ARG APP_ENV=production
 ENV VITE_APP_ENV=$APP_ENV
-RUN npm run build
+RUN if [ "$APP_ENV" = staging ] && [ -n "$RAILWAY_GIT_COMMIT_SHA" ]; then \
+      VITE_COMMIT_SHA="$RAILWAY_GIT_COMMIT_SHA" npm run build; \
+    else npm run build; fi
 # Compile the *same* pure TS retirement engine the browser uses for the MCP worker.
 RUN ./node_modules/.bin/tsc --target ES2022 --module ES2022 --moduleResolution bundler --skipLibCheck --outDir /app/retirement-runtime src/app/pages/Retirement.math.ts \
     && mv /app/retirement-runtime/Retirement.math.js /app/retirement-runtime/retirement.math.mjs

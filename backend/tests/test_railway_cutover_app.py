@@ -112,3 +112,31 @@ def test_unavailable_worker_refuses_the_railway_request_before_touching_queue(mo
     with pytest.raises(ValueError, match="unavailable"):
         recovery_admin.request_test(payload)
     assert not list(tmp_path.iterdir())
+
+
+def test_private_readiness_requires_schema_at_head(monkeypatch):
+    from scaffold.railway_http import HEALTHCHECK_HOST, READINESS_PATH
+    from alembic.migration import MigrationContext
+    from alembic.script import ScriptDirectory
+    from fastapi.responses import JSONResponse
+
+    for key, value in {
+        "APP_ENV": "staging", "RAILWAY_ENVIRONMENT_ID": railway_ledger.ENVIRONMENT_ID,
+        "RAILWAY_SERVICE_ID": railway_ledger.WEB_SERVICE_ID, "RAILWAY_GIT_COMMIT_SHA": "a" * 40,
+    }.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setattr(main, "health", lambda commit: JSONResponse({"status": "ok", "commit": commit}))
+    monkeypatch.setattr(main.database, "engine", SimpleNamespace(connect=lambda: nullcontext(Mock())))
+    monkeypatch.setattr(ScriptDirectory, "from_config", lambda config: SimpleNamespace(get_heads=lambda: ["expected"]))
+    revisions = Mock(return_value=["old"])
+    monkeypatch.setattr(MigrationContext, "configure", lambda connection: SimpleNamespace(get_current_heads=revisions))
+    app = FastAPI()
+    app.add_api_route(READINESS_PATH, main.railway_provider_readiness)
+    client = TestClient(app)
+    assert client.get(READINESS_PATH).status_code == 404
+    headers = {"Host": HEALTHCHECK_HOST.decode()}
+    assert client.get(READINESS_PATH, headers=headers).status_code == 503
+    revisions.return_value = ["expected"]
+    result = client.get(READINESS_PATH, headers=headers)
+    assert result.status_code == 200
+    assert result.json() == {"status": "ok"}

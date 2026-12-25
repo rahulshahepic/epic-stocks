@@ -10,8 +10,12 @@ const env = {
   GITHUB_REPOSITORY: 'rahulshahepic/epic-stocks', GITHUB_REF: 'refs/heads/staging',
   GITHUB_SHA: sha, GH_TOKEN: 'synthetic-github', RAILWAY_STAGING_DEPLOY_TOKEN: 'synthetic-railway',
 };
-const ok = value => ({ ok: true, json: async () => value });
+const ok = value => ({ ok: true, json: async () => value, headers: new Headers({
+  'cache-control': 'no-store', 'x-frame-options': 'DENY', 'x-content-type-options': 'nosniff',
+  'content-security-policy': "default-src 'self'; frame-ancestors 'none'",
+}) });
 const sleep = async () => {};
+const readyConfig = { data: { serviceInstance: { healthcheckPath: '/api/health', preDeployCommand: ['python -m railway_staging_migrate'] } } };
 
 test('staging target defaults to VPS and supports both providers', () => {
   assert.equal(target(env), 'hetzner');
@@ -53,6 +57,7 @@ for (const selected of ['both', 'railway']) {
       if (url.startsWith('https://backboard.railway.com/')) {
         const { query, variables } = JSON.parse(options.body);
         if (query.includes('projectToken')) return ok({ data: { projectToken: { projectId, environmentId } } });
+        if (query.includes('healthcheckPath')) return ok(readyConfig);
         if (query.includes('cronSchedule')) return ok({ data: { serviceInstance: { cronSchedule: null } } });
         if (query.startsWith('mutation')) {
           assert.equal(variables.commitSha, sha);
@@ -62,7 +67,8 @@ for (const selected of ['both', 'railway']) {
         return ok({ data: { serviceInstance: { latestDeployment: { id, status: ++polls === 1 ? 'BUILDING' : 'SUCCESS' } } } });
       }
       const health = new URL(url);
-      assert.equal(health.hostname, selected === 'both' ? 'web-staging-74ab2b68.up.railway.app' : 'staging.epic-stocks.com');
+      assert.equal(selected, 'railway', 'candidate/both must not call any public readiness URL');
+      assert.equal(health.hostname, 'staging.epic-stocks.com');
       assert.equal(health.searchParams.get('railway_commit'), sha);
       return ok({ status: 'ok', commit: sha });
     }, sleep);
@@ -75,7 +81,7 @@ test('a different deployment or an old responding host cannot pass', async () =>
   for (const mode of ['superseded', 'wrong-origin', 'failed']) {
     const responses = [
       { data: { projectToken: { projectId, environmentId } } }, { object: { sha } },
-      { data: { serviceInstanceDeployV2: id } },
+      readyConfig, { data: { serviceInstanceDeployV2: id } },
       { data: { serviceInstance: { latestDeployment: { id, status: mode === 'failed' ? 'FAILED' : 'BUILDING' } } } },
       { data: { serviceInstance: { latestDeployment: { id: mode === 'superseded' ? 'other' : id, status: 'SUCCESS' } } } },
       { status: 'ok' },
@@ -83,7 +89,7 @@ test('a different deployment or an old responding host cannot pass', async () =>
     if (mode === 'wrong-origin') {
       for (let i = 0; i < 4; i++) responses.push(responses[4], responses[5]);
     }
-    await assert.rejects(deploy({ ...env, STAGING_DEPLOY_TARGET: 'both' }, async () => ok(responses.shift()), sleep),
+    await assert.rejects(deploy({ ...env, STAGING_DEPLOY_TARGET: 'railway' }, async () => ok(responses.shift()), sleep),
       /replaced|did not confirm|did not complete/);
   }
 });
@@ -92,11 +98,11 @@ test('transient status and old-instance readiness responses get bounded retries'
   const pending = { data: { serviceInstance: { latestDeployment: { id, status: 'SUCCESS' } } } };
   const responses = [
     ok({ data: { projectToken: { projectId, environmentId } } }), ok({ object: { sha } }),
-    ok({ data: { serviceInstanceDeployV2: id } }), { ok: false },
+    ok(readyConfig), ok({ data: { serviceInstanceDeployV2: id } }), { ok: false },
     ok(pending), { ok: false }, ok(pending), ok({ status: 'ok', commit: sha }),
     ok({ data: { serviceInstance: { cronSchedule: null } } }),
   ];
-  const result = await deploy({ ...env, STAGING_DEPLOY_TARGET: 'both' }, async () => responses.shift(), sleep);
+  const result = await deploy({ ...env, STAGING_DEPLOY_TARGET: 'railway' }, async () => responses.shift(), sleep);
   assert.equal(result, id);
   assert.equal(responses.length, 0);
 });
@@ -108,9 +114,10 @@ async function deployWithBackupConfiguration(backupService) {
   const deployed = [];
   const result = deploy({ ...env, STAGING_DEPLOY_TARGET: 'both' }, async (url, options) => {
     if (url.startsWith('https://api.github.com/')) return ok({ object: { sha } });
-    if (!url.startsWith('https://backboard.railway.com/')) return ok({ status: 'ok', commit: sha });
+    if (!url.startsWith('https://backboard.railway.com/')) throw Error('No public candidate probe');
     const { query, variables } = JSON.parse(options.body);
     if (query.includes('projectToken')) return ok({ data: { projectToken: { projectId, environmentId } } });
+        if (query.includes('healthcheckPath')) return ok(readyConfig);
     assert.equal(variables.environmentId, environmentId);
     if (query.includes('cronSchedule')) {
       const service = {
@@ -148,4 +155,36 @@ test('normal staging CI stops before any auxiliary deploy for an unexpected back
     await assert.rejects(result, /backup|auxiliary|schedule|service/i);
     assert.ok(auxiliaries.every((auxiliary) => !deployed.includes(auxiliary)));
   }
+});
+
+
+test('misconfigured readiness or missing pre-deploy command prevents deployment', async () => {
+  for (const serviceInstance of [
+    { healthcheckPath: '/api/not-health', preDeployCommand: ['python -m railway_staging_migrate'] },
+    { healthcheckPath: '/api/health', preDeployCommand: [] },
+  ]) {
+    let calls = 0;
+    await assert.rejects(deploy({ ...env, STAGING_DEPLOY_TARGET: 'railway' }, async () => {
+      calls++;
+      if (calls === 1) return ok({ data: { projectToken: { projectId, environmentId } } });
+      if (calls === 2) return ok({ object: { sha } });
+      if (calls === 3) return ok({ data: { serviceInstance } });
+      throw Error('Deployment must not be attempted');
+    }, sleep), /private readiness probe and dedicated migration command/);
+    assert.equal(calls, 3);
+  }
+});
+
+test('exact canonical build without the HTTP policy cannot pass readiness', async () => {
+  const responses = [
+    ok({ data: { projectToken: { projectId, environmentId } } }),
+    ok({ object: { sha } }), ok(readyConfig), ok({ data: { serviceInstanceDeployV2: id } }),
+  ];
+  for (let i = 0; i < 5; i++) {
+    responses.push(ok({ data: { serviceInstance: { latestDeployment: { id, status: 'SUCCESS' } } } }),
+      { ...ok({ status: 'ok', commit: sha }), headers: new Headers() });
+  }
+  await assert.rejects(deploy({ ...env, STAGING_DEPLOY_TARGET: 'railway' },
+    async () => responses.shift(), sleep), /did not confirm/);
+  assert.equal(responses.length, 0);
 });

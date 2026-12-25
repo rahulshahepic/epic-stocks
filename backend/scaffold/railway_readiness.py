@@ -2,7 +2,7 @@
 
 import re
 
-from starlette.responses import JSONResponse
+from scaffold.railway_http import READINESS_PATH, maintenance_response
 
 
 def ready(commit, environ, check_postgres):
@@ -18,8 +18,8 @@ def ready(commit, environ, check_postgres):
 def pause_http(app):
     """Restrict a prepared but inactive staging deployment to its health probe."""
     async def paused(scope, receive, send):
-        if scope["type"] == "http" and scope["path"] != "/api/health":
-            await JSONResponse({"detail": "Staging database move in progress"}, status_code=503)(scope, receive, send)
+        if scope["type"] == "http" and scope["path"] != READINESS_PATH:
+            await maintenance_response(scope)(scope, receive, send)
             return
         await app(scope, receive, send)
 

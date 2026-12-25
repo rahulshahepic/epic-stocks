@@ -10,11 +10,8 @@ const ledgerServiceId = '0520571c-41ed-4340-ac3c-10e9b328b111';
 const cronServiceId = '03f57be4-e895-4d6d-bb8e-c62863638e75';
 const backupServiceId = '856b8676-f81a-4ea6-b665-2e2bb48ab4e4';
 const api = 'https://backboard.railway.com/graphql/v2';
-const healthUrls = {
-  candidate: 'https://web-staging-74ab2b68.up.railway.app/api/health',
-  both: 'https://web-staging-74ab2b68.up.railway.app/api/health',
-  railway: 'https://staging.epic-stocks.com/api/health',
-};
+const canonicalHealth = 'https://staging.epic-stocks.com/api/health';
+const preDeployCommand = 'python -m railway_staging_migrate';
 const pending = new Set(['QUEUED', 'INITIALIZING', 'WAITING', 'BUILDING', 'DEPLOYING']);
 
 class DeploymentError extends Error {}
@@ -54,7 +51,7 @@ export async function deploy(env, fetcher = fetch, pause = wait) {
   const selected = target(env);
   const sha = env.GITHUB_SHA || '';
   const token = env.RAILWAY_STAGING_DEPLOY_TOKEN || '';
-  if (!healthUrls[selected] || !/^[0-9a-f]{40}$/.test(sha) ||
+  if (!["candidate", "both", "railway"].includes(selected) || !/^[0-9a-f]{40}$/.test(sha) ||
       !/^[\x21-\x7e]+$/.test(token) || !env.GH_TOKEN) {
     throw new DeploymentError('Missing or invalid staging deployment inputs.');
   }
@@ -79,11 +76,33 @@ export async function deploy(env, fetcher = fetch, pause = wait) {
   }, 'GitHub staging tip check');
   if (ref?.object?.sha !== sha) throw new DeploymentError('Staging advanced past this tested commit.');
 
+  const config = await graphql(
+    'query ($serviceId: String!, $environmentId: String!) { serviceInstance(serviceId: $serviceId, environmentId: $environmentId) { healthcheckPath preDeployCommand } }',
+    { serviceId: webServiceId, environmentId }, 'Railway readiness configuration');
+  if (config.serviceInstance?.healthcheckPath !== '/api/health' ||
+      JSON.stringify(config.serviceInstance?.preDeployCommand) !== JSON.stringify([preDeployCommand])) {
+    throw new DeploymentError('Railway web requires the private readiness probe and dedicated migration command.');
+  }
+
   const deployment = await deployInstance(graphql, webServiceId, sha, async () => {
-    const health = await json(fetcher, `${healthUrls[selected]}?railway_commit=${sha}`, {
-      headers: { 'Cache-Control': 'no-cache' },
-    }, 'Staging HTTP readiness check').catch(() => null);
-    return health?.status === 'ok' && health?.commit === sha;
+    // Railway's exact pinned deployment must pass its private readiness probe
+    // before SUCCESS. No public candidate hostname or copied secret is needed.
+    // Once Railway owns the canonical hostname, also verify the live exact SHA.
+    if (selected !== 'railway') return true;
+    try {
+      const response = await fetcher(`${canonicalHealth}?railway_commit=${sha}`, {
+        headers: { 'Cache-Control': 'no-cache' }, redirect: 'error',
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!response.ok || !response.headers.get('cache-control')?.split(',').map(v => v.trim()).includes('no-store') ||
+          response.headers.get('x-frame-options') !== 'DENY' ||
+          response.headers.get('x-content-type-options') !== 'nosniff' ||
+          !response.headers.get('content-security-policy')?.includes("frame-ancestors 'none'")) return false;
+      const health = await response.json();
+      return health?.status === 'ok' && health?.commit === sha;
+    } catch {
+      return false;
+    }
   }, pause);
   if (selected !== 'candidate') await syncActiveAuxiliaries(graphql, sha, pause);
   return deployment;

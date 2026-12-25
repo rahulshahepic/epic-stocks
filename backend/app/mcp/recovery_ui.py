@@ -51,6 +51,12 @@ def read(ctx, args):
     return result
 
 
+def status(_ctx, args):
+    if args:
+        raise PublicValidationError("Unexpected argument")
+    return recovery_admin.status()
+
+
 def submit(ctx, args):
     if args.keys() - SEALED_REQUEST_SCHEMA["properties"].keys():
         raise PublicValidationError("Unexpected argument")
@@ -72,7 +78,7 @@ register(Tool(name="admin_show_recovery", title="Show backup recovery",
                         "openai/toolInvocation/invoked": "Recovery status ready"}))
 register(Tool(name="admin_recovery_status", title="Refresh recovery status",
               description="Read the bounded host recovery result and exact retained-run inventory.",
-              scope=SCOPE, input_schema=object_schema({}), output_schema=OUTPUT, handler=lambda _ctx, _args: recovery_admin.status(),
+              scope=SCOPE, input_schema=object_schema({}), output_schema=OUTPUT, handler=status,
               blocking_io=True,
               metadata={"ui": {"visibility": ["app"]}}))
 register(Tool(name="admin_submit_sealed_recovery_test", title="Submit sealed recovery test",

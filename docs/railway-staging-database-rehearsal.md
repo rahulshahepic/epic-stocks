@@ -65,6 +65,7 @@ inventory are available. `railway: true` explicitly opens the migration card,
 and `railway: false` opens the standard recovery card. The migration card
 preselects the newest retained VPS backup. The only action for the owner is to
 paste the offline decryption identity into the masked field and submit it.
+The card refreshes with `admin_recovery_status({})`, which takes no arguments.
 
 ![Masked Railway staging recovery card on a phone](../screenshots/railway-staging-recovery-card.png)
 

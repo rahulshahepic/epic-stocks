@@ -272,6 +272,26 @@ class StagingCutoverPartsTests(unittest.TestCase):
                 for call in (graphql.call_args_list[0], graphql.call_args_list[1], graphql.call_args_list[3]):
                     self.assertEqual(call.args[1], {"id": BACKUP, "environmentId": ENVIRONMENT_ID})
 
+    def test_abort_accepts_the_completed_backup_receipt_without_stopping_the_deployment(self):
+        deployment = "a" * 36
+        service = {"service": {"id": BACKUP, "name": "staging-r2-backups"}, "serviceInstance": {
+            "source": {"repo": REPOSITORY}, "cronSchedule": None,
+            "latestDeployment": {"id": deployment, "status": "SUCCESS", "deploymentStopped": False},
+        }}
+        logs = {"deploymentLogs": [{"message": f"Railway staging R2 backup anchored: {BACKUP_RUN}."}]}
+        graphql = Mock(side_effect=[service, service, logs, {"deploymentStop": False}])
+        pause = Mock()
+        with (patch("railway_staging_cutover.configure_service") as configure,
+              patch("railway_staging_cutover.set_worker_variables") as variables):
+            stop_prepared_backup(graphql, pause=pause)
+        configure.assert_called_once_with(graphql, BACKUP, cronSchedule=None)
+        variables.assert_called_once_with(graphql, BACKUP, {"RAILWAY_STAGING_BACKUP_ENABLED": "0"})
+        self.assertEqual(graphql.call_count, 3)
+        query, payload, _ = graphql.call_args.args
+        self.assertIn("deploymentLogs", query)
+        self.assertEqual(payload, {"id": deployment})
+        pause.assert_not_called()
+
     def test_railway_receipt_requires_exact_backup_namespace_build_and_independent_anchor(self):
         settings = {"account_id": "fixture-account", "bucket": "fixture-bucket"}
         config = {"endpoint": "https://example.net", "bucket": "fixture-bucket", "access_key": "fake", "secret_key": "fake"}
@@ -281,15 +301,24 @@ class StagingCutoverPartsTests(unittest.TestCase):
         store, ledger, connection = Mock(), Mock(), Mock()
         with (patch("railway_staging_cutover.storage", return_value=(settings, config)),
               patch("railway_staging_cutover.backup.Store", return_value=store),
-              patch("railway_staging_cutover.backup.complete_runs", return_value=[BACKUP_RUN]) as listing,
+              patch("railway_staging_cutover.backup.complete_runs", return_value=[]) as listing,
               patch("railway_staging_cutover.Ledger.configured", return_value=ledger),
               patch("railway_staging_cutover.destination_id", return_value="destination")):
-            for change in ({"commit": NEXT_SHA}, {"postgres_major": 16}, {"source": "vps"}):
+            manifest = json.dumps(fixture).encode()
+            store._request.return_value = None, io.BytesIO(manifest), connection
+            with self.assertRaisesRegex(RehearsalError, "could not be verified in R2"):
+                verify_railway_archive(BACKUP_RUN, SHA, {})
+            store._request.assert_not_called()
+            listing.return_value = [BACKUP_RUN]
+            for change in (
+                {"commit": NEXT_SHA}, {"postgres_major": 16}, {"source": "vps"},
+                {"secret_files": ["jwt_secret"]}, {"secret_files": ["key_encryption_key"]},
+                {"created_at_utc": "2026-12-24T02:00:01+00:00"},
+            ):
                 store._request.return_value = None, io.BytesIO(json.dumps({**fixture, **change}).encode()), connection
                 with self.subTest(change=change), self.assertRaisesRegex(RehearsalError, "could not be verified in R2"):
                     verify_railway_archive(BACKUP_RUN, SHA, {})
             ledger.verified_entries.assert_not_called()
-            manifest = json.dumps(fixture).encode()
             store._request.return_value = None, io.BytesIO(manifest), connection
             verify_railway_archive(BACKUP_RUN, SHA, {})
             listing.assert_called_with(store, "staging", source="railway")

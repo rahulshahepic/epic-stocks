@@ -14,7 +14,7 @@ ARG RAILWAY_GIT_COMMIT_SHA
 ENV VITE_COMMIT_SHA=$COMMIT_SHA
 ARG APP_ENV=production
 ENV VITE_APP_ENV=$APP_ENV
-RUN if [ "$APP_ENV" = staging ] && [ -n "$RAILWAY_GIT_COMMIT_SHA" ]; then \
+RUN if [ -n "$RAILWAY_GIT_COMMIT_SHA" ]; then \
       VITE_COMMIT_SHA="$RAILWAY_GIT_COMMIT_SHA" npm run build; \
     else npm run build; fi
 # Compile the *same* pure TS retirement engine the browser uses for the MCP worker.

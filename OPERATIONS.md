@@ -303,6 +303,59 @@ The Railway web service must be linked to the repository and use the staging env
 
 The owner can dispatch Deploy on the current `staging` commit with `railway_candidate` to verify the pinned deployment and its provider health check. A candidate-only run leaves the shared staging deploy tag untouched. Candidate and dual-host deployments use the private provider probe, not a public origin URL. In active `railway` mode the workflow also verifies the exact serving commit through the canonical Cloudflare hostname. Record evidence in [#1136](https://github.com/rahulshahepic/epic-stocks/issues/1136). Never re-enable the old Hetzner writer because Railway has newer writes.
 
+### Railway production candidate (pre-cutover, #1136)
+
+Production remains served by Hetzner until Rahul approves the final migration. The separate private
+Railway project `Epic Stocks Production` (`073aed40-7c2d-4dd8-808e-54735da1ac26`), environment
+`3598448d-b8a5-4644-b7c5-7678393cc6c9`, has an isolated Postgres 18 database and Redis in US East.
+Its initial web deployment uses fictional keys and a fresh empty database, **not** the source
+production credentials or data. It has no public Railway domain or TCP proxy. Do not import a live
+backup into the initial serving deployment. Hold all writers and replace the fictional app keys with
+the authoritative source keys by a sealed, reviewed handoff before opening the restored database.
+
+- Production web is `bd4992ab-8711-48ae-a1ec-2b94982b9145`, one replica. Pin reviewed exact commits
+  (no automatic branch-following deploys); configure `python -m railway_production_migrate`,
+  `RUN_MIGRATIONS_ON_STARTUP=0` and the private `/api/health` check. Once the production-specific
+  build is deployed, the hold defaults closed; both `RAILWAY_PRODUCTION_CANDIDATE_PAUSED=0` and
+  `RAILWAY_PRODUCTION_WRITES_ENABLED=1` are required to leave it. Before then only the exact private
+  provider probe enters the app, startup bootstrap is skipped, and pre-deploy does not migrate.
+  Initialize/rehearse the disposable empty database independently before the held build, or the
+  schema-head healthcheck correctly fails. On the restored candidate, compare Alembic heads without
+  modifying it while held. Activation also requires the verified independent production ledger.
+- The production Cloudflare Tunnel `epic-stocks-production` (`ea557595-4b5a-4bc8-a61a-3f1f07e79604`)
+  has two always-on single-region connectors (US East and US West), each pinned to
+  `cloudflare/cloudflared:2026.12.2`; `PORT=2000`, `/ready`, 90-second timeout. Keep the initial
+  ingress fallback `http_status:404` until the reviewed, held web build and both connectors are
+  healthy. The future canonical route is `epic-stocks.com` to
+  `http://web.railway.internal:8000`, `httpHostHeader: epic-stocks.com`, followed by 404.
+  The production apex DNS is still unchanged. Two single-region services avoid the plan's
+  multi-region-per-service restriction; test each connector's private path before cutover.
+- Caddy replacement is the same application security/cache/body-limit middleware as staging,
+  with a separate exact production identity, canonical host and origin digest. The production-only
+  Cloudflare header rewrite is prepared **disabled**; enable it only as part of the approved ingress
+  transition. Keep all public Railway domains absent, including generated hostnames; configure the
+  native deny fallback if a public recovery path is ever authorized. Don't reuse staging proofs or
+  copy its R2 credentials. Validate production WAF and dynamic-cache bypass before DNS cutover; do
+  not modify unrelated zone-wide rules.
+- Production ledger service is `19cd8530-e09e-4c6e-a582-fa7610e5b5a7`, private only.
+  Its exact identity and distinct `RAILWAY_PRODUCTION_LEDGER_TOKEN` /
+  `RAILWAY_PRODUCTION_BACKUP_TOKEN` are required; independent locked production R2 ledger
+  configuration and durable readiness must be proven before enabling any production writer.
+  The production backup, scheduler and isolated recovery-worker services have been reserved but
+  remain unconnected/disabled. The staging-only backup/import scripts must not be pointed at
+  production. Implement and independently review production-specific backup/restore and scheduled
+  jobs, validate source archive/keys/deletion coverage, and prove the first anchored off-site backup
+  before enabling public writes. Keep the source backup and rollback path intact.
+- Before the last production backup, test the existing Admin MCP `set_maintenance` and
+  `end_maintenance` round trip with a staging or isolated fictional fixture. Ordinary maintenance
+  is deliberately not the candidate hold; it preserves Admin MCP but is **not a full write fence**.
+  Stop and drain user MCP, auth/account changes, scheduler and any other source writers; verify
+  the final consistency boundary and archive/ledger coverage. Do not toggle live maintenance,
+  transfer real data, change DNS, enable writers or release production without Rahul's approval.
+  After activation verify canonical browser/Google login, both existing MCP connections and fresh
+  connections, verified client IP, streaming, cache, direct-origin rejection, production backup,
+  and scheduler. Never return authority to stale Hetzner after Railway accepts newer writes.
+
 #### Railway staging HTTP and origin parity
 
 - Cloudflare must overwrite `X-Epic-Origin-Verify` with a randomly generated 32-byte URL-safe token on **only** `staging.epic-stocks.com`. Set the SHA-256 hex digest (not the token) in the Railway staging web variable `RAILWAY_STAGING_ORIGIN_SHA256`. No credential in GitHub, a deploy log, the browser response, or a public issue.

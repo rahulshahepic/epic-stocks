@@ -1,8 +1,10 @@
-"""Client for the staging-only private Railway deletion ledger writer."""
+"""Client for the separately enrolled private Railway deletion ledger writers."""
 import http.client
 import json
 import os
 import re
+
+from scaffold.railway_production import is_production_web
 
 
 ENVIRONMENT_ID = "63ab966c-ebbd-4d19-b695-c76642c7059b"
@@ -19,24 +21,31 @@ def is_staging_web(environ=None):
     )
 
 
+def is_railway_web(environ=None):
+    return is_staging_web(environ) or is_production_web(environ)
+
+
 def _call(method, path, payload=None):
-    token = os.getenv("RAILWAY_STAGING_LEDGER_TOKEN", "")
-    if not is_staging_web() or not TOKEN.fullmatch(token):
-        raise OSError("Private staging ledger is unavailable")
-    connection = http.client.HTTPConnection(LEDGER_HOST, LEDGER_PORT, timeout=8)
+    production = is_production_web()
+    token_name = "RAILWAY_PRODUCTION_LEDGER_TOKEN" if production else "RAILWAY_STAGING_LEDGER_TOKEN"
+    host = "production-deletion-ledger.railway.internal" if production else LEDGER_HOST
+    token = os.getenv(token_name, "")
+    if not is_railway_web() or not TOKEN.fullmatch(token):
+        raise OSError("Private Railway ledger is unavailable")
+    connection = http.client.HTTPConnection(host, LEDGER_PORT, timeout=8)
     try:
         connection.request(method, path, body=payload, headers={
             "Authorization": "Bearer " + token, "Content-Type": "application/json",
         })
         response = connection.getresponse()
         if response.status != 200:
-            raise OSError("Private staging ledger refused the request")
+            raise OSError("Private Railway ledger refused the request")
         result = response.read(129)
         if len(result) > 128:
-            raise OSError("Invalid private staging ledger response")
+            raise OSError("Invalid private Railway ledger response")
         return result
     except http.client.HTTPException:
-        raise OSError("Private staging ledger is unavailable") from None
+        raise OSError("Private Railway ledger is unavailable") from None
     finally:
         connection.close()
 

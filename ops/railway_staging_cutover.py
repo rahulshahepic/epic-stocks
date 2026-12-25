@@ -33,6 +33,12 @@ PREVIEW = "https://web-staging-74ab2b68.up.railway.app"
 CANONICAL = "https://staging.epic-stocks.com"
 JOURNAL = "railway-cutover.json"
 HOLD = Path("/var/lib/epic-stocks-recovery/railway-source-hold")
+# The masked rehearsal runs independently of the cutover coordinator.
+REHEARSAL_REUSE_PATHS = frozenset({
+    b"ops/railway_staging_cutover.py",
+    b"ops/test_recovery_railway_cutover.py",
+    b"docs/railway-staging-database-rehearsal.md",
+})
 CRON_COMMAND = (
     "sh -ec 'test \"$RAILWAY_STAGING_JOBS_ENABLED\" = 1 "
     f"&& test \"$RAILWAY_ENVIRONMENT_ID\" = {ENVIRONMENT_ID} "
@@ -355,6 +361,33 @@ def abort_move(graphql, path, hold):
     path.unlink()
 
 
+def verified_rehearsal(path, app_sha):
+    required = "Staging requires a verified masked backup rehearsal for this build."
+    try:
+        rehearsal = read_json(path)
+    except (OSError, ValueError):
+        raise RehearsalError(required) from None
+    job_id = rehearsal.get("job_id")
+    if (rehearsal.get("version") != 1 or rehearsal.get("environment") != "staging"
+            or not isinstance(job_id, str) or not re.fullmatch(r"[a-f0-9]{32}", job_id)):
+        raise RehearsalError(required)
+    verified_sha = rehearsal.get("commit")
+    if not isinstance(verified_sha, str) or not re.fullmatch(r"[a-f0-9]{40}", verified_sha):
+        raise RehearsalError(required)
+    if verified_sha == app_sha:
+        return verified_sha
+
+    try:
+        command(["git", "merge-base", "--is-ancestor", verified_sha, app_sha])
+        changed = command(["git", "diff", "--no-ext-diff", "--no-textconv", "--no-renames",
+                           "--name-only", "-z", verified_sha, app_sha, "--"], capture=True)
+    except Refusal:
+        raise RehearsalError(required) from None
+    if set(changed.split(b"\0")) - {b""} - REHEARSAL_REUSE_PATHS:
+        raise RehearsalError(required)
+    return verified_sha
+
+
 def cutover(app_sha, operation, environ=os.environ, state_dir=STATE_DIR, hold=HOLD):
     if operation not in {"prepare", "activate", "repair", "abort"}:
         raise RehearsalError("Invalid staging move phase.")
@@ -396,10 +429,9 @@ def cutover(app_sha, operation, environ=os.environ, state_dir=STATE_DIR, hold=HO
         require_service(graphql, CRON, "staging-scheduled-jobs", idle_cron=True)
         require_service(graphql, LEDGER, "staging-deletion-ledger")
         require_service(graphql, BACKUP, "staging-r2-backups", idle_cron=True)
-        rehearsal = read_json(state_dir / "railway-verified.json")
-        if (rehearsal.get("version") != 1 or rehearsal.get("environment") != "staging"
-                or rehearsal.get("commit") != app_sha or not re.fullmatch(r"[a-f0-9]{32}", rehearsal.get("job_id", ""))):
-            raise RehearsalError("The exact staging build requires a verified masked backup rehearsal.")
+        rehearsal_sha = verified_rehearsal(state_dir / "railway-verified.json", app_sha)
+        if rehearsal_sha != app_sha:
+            print(f"Reusing staging backup rehearsal from {rehearsal_sha}.", flush=True)
         epoch = source.compose("exec", "-T", "app", "printenv", "RECOVERY_LEDGER_EPOCH", capture=True).decode().strip()
         if not re.fullmatch(r"[0-9a-f]{32}", epoch) or epoch != environ.get("RECOVERY_LEDGER_EPOCH"):
             raise RehearsalError("The staging source does not confirm its independent recovery records.")

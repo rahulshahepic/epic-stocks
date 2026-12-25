@@ -14,6 +14,8 @@ import railway_deletion_ledger as server
 
 
 TOKEN = "x" * 43
+BACKUP_TOKEN = "y" * 43
+DESTINATION = "d" * 64
 EPOCH = "a" * 32
 ENTRY = {
     "subject_hash": "e" * 64,
@@ -31,7 +33,8 @@ class RailwayLedgerTests(unittest.TestCase):
     def setUp(self):
         ledger = server.Ledger(Mock(), "staging/test/")
         self.append = self.enterContext(patch.object(ledger, "append"))
-        self.server = self.enterContext(HTTPServer(("127.0.0.1", 0), server.handler(ledger, TOKEN, EPOCH)))
+        handler = server.handler(ledger, TOKEN, EPOCH, BACKUP_TOKEN, DESTINATION)
+        self.server = self.enterContext(HTTPServer(("127.0.0.1", 0), handler))
         thread = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
         thread.start()
         self.addCleanup(thread.join)
@@ -80,8 +83,11 @@ class RailwayLedgerTests(unittest.TestCase):
         self.assertNotIn("private failure", str(refusal.exception))
 
     def test_server_and_client_require_their_exact_staging_services(self):
-        env = {**WEB_ENV, "RAILWAY_PROJECT_ID": server.PROJECT, "RAILWAY_SERVICE_ID": server.SERVICE}
-        self.assertEqual(server.config(env), (TOKEN, EPOCH))
+        env = {**WEB_ENV, "RAILWAY_PROJECT_ID": server.PROJECT, "RAILWAY_SERVICE_ID": server.SERVICE,
+               "RAILWAY_STAGING_BACKUP_TOKEN": BACKUP_TOKEN, "BACKUP_DESTINATION_ID": DESTINATION}
+        self.assertEqual(server.config(env), (TOKEN, EPOCH, BACKUP_TOKEN, DESTINATION))
+        with self.assertRaises(ValueError):
+            server.config({**env, "RAILWAY_STAGING_BACKUP_TOKEN": TOKEN})
         for key in ("APP_ENV", "RAILWAY_ENVIRONMENT_ID", "RAILWAY_PROJECT_ID", "RAILWAY_SERVICE_ID"):
             with self.subTest(scope=key), self.assertRaises(ValueError):
                 server.config({**env, key: "other"})
@@ -90,3 +96,22 @@ class RailwayLedgerTests(unittest.TestCase):
         ) as call:
             self.assertFalse(railway_ledger.ready_for_epoch(EPOCH))
             call.assert_not_called()
+
+    def test_only_backup_credential_anchors_in_the_selected_backup_destination(self):
+        request = {"run_id": "20261224T100000Z", "destination_id": DESTINATION, "manifest_sha256": "a" * 64}
+        for token, path, payload, status in (
+            (TOKEN, "/anchor", request, 403), (BACKUP_TOKEN, "/append", ENTRY, 403),
+            (BACKUP_TOKEN, "/anchor", {**request, "destination_id": "b" * 64}, 503),
+            (BACKUP_TOKEN, "/anchor", {**request, "run_id": "unrelated"}, 503),
+            (BACKUP_TOKEN, "/anchor", request, 200),
+        ):
+            with self.subTest(path=path, status=status):
+                connection = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=3)
+                try:
+                    connection.request("POST", path, json.dumps(payload), {"Authorization": f"Bearer {token}"})
+                    response = connection.getresponse()
+                    self.assertEqual(response.status, status)
+                    self.assertEqual(response.read(), b"ok\n" if status == 200 else b"")
+                finally:
+                    connection.close()
+        self.append.assert_called_once_with(f"backups/{DESTINATION}/20261224T100000Z", b"a" * 64)

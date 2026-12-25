@@ -1,5 +1,6 @@
 import base64
 from contextlib import nullcontext
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
@@ -10,7 +11,7 @@ import main
 from app.mcp import recovery_ui
 from scaffold.errors import PublicValidationError
 from scaffold.railway_readiness import pause_http
-from services import recovery_admin
+from services import railway_ledger, recovery_admin
 
 
 def test_prepared_staging_skips_startup_and_accepts_only_health(monkeypatch):
@@ -32,6 +33,49 @@ def test_prepared_staging_skips_startup_and_accepts_only_health(monkeypatch):
     startup.assert_not_called()
     monkeypatch.setenv("APP_ENV", "production")
     assert not main._railway_staging("STAGING_RAILWAY_PAUSED")
+
+
+@pytest.mark.parametrize(("ledger_epoch", "token", "response", "status"), [
+    (None, None, None, 200),
+    ("a" * 32, "b" * 43, b'{"status":"ok","epoch":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}', 200),
+    ("a" * 32, "b" * 43, b'{"status":"ok","epoch":"cccccccccccccccccccccccccccccccc"}', 503),
+    ("a" * 32, "b" * 43, OSError("fixture unavailable"), 503),
+    ("a" * 32, None, None, 503),
+    (None, "b" * 43, None, 503),
+])
+def test_exact_build_health_requires_the_enrolled_railway_ledger(monkeypatch, ledger_epoch, token, response, status):
+    sha = "5" * 40
+    for key, value in {
+        "APP_ENV": "staging", "RAILWAY_ENVIRONMENT_ID": railway_ledger.ENVIRONMENT_ID,
+        "RAILWAY_SERVICE_ID": railway_ledger.WEB_SERVICE_ID, "RAILWAY_GIT_COMMIT_SHA": sha,
+        "RECOVERY_LEDGER_EPOCH": ledger_epoch, "RAILWAY_STAGING_LEDGER_TOKEN": token,
+    }.items():
+        if value is None:
+            monkeypatch.delenv(key, raising=False)
+        else:
+            monkeypatch.setenv(key, value)
+    postgres = Mock()
+    postgres.execute.return_value.scalar_one.return_value = 1
+    engine = SimpleNamespace(dialect=SimpleNamespace(name="postgresql"), connect=lambda: nullcontext(postgres))
+    monkeypatch.setattr(main.database, "engine", engine)
+    ledger = Mock()
+    if isinstance(response, OSError):
+        ledger.getresponse.side_effect = response
+    else:
+        ledger.getresponse.return_value = Mock(status=200, **{"read.return_value": response})
+    connect = Mock(return_value=ledger)
+    monkeypatch.setattr(railway_ledger.http.client, "HTTPConnection", connect)
+    app = FastAPI()
+    app.add_api_route("/api/health", main.health)
+    with TestClient(app) as client:
+        result = client.get("/api/health", params={"railway_commit": sha})
+        assert result.status_code == status
+        assert result.json() == ({"status": "ok", "commit": sha} if status == 200 else {"status": "unready"})
+    if ledger_epoch and token:
+        connect.assert_called_once_with(railway_ledger.LEDGER_HOST, railway_ledger.LEDGER_PORT, timeout=8)
+        assert ledger.request.call_args.args == ("GET", "/health")
+    else:
+        connect.assert_not_called()
 
 
 def test_production_admin_cannot_open_the_railway_card(monkeypatch):

@@ -79,7 +79,7 @@ run on `staging` through the existing staging approval and deployment
 credentials. The production environment is outside the migration.
 
 1. Verify the staging deploy, the masked restore result, and the dedicated
-   Railway PostgreSQL volume and backup schedule. Save the existing staging DNS
+   Railway PostgreSQL volume. Save the existing staging DNS
    record and verify the Railway custom domain configuration before freezing
    writes.
 2. Dispatch **Deploy** with `railway_cutover_phase=prepare`. The job holds the
@@ -95,10 +95,12 @@ credentials. The production environment is outside the migration.
    The web retains its Railway proxy trust settings because its proxy topology
    differs from Hetzner's. The move transfers the original unsubscribe key, mode
    and ChatGPT UI origin along with the login configuration.
-3. Take a Railway volume backup of the prepared target. Switch only the
-   canonical staging hostname to Railway and verify that exact build through
-   the canonical URL. Before activation, the original DNS record and
-   `railway_cutover_phase=abort` return the source to service.
+3. Prepare requires the dedicated Railway backup worker to publish an encrypted
+   R2 archive from the verified final database and record its manifest in the
+   independent ledger. Confirm that exact receipt before switching the staging
+   hostname. Where the existing Railway plan supports volume backups, take one
+   as a second recovery copy. Before activation, restoring the original DNS
+   record and running `railway_cutover_phase=abort` returns the source to service.
 4. Dispatch **Deploy** with `railway_cutover_phase=activate`. It verifies
    canonical readiness, opens Railway, and starts the scheduler there. Verify
    existing account data, Google sign-in, and both an authenticated read and a
@@ -108,6 +110,11 @@ credentials. The production environment is outside the migration.
    15 minutes. The web's readiness check also verifies access to the private
    deletion-ledger service at the same epoch. Only the private ledger service
    holds the independent R2 credentials for recording deletions.
+   The separate R2 backup service runs nightly at 02:20 UTC. It uses the same
+   public backup recipient, retention and locked manifest ledger. Confirm the
+   first scheduled receipt and retain the original encrypted source archives.
+   Use PostgreSQL 18-compatible restore tools for Railway-origin archives. The
+   Hetzner PostgreSQL 16 standby stays an independent copy of the pre-move data.
 5. Keep the Hetzner database and application as a standby. After activation
    starts, any recovery must preserve Railway writes and refreshed grants.
    The deploy guard leaves the Hetzner site's public route and scheduled
@@ -116,3 +123,11 @@ credentials. The production environment is outside the migration.
 The staging merge tip can advance while the public hostname is switching.
 Activation and abort use the protected source journal's prepared commit so the
 release operator can finish or recover the held move from the current workflow.
+If activation cannot start that build with writes enabled, land a fix through
+the usual staging review and CI gates. Run Deploy on the current staging head
+with `railway_cutover_phase=repair`. Repair retains the journal's Railway
+database and held Hetzner source, deploys the corrected build, and requires
+canonical readiness before restoring the Railway schedules. A preactivation
+abort that cannot confirm the backup service stopped reopens Hetzner with its
+backup timers paused. Rerun abort to return backup ownership once Railway is
+reachable.

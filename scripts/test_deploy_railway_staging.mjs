@@ -101,9 +101,10 @@ test('transient status and old-instance readiness responses get bounded retries'
   assert.equal(responses.length, 0);
 });
 
-test('normal staging CI deploys the exact commit to an active scheduler and private ledger', async () => {
+test('normal staging CI deploys the exact commit to active auxiliary services', async () => {
   const cron = '03f57be4-e895-4d6d-bb8e-c62863638e75';
   const ledger = '0520571c-41ed-4340-ac3c-10e9b328b111';
+  const backup = '856b8676-f81a-4ea6-b665-2e2bb48ab4e4';
   const web = '636871ae-f36d-48b4-8475-fcc1f498a227';
   const deployed = [];
   const result = await deploy({ ...env, STAGING_DEPLOY_TARGET: 'both' }, async (url, options) => {
@@ -113,11 +114,15 @@ test('normal staging CI deploys the exact commit to an active scheduler and priv
     if (query.includes('projectToken')) return ok({ data: { projectToken: { projectId, environmentId } } });
     assert.equal(variables.environmentId, environmentId);
     if (query.includes('cronSchedule')) {
-      const scheduled = variables.id === cron;
-      assert.equal(variables.id, scheduled ? cron : ledger);
+      const service = {
+        [cron]: ['staging-scheduled-jobs', '*/15 * * * *'],
+        [ledger]: ['staging-deletion-ledger', null],
+        [backup]: ['staging-r2-backups', '20 2 * * *'],
+      }[variables.id];
+      assert.ok(service);
       return ok({ data: {
-        service: { id: variables.id, name: scheduled ? 'staging-scheduled-jobs' : 'staging-deletion-ledger' },
-        serviceInstance: { cronSchedule: scheduled ? '*/15 * * * *' : null,
+        service: { id: variables.id, name: service[0] },
+        serviceInstance: { cronSchedule: service[1],
           source: { repo: env.GITHUB_REPOSITORY } },
       } });
     }
@@ -129,5 +134,5 @@ test('normal staging CI deploys the exact commit to an active scheduler and priv
     return ok({ data: { serviceInstance: { latestDeployment: { id, status: 'SUCCESS' } } } });
   }, sleep);
   assert.equal(result, id);
-  assert.deepEqual(deployed, [web, ledger, cron]);
+  assert.deepEqual(deployed, [web, ledger, backup, cron]);
 });

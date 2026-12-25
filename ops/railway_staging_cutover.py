@@ -19,13 +19,15 @@ from railway_staging_rehearsal import (
 )
 from recovery_worker import STATE_DIR, atomic_json, command, storage
 from recovery_ledger import Ledger
-from services.backup_protocol import CONFIG_DIR, destination_id, read_json
+from services.backup_protocol import CONFIG_DIR, destination_id, read_json, run_timestamp
 from staging_backup_migration import KEY_FILES, backup_snapshot, source_snapshot
 
 
 WEB = "636871ae-f36d-48b4-8475-fcc1f498a227"
 CRON = "03f57be4-e895-4d6d-bb8e-c62863638e75"
 LEDGER = "0520571c-41ed-4340-ac3c-10e9b328b111"
+BACKUP = "856b8676-f81a-4ea6-b665-2e2bb48ab4e4"
+BACKUP_SCHEDULE = "20 2 * * *"
 PREVIEW = "https://web-staging-74ab2b68.up.railway.app"
 CANONICAL = "https://staging.epic-stocks.com"
 JOURNAL = "railway-cutover.json"
@@ -65,8 +67,8 @@ def deploy_service(graphql, service, sha, ready, pause=time.sleep):
         latest = (result.get("serviceInstance") or {}).get("latestDeployment") or {}
         if latest.get("id") == deployment:
             status = latest.get("status")
-            if status in {"SUCCESS", "COMPLETED"} and ready():
-                return
+            if status in {"SUCCESS", "COMPLETED"} and ready(deployment):
+                return deployment
             if status not in {"QUEUED", "INITIALIZING", "WAITING", "BUILDING", "DEPLOYING", "SUCCESS", "COMPLETED"}:
                 break
         pause(10)
@@ -74,7 +76,7 @@ def deploy_service(graphql, service, sha, ready, pause=time.sleep):
 
 
 def deploy_web(graphql, sha):
-    deploy_service(graphql, WEB, sha, lambda: health(PREVIEW, sha))
+    deploy_service(graphql, WEB, sha, lambda _deployment: health(PREVIEW, sha))
 
 
 def configure_service(graphql, service, **settings):
@@ -99,11 +101,16 @@ def require_service(graphql, service, name, *, idle_cron=False):
     return result["serviceInstance"]
 
 
-def connect_service(graphql, service, instance):
+def validate_source(instance):
     source_config = instance.get("source") or {}
-    if source_config.get("repo") != REPOSITORY:
-        if any(source_config.values()):
-            raise RehearsalError("The dedicated staging service already has an unexpected source.")
+    connected = source_config.get("repo") == REPOSITORY and not source_config.get("image")
+    if not connected and any(source_config.values()):
+        raise RehearsalError("The dedicated staging service already has an unexpected source.")
+    return connected
+
+
+def connect_service(graphql, service, instance):
+    if not validate_source(instance):
         result = graphql(
             "mutation ($id: String!, $input: ServiceConnectInput!) { serviceConnect(id: $id, input: $input) { id } }",
             {"id": service, "input": {"repo": REPOSITORY, "branch": "staging"}}, "connect staging service source",
@@ -119,26 +126,70 @@ def connect_service(graphql, service, instance):
         raise RehearsalError("Could not pin staging service deployments to reviewed commits.")
 
 
-def prepare_auxiliaries(graphql, sha, settings, environ):
+def prepare_auxiliaries(graphql, sha, settings, environ, database):
+    current_backup, credentials = storage("staging", CONFIG_DIR, environ)
     ledger_service = require_service(graphql, LEDGER, "staging-deletion-ledger")
     cron_service = require_service(graphql, CRON, "staging-scheduled-jobs", idle_cron=True)
+    backup_service = require_service(graphql, BACKUP, "staging-r2-backups", idle_cron=True)
+    for instance in (ledger_service, cron_service, backup_service):
+        validate_source(instance)
     ledger_names = ("EPOCH", "ACCOUNT_ID", "BUCKET", "ACCESS_KEY_ID", "SECRET_ACCESS_KEY")
     ledger = {f"RECOVERY_LEDGER_{name}": environ.get(f"RECOVERY_LEDGER_{name}", "") for name in ledger_names}
-    backup_account = {name: environ.get(name, "") for name in ("BACKUP_R2_ACCOUNT_ID", "BACKUP_BUCKET")}
-    Ledger.configured("staging", environ)
+    backup_account = {"BACKUP_R2_ACCOUNT_ID": current_backup["account_id"], "BACKUP_BUCKET": current_backup["bucket"]}
+    Ledger.configured("staging", {**environ, **backup_account, "BACKUP_ACCESS_KEY_ID": credentials["access_key"]})
     ledger_token = secrets.token_urlsafe(32)
+    backup_token = secrets.token_urlsafe(32)
     configure_service(graphql, LEDGER, dockerfilePath="ops/railway-staging-deletion-ledger.Dockerfile",
                       healthcheckPath="/health")
-    set_worker_variables(graphql, LEDGER, {**ledger, **backup_account, "APP_ENV": "staging",
-                                         "RAILWAY_STAGING_LEDGER_TOKEN": ledger_token})
+    set_worker_variables(graphql, LEDGER, {
+        **ledger, **backup_account, "APP_ENV": "staging", "PORT": "8080", "RAILWAY_STAGING_LEDGER_TOKEN": ledger_token,
+        "RAILWAY_STAGING_BACKUP_TOKEN": backup_token, "BACKUP_DESTINATION_ID": destination_id(current_backup),
+    })
     connect_service(graphql, LEDGER, ledger_service)
-    deploy_service(graphql, LEDGER, sha, lambda: True)
+    deploy_service(graphql, LEDGER, sha, lambda _deployment: True)
     configure_service(graphql, CRON, dockerfilePath="Dockerfile", startCommand=CRON_COMMAND, restartPolicyType="NEVER")
     set_worker_variables(graphql, CRON, {**{k: v for k, v in settings.items() if k not in {
         "OIDC_PROVIDERS", "STAGING_RAILWAY_PAUSED",
     }}, "APP_ENV": "staging", "RAILWAY_STAGING_JOBS_ENABLED": "0"})
     connect_service(graphql, CRON, cron_service)
+    configure_service(graphql, BACKUP, dockerfilePath="ops/railway-staging-r2-backup.Dockerfile", restartPolicyType="NEVER")
+    set_worker_variables(graphql, BACKUP, {
+        **backup_account, "APP_ENV": "staging", "PGHOST": "postgres.railway.internal", "PGPORT": "5432",
+        "PGDATABASE": database, "PGUSER": "${{Postgres.PGUSER}}", "PGPASSWORD": "${{Postgres.PGPASSWORD}}",
+        "JWT_SECRET": settings["JWT_SECRET"], "KEY_ENCRYPTION_KEY": settings["KEY_ENCRYPTION_KEY"],
+        **{name: settings[name] for name in ("UNSUBSCRIBE_SECRET", "LEGACY_MASTER_KEY") if name in settings},
+        "BACKUP_ACCESS_KEY_ID": credentials["access_key"], "BACKUP_SECRET_ACCESS_KEY": credentials["secret_key"],
+        "BACKUP_AGE_RECIPIENT": current_backup["recipient"], "BACKUP_RETENTION_DAYS": str(current_backup["retention_days"]),
+        "RAILWAY_STAGING_BACKUP_TOKEN": backup_token, "RAILWAY_STAGING_BACKUP_ENABLED": "0",
+    })
+    connect_service(graphql, BACKUP, backup_service)
     return {"RECOVERY_LEDGER_EPOCH": ledger["RECOVERY_LEDGER_EPOCH"], "RAILWAY_STAGING_LEDGER_TOKEN": ledger_token}
+
+
+def staging_backup_receipt(graphql, deployment):
+    result = graphql("query ($id: String!) { deploymentLogs(deploymentId: $id, limit: 100) { message } }",
+                     {"id": deployment}, "staging R2 backup receipt")
+    for log in result.get("deploymentLogs") or []:
+        match = re.fullmatch(r"Railway staging R2 backup anchored: ([0-9]{8}T[0-9]{6}Z)\.", log.get("message", "").strip())
+        if match and run_timestamp(match[1]):
+            return match[1]
+    return None
+
+
+def verify_railway_backup(graphql, sha):
+    receipt = None
+
+    def ready(deployment):
+        nonlocal receipt
+        receipt = staging_backup_receipt(graphql, deployment)
+        return receipt is not None
+
+    set_worker_variables(graphql, BACKUP, {"RAILWAY_STAGING_BACKUP_ENABLED": "1"})
+    deploy_service(graphql, BACKUP, sha, ready)
+    if not receipt:
+        raise RehearsalError("The Railway R2 backup finished without a verified anchor receipt.")
+    set_worker_variables(graphql, BACKUP, {"RAILWAY_STAGING_BACKUP_ENABLED": "0"})
+    return receipt
 
 
 def final_copy(graphql, worker, sha, deploy, env, state_dir, source_epoch):
@@ -193,7 +244,8 @@ def web_settings(deploy, database):
     for name in KEY_FILES:
         settings[name.upper()] = (deploy / ".secrets" / name).read_text().strip()
     for name in ("EMAIL_PROVIDER", "RESEND_API_KEY", "RESEND_FROM", "SMTP_HOST", "SMTP_PORT", "SMTP_USER",
-                 "SMTP_PASSWORD", "SMTP_FROM", "VAPID_PRIVATE_KEY", "VAPID_PUBLIC_KEY", "EPIC_MODE", "CHATGPT_UI_ORIGIN"):
+                 "SMTP_PASSWORD", "SMTP_FROM", "VAPID_PRIVATE_KEY", "VAPID_PUBLIC_KEY", "EPIC_MODE", "CHATGPT_UI_ORIGIN",
+                 "LEGACY_MASTER_KEY"):
         if name in source_env:
             settings[name] = source_env[name]
     return {**settings, "DATABASE_URL": "postgresql://${{Postgres.PGUSER}}:${{Postgres.PGPASSWORD}}"
@@ -201,40 +253,61 @@ def web_settings(deploy, database):
             "RUN_MIGRATIONS_ON_STARTUP": "0", "STAGING_RAILWAY_PAUSED": "1"}
 
 
-def reopen_source(hold):
+def reopen_source(hold, *, resume_backups=True):
     source.compose("up", "-d", "--no-deps", "--wait", "--wait-timeout", "120", "app", timeout=150)
     source.maintenance(False)
-    command(["systemctl", "enable", "--now", source.TIMER, *source.BACKUP_TRIGGERS])
+    timers = (source.TIMER, *source.BACKUP_TRIGGERS) if resume_backups else (source.TIMER,)
+    command(["systemctl", "enable", "--now", *timers])
     hold.unlink(missing_ok=True)
 
 
+def abort_move(graphql, path, hold):
+    if read_json(path).get("backup_armed"):
+        try:
+            require_service(graphql, BACKUP, "staging-r2-backups")
+            configure_service(graphql, BACKUP, cronSchedule=None)
+            set_worker_variables(graphql, BACKUP, {"RAILWAY_STAGING_BACKUP_ENABLED": "0"})
+        except RehearsalError:
+            # Restore app availability while preserving single-writer backup
+            # ownership. The journal makes this cleanup retryable through Deploy.
+            reopen_source(hold, resume_backups=False)
+            raise RehearsalError("Hetzner is serving. Retry abort to disable Railway backups and restore Hetzner backup timers.") from None
+    reopen_source(hold)
+    path.unlink()
+
+
 def cutover(app_sha, operation, environ=os.environ, state_dir=STATE_DIR, hold=HOLD):
-    if operation not in {"prepare", "activate", "abort"}:
+    if operation not in {"prepare", "activate", "repair", "abort"}:
         raise RehearsalError("Invalid staging move phase.")
     worker, token, deploy = railway_config(environ)
     if operation == "prepare" and (not re.fullmatch(r"[0-9a-f]{40}", app_sha) or backup._commit(deploy) != app_sha):
         raise RehearsalError("Deploy the exact trusted staging head before moving the database.")
     os.chdir(deploy)
     path = state_dir / JOURNAL
-    if operation != "prepare":
-        state = read_json(path)
-        phases = {"prepared", "activating"} if operation == "activate" else {"preparing", "prepared"}
-        if state.get("phase") not in phases or not re.fullmatch(r"[0-9a-f]{40}", state.get("commit", "")):
-            raise RehearsalError("No prepared staging move matches this action.")
-        # Prepare is pinned to trusted staging. Resume is pinned to that journal,
-        # even when a newer staging merge arrives while the source is held.
-        app_sha = state["commit"]
-        if operation == "abort":
-            if health(CANONICAL, app_sha):
-                raise RehearsalError("Return the staging hostname to Hetzner before aborting the prepared move.")
-            reopen_source(hold)
-            path.unlink()
-            return "The staging source is serving again."
-        if not hold.exists():
-            raise RehearsalError("The staging source hold is missing. Abort before restarting the move.")
 
     def graphql(query, variables, step):
         return railway(token, query, variables, step)
+
+    if operation != "prepare":
+        state = read_json(path)
+        phases = {"abort": {"preparing", "prepared"}, "activate": {"prepared", "activating"}, "repair": {"activating"}}[operation]
+        if state.get("phase") not in phases or not re.fullmatch(r"[0-9a-f]{40}", state.get("commit", "")):
+            raise RehearsalError("No prepared staging move matches this action.")
+        if operation == "abort":
+            if health(CANONICAL, state["commit"]):
+                raise RehearsalError("Return the staging hostname to Hetzner before aborting the prepared move.")
+            abort_move(graphql, path, hold)
+            return "The staging source is serving again."
+        if not hold.exists():
+            raise RehearsalError("The staging source hold is missing. Abort before restarting the move.")
+        if not run_timestamp(state.get("railway_backup_run", "")):
+            raise RehearsalError("The prepared Railway source has no verified off-site backup.")
+        if operation == "activate":
+            # Ordinary resume uses the journal's verified commit even when
+            # a newer staging merge arrives while the source is held.
+            app_sha = state["commit"]
+        elif not re.fullmatch(r"[0-9a-f]{40}", app_sha):
+            raise RehearsalError("Repair requires the trusted staging commit checked by the workflow.")
 
     verify_worker(graphql, worker)
     require_service(graphql, WEB, "web")
@@ -243,6 +316,7 @@ def cutover(app_sha, operation, environ=os.environ, state_dir=STATE_DIR, hold=HO
             raise RehearsalError("A staging move is already active or the hostname already serves Railway.")
         require_service(graphql, CRON, "staging-scheduled-jobs", idle_cron=True)
         require_service(graphql, LEDGER, "staging-deletion-ledger")
+        require_service(graphql, BACKUP, "staging-r2-backups", idle_cron=True)
         rehearsal = read_json(state_dir / "railway-verified.json")
         if (rehearsal.get("version") != 1 or rehearsal.get("environment") != "staging"
                 or rehearsal.get("commit") != app_sha or not re.fullmatch(r"[a-f0-9]{32}", rehearsal.get("job_id", ""))):
@@ -259,37 +333,48 @@ def cutover(app_sha, operation, environ=os.environ, state_dir=STATE_DIR, hold=HO
             source.compose("stop", "app")
             database, before = final_copy(graphql, worker, app_sha, deploy, environ, state_dir, epoch)
             settings = web_settings(deploy, database)
-            settings.update(prepare_auxiliaries(graphql, app_sha, settings, environ))
+            settings.update(prepare_auxiliaries(graphql, app_sha, settings, environ, database))
             set_worker_variables(graphql, WEB, settings)
             deploy_web(graphql, app_sha)
+            atomic_json(path, {"phase": "preparing", "commit": app_sha, "backup_armed": True})
+            receipt = verify_railway_backup(graphql, app_sha)
             if source_snapshot(deploy) != before:
                 raise RehearsalError("The source changed while Railway was preparing staging.")
-            atomic_json(path, {"phase": "prepared", "commit": app_sha, "database": database})
+            atomic_json(path, {"phase": "prepared", "commit": app_sha, "database": database,
+                               "railway_backup_run": receipt})
         except Exception:
-            reopen_source(hold)
-            path.unlink()
+            abort_move(graphql, path, hold)
             raise
-        return "Final staging snapshot verified. Railway is ready for the hostname switch."
+        return "Final staging snapshot and Railway off-site backup verified. Railway is ready for the hostname switch."
 
-    require_service(graphql, CRON, "staging-scheduled-jobs")
-    if not health(CANONICAL, app_sha):
+    for service, name in ((CRON, "staging-scheduled-jobs"), (BACKUP, "staging-r2-backups"), (LEDGER, "staging-deletion-ledger")):
+        if not validate_source(require_service(graphql, service, name)):
+            raise RehearsalError("The expected staging service is not connected to the staging repository.")
+    if operation == "activate" and not health(CANONICAL, app_sha):
         raise RehearsalError("The canonical staging hostname has not reached the verified Railway build.")
     # Once activation begins, never reopen the old database from an error or
     # retry. An existing connection may already have written to Railway.
-    atomic_json(path, {**state, "phase": "activating"})
+    atomic_json(path, {**state, "phase": "activating", "commit": app_sha})
+    if operation == "repair":
+        deploy_service(graphql, LEDGER, app_sha, lambda _deployment: True)
     set_worker_variables(graphql, WEB, {"STAGING_RAILWAY_PAUSED": "0", "RUN_MIGRATIONS_ON_STARTUP": "1"})
     deploy_web(graphql, app_sha)
-    set_worker_variables(graphql, CRON, {"RAILWAY_STAGING_JOBS_ENABLED": "1"})
-    deploy_service(graphql, CRON, app_sha, lambda: True)
+    if not health(CANONICAL, app_sha):
+        raise RehearsalError("The canonical staging hostname did not confirm the activated Railway build.")
+    configure_service(graphql, BACKUP, cronSchedule=BACKUP_SCHEDULE)
+    set_worker_variables(graphql, BACKUP, {"RAILWAY_STAGING_BACKUP_ENABLED": "1"})
+    deploy_service(graphql, BACKUP, app_sha, lambda _deployment: True)
     configure_service(graphql, CRON, cronSchedule="*/15 * * * *")
+    set_worker_variables(graphql, CRON, {"RAILWAY_STAGING_JOBS_ENABLED": "1"})
+    deploy_service(graphql, CRON, app_sha, lambda _deployment: True)
     command(["systemctl", "disable", source.TIMER, *source.BACKUP_TRIGGERS])
-    atomic_json(path, {**state, "phase": "live"})
+    atomic_json(path, {**state, "phase": "live", "commit": app_sha})
     return "Railway staging is active. The Hetzner source is held for recovery."
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("operation", choices=("prepare", "activate", "abort"))
+    parser.add_argument("operation", choices=("prepare", "activate", "repair", "abort"))
     parser.add_argument("commit")
     args = parser.parse_args()
     os.umask(0o077)

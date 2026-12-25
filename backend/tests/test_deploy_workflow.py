@@ -133,7 +133,7 @@ class DeployWorkflowTests(unittest.TestCase):
         workflow = read_workflow("deploy.yml")
         phase = workflow["on"]["workflow_dispatch"]["inputs"]["railway_cutover_phase"]
         self.assertEqual(phase["default"], "none")
-        self.assertEqual(phase["options"], ["none", "prepare", "activate", "abort"])
+        self.assertEqual(phase["options"], ["none", "prepare", "activate", "repair", "abort"])
         job = workflow["jobs"]["railway-staging-cutover"]
         self.assertEqual(job["environment"], "staging")
         for clause in ("github.repository == 'rahulshahepic/epic-stocks'", "github.ref == 'refs/heads/staging'",
@@ -142,7 +142,7 @@ class DeployWorkflowTests(unittest.TestCase):
             self.assertIn(clause, job["if"])
         self.assertEqual(job["concurrency"], {"group": "epic-deploy-staging", "queue": "max"})
         verify, run = job["steps"]
-        self.assertEqual(verify["if"], "inputs.railway_cutover_phase == 'prepare'")
+        self.assertEqual(verify["if"], "inputs.railway_cutover_phase == 'prepare' || inputs.railway_cutover_phase == 'repair'")
         self.assertIn("git/ref/heads/staging", verify["run"])
         self.assertNotIn("if", run)
         self.assertIn("flock -w 60", run["with"]["script"])

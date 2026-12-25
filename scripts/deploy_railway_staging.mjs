@@ -5,9 +5,10 @@ import { setTimeout as wait } from 'node:timers/promises';
 const repository = 'rahulshahepic/epic-stocks';
 const projectId = '75826cc1-c4ec-48d6-823a-328195cdd422';
 const environmentId = '63ab966c-ebbd-4d19-b695-c76642c7059b';
-const serviceId = '636871ae-f36d-48b4-8475-fcc1f498a227';
+const webServiceId = '636871ae-f36d-48b4-8475-fcc1f498a227';
 const ledgerServiceId = '0520571c-41ed-4340-ac3c-10e9b328b111';
 const cronServiceId = '03f57be4-e895-4d6d-bb8e-c62863638e75';
+const backupServiceId = '856b8676-f81a-4ea6-b665-2e2bb48ab4e4';
 const api = 'https://backboard.railway.com/graphql/v2';
 const healthUrls = {
   candidate: 'https://web-staging-74ab2b68.up.railway.app/api/health',
@@ -78,7 +79,7 @@ export async function deploy(env, fetcher = fetch, pause = wait) {
   }, 'GitHub staging tip check');
   if (ref?.object?.sha !== sha) throw new DeploymentError('Staging advanced past this tested commit.');
 
-  const deployment = await deployInstance(graphql, serviceId, sha, async () => {
+  const deployment = await deployInstance(graphql, webServiceId, sha, async () => {
     const health = await json(fetcher, `${healthUrls[selected]}?railway_commit=${sha}`, {
       headers: { 'Cache-Control': 'no-cache' },
     }, 'Staging HTTP readiness check').catch(() => null);
@@ -102,7 +103,13 @@ async function syncActiveAuxiliaries(graphql, sha, pause) {
       || ledger.serviceInstance?.source?.repo !== repository) {
     throw new DeploymentError('The Railway deletion ledger does not match Epic Stocks staging.');
   }
+  const backup = await graphql(query, { id: backupServiceId, environmentId }, 'Staging off-site backup state');
+  if (backup.service?.id !== backupServiceId || backup.service.name !== 'staging-r2-backups'
+      || backup.serviceInstance?.source?.repo !== repository || backup.serviceInstance.cronSchedule !== '20 2 * * *') {
+    throw new DeploymentError('The active Railway R2 backup does not match Epic Stocks staging.');
+  }
   await deployInstance(graphql, ledgerServiceId, sha, () => true, pause);
+  await deployInstance(graphql, backupServiceId, sha, () => true, pause);
   await deployInstance(graphql, cronServiceId, sha, () => true, pause);
 }
 
@@ -136,7 +143,7 @@ async function deployInstance(graphql, serviceId, sha, ready, pause) {
     const latest = result.serviceInstance?.latestDeployment;
     if (latest?.id === id) {
       observed = true;
-      if (latest.status === 'SUCCESS') {
+      if (latest.status === 'SUCCESS' || (serviceId !== webServiceId && latest.status === 'COMPLETED')) {
         if (await ready()) return id;
         if (++readinessAttempts >= 5) {
           throw new DeploymentError('Staging readiness did not confirm the tested commit.');

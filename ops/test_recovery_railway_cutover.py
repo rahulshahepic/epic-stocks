@@ -8,8 +8,9 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from railway_staging_cutover import (
-    CANONICAL, CRON, JOURNAL, LEDGER, WEB, RehearsalError, cutover,
-    deploy_service, final_copy, prepare_auxiliaries, web_settings,
+    BACKUP, BACKUP_SCHEDULE, CANONICAL, CRON, ENVIRONMENT_ID, JOURNAL, LEDGER, PROJECT_ID, REPOSITORY, WEB,
+    RehearsalError, connect_service, cutover, deploy_service, final_copy, prepare_auxiliaries, require_service,
+    verify_railway_backup, web_settings,
 )
 from recovery_worker import atomic_json
 from services.backup_protocol import read_json
@@ -19,6 +20,7 @@ from staging_backup_migration import EXCLUDED_TABLES, OAUTH_TABLES
 SHA = "a" * 40
 EPOCH = "b" * 32
 NEXT_SHA = "c" * 40
+BACKUP_RUN = "20261224T020000Z"
 SNAPSHOT = {"database_sha256": "f" * 64, "excluded_rows": dict.fromkeys(EXCLUDED_TABLES, 0),
             "oauth_rows": dict.fromkeys(OAUTH_TABLES, 1)}
 
@@ -39,12 +41,13 @@ class StagingCutoverTests(unittest.TestCase):
         patch("railway_staging_cutover.railway_config", return_value=("worker", "staging-token", self.folder)).start()
         self.source_commit = patch("railway_staging_cutover.backup._commit", return_value=SHA).start()
         self.scope = patch("railway_staging_cutover.verify_worker").start()
-        patch("railway_staging_cutover.require_service", return_value={}).start()
+        patch("railway_staging_cutover.require_service", return_value={"source": {"repo": REPOSITORY}}).start()
         self.health = patch("railway_staging_cutover.health", return_value=False).start()
         self.target = patch("railway_staging_cutover.set_worker_variables").start()
         self.deploy = patch("railway_staging_cutover.deploy_web").start()
         self.aux_deploy = patch("railway_staging_cutover.deploy_service").start()
         self.configure = patch("railway_staging_cutover.configure_service").start()
+        self.verify_backup = patch("railway_staging_cutover.verify_railway_backup", return_value=BACKUP_RUN).start()
 
     def invoke(self, phase, commit=SHA):
         return cutover(commit, phase, {"RECOVERY_LEDGER_EPOCH": EPOCH}, self.folder, self.hold)
@@ -84,7 +87,9 @@ class StagingCutoverTests(unittest.TestCase):
         self.assertEqual(copy.call_args.args[-1], EPOCH)
         self.assertTrue(self.hold.exists())
         self.freeze.assert_called_once_with(True)
-        self.assertEqual(read_json(self.journal), {"phase": "prepared", "commit": SHA, "database": "scratch"})
+        self.assertEqual(read_json(self.journal), {"phase": "prepared", "commit": SHA, "database": "scratch",
+                                                  "railway_backup_run": BACKUP_RUN})
+        self.assertEqual(self.verify_backup.call_args.args[-1], SHA)
         self.assertEqual(self.target.call_args.args[1:], (WEB, {**settings, **ledger}))
 
     def test_abort_uses_recorded_commit_after_staging_advances(self):
@@ -105,9 +110,24 @@ class StagingCutoverTests(unittest.TestCase):
                 self.invoke("abort", NEXT_SHA)
                 self.assertFalse(self.journal.exists())
 
+    def test_abort_reopens_app_but_preserves_backup_hold_on_provider_errors(self):
+        self.hold.touch()
+        atomic_json(self.journal, {"phase": "preparing", "commit": SHA, "backup_armed": True})
+        self.configure.side_effect = RehearsalError("fixture unavailable")
+        with self.assertRaisesRegex(RehearsalError, "Hetzner is serving. Retry abort"):
+            self.invoke("abort", NEXT_SHA)
+        self.freeze.assert_called_once_with(False)
+        self.assertTrue(self.journal.exists())
+        self.assertFalse(self.hold.exists())
+        self.configure.side_effect = None
+        self.invoke("abort", NEXT_SHA)
+        self.assertEqual(self.target.call_args.args[1:], (BACKUP, {"RAILWAY_STAGING_BACKUP_ENABLED": "0"}))
+        self.assertFalse(self.journal.exists())
+
     def test_canonical_probe_precedes_activation_and_abort_stays_closed_after_writes(self):
         self.hold.touch()
-        atomic_json(self.journal, {"phase": "prepared", "commit": SHA, "database": "scratch"})
+        atomic_json(self.journal, {"phase": "prepared", "commit": SHA, "database": "scratch",
+                                   "railway_backup_run": BACKUP_RUN})
         with self.assertRaisesRegex(RehearsalError, "canonical staging hostname"):
             self.invoke("activate")
         self.target.assert_not_called()
@@ -130,8 +150,76 @@ class StagingCutoverTests(unittest.TestCase):
         self.assertEqual(self.aux_deploy.call_args.args[1:3], (CRON, SHA))
         self.assertEqual(self.configure.call_args.kwargs, {"cronSchedule": "*/15 * * * *"})
 
+    def test_activation_refuses_to_open_railway_without_verified_offsite_backup(self):
+        self.hold.touch()
+        atomic_json(self.journal, {"phase": "prepared", "commit": SHA, "database": "scratch"})
+        with self.assertRaisesRegex(RehearsalError, "no verified off-site backup"):
+            self.invoke("activate")
+        self.target.assert_not_called()
+
+    def test_repair_deploys_new_staging_commit_to_the_same_authoritative_database(self):
+        self.hold.touch()
+        atomic_json(self.journal, {"phase": "activating", "commit": SHA, "database": "scratch",
+                                   "railway_backup_run": BACKUP_RUN})
+        self.health.return_value = True
+        ordered = Mock()
+        ordered.attach_mock(self.configure, "schedule")
+        ordered.attach_mock(self.aux_deploy, "deploy")
+        self.invoke("repair", NEXT_SHA)
+        self.freeze.assert_not_called()
+        self.assertTrue(self.hold.exists())
+        self.assertEqual(read_json(self.journal), {"phase": "live", "commit": NEXT_SHA, "database": "scratch",
+                                                  "railway_backup_run": BACKUP_RUN})
+        self.assertEqual(self.deploy.call_args.args[-1], NEXT_SHA)
+        self.assertEqual([call.args[1:3] for call in self.aux_deploy.call_args_list],
+                         [(LEDGER, NEXT_SHA), (BACKUP, NEXT_SHA), (CRON, NEXT_SHA)])
+        self.assertEqual([call.kwargs["cronSchedule"] for call in self.configure.call_args_list],
+                         [BACKUP_SCHEDULE, "*/15 * * * *"])
+        self.assertEqual([(call[0], call.args[1]) for call in ordered.mock_calls], [
+            ("deploy", LEDGER), ("schedule", BACKUP), ("deploy", BACKUP), ("schedule", CRON), ("deploy", CRON),
+        ])
+
 
 class StagingCutoverPartsTests(unittest.TestCase):
+    def test_require_service_checks_exact_identity_and_scheduler_inactivity(self):
+        for actual_service, instance in (
+            ({"id": CRON, "name": "web"}, {"cronSchedule": None}),
+            ({"id": WEB, "name": "staging-scheduled-jobs"}, {"cronSchedule": None}),
+            ({"id": CRON, "name": "staging-scheduled-jobs"}, None),
+            ({"id": CRON, "name": "staging-scheduled-jobs"}, {"cronSchedule": "*/15 * * * *"}),
+        ):
+            with self.subTest(service=actual_service, instance=instance):
+                graphql = Mock(return_value={"service": actual_service, "serviceInstance": instance})
+                with self.assertRaisesRegex(RehearsalError, "missing or already active"):
+                    require_service(graphql, CRON, "staging-scheduled-jobs", idle_cron=True)
+                self.assertEqual(graphql.call_args.args[1], {"id": CRON, "environmentId": ENVIRONMENT_ID})
+        instance = {"cronSchedule": None}
+        graphql = Mock(return_value={"service": {"id": CRON, "name": "staging-scheduled-jobs"},
+                                    "serviceInstance": instance})
+        self.assertEqual(require_service(graphql, CRON, "staging-scheduled-jobs", idle_cron=True), instance)
+
+    def test_connect_service_refuses_unexpected_sources_before_any_mutation(self):
+        for upstream in ({"repo": "another/repository"}, {"image": "different/image"}):
+            with self.subTest(upstream=upstream):
+                graphql = Mock()
+                with self.assertRaisesRegex(RehearsalError, "unexpected source"):
+                    connect_service(graphql, LEDGER, {"source": upstream})
+                graphql.assert_not_called()
+
+    def test_connect_service_pins_only_the_expected_staging_source_and_disables_autodeploy(self):
+        expected_pin = {"input": {"projectId": PROJECT_ID, "environmentId": ENVIRONMENT_ID,
+                                  "serviceId": LEDGER, "enabled": False}}
+        graphql = Mock(side_effect=[{"serviceConnect": {"id": LEDGER}},
+                                    {"serviceInstanceAutoDeployUpdate": {"enabled": False}}])
+        connect_service(graphql, LEDGER, {"source": None})
+        self.assertEqual(graphql.call_args_list[0].args[1], {"id": LEDGER, "input": {"repo": REPOSITORY, "branch": "staging"}})
+        self.assertEqual(graphql.call_args_list[1].args[1], expected_pin)
+        graphql = Mock(return_value={"serviceInstanceAutoDeployUpdate": {"enabled": True}})
+        with self.assertRaisesRegex(RehearsalError, "Could not pin"):
+            connect_service(graphql, LEDGER, {"source": {"repo": REPOSITORY}})
+        graphql.assert_called_once()
+        self.assertEqual(graphql.call_args.args[1], expected_pin)
+
     def test_web_carries_original_settings_and_refuses_missing_unsubscribe_key(self):
         with tempfile.TemporaryDirectory() as scratch:
             folder = Path(scratch)
@@ -202,26 +290,70 @@ class StagingCutoverPartsTests(unittest.TestCase):
         deploy_service(graphql, WEB, SHA, probe, pause)
         self.assertEqual(graphql.call_args_list[0].args[1]["commitSha"], SHA)
         self.assertEqual(probe.call_count, 2)
+        self.assertEqual(probe.call_args.args, (deployment,))
         self.assertEqual(pause.call_count, 2)
 
     def test_auxiliary_secrets_and_scheduler_are_isolated_to_dedicated_services(self):
+        backup_settings = {"account_id": "fixture", "bucket": "fixture", "recipient": "fixture", "retention_days": 30}
+        credentials = {"access_key": "fixture-key", "secret_key": "fixture-secret"}
         with (patch("railway_staging_cutover.require_service", return_value={}) as service,
+              patch("railway_staging_cutover.storage", return_value=(backup_settings, credentials)),
               patch("railway_staging_cutover.Ledger.configured"),
               patch("railway_staging_cutover.configure_service") as configure,
               patch("railway_staging_cutover.set_worker_variables") as variables,
               patch("railway_staging_cutover.connect_service"),
               patch("railway_staging_cutover.deploy_service") as deploy):
-            settings = prepare_auxiliaries(Mock(), SHA, {"DATABASE_URL": "fixture", "OIDC_PROVIDERS": "private"},
-                                           {"RECOVERY_LEDGER_EPOCH": EPOCH, "RECOVERY_LEDGER_SECRET_ACCESS_KEY": "private"})
+            settings = prepare_auxiliaries(Mock(), SHA, {
+                "DATABASE_URL": "fixture", "OIDC_PROVIDERS": "private", "JWT_SECRET": "fictional-jwt",
+                "KEY_ENCRYPTION_KEY": "fictional-kek", "UNSUBSCRIBE_SECRET": "fictional-unsubscribe",
+            }, {"RECOVERY_LEDGER_EPOCH": EPOCH, "RECOVERY_LEDGER_SECRET_ACCESS_KEY": "private"}, "scratch")
         self.assertEqual(settings["RECOVERY_LEDGER_EPOCH"], EPOCH)
         self.assertEqual(service.call_args_list[1].kwargs, {"idle_cron": True})
         self.assertEqual(deploy.call_args.args[1:3], (LEDGER, SHA))
-        ledger_set, cron_set = [call.args[1:] for call in variables.call_args_list]
+        ledger_set, cron_set, backup_set = [call.args[1:] for call in variables.call_args_list]
         self.assertEqual(ledger_set[0], LEDGER)
         self.assertEqual(ledger_set[1]["RECOVERY_LEDGER_SECRET_ACCESS_KEY"], "private")
+        self.assertEqual(ledger_set[1]["PORT"], "8080")
         self.assertEqual(cron_set[0], CRON)
         self.assertEqual(cron_set[1]["RAILWAY_STAGING_JOBS_ENABLED"], "0")
         self.assertNotIn("RECOVERY_LEDGER_SECRET_ACCESS_KEY", cron_set[1])
         self.assertNotIn("OIDC_PROVIDERS", cron_set[1])
-        self.assertIn("python -m scheduled_jobs", configure.call_args.kwargs["startCommand"])
-        self.assertNotIn("cronSchedule", configure.call_args.kwargs)
+        self.assertEqual(backup_set[0], BACKUP)
+        self.assertEqual(backup_set[1]["PGDATABASE"], "scratch")
+        self.assertEqual(backup_set[1]["RAILWAY_STAGING_BACKUP_ENABLED"], "0")
+        self.assertEqual(backup_set[1]["BACKUP_SECRET_ACCESS_KEY"], "fixture-secret")
+        self.assertEqual(backup_set[1]["RAILWAY_STAGING_BACKUP_TOKEN"], ledger_set[1]["RAILWAY_STAGING_BACKUP_TOKEN"])
+        self.assertNotIn("RAILWAY_STAGING_BACKUP_TOKEN", settings)
+        self.assertNotIn("RAILWAY_STAGING_BACKUP_TOKEN", cron_set[1])
+        self.assertNotIn("BACKUP_SECRET_ACCESS_KEY", ledger_set[1])
+        self.assertIn("python -m scheduled_jobs", configure.call_args_list[1].kwargs["startCommand"])
+        self.assertNotIn("cronSchedule", configure.call_args_list[2].kwargs)
+
+    def test_prepare_does_not_send_any_credentials_to_auxiliaries_with_an_unexpected_source(self):
+        with (patch("railway_staging_cutover.require_service", side_effect=[{}, {}, {"source": {"repo": "unrelated/repo"}}]),
+              patch("railway_staging_cutover.storage", return_value=({}, {})),
+              patch("railway_staging_cutover.configure_service") as configure,
+              patch("railway_staging_cutover.set_worker_variables") as variables):
+            with self.assertRaisesRegex(RehearsalError, "unexpected source"):
+                prepare_auxiliaries(Mock(), SHA, {}, {}, "scratch")
+        configure.assert_not_called()
+        variables.assert_not_called()
+
+    def test_preflight_offsite_backup_requires_the_exact_deployment_receipt(self):
+        deployment = "d" * 36
+        graphql = Mock(side_effect=[
+            {"deploymentLogs": [{"message": "Railway staging R2 backup anchored: yesterday."}]},
+            {"deploymentLogs": [{"message": f"Railway staging R2 backup anchored: {BACKUP_RUN}."}]},
+        ])
+
+        def deploy(_graphql, service, commit, ready):
+            self.assertEqual((service, commit), (BACKUP, SHA))
+            self.assertFalse(ready(deployment))
+            self.assertTrue(ready(deployment))
+
+        with (patch("railway_staging_cutover.set_worker_variables") as variables,
+              patch("railway_staging_cutover.deploy_service", side_effect=deploy)):
+            self.assertEqual(verify_railway_backup(graphql, SHA), BACKUP_RUN)
+        self.assertEqual([call.args[1] for call in graphql.call_args_list], [{"id": deployment}] * 2)
+        self.assertEqual([call.args[-1] for call in variables.call_args_list],
+                         [{"RAILWAY_STAGING_BACKUP_ENABLED": "1"}, {"RAILWAY_STAGING_BACKUP_ENABLED": "0"}])

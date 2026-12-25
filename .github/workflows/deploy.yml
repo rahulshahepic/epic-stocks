@@ -9,7 +9,7 @@ on:
         description: Staging database move phase
         type: choice
         default: none
-        options: [none, prepare, activate, abort]
+        options: [none, prepare, activate, repair, abort]
       railway_candidate:
         description: Verify the Railway candidate without changing shared staging
         type: boolean
@@ -470,7 +470,7 @@ jobs:
     if: >-
       github.repository == 'rahulshahepic/epic-stocks' && github.event_name == 'workflow_dispatch' &&
       github.ref == 'refs/heads/staging' && github.actor == 'rahulshahepic' && github.triggering_actor == 'rahulshahepic' &&
-      contains(fromJSON('["prepare","activate","abort"]'), inputs.railway_cutover_phase) &&
+      contains(fromJSON('["prepare","activate","repair","abort"]'), inputs.railway_cutover_phase) &&
       !inputs.railway_candidate && !inputs.remove_staging_redis_legacy && !inputs.remove_production_redis_legacy
     concurrency:
       group: epic-deploy-staging
@@ -480,7 +480,7 @@ jobs:
     environment: staging
     steps:
       - name: Verify the requested commit is still trusted staging
-        if: inputs.railway_cutover_phase == 'prepare'
+        if: inputs.railway_cutover_phase == 'prepare' || inputs.railway_cutover_phase == 'repair'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

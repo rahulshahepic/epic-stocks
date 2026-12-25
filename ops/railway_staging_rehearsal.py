@@ -10,6 +10,7 @@ import tempfile
 import time
 import urllib.parse
 import urllib.request
+from functools import partial
 from pathlib import Path
 
 
@@ -146,7 +147,8 @@ def api_request(url, headers, *, step, payload=None):
 def railway(token, query, variables, step):
     result = api_request(
         RAILWAY_API,
-        {"Content-Type": "application/json", "Project-Access-Token": token},
+        {"Content-Type": "application/json", "Project-Access-Token": token,
+         "User-Agent": "EpicStocks-Staging/1.0"},
         step=step, payload=json.dumps({"query": query, "variables": variables}).encode(),
     )
     if not isinstance(result, dict) or result.get("errors") or not isinstance(result.get("data"), dict):
@@ -200,6 +202,12 @@ def verify_worker(graphql, worker):
     )
     if service.get("service") != {"id": worker, "name": WORKER_NAME}:
         raise RehearsalError("The target is not the dedicated staging rehearsal worker.")
+
+
+def verify_configured_worker(environ):
+    worker = setting(environ, "RAILWAY_REHEARSAL_WORKER_ID", r"[0-9a-f-]{36}")
+    token = setting(environ, "RAILWAY_STAGING_DEPLOY_TOKEN", r"[!-~]+")
+    verify_worker(partial(railway, token), worker)
 
 
 def set_worker_variables(graphql, worker, values):
@@ -406,18 +414,25 @@ def import_snapshot(environ):
     return database
 
 
-if __name__ == "__main__":
-    import sys
-
-    os.umask(0o077)
-    if sys.argv[1:] not in (["orchestrate"], ["import"]):
-        raise SystemExit("Choose the staging rehearsal or Railway import role.")
-    operation = rehearse if sys.argv[1] == "orchestrate" else import_snapshot
+def main(args, environ):
     try:
-        candidate = operation(os.environ)
+        if args == ["verify-worker"]:
+            verify_configured_worker(environ)
+            return "Verified the staging Railway token scope and private rehearsal worker."
+        if args not in (["orchestrate"], ["import"]):
+            raise SystemExit("Choose the staging rehearsal, Railway import or worker verification role.")
+        operation = rehearse if args == ["orchestrate"] else import_snapshot
+        candidate = operation(environ)
     except RehearsalError as exc:
         raise SystemExit(str(exc)) from None
     except (OSError, KeyError, ValueError, subprocess.TimeoutExpired):
         raise SystemExit("A staging rehearsal command could not complete.") from None
-    from_backup = operation is import_snapshot and bool(os.environ.get("REHEARSAL_BACKUP_MANIFEST"))
-    print(rehearsal_receipt(candidate, from_backup=from_backup))
+    from_backup = operation is import_snapshot and bool(environ.get("REHEARSAL_BACKUP_MANIFEST"))
+    return rehearsal_receipt(candidate, from_backup=from_backup)
+
+
+if __name__ == "__main__":
+    import sys
+
+    os.umask(0o077)
+    print(main(sys.argv[1:], os.environ))

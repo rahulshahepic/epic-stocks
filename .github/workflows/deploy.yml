@@ -389,6 +389,16 @@ jobs:
               exit 1
             fi
 
+            # Check the installed recovery client with the host's stored staging credentials.
+            if [ "${{ github.ref }}" = "refs/heads/staging" ] && [ "$railway_standby" = false ] \
+                && [ -n "${RAILWAY_STAGING_DEPLOY_TOKEN:-}" ] && [ -n "${RAILWAY_REHEARSAL_WORKER_ID:-}" ]; then
+              if ! systemd-run --quiet --wait --pipe --collect \
+                   --property=EnvironmentFile=/etc/epic-stocks/backup.env \
+                   /usr/bin/python3 /usr/local/lib/epic-stocks/railway_staging_rehearsal.py verify-worker; then
+                echo "::warning::The staging host could not verify the private Railway worker."
+              fi
+            fi
+
             # Record only the existing Redis service's anonymous /data mount.
             # Keep the pending inventory across interrupted deployments.
             install -d -m 700 /var/lib/epic-stocks-redis-cache

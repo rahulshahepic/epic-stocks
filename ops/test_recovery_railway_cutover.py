@@ -14,6 +14,7 @@ from railway_staging_cutover import (
 )
 from recovery_worker import atomic_json
 from services.backup_protocol import read_json
+from services.recovery_protocol import Refusal
 from staging_backup_migration import EXCLUDED_TABLES, OAUTH_TABLES
 
 
@@ -400,30 +401,36 @@ class StagingCutoverPartsTests(unittest.TestCase):
             folder = Path(scratch)
             settings = {"APP_ENV": "staging", "DOMAIN": "staging.epic-stocks.com", "ADMIN_EMAIL": "ops@example.net",
                         "OIDC_PROVIDERS": '[{"name":"google","client_secret":"fixture"}]',
-                        "UNSUBSCRIBE_SECRET": "fictional-unsubscribe", "EMAIL_PROVIDER": "fixture",
+                        "EMAIL_PROVIDER": "fixture", "RESEND_FROM": "Epic Stocks <noreply@example.net>",
                         "VAPID_PRIVATE_KEY": "fictional-vapid", "EPIC_MODE": "true",
                         "CHATGPT_UI_ORIGIN": "https://chatgpt.com", "CLIENT_IP_HEADER": "CF-Connecting-IP",
                         "TRUSTED_PROXY_HOPS": "2"}
-            # The raw Compose file can quote a JSON value. Use the actual setting
-            # the application receives, including when its JSON spans lines.
-            (folder / ".env").write_text("\n".join(f"{k}={v!r}" if k == "OIDC_PROVIDERS" else f"{k}={v}"
-                                                  for k, v in settings.items()))
-            runtime_oidc = json.dumps(json.loads(settings["OIDC_PROVIDERS"]), indent=2)
-            with patch("railway_staging_cutover.source.compose", return_value=runtime_oidc.encode()) as compose:
+            # The application receives unquoted values even if Compose's file
+            # gives them quotes. The unsubscribe key can come from the deploy file.
+            (folder / ".env").write_text('ADMIN_EMAIL="file@example.net"\nUNSUBSCRIBE_SECRET=fictional-unsubscribe\n')
+            settings["OIDC_PROVIDERS"] = json.dumps(json.loads(settings["OIDC_PROVIDERS"]), indent=2)
+            with patch("railway_staging_cutover.source.compose", return_value=json.dumps(settings).encode()) as compose:
                 result = web_settings(folder)
-            compose.assert_called_once_with("exec", "-T", "app", "printenv", "OIDC_PROVIDERS", capture=True)
-            self.assertEqual(result["OIDC_PROVIDERS"], runtime_oidc)
-            for name in ("ADMIN_EMAIL", "UNSUBSCRIBE_SECRET", "EMAIL_PROVIDER", "VAPID_PRIVATE_KEY",
+            self.assertEqual(compose.call_args.args[:5], ("exec", "-T", "app", "python", "-c"))
+            self.assertIn("OIDC_PROVIDERS", compose.call_args.args[6:])
+            self.assertNotIn("DATABASE_URL", compose.call_args.args[6:])
+            self.assertEqual(compose.call_args.kwargs, {"capture": True})
+            self.assertEqual(result["UNSUBSCRIBE_SECRET"], "fictional-unsubscribe")
+            for name in ("ADMIN_EMAIL", "OIDC_PROVIDERS", "EMAIL_PROVIDER", "RESEND_FROM", "VAPID_PRIVATE_KEY",
                          "EPIC_MODE", "CHATGPT_UI_ORIGIN"):
                 self.assertEqual(result[name], settings[name])
             self.assertNotIn("CLIENT_IP_HEADER", result)
             self.assertNotIn("TRUSTED_PROXY_HOPS", result)
             self.assertEqual((result["STAGING_RAILWAY_PAUSED"], result["RUN_MIGRATIONS_ON_STARTUP"]), ("1", "0"))
-            del settings["UNSUBSCRIBE_SECRET"]
-            (folder / ".env").write_text("\n".join(f"{k}={v}" for k, v in settings.items()))
-            with patch("railway_staging_cutover.source.compose", return_value=runtime_oidc.encode()):
+            (folder / ".env").write_text("")
+            with patch("railway_staging_cutover.source.compose", return_value=json.dumps(settings).encode()):
                 with self.assertRaisesRegex(RehearsalError, "unsubscribe"):
                     web_settings(folder)
+            settings["OIDC_PROVIDERS"] = "private invalid JSON"
+            with patch("railway_staging_cutover.source.compose", return_value=json.dumps(settings).encode()):
+                with self.assertRaisesRegex(RehearsalError, "invalid Google sign-in configuration") as error:
+                    web_settings(folder)
+            self.assertNotIn("private invalid JSON", str(error.exception))
 
     def test_final_copy_anchors_frozen_backup_and_checks_deletions_after_restore(self):
         settings = {"account_id": "fixture", "bucket": "fixture"}
@@ -452,6 +459,30 @@ class StagingCutoverPartsTests(unittest.TestCase):
         self.assertEqual(dispatch.call_args.kwargs["object_path"], f"rehearsal/{database}.age")
         self.assertEqual(before["database_sha256"], SNAPSHOT["database_sha256"])
         connection.close.assert_called_once()
+
+    def test_final_copy_stops_when_deletion_records_cannot_be_verified(self):
+        settings = {"account_id": "fixture", "bucket": "fixture"}
+        cfg = {"endpoint": "https://example.net", "bucket": "fixture", "access_key": "fake", "secret_key": "fake"}
+        document = {"format": 1, "environment": "staging", "secret_files": ["jwt_secret", "key_encryption_key"],
+                    "staging_migration": {"version": 1, "state": "candidate", "excluded_tables": [], "snapshot": SNAPSHOT}}
+        manifest = json.dumps(document).encode()
+        for prior_checks, expected in (([], "before transfer"), ([None], "after transfer")):
+            store = Mock()
+            store._request.return_value = (None, io.BytesIO(manifest), Mock())
+            with (self.subTest(step=expected), tempfile.TemporaryDirectory() as scratch,
+                  patch("railway_staging_cutover.storage", return_value=(settings, cfg)),
+                  patch("railway_staging_cutover.source_snapshot", return_value={**SNAPSHOT, "keys": ["fictional"]}),
+                  patch("railway_staging_cutover.backup.run"), patch("railway_staging_cutover.Ledger.configured"),
+                  patch("railway_staging_cutover.backup.Store", return_value=store),
+                  patch("railway_staging_cutover.destination_id", return_value="destination"),
+                  patch("railway_staging_cutover.assert_deletions_covered",
+                        side_effect=[*prior_checks, Refusal("ledger_unverified"), None]),
+                  patch("railway_staging_cutover.new_transport_identity", return_value=(Path("fictional"), "recipient")),
+                  patch("railway_staging_cutover.restore_stream", side_effect=lambda _, cmd: Path(cmd[-1]).write_bytes(b"encrypted")),
+                  patch("railway_staging_cutover.dispatch_snapshot") as dispatch):
+                with self.assertRaisesRegex(RehearsalError, expected):
+                    final_copy(Mock(), "worker", SHA, Path(scratch), {}, Path(scratch), EPOCH)
+                self.assertEqual(dispatch.call_count, len(prior_checks))
 
     def test_deploy_waits_for_the_exact_provider_deployment_and_probe(self):
         deployment = "a" * 36

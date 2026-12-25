@@ -274,27 +274,32 @@ def final_copy(graphql, worker, sha, deploy, env, state_dir, source_epoch):
 
 
 def web_settings(deploy):
-    source_env = dict(line.split("=", 1) for line in (deploy / ".env").read_text().splitlines() if "=" in line)
     # Compose resolves quoting and multiline values before giving them to the app.
-    # Read only the provider setting from the running staging app, before stopping it.
-    oidc = source.compose("exec", "-T", "app", "printenv", "OIDC_PROVIDERS", capture=True).decode().strip()
+    # Read a fixed list of settings from the running staging app, before stopping it.
+    names = ("APP_ENV", "DOMAIN", "OIDC_PROVIDERS", "ADMIN_EMAIL", "UNSUBSCRIBE_SECRET",
+             "EMAIL_PROVIDER", "RESEND_API_KEY", "RESEND_FROM", "SMTP_HOST", "SMTP_PORT", "SMTP_USER",
+             "SMTP_PASSWORD", "SMTP_FROM", "VAPID_PRIVATE_KEY", "VAPID_PUBLIC_KEY", "EPIC_MODE",
+             "CHATGPT_UI_ORIGIN", "LEGACY_MASTER_KEY")
+    read_env = ("import json, os, sys; "
+                "print(json.dumps({name: os.environ[name] for name in sys.argv[1:] if name in os.environ}))")
+    source_env = json.loads(source.compose("exec", "-T", "app", "python", "-c", read_env, *names, capture=True))
     try:
-        providers = json.loads(oidc)
+        providers = json.loads(source_env.get("OIDC_PROVIDERS", "[]"))
     except ValueError:
         raise RehearsalError("The running staging app has invalid Google sign-in configuration.") from None
+    # Older Compose definitions do not pass the generated unsubscribe key into
+    # the container. Keep carrying the original deployment value in that case.
+    unsubscribe = source_env.get("UNSUBSCRIBE_SECRET")
+    if not unsubscribe:
+        unsubscribe = next((line.removeprefix("UNSUBSCRIBE_SECRET=") for line in (deploy / ".env").read_text().splitlines()
+                            if line.startswith("UNSUBSCRIBE_SECRET=")), "")
     if (source_env.get("APP_ENV") != "staging" or source_env.get("DOMAIN") != "staging.epic-stocks.com"
-            or not source_env.get("ADMIN_EMAIL") or not source_env.get("UNSUBSCRIBE_SECRET")
+            or not source_env.get("ADMIN_EMAIL") or not unsubscribe
             or not isinstance(providers, list)
             or not any(isinstance(p, dict) and p.get("name") == "google" and p.get("client_secret") for p in providers)):
         raise RehearsalError("The source is missing staging sign-in or unsubscribe configuration.")
-    settings = {name: source_env[name] for name in ("ADMIN_EMAIL", "UNSUBSCRIBE_SECRET")}
-    settings["OIDC_PROVIDERS"] = oidc
-    for name in ("EMAIL_PROVIDER", "RESEND_API_KEY", "RESEND_FROM", "SMTP_HOST", "SMTP_PORT", "SMTP_USER",
-                 "SMTP_PASSWORD", "SMTP_FROM", "VAPID_PRIVATE_KEY", "VAPID_PUBLIC_KEY", "EPIC_MODE", "CHATGPT_UI_ORIGIN",
-                 "LEGACY_MASTER_KEY"):
-        if name in source_env:
-            settings[name] = source_env[name]
-    return {**settings, "APP_URL": CANONICAL, "DOMAIN": "staging.epic-stocks.com",
+    settings = {name: source_env[name] for name in names if name in source_env and name not in {"APP_ENV", "DOMAIN"}}
+    return {**settings, "UNSUBSCRIBE_SECRET": unsubscribe, "APP_URL": CANONICAL, "DOMAIN": "staging.epic-stocks.com",
             "RUN_MIGRATIONS_ON_STARTUP": "0", "STAGING_RAILWAY_PAUSED": "1"}
 
 

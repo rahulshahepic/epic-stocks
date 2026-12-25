@@ -91,8 +91,8 @@ credentials. The production environment is outside the migration.
    record and verify the Railway custom domain configuration before freezing
    writes.
 2. Dispatch **Deploy** with `railway_cutover_phase=prepare`. The job reads the
-   Google configuration from the running staging app before pausing it. It
-   then holds the Hetzner writer and scheduled jobs, uploads a fresh anchored
+   effective sign-in and email settings from the running staging app before
+   pausing it. It then holds the Hetzner writer and scheduled jobs, uploads a fresh anchored
    R2 backup, and verifies the final isolated Railway restore against the frozen source,
    including every recorded OAuth table. It stages the original signing and
    encryption keys and the existing Google settings directly in the private

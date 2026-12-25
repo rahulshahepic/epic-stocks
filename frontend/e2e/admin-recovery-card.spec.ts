@@ -16,7 +16,7 @@ const cases = [
 for (const { fixture, railway, width, theme } of cases) {
   test(fixture ? `Admin MCP card tests a fictional backup (${width}px, ${theme})`
     : railway ? `Admin MCP card seals a Railway staging backup request (${theme})`
-    : 'Admin MCP card seals a recovery candidate and displays owner approval', async ({ page }, testInfo) => {
+      : 'Admin MCP card seals a recovery candidate and displays owner approval', async ({ page }, testInfo) => {
     if (railway) test.slow()
     await page.setViewportSize({ width, height: 812 })
     await page.emulateMedia({ colorScheme: theme as 'light' | 'dark' })

@@ -30,6 +30,8 @@ for (const { fixture, railway, width, theme } of cases) {
     let envelope: Record<string, unknown> | undefined
     let displayedJob: Record<string, unknown> | null = null
     let failRefresh = false
+    let limitSubmission = false
+    let statusReads = 0
     let railwayAvailable = railway
     const state = {
       environment: 'staging',
@@ -46,9 +48,11 @@ for (const { fixture, railway, width, theme } of cases) {
     }
     await page.exposeFunction('cardRequest', (name: string, args: Record<string, unknown>) => {
       if (name === 'admin_submit_sealed_recovery_test') {
+        if (limitSubmission) return { __rateLimit: true }
         envelope = args
         return { queued: true, job_id: candidate, run_id: run }
       }
+      statusReads++
       if (failRefresh) return { __error: true }
       return envelope ? {
         ...state,
@@ -68,8 +72,9 @@ for (const { fixture, railway, width, theme } of cases) {
           if(!data.id) return;
           const value = data.method === 'ui/initialize' ? null :
             await window.cardRequest(data.params.name,data.params.arguments);
-          const result = data.method === 'ui/initialize' ? {} : value.__error ?
-            {isError:true} : {structuredContent:value};
+          const result = data.method === 'ui/initialize' ? {} : value.__rateLimit ?
+            {isError:true,content:[{type:'text',text:'Too many requests from your network'}]} :
+            value.__error ? {isError:true} : {structuredContent:value};
           source.postMessage({jsonrpc:'2.0',id:data.id,result},'*');
         });
       </script></html>` }))
@@ -88,6 +93,26 @@ for (const { fixture, railway, width, theme } of cases) {
       await expect(frame.getByRole('button', { name: 'Prepare recovery' })).toBeHidden()
       if (process.env.RECOVERY_CARD_CAPTURE === '1' && theme === 'light') {
         await frame.locator('main').screenshot({ path: '../screenshots/railway-staging-recovery-card.png' })
+      }
+      if (theme === 'light') {
+        await page.clock.install()
+        const idleReads = statusReads
+        await page.clock.runFor(16000)
+        expect(statusReads).toBe(idleReads)
+        limitSubmission = true
+        await keyField.fill(identity)
+        await keyField.press('Enter')
+        await expect(frame.getByRole('alert')).toHaveText('Staging is limiting requests. This card will check again in one minute.')
+        expect(envelope).toBeUndefined()
+        await expect(keyField).toHaveValue('')
+        await expect(keyField).toBeDisabled()
+        const backedOffReads = statusReads
+        await page.clock.runFor(58000)
+        expect(statusReads).toBe(backedOffReads)
+        await page.clock.runFor(3000)
+        await expect(keyField).toBeEditable()
+        expect(statusReads).toBe(backedOffReads + 1)
+        limitSubmission = false
       }
       await keyField.fill(identity)
       await keyField.press('Enter')

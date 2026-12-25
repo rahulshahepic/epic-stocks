@@ -148,8 +148,22 @@ class RailwayBackupHandoffTests(unittest.TestCase):
         ):
             report = Mock()
             marker = self.output.parent / "railway-verified.json"
-            dispatch.side_effect = RuntimeError("missing worker receipt")
-            with self.assertRaisesRegex(RuntimeError, "missing worker receipt"):
+            scope.side_effect = handoff.RehearsalError("private worker failure")
+            with self.assertRaisesRegex(handoff.Refusal, "^railway_worker_unavailable$"):
+                handoff.restore_railway_backup(request, b"fictional key", None, {}, Path(scratch), report)
+            self.register.assert_not_called()
+            self.assertFalse(marker.exists())
+            scope.side_effect = None
+            scope.reset_mock()
+            self.register.side_effect = handoff.backup.BackupError("private storage failure")
+            with self.assertRaisesRegex(handoff.Refusal, "^railway_transfer_failed$"):
+                handoff.restore_railway_backup(request, b"fictional key", None, {}, Path(scratch), report)
+            dispatch.assert_not_called()
+            self.assertFalse(marker.exists())
+            self.register.side_effect = None
+            scope.reset_mock()
+            dispatch.side_effect = handoff.RehearsalError("private deployment failure")
+            with self.assertRaisesRegex(handoff.Refusal, "^railway_restore_failed$"):
                 handoff.restore_railway_backup(request, b"fictional key", None, {}, Path(scratch), report)
             self.assertFalse(marker.exists())
             scope.assert_called_once()

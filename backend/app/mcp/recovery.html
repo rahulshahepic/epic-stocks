@@ -43,10 +43,13 @@ button:disabled,input:disabled,select:disabled{opacity:.65;cursor:default}
 (() => {
   const $ = id => document.getElementById(id);
   const outstanding = new Map();
-  let current = null, pending = null, connected = false, busy = false, railway = false, timer;
+  let current = null, pending = null, attempt = null, timer;
+  let connected = false, reading = false, busy = false, railway = false, retryAt = 0;
   const labels = {queued:'Queued',checking:'Checking the encrypted backup',restoring:'Restoring isolated database',verifying:'Opening recovered application keys and data',succeeded:'Isolated restore verified',railway_verified:'Railway backup restore verified',awaiting_approval:'Candidate verified and awaiting owner approval',cutover:'Applying approved recovery',recovered:'Recovery complete',rolled_back:'Previous database restored and verified',failed:'Recovery request failed'};
   const finished = ['succeeded','failed','recovered','rolled_back','railway_verified'];
-  const explanations = {expired:'The one-time submission expired.',key_failed:'The identity could not open the recovered key archive.',archive_failed:'The selected backup is missing or corrupt.',destination_changed:'The destination changed.',candidate_failed:'The isolated candidate could not be verified.',interrupted:'The worker was interrupted.',unavailable:'The worker or scratch space is unavailable.',ledger_unverified:'Independent recovery records could not be verified.',rollback_failed:'Rollback requires resuming this candidate in GitHub Actions.'};
+  const rateLimited = message => /too many requests|rate limit/i.test(message ?? '');
+  const cooling = () => retryAt > Date.now();
+  const explanations = {expired:'The one-time submission expired.',key_failed:'The identity could not open the recovered key archive.',archive_failed:'The selected backup is missing or corrupt.',destination_changed:'The destination changed.',candidate_failed:'The isolated candidate could not be verified.',interrupted:'The worker was interrupted.',unavailable:'The worker or scratch space is unavailable.',ledger_unverified:'Independent recovery records could not be verified.',rollback_failed:'Rollback requires resuming this candidate in GitHub Actions.',railway_worker_unavailable:'The staging host could not verify the private Railway worker.',railway_transfer_failed:'The staging host could not register the encrypted transfer.',railway_restore_failed:'The private Railway restore could not be confirmed.'};
   function rpc(method, params) {
     const id = crypto.randomUUID();
     return new Promise((resolve, reject) => {
@@ -58,6 +61,15 @@ button:disabled,input:disabled,select:disabled{opacity:.65;cursor:default}
   function notify(method, params) { window.parent.postMessage({jsonrpc:'2.0',method,params},'*'); }
   function error(text) { $('error').textContent=text; $('error').hidden=!text; }
   function clearIdentity() { $('identity').value=''; }
+  function active(job) { return job && !finished.includes(job.state); }
+  function deferRefresh() {
+    clearTimeout(timer);
+    if (!connected || document.hidden) return;
+    if (cooling()) timer=setTimeout(refresh,retryAt-Date.now());
+    else if (pending || (active(current?.worker?.job) && current.worker.job.state!=='awaiting_approval')) {
+      timer=setTimeout(refresh,15000);
+    }
+  }
   function selection(value=$('run').value) {
     const fixture = value.startsWith('fixture:');
     const run = fixture ? value.slice(8) : value;
@@ -65,11 +77,10 @@ button:disabled,input:disabled,select:disabled{opacity:.65;cursor:default}
     return {fixture, run, inventory};
   }
   function ready() {
-    const job = current?.worker?.job;
-    const active = job&&!finished.includes(job.state);
-    return !busy&&!pending&&!active&&current?.controls_available&&selection().inventory?.runs.includes(selection().run)
+    return !busy&&!reading&&!cooling()&&!pending&&!active(current?.worker?.job)
+      &&current?.controls_available&&selection().inventory?.runs.includes(selection().run)
       &&(!railway||current?.worker?.railway_available)
-      &&current?.worker?.challenge&&Date.parse(current.worker.challenge.expires_at)>Date.now();
+      &&current?.worker?.challenge;
   }
   function apply(value) {
     if (!value || !['staging','production'].includes(value.environment)) throw new Error('Invalid recovery state');
@@ -98,7 +109,13 @@ button:disabled,input:disabled,select:disabled{opacity:.65;cursor:default}
     else if(before)clearIdentity();
     $('form').hidden=!runs.length||!value.worker||['awaiting_approval','cutover'].includes(job?.state);
     $('result').hidden=false;
-    $('result').textContent=railway&&!value.worker?.railway_available?'The Railway staging restore is unavailable.':pending?(railway?'Railway':'Test')+' request queued for '+pending.run_id:job?(labels[job.state]||'Unknown worker state')+' · '+job.run_id+(job.source==='fixture'?' · Fictional test backup':'')+(job.error?' · '+(explanations[job.error]||'The worker refused the request'):''):value.worker?'No test result recorded.':'Recovery worker is unavailable.';
+    const previous=attempt&&job?.id!==attempt ? 'Previous request · ' : '';
+    if(railway&&!value.worker?.railway_available) $('result').textContent='The Railway staging restore is unavailable.';
+    else if(pending) $('result').textContent=(railway?'Railway':'Test')+' request queued for '+pending.run_id;
+    else if(job) $('result').textContent=previous+(labels[job.state]||'Unknown worker state')+' · '+job.run_id
+      +(job.source==='fixture'?' · Fictional test backup':'')
+      +(job.error?' · '+(explanations[job.error]||'The worker refused the request'):'');
+    else $('result').textContent=value.worker?'No test result recorded.':'Recovery worker is unavailable.';
     if(job&&(job.state==='awaiting_approval'||job.error==='rollback_failed')){
       const detail=document.createElement('p');
       detail.textContent='Run Recover backup in GitHub Actions on '+(value.environment==='production'?'main':'staging')
@@ -106,24 +123,50 @@ button:disabled,input:disabled,select:disabled{opacity:.65;cursor:default}
       $('result').append(detail);
     }
     updateButtons();
-    $('submit').disabled=!ready(); $('identity').disabled=!ready();
-    $('run').disabled=!!pending||busy||!!(job&&!finished.includes(job.state));
   }
   async function call(name, args) {
     const result=await rpc('tools/call',{name,arguments:args});
-    if(result?.isError||!result?.structuredContent) throw new Error('Recovery request refused');
+    if(result?.isError||!result?.structuredContent) {
+      if(result?.content?.some?.(item=>item?.type==='text'&&rateLimited(item.text))) throw new Error('rate limited');
+      throw new Error('Recovery request refused');
+    }
     return result.structuredContent;
   }
+  function handleRateLimit(exception) {
+    if(!rateLimited(exception.message)) return false;
+    retryAt=Date.now()+60000;
+    error('Staging is limiting requests. This card will check again in one minute.');
+    return true;
+  }
   async function refresh() {
-    if(!connected||busy) return;
-    try { apply(await call('admin_recovery_status',{})); }
-    catch { current=null; clearIdentity(); $('submit').disabled=true; $('prepare').disabled=true; $('identity').disabled=true; error('Recovery status is unavailable. Refresh before entering a key.'); }
+    if(!connected||busy||reading||cooling()||document.hidden) return;
+    const recoveringFromLimit=retryAt!==0;
+    reading=true;
+    updateButtons();
+    try {
+      apply(await call('admin_recovery_status',{}));
+      if(recoveringFromLimit||(attempt&&current.worker?.job?.id===attempt)) error('');
+      retryAt=0;
+    } catch(exception) {
+      clearIdentity();
+      if(!handleRateLimit(exception)) {
+        error('Recovery status is unavailable. Refresh before entering a key.');
+        if(!active(current?.worker?.job)&&!pending) current=null;
+      }
+    } finally {
+      reading=false;
+      updateButtons();
+      deferRefresh();
+    }
   }
   $('refresh').addEventListener('click',()=>{error('');void refresh();});
   function updateButtons(){
+    $('refresh').disabled=!connected||reading||busy||cooling();
     $('prepare').hidden=railway||selection().fixture||!current?.worker?.recover_available;
     $('prepare').disabled=$('prepare').hidden||!ready();
     $('submit').disabled=!ready();
+    $('identity').disabled=!ready();
+    $('run').disabled=!!pending||busy||!!active(current?.worker?.job);
   }
   $('run').addEventListener('change',()=>{clearIdentity();updateButtons();});
   async function submitRecovery(mode){
@@ -132,22 +175,50 @@ button:disabled,input:disabled,select:disabled{opacity:.65;cursor:default}
     const named=mode!=='test';
     if((named&&fixture)||(mode==='recover'&&!current.worker.recover_available))return;
     const identity=$('identity').value.trim(); clearIdentity();
-    const snapshot=current;
-    busy=true; $('submit').disabled=true; $('prepare').disabled=true; $('identity').disabled=true; error('');
+    if(!/^AGE-SECRET-KEY-1[0-9A-Z]{58}$/.test(identity)) {
+      error('Paste the complete AGE-SECRET-KEY line into the masked field.');
+      return;
+    }
+    if(!crypto.subtle) { error('This card cannot encrypt the key on this device.'); return; }
+    const environment=current.environment;
+    const destination=inventory.destination_id;
+    busy=true; updateButtons(); error('');
     let bytes;
+    let sending=false;
     try {
-      if(!/^AGE-SECRET-KEY-1[0-9A-Z]{58}$/.test(identity)||!crypto.subtle) throw new Error('Invalid identity');
-      const challenge=snapshot.worker.challenge, destination=inventory.destination_id;
+      apply(await call('admin_recovery_status',{}));
+      const challenge=current.worker?.challenge;
+      const fresh=selection();
+      if(current.environment!==environment||fresh.run!==selected||fresh.inventory?.destination_id!==destination
+          ||!current.controls_available||active(current.worker?.job)||!challenge
+          ||Date.parse(challenge.expires_at)<=Date.now()||(railway&&!current.worker?.railway_available)
+          ||(mode==='recover'&&!current.worker?.recover_available)) {
+        error('Recovery is unavailable for this backup selection.');
+        return;
+      }
       const encoder=new TextEncoder(); bytes=encoder.encode(identity);
       const publicKey=await crypto.subtle.importKey('spki',Uint8Array.from(atob(challenge.public_key),c=>c.charCodeAt(0)),{name:'RSA-OAEP',hash:'SHA-256'},false,['encrypt']);
-      const label=encoder.encode([snapshot.environment,selected,destination,challenge.id,...(named?[mode]:[]),...(fixture?['fixture']:[])].join('|'));
+      const label=encoder.encode([environment,selected,destination,challenge.id,...(named?[mode]:[]),...(fixture?['fixture']:[])].join('|'));
       const sealed=new Uint8Array(await crypto.subtle.encrypt({name:'RSA-OAEP',label},publicKey,bytes));
       // The host bridge receives only ciphertext, the exact run binding,
       // and a one-time public challenge. No raw identity or decrypted data.
-      pending=await call('admin_submit_sealed_recovery_test',{version:1,environment:snapshot.environment,run_id:selected,destination_id:destination,challenge_id:challenge.id,...(named?{mode}:{}),...(fixture?{source:'fixture'}:{}),sealed_identity:btoa(String.fromCharCode(...sealed))});
+      sending=true;
+      attempt=challenge.id;
+      pending=await call('admin_submit_sealed_recovery_test',{version:1,environment,run_id:selected,destination_id:destination,challenge_id:attempt,...(named?{mode}:{}),...(fixture?{source:'fixture'}:{}),sealed_identity:btoa(String.fromCharCode(...sealed))});
       $('result').textContent=(railway?'Railway':'Test')+' request queued for '+selected;
-    } catch { error('The identity could not be sealed or submitted. Refresh and enter the key again.'); }
-    finally { if(bytes)bytes.fill(0);busy=false;void refresh(); }
+    } catch(exception) {
+      if(!handleRateLimit(exception)) {
+        if(sending) error('Staging did not confirm this submission. Check for a new restore status before trying again.');
+        else if(bytes) error('The card could not encrypt the identity.');
+        else error('The card could not check the selected backup.');
+      }
+    } finally {
+      if(bytes) bytes.fill(0);
+      busy=false;
+      updateButtons();
+      if(sending&&!cooling()) void refresh();
+      else deferRefresh();
+    }
   }
   $('form').addEventListener('submit',event=>event.preventDefault());
   $('submit').addEventListener('click',()=>void submitRecovery(railway?'railway':'test'));
@@ -161,16 +232,16 @@ button:disabled,input:disabled,select:disabled{opacity:.65;cursor:default}
     if(message.id!==undefined&&!message.method){
       const item=outstanding.get(message.id);if(!item)return;
       clearTimeout(item.timeout);outstanding.delete(message.id);
-      if(message.error)item.reject(new Error('Request refused'));else item.resolve(message.result);
+      if(message.error)item.reject(new Error(rateLimited(message.error.message)||message.error.code===429?'rate limited':'Request refused'));else item.resolve(message.result);
     } else if(message.method==='ui/notifications/tool-result'){
       try { if(!busy&&message.params?.structuredContent?.environment)apply(message.params.structuredContent); }
       catch { error('Recovery status could not be displayed.'); }
     } else if(message.method==='ui/resource-teardown'&&message.id!==undefined){
-      clearIdentity(); clearInterval(timer);window.parent.postMessage({jsonrpc:'2.0',id:message.id,result:{}},'*');
+      connected=false; clearIdentity(); clearTimeout(timer);window.parent.postMessage({jsonrpc:'2.0',id:message.id,result:{}},'*');
     }
   });
   rpc('ui/initialize',{appInfo:{name:'epic-stocks-admin-recovery',version:'1.0.0'},appCapabilities:{},protocolVersion:'2026-01-26'}).then(()=>{
-    connected=true; $('refresh').disabled=false; notify('ui/notifications/initialized',{}); void refresh(); timer=setInterval(refresh,5000);
+    connected=true; notify('ui/notifications/initialized',{}); void refresh();
   }).catch(()=>error('The recovery card could not connect.'));
 })();
 </script>

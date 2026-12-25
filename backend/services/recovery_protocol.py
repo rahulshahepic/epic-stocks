@@ -18,10 +18,17 @@ ENVIRONMENTS = {"staging", "production"}
 JOB_STATES = {"queued", "checking", "restoring", "verifying", "succeeded", "awaiting_approval", "cutover", "recovered", "rolled_back", "railway_verified", "failed"}
 MODES = ("test", "recover", "railway")
 ERRORS = {"expired", "invalid_request", "destination_changed", "archive_failed",
-          "key_failed", "candidate_failed", "interrupted", "unavailable", "ledger_unverified", "rollback_failed"}
+          "key_failed", "candidate_failed", "interrupted", "unavailable", "ledger_unverified", "rollback_failed",
+          "railway_worker_unavailable", "railway_transfer_failed", "railway_restore_failed"}
 HEX_32 = re.compile(r"^[0-9a-f]{32}$")
 HEX_64 = re.compile(r"^[0-9a-f]{64}$")
 CHALLENGE_TTL = timedelta(minutes=10)
+
+
+class Refusal(Exception):
+    def __init__(self, code):
+        self.code = code
+        super().__init__(code)
 
 
 def _hex(value, pattern):

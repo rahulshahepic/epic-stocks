@@ -7,6 +7,7 @@ declare were spooled just the same, because the parser reads the whole body
 before FastAPI decides which fields it wanted. Chunked requests declare no
 length at all, so a Content-Length check alone is not a fix.
 """
+import asyncio
 import io
 import sys
 import os
@@ -168,3 +169,49 @@ def test_global_ceiling_for_get_counts_chunked_body(client):
 
     result = client.request("GET", "/api/health", content=chunks())
     assert result.status_code == 413
+
+
+
+def test_chunked_body_replay_preserves_the_real_disconnect():
+    async def exercise(method, chunks):
+        incoming = asyncio.Queue()
+        for chunk in chunks:
+            incoming.put_nowait(chunk)
+        receiving_disconnect = asyncio.Event()
+        seen = []
+
+        async def app(scope, receive, send):
+            for chunk in chunks:
+                assert await receive() == chunk
+            # Start the next receive while the client is still connected.
+            pending = asyncio.create_task(receive())
+            await asyncio.sleep(0)
+            assert not pending.done(), "replay fabricated a disconnect"
+            receiving_disconnect.set()
+            seen.append(await pending)
+
+        async def unused_send(message):
+            raise AssertionError("App should not be rejected")
+
+        middleware = BodyLimitMiddleware(app)
+        task = asyncio.create_task(middleware(
+            {"type": "http", "method": method, "path": "/mcp", "headers": []},
+            incoming.get, unused_send,
+        ))
+        try:
+            await asyncio.wait_for(receiving_disconnect.wait(), timeout=1)
+            assert not task.done()
+            incoming.put_nowait({"type": "http.disconnect"})
+            await asyncio.wait_for(task, timeout=1)
+            assert seen == [{"type": "http.disconnect"}]
+        finally:
+            if not task.done():
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+
+    # SSE-style GET has an empty request body; a chunked POST replays its chunks.
+    asyncio.run(exercise("GET", [{"type": "http.request", "body": b"", "more_body": False}]))
+    asyncio.run(exercise("POST", [
+        {"type": "http.request", "body": b"one", "more_body": True},
+        {"type": "http.request", "body": b"two", "more_body": False},
+    ]))

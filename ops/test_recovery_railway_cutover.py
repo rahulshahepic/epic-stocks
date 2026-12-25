@@ -10,7 +10,7 @@ from unittest.mock import Mock, patch
 
 from railway_staging_cutover import (
     BACKUP, BACKUP_SCHEDULE, CANONICAL, CRON, ENVIRONMENT_ID, JOURNAL, LEDGER, PROJECT_ID, REPOSITORY, WEB,
-    RehearsalError, cutover, deploy_service, final_copy, prepare_auxiliaries, require_autodeploy_disabled, require_service,
+    RehearsalError, cutover, deploy_service, deploy_web, final_copy, prepare_auxiliaries, require_autodeploy_disabled, require_service,
     source, stop_prepared_backup, verified_rehearsal, verify_railway_archive, verify_railway_backup, web_settings,
 )
 from recovery_worker import atomic_json
@@ -371,6 +371,29 @@ class RehearsalReuseTests(unittest.TestCase):
 
 
 class StagingCutoverPartsTests(unittest.TestCase):
+    def test_web_deploy_requires_exact_healthcheck_and_one_migration_command(self):
+        for config in (
+            {},
+            {"healthcheckPath": "/wrong", "preDeployCommand": ["python -m railway_staging_migrate"]},
+            {"healthcheckPath": "/api/health", "preDeployCommand": []},
+        ):
+            with self.subTest(config=config), patch("railway_staging_cutover.deploy_service") as deploy:
+                graphql = Mock(return_value={"serviceInstance": config})
+                with self.assertRaisesRegex(RehearsalError, "private readiness and migration"):
+                    deploy_web(graphql, SHA)
+                deploy.assert_not_called()
+                self.assertEqual(graphql.call_args.args[1], {"serviceId": WEB, "environmentId": ENVIRONMENT_ID})
+
+        graphql = Mock(return_value={"serviceInstance": {
+            "healthcheckPath": "/api/health", "preDeployCommand": ["python -m railway_staging_migrate"],
+        }})
+        with patch("railway_staging_cutover.deploy_service") as deploy:
+            deploy_web(graphql, SHA)
+            deploy.assert_called_once()
+            self.assertEqual(deploy.call_args.args[:3], (graphql, WEB, SHA))
+            self.assertTrue(deploy.call_args.args[3]("fixture-deployment"))
+
+
     def test_abort_stops_only_the_dedicated_backup_and_waits_for_it_to_stop(self):
         deployment = "a" * 36
 

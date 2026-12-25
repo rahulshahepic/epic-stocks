@@ -53,6 +53,7 @@ for (const selected of ['both', 'railway']) {
       if (url.startsWith('https://backboard.railway.com/')) {
         const { query, variables } = JSON.parse(options.body);
         if (query.includes('projectToken')) return ok({ data: { projectToken: { projectId, environmentId } } });
+        if (query.includes('cronSchedule')) return ok({ data: { serviceInstance: { cronSchedule: null } } });
         if (query.startsWith('mutation')) {
           assert.equal(variables.commitSha, sha);
           assert.equal(variables.environmentId, environmentId);
@@ -93,8 +94,58 @@ test('transient status and old-instance readiness responses get bounded retries'
     ok({ data: { projectToken: { projectId, environmentId } } }), ok({ object: { sha } }),
     ok({ data: { serviceInstanceDeployV2: id } }), { ok: false },
     ok(pending), { ok: false }, ok(pending), ok({ status: 'ok', commit: sha }),
+    ok({ data: { serviceInstance: { cronSchedule: null } } }),
   ];
   const result = await deploy({ ...env, STAGING_DEPLOY_TARGET: 'both' }, async () => responses.shift(), sleep);
   assert.equal(result, id);
   assert.equal(responses.length, 0);
+});
+
+async function deployWithBackupConfiguration(backupService) {
+  const cron = '03f57be4-e895-4d6d-bb8e-c62863638e75';
+  const ledger = '0520571c-41ed-4340-ac3c-10e9b328b111';
+  const backup = '856b8676-f81a-4ea6-b665-2e2bb48ab4e4';
+  const deployed = [];
+  const result = deploy({ ...env, STAGING_DEPLOY_TARGET: 'both' }, async (url, options) => {
+    if (url.startsWith('https://api.github.com/')) return ok({ object: { sha } });
+    if (!url.startsWith('https://backboard.railway.com/')) return ok({ status: 'ok', commit: sha });
+    const { query, variables } = JSON.parse(options.body);
+    if (query.includes('projectToken')) return ok({ data: { projectToken: { projectId, environmentId } } });
+    assert.equal(variables.environmentId, environmentId);
+    if (query.includes('cronSchedule')) {
+      const service = {
+        [cron]: ['staging-scheduled-jobs', '*/15 * * * *'],
+        [ledger]: ['staging-deletion-ledger', null],
+        [backup]: backupService,
+      }[variables.id];
+      assert.ok(service);
+      return ok({ data: {
+        service: { id: variables.id, name: service[0] },
+        serviceInstance: { cronSchedule: service[1],
+          source: { repo: env.GITHUB_REPOSITORY } },
+      } });
+    }
+    if (query.startsWith('mutation')) {
+      assert.equal(variables.commitSha, sha);
+      deployed.push(variables.serviceId);
+      return ok({ data: { serviceInstanceDeployV2: id } });
+    }
+    return ok({ data: { serviceInstance: { latestDeployment: { id, status: 'SUCCESS' } } } });
+  }, sleep);
+  return { result, deployed, auxiliaries: [ledger, backup, cron] };
+}
+
+test('normal staging CI deploys the exact commit to active auxiliary services', async () => {
+  const web = '636871ae-f36d-48b4-8475-fcc1f498a227';
+  const { result, deployed, auxiliaries } = await deployWithBackupConfiguration(['staging-r2-backups', '20 2 * * *']);
+  assert.equal(await result, id);
+  assert.deepEqual(deployed, [web, ...auxiliaries]);
+});
+
+test('normal staging CI stops before any auxiliary deploy for an unexpected backup name or schedule', async () => {
+  for (const service of [['wrong-service', '20 2 * * *'], ['staging-r2-backups', '*/10 * * * *']]) {
+    const { result, deployed, auxiliaries } = await deployWithBackupConfiguration(service);
+    await assert.rejects(result, /backup|auxiliary|schedule|service/i);
+    assert.ok(auxiliaries.every((auxiliary) => !deployed.includes(auxiliary)));
+  }
 });

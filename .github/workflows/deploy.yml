@@ -5,6 +5,11 @@ on:
     branches: [main, staging]
   workflow_dispatch:
     inputs:
+      railway_cutover_phase:
+        description: Staging database move phase
+        type: choice
+        default: none
+        options: [none, prepare, activate, repair, abort]
       railway_candidate:
         description: Verify the Railway candidate without changing shared staging
         type: boolean
@@ -54,11 +59,12 @@ jobs:
       contents: read
     # The called Test workflow's PR-only evidence job declares actions: read.
     needs: staging-evidence
-    if: ${{ !cancelled() && needs.staging-evidence.outputs.reuse != 'true' }}
+    if: ${{ !cancelled() && needs.staging-evidence.outputs.reuse != 'true' && (!inputs.railway_cutover_phase || inputs.railway_cutover_phase == 'none') }}
     # The same-repository workflow and its checkouts use this run's commit.
     uses: ./.github/workflows/test.yml
 
   caddy-validate:
+    if: ${{ !inputs.railway_cutover_phase || inputs.railway_cutover_phase == 'none' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
@@ -116,8 +122,10 @@ jobs:
         env:
           APPROVED_LEGACY_COUNT: ${{ inputs.production_legacy_count }}
           APPROVED_LEGACY_BYTES: ${{ inputs.production_legacy_bytes }}
+          RAILWAY_STAGING_DEPLOY_TOKEN: ${{ github.ref == 'refs/heads/staging' && (secrets.RAILWAY_STAGING_DEPLOY_TOKEN || secrets.RAILWAY_STAGING_TRANSFER_TOKEN) || '' }}
+          RAILWAY_REHEARSAL_WORKER_ID: ${{ github.ref == 'refs/heads/staging' && vars.RAILWAY_REHEARSAL_WORKER_ID || '' }}
         with:
-          envs: APPROVED_LEGACY_COUNT,APPROVED_LEGACY_BYTES
+          envs: APPROVED_LEGACY_COUNT,APPROVED_LEGACY_BYTES,RAILWAY_STAGING_DEPLOY_TOKEN,RAILWAY_REHEARSAL_WORKER_ID
           host: ${{ vars.VPS_HOST }}
           username: ${{ secrets.VPS_USER }}
           key: ${{ secrets.VPS_SSH_KEY }}
@@ -144,6 +152,14 @@ jobs:
             if ! flock -w 300 9; then
               echo "::error::Could not acquire the deploy lock for this checkout within five minutes."
               exit 1
+            fi
+            railway_standby=false
+            if [ '${{ github.ref }}' = refs/heads/staging ] && { [ -e /var/lib/epic-stocks-recovery/railway-source-hold ] || [ -e /var/lib/epic-stocks-recovery/railway-cutover.json ]; }; then
+              if ! python3 -c 'import json; assert json.load(open("/var/lib/epic-stocks-recovery/railway-cutover.json"))["phase"] == "live"'; then
+                echo "::error::The staging database move is in progress. Finish or abort it before deploying another build."
+                exit 1
+              fi
+              railway_standby=true
             fi
 
             if [ -e /var/lib/epic-stocks-recovery/cutover ]; then
@@ -335,8 +351,10 @@ jobs:
             cp ops/systemd/epic-stocks-jobs.timer \
               /etc/systemd/system/epic-stocks-jobs.timer
             systemctl daemon-reload
-            systemctl enable epic-stocks-jobs.timer
-            systemctl restart epic-stocks-jobs.timer
+            if [ "$railway_standby" = false ]; then
+              systemctl enable epic-stocks-jobs.timer
+              systemctl restart epic-stocks-jobs.timer
+            fi
 
             # Diagnostics failure must not prevent the app from deploying.
             # Read the same resolved APP_ENV written above, including its override.
@@ -346,7 +364,8 @@ jobs:
 
             # Off-site backup failure must not prevent the app from deploying either;
             # the collector reports a missing, failed or overdue backup to diagnostics.
-            if ! BACKUP_R2_ACCOUNT_ID='${{ vars.BACKUP_R2_ACCOUNT_ID }}' \
+            if ! RAILWAY_STAGING_VPS_STANDBY="$railway_standby" \
+                 BACKUP_R2_ACCOUNT_ID='${{ vars.BACKUP_R2_ACCOUNT_ID }}' \
                  BACKUP_BUCKET='${{ vars.BACKUP_BUCKET }}' \
                  BACKUP_ACCESS_KEY_ID='${{ secrets.BACKUP_ACCESS_KEY_ID }}' \
                  BACKUP_SECRET_ACCESS_KEY='${{ secrets.BACKUP_SECRET_ACCESS_KEY }}' \
@@ -359,6 +378,9 @@ jobs:
                  RECOVERY_LEDGER_SECRET_ACCESS_KEY='${{ secrets.RECOVERY_LEDGER_SECRET_ACCESS_KEY }}' \
                  bash ops/install_backup.sh "$(sed -n 's/^APP_ENV=//p' .env)" "${{ vars.DEPLOY_PATH }}"; then
               echo "::warning::Off-site backup setup failed; deployment will continue. Check backup state in Admin diagnostics."
+            fi
+            if [ "$railway_standby" = true ]; then
+              systemctl stop epic-stocks-backup.timer epic-stocks-backup.path epic-stocks-backup.service
             fi
             # A previous backup executable would include consented report material.
             # Require the data-exclusion code before migrations or traffic switch.
@@ -418,9 +440,11 @@ jobs:
               alpine cp /src/app.caddy /conf/epic-stocks.caddy
             docker exec caddy caddy reload --config /etc/caddy/Caddyfile
 
-            # Restore full site
-            docker run --rm -v caddy_appdata:/appdata alpine \
-              rm -f /appdata/epic-stocks/full_maintenance
+            if [ "$railway_standby" = false ]; then
+              # Restore full site only while the VPS owns staging traffic.
+              docker run --rm -v caddy_appdata:/appdata alpine \
+                rm -f /appdata/epic-stocks/full_maintenance
+            fi
 
             # Verify the running Redis configuration and ephemeral mount, then
             # remove captured cache-only volumes and record bounded host metrics.
@@ -429,7 +453,7 @@ jobs:
 
             # Exercise the actual public staging OAuth and financial services with
             # temporary fictional identities. Never creates production reviewers.
-            if [ "${{ github.ref_name }}" = "staging" ]; then
+            if [ "${{ github.ref_name }}" = "staging" ] && [ "$railway_standby" = false ]; then
               docker compose exec -T app python -m directory_reviewer_smoke
             fi
 
@@ -442,6 +466,53 @@ jobs:
           RAILWAY_STAGING_DEPLOY_TOKEN: ${{ secrets.RAILWAY_STAGING_DEPLOY_TOKEN || secrets.RAILWAY_STAGING_TRANSFER_TOKEN }}
           GH_TOKEN: ${{ github.token }}
         run: node scripts/deploy_railway_staging.mjs deploy
+
+  railway-staging-cutover:
+    if: >-
+      github.repository == 'rahulshahepic/epic-stocks' && github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/staging' && github.actor == 'rahulshahepic' && github.triggering_actor == 'rahulshahepic' &&
+      contains(fromJSON('["prepare","activate","repair","abort"]'), inputs.railway_cutover_phase) &&
+      !inputs.railway_candidate && !inputs.remove_staging_redis_legacy && !inputs.remove_production_redis_legacy
+    concurrency:
+      group: epic-deploy-staging
+      queue: max
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: staging
+    steps:
+      - name: Verify the requested commit is still trusted staging
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/rahulshahepic/epic-stocks/git/ref/heads/staging --jq .object.sha)" = "$GITHUB_SHA"
+      - name: Run the staged migration through the existing deploy connection
+        uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1.2.5
+        env:
+          CUTOVER_COMMIT: ${{ github.sha }}
+          CUTOVER_PHASE: ${{ inputs.railway_cutover_phase }}
+          CUTOVER_DEPLOY_PATH: ${{ vars.DEPLOY_PATH }}
+        with:
+          envs: CUTOVER_COMMIT,CUTOVER_PHASE,CUTOVER_DEPLOY_PATH
+          host: ${{ vars.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          command_timeout: 40m
+          script: |
+            set -euo pipefail
+            cd "$CUTOVER_DEPLOY_PATH"
+            deploy_git_dir=$(git rev-parse --absolute-git-dir)
+            exec 9>>"$deploy_git_dir/epic-stocks-deploy.lock"
+            flock -w 60 9
+            git fetch --no-tags origin refs/heads/staging
+            test "$(git rev-parse FETCH_HEAD)" = "$CUTOVER_COMMIT"
+            cutover_code=$(mktemp -d)
+            trap 'rm -rf -- "$cutover_code"' EXIT
+            git archive "$CUTOVER_COMMIT" ops backend/services | tar -x -C "$cutover_code"
+            systemd-run --quiet --wait --pipe --collect \
+              --property=EnvironmentFile=/etc/epic-stocks/backup.env \
+              --setenv="PYTHONPATH=$cutover_code/backend" \
+              /usr/bin/python3 "$cutover_code/ops/railway_staging_cutover.py" "$CUTOVER_PHASE" "$CUTOVER_COMMIT"
 
   record-deployment:
     needs: deploy

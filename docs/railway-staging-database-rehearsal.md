@@ -57,19 +57,92 @@ the staging backup manifest. It checks the complete fingerprint, including
 OAuth rows, and stops if the copy differs. The existing owner-dispatched SSH
 rehearsal continues to compare its raw source fingerprint.
 
-The masked recovery workflow still needs a sender that independently
-authenticates the manifest against the deletion ledger, checks the backup
-and original keys, and sends a one-time encrypted copy to the dedicated
-worker. The worker accepts the manifest privately as
-`REHEARSAL_BACKUP_MANIFEST`, with `REHEARSAL_SOURCE_DIGEST` unset. Do not set
-either from user input, put a backup identity into Railway settings, or
-dispatch the existing SSH workflow as a substitute for the masked handoff.
-The sender must check the returned deployment and the exact scratch database
-name in the `Staging R2 backup rehearsal matched` message, then clear the
-worker's one-time settings and expire the transfer object.
-The final move also requires a write and scheduler freeze and a new anchored
-backup, verification of the still-current source and the deletion ledger,
-preservation of the original keys without displaying them, and reads **and
-refreshes through the same existing User and Admin MCP connections** on the
-unchanged canonical staging URL. Do not accept a new registration as proof of
-continuity. Do not use the existing disaster-recovery cutover for this move.
+## Staging migration from the masked card
+
+Before cutover, the existing staging Admin MCP opens the dedicated card with
+`admin_show_recovery({})` when the staging worker, challenge, and VPS backup
+inventory are available. `railway: true` explicitly opens the migration card,
+and `railway: false` opens the standard recovery card. The migration card
+preselects the newest retained VPS backup. The only action for the owner is to
+paste the offline decryption identity into the masked field and submit it.
+The card refreshes with `admin_recovery_status({})`, which takes no arguments.
+
+![Masked Railway staging recovery card on a phone](../screenshots/railway-staging-recovery-card.png)
+
+The staging recovery host checks the exact backup, the independent deletion
+records, and the matching source keys. It creates a separate one-use transfer
+identity, restores into an isolated Railway database, verifies the database and
+OAuth fingerprints, and clears the temporary transfer. The original
+decryption identity stays in the recovery process. The card displays
+**Railway backup restore verified** when the exact worker confirms parity.
+
+The release operator handles the remaining steps using the existing connected
+GitHub, Railway, Cloudflare, and staging MCP accounts. All Deploy phases below
+run on `staging` through the existing staging approval and deployment
+credentials. The production environment is outside the migration.
+
+1. Verify the staging deploy, the masked restore result, and the dedicated
+   Railway PostgreSQL volume. Save the existing staging DNS
+   record and verify the Railway custom domain configuration before freezing
+   writes.
+2. Dispatch **Deploy** with `railway_cutover_phase=prepare`. The job holds the
+   Hetzner writer and scheduled jobs, uploads a fresh anchored R2 backup, and
+   verifies the final isolated Railway restore against the frozen source,
+   including every recorded OAuth table. It stages the original signing and
+   encryption keys and the existing Google settings directly in the private
+   Railway web configuration. Railway answers readiness while its public API
+   and scheduler are paused.
+   The existing staging-only Railway project token is installed in the root-only
+   backup environment on Hetzner. The masked path uses the installed Python R2
+   client and gives Railway only an encrypted object and a short-lived GET URL.
+   The web retains its Railway proxy trust settings because its proxy topology
+   differs from Hetzner's. The move transfers the original unsubscribe key, mode
+   and ChatGPT UI origin along with the login configuration.
+3. Prepare requires the dedicated Railway backup worker to publish an encrypted
+   R2 archive from the verified final database and record its manifest in the
+   independent ledger. Prepare verifies that exact receipt, archive and anchor
+   before the release operator switches the staging hostname. Where the existing Railway plan supports volume backups, take one
+   as a second recovery copy. Before activation, restoring the original DNS
+   record and running `railway_cutover_phase=abort` returns the source to service.
+4. Dispatch **Deploy** with `railway_cutover_phase=activate`. It verifies
+   canonical readiness, opens Railway, and starts the scheduler there. Verify
+   existing account data, Google sign-in, and both an authenticated read and a
+   token refresh through each existing User and Admin MCP connection. Record
+   the new source of writes before the next dual deploy.
+   The dedicated Railway cron service runs `python -m scheduled_jobs` every
+   15 minutes. The web's readiness check also verifies access to the private
+   deletion-ledger service at the same epoch. Only the private ledger service
+   holds the independent R2 credentials for recording deletions.
+   The separate R2 backup service runs nightly at 02:20 UTC. It uses the same
+   public backup recipient, retention and locked manifest ledger. Confirm the
+   first scheduled receipt and retain the original encrypted source archives.
+   Railway archives and their retention are under `staging/railway/`. List or
+   fetch them using `ops/backup_database.py list --environment staging --source railway`
+   or `ops/backup_database.py fetch --environment staging --source railway --run <run> --dest <new-directory>`
+   with the authorized R2 credentials. Verify the independent ledger anchor
+   before restoring a Railway archive on an isolated PostgreSQL 18 server.
+   A scratch CI drill validates the encrypted download, recovered app key and
+   an OAuth fixture row on PostgreSQL 18. The VPS card only offers VPS archives
+   and uses PostgreSQL 16. The canonical Railway Admin MCP does not yet expose a
+   masked restore path for Railway-origin archives. The Hetzner standby retains
+   the pre-move database.
+5. Keep the Hetzner database and application as a standby. After activation
+   starts, any recovery must preserve Railway writes and refreshed grants.
+   The deploy guard leaves the Hetzner site's public route and scheduled
+   writers paused during subsequent dual deploys.
+
+The staging merge tip can advance while the public hostname is switching. Each
+protected phase runs the cutover code from the exact current trusted `staging`
+commit without changing the held Hetzner checkout. Activation and abort read
+the prepared commit from the source journal. This lets the operator land a
+fix to the cutover script itself through the normal staging review and CI
+gates, then rerun the appropriate protected phase from the current workflow.
+If activation cannot start that build with writes enabled, land a fix through
+the usual staging review and CI gates. Run Deploy on the current staging head
+with `railway_cutover_phase=repair`. Repair retains the journal's Railway
+database and held Hetzner source, deploys the corrected build, and requires
+canonical readiness before restoring the Railway schedules. A preactivation
+abort that cannot confirm the backup service stopped reopens Hetzner with its
+backup timers paused. Rerun abort to return backup ownership once Railway is
+reachable. A successful abort disables the Railway backup schedule, stops any
+unfinished backup, and queues a fresh VPS backup to refresh the host catalogue.

@@ -237,6 +237,35 @@ def test_last_success_ledger_anchor_is_reported_only_after_verified_anchor(host,
     assert observed["last_success_ledger_anchored"] is False
 
 
+@pytest.mark.parametrize(("environment", "frozen_epoch", "anchored", "probe"), [
+    ("staging", "b" * 32, True, False),
+    ("staging", "c" * 32, False, False),
+    ("production", "b" * 32, False, True),
+])
+def test_frozen_epoch_only_anchors_exact_staging_source(host, monkeypatch, environment, frozen_epoch, anchored, probe):
+    from types import SimpleNamespace
+
+    deploy, env, status_path = host
+    env.update(BACKUP_R2_ACCOUNT_ID="a" * 32, RECOVERY_LEDGER_EPOCH="b" * 32)
+    anchors, docker = [], []
+    ledger = SimpleNamespace(anchor=lambda *values: anchors.append(values))
+    monkeypatch.setitem(sys.modules, "recovery_ledger", SimpleNamespace(
+        Ledger=SimpleNamespace(configured=lambda kind, config: ledger)))
+    actual_run = backup.subprocess.run
+
+    def command(args, *pos, **kwargs):
+        if args[0] == "docker":
+            docker.append(args)
+            return SimpleNamespace(returncode=1, stdout=b"")
+        return actual_run(args, *pos, **kwargs)
+
+    monkeypatch.setattr(backup.subprocess, "run", command)
+    backup.run(environment, deploy, status_path, env=env, now=NOW, cmd=dump_cmd(), frozen_staging_epoch=frozen_epoch)
+    assert bool(anchors) is anchored
+    assert bool(docker) is probe
+    assert json.loads(status_path.read_text())["last_success_ledger_anchored"] is anchored
+
+
 @pytest.mark.parametrize("kind", ["missing", "blank", "symlink"])
 def test_incomplete_kek_never_publishes_manifest(host, kind, tmp_path):
     deploy, env, status_path = host
@@ -776,8 +805,9 @@ def test_backup_failure_does_not_abort_deploy(fake_host, failed_command):
     (checkout / ".env").write_text("APP_ENV=staging\n")
     env["FAIL_COMMAND"] = failed_command
     env["RECOVERY_LEDGER_EPOCH"] = ""
+    env["railway_standby"] = "false"
     workflow = (REPO / ".github/workflows/deploy.yml").read_text()
-    start = workflow.index("            if ! BACKUP_R2_ACCOUNT_ID=")
+    start = workflow.index("            if ! RAILWAY_STAGING_VPS_STANDBY=")
     end = workflow.index("            fi\n", start) + len("            fi\n")
     guard = textwrap.dedent(workflow[start:end])
     guard = guard.replace("${{ vars.DEPLOY_PATH }}", str(checkout))
@@ -950,6 +980,55 @@ def test_complete_runs_are_exact_and_require_all_three_objects(s3):
             FakeS3.objects[f"{environment}/{stamp}/{name}"] = b"fictional"
     assert backup.complete_runs(store, "staging") == [good]
     assert backup.complete_runs(store, "production") == ["20261109T032000Z"]
+
+
+def test_railway_backups_cannot_enter_the_vps_catalogue_or_be_pruned_by_it(s3, tmp_path):
+    store = backup.Store(s3, "bkt", "AKID", "SECRET")
+    railway_runs = []
+    for i in range(8):
+        date = NOW - timedelta(days=i * 6)
+        stamp = date.strftime(backup.STAMP_FORMAT)
+        railway_runs.append(stamp)
+        for source in ("staging", "staging/railway"):
+            dump, keys = b"fictional encrypted dump", b"fictional encrypted keys"
+            manifest = {"format": 1, "environment": "staging", "created_at_utc": date.isoformat(),
+                        "database_encrypted_sha256": backup.hashlib.sha256(dump).hexdigest(),
+                        "secrets_encrypted_sha256": backup.hashlib.sha256(keys).hexdigest()}
+            if source == "staging/railway":
+                manifest.update(source="railway", postgres_major=18)
+            for name, value in (("database.dump.age", dump), ("secrets.tar.age", keys),
+                                ("manifest.json", json.dumps(manifest).encode())):
+                FakeS3.objects[f"{source}/{stamp}/{name}"] = value
+
+    # A Railway-only snapshot never appears in the VPS defaults, even when newer.
+    stamp = railway_runs[0]
+    del FakeS3.objects[f"staging/{stamp}/manifest.json"]
+    assert backup.complete_runs(store, "staging") == railway_runs[1:]
+    assert backup.complete_runs(store, "staging", source="railway") == railway_runs
+    with pytest.raises(backup.BackupError):
+        backup.fetch(store, "staging", stamp, tmp_path / "vps")
+    backup.fetch(store, "staging", stamp, tmp_path / "railway", source="railway")
+    assert json.loads((tmp_path / "railway/manifest.json").read_bytes())["postgres_major"] == 18
+    with pytest.raises(backup.BackupError, match="Invalid backup environment or source"):
+        backup.complete_runs(store, "production", source="railway")
+
+    backup.prune(store, "staging", NOW, 30)
+    assert backup.complete_runs(store, "staging", source="railway") == railway_runs
+    vps = backup.complete_runs(store, "staging")
+    backup.prune(store, "staging", NOW, 30, source="railway")
+    assert backup.complete_runs(store, "staging", source="railway") == railway_runs[:7]
+    assert backup.complete_runs(store, "staging") == vps
+
+
+def test_railway_fetch_rejects_inconsistent_manifest_source_and_major(s3, tmp_path):
+    store = backup.Store(s3, "bkt", "AKID", "SECRET")
+    stamp = NOW.strftime(backup.STAMP_FORMAT)
+    manifest = {"format": 1, "environment": "staging", "created_at_utc": NOW.isoformat()}
+    path = f"staging/railway/{stamp}/manifest.json"
+    for additional in ({}, {"source": "vps", "postgres_major": 18}, {"source": "railway", "postgres_major": 16}):
+        FakeS3.objects[path] = json.dumps({**manifest, **additional}).encode()
+        with pytest.raises(backup.BackupError, match="selected environment, run or format"):
+            backup.fetch(store, "staging", stamp, tmp_path / "out", source="railway")
 
 
 def test_inventory_reports_newest_exact_runs_after_upload(host):

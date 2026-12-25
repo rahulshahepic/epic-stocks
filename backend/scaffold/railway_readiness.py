@@ -2,6 +2,8 @@
 
 import re
 
+from starlette.responses import JSONResponse
+
 
 def ready(commit, environ, check_postgres):
     if (
@@ -11,3 +13,14 @@ def ready(commit, environ, check_postgres):
     ):
         return False
     return check_postgres()
+
+
+def pause_http(app):
+    """Restrict a prepared but inactive staging deployment to its health probe."""
+    async def paused(scope, receive, send):
+        if scope["type"] == "http" and scope["path"] != "/api/health":
+            await JSONResponse({"detail": "Staging database move in progress"}, status_code=503)(scope, receive, send)
+            return
+        await app(scope, receive, send)
+
+    return paused

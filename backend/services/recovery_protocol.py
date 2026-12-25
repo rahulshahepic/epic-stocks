@@ -15,7 +15,8 @@ REQUEST = "recovery-request.json"
 STATUS = "recovery.json"
 VERSION = 1
 ENVIRONMENTS = {"staging", "production"}
-JOB_STATES = {"queued", "checking", "restoring", "verifying", "succeeded", "awaiting_approval", "cutover", "recovered", "rolled_back", "failed"}
+JOB_STATES = {"queued", "checking", "restoring", "verifying", "succeeded", "awaiting_approval", "cutover", "recovered", "rolled_back", "railway_verified", "failed"}
+MODES = ("test", "recover", "railway")
 ERRORS = {"expired", "invalid_request", "destination_changed", "archive_failed",
           "key_failed", "candidate_failed", "interrupted", "unavailable", "ledger_unverified", "rollback_failed"}
 HEX_32 = re.compile(r"^[0-9a-f]{32}$")
@@ -47,7 +48,8 @@ def validate_request(value, environment):
     if (not isinstance(value, dict)
             or set(value) - {"mode", "source"} != {"version", "environment", "run_id", "destination_id",
                               "challenge_id", "sealed_identity"}
-            or value.get("mode", "test") not in ("test", "recover")
+            or value.get("mode", "test") not in MODES
+            or (value.get("mode") == "railway" and environment != "staging")
             or ("source" in value and (value["source"] != "fixture"
                 or environment != "staging" or value.get("mode", "test") != "test"))
             or type(value["version"]) is not int or value["version"] != VERSION
@@ -84,7 +86,7 @@ def safe_job(value):
             or (state == "failed") != (error is not None)):
         return None
     return {"id": value["id"], "run_id": value["run_id"],
-            "mode": "recover" if value.get("mode") == "recover" else "test",
+            "mode": value["mode"] if value.get("mode") in MODES else "test",
             **({"source": "fixture"} if value.get("source") == "fixture" else {}),
             "destination_id": value["destination_id"], "state": state,
             "updated_at": updated.isoformat(), "error": error}
@@ -100,5 +102,11 @@ def safe_status(value, environment, now):
     inventory = safe_inventory(value.get("fixture_inventory")) if environment == "staging" else None
     if inventory and now - timestamp(inventory["observed_at_utc"]) > timedelta(minutes=6):
         inventory = None
-    return {"environment": environment, "fixture_inventory": inventory, "recover_available": value.get("recover_available") is True, "challenge": safe_challenge(value.get("challenge"), now),
-            "job": safe_job(value.get("job")), "collected_at": checked.isoformat()}
+    job = safe_job(value.get("job"))
+    if environment != "staging" and job and job["mode"] == "railway":
+        job = None
+    return {"environment": environment, "fixture_inventory": inventory,
+            "recover_available": value.get("recover_available") is True,
+            "railway_available": environment == "staging" and value.get("railway_available") is True,
+            "challenge": safe_challenge(value.get("challenge"), now),
+            "job": job, "collected_at": checked.isoformat()}

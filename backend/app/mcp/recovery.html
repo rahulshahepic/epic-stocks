@@ -22,9 +22,9 @@ button:disabled,input:disabled,select:disabled{opacity:.65;cursor:default}
 </style>
 </head>
 <body><main>
-<h1>Backup recovery</h1>
+<h1 id="title">Backup recovery</h1>
 <p id="environment" role="status">Connecting to the recovery worker…</p>
-<p>Test an exact backup in an isolated database or prepare it for recovery.</p>
+<p id="intro">Test an exact backup in an isolated database or prepare it for recovery.</p>
 <div id="result" role="status" aria-live="polite" hidden></div>
 <p id="error" role="alert" hidden></p>
 <button id="refresh" type="button" disabled>Refresh</button>
@@ -37,14 +37,15 @@ button:disabled,input:disabled,select:disabled{opacity:.65;cursor:default}
 <button type="button" id="submit" disabled>Test restore</button>
 <button type="button" id="prepare" value="recover" hidden disabled>Prepare recovery</button>
 </form>
-<p>A verified recovery candidate requires separate owner approval in GitHub Actions. A successful cutover retains the replaced database until a separate cleanup approval.</p>
+<p id="recovery-note">A verified recovery candidate requires separate owner approval in GitHub Actions. A successful cutover retains the replaced database until a separate cleanup approval.</p>
 </main>
 <script>
 (() => {
   const $ = id => document.getElementById(id);
   const outstanding = new Map();
-  let current = null, pending = null, connected = false, busy = false, timer;
-  const labels = {queued:'Queued',checking:'Checking the encrypted backup',restoring:'Restoring isolated database',verifying:'Opening recovered application keys and data',succeeded:'Isolated restore verified',awaiting_approval:'Candidate verified and awaiting owner approval',cutover:'Applying approved recovery',recovered:'Recovery complete',rolled_back:'Previous database restored and verified',failed:'Recovery request failed'};
+  let current = null, pending = null, connected = false, busy = false, railway = false, timer;
+  const labels = {queued:'Queued',checking:'Checking the encrypted backup',restoring:'Restoring isolated database',verifying:'Opening recovered application keys and data',succeeded:'Isolated restore verified',railway_verified:'Railway backup restore verified',awaiting_approval:'Candidate verified and awaiting owner approval',cutover:'Applying approved recovery',recovered:'Recovery complete',rolled_back:'Previous database restored and verified',failed:'Recovery request failed'};
+  const finished = ['succeeded','failed','recovered','rolled_back','railway_verified'];
   const explanations = {expired:'The one-time submission expired.',key_failed:'The identity could not open the recovered key archive.',archive_failed:'The selected backup is missing or corrupt.',destination_changed:'The destination changed.',candidate_failed:'The isolated candidate could not be verified.',interrupted:'The worker was interrupted.',unavailable:'The worker or scratch space is unavailable.',ledger_unverified:'Independent recovery records could not be verified.',rollback_failed:'Rollback requires resuming this candidate in GitHub Actions.'};
   function rpc(method, params) {
     const id = crypto.randomUUID();
@@ -65,8 +66,9 @@ button:disabled,input:disabled,select:disabled{opacity:.65;cursor:default}
   }
   function ready() {
     const job = current?.worker?.job;
-    const active = job&&!['succeeded','failed','recovered','rolled_back'].includes(job.state);
+    const active = job&&!finished.includes(job.state);
     return !busy&&!pending&&!active&&current?.controls_available&&selection().inventory?.runs.includes(selection().run)
+      &&(!railway||current?.worker?.railway_available)
       &&current?.worker?.challenge&&Date.parse(current.worker.challenge.expires_at)>Date.now();
   }
   function apply(value) {
@@ -75,12 +77,18 @@ button:disabled,input:disabled,select:disabled{opacity:.65;cursor:default}
     if(current?.environment!==value.environment||current?.inventory?.destination_id!==value.inventory?.destination_id
         ||current?.fixture_inventory?.destination_id!==value.fixture_inventory?.destination_id
         ||current?.worker?.challenge?.id!==value.worker?.challenge?.id)clearIdentity();
+    if(value.railway_card===true&&value.environment==='staging') railway=true;
     current=value;
     const job=value.worker?.job;
     if(pending&&job?.id===pending.job_id) pending=null;
     $('environment').textContent='Environment: '+value.environment;
     const runs = (value.inventory?.runs??[]).map(run=>[run,run]);
-    if(value.environment==='staging'){
+    if(railway){
+      $('title').textContent='Railway staging database';
+      $('intro').textContent='Verify the staging backup on Railway so the existing account and MCP connections can move.';
+      $('submit').textContent='Verify backup on Railway';
+      $('recovery-note').hidden=true;
+    } else if(value.environment==='staging'){
       for(const run of value.fixture_inventory?.runs??[]) runs.push(['fixture:'+run,'Fictional test backup · '+run]);
     }
     $('run').replaceChildren(...runs.map(([id,label])=>{
@@ -90,7 +98,7 @@ button:disabled,input:disabled,select:disabled{opacity:.65;cursor:default}
     else if(before)clearIdentity();
     $('form').hidden=!runs.length||!value.worker||['awaiting_approval','cutover'].includes(job?.state);
     $('result').hidden=false;
-    $('result').textContent=pending?'Test request queued for '+pending.run_id:job?(labels[job.state]||'Unknown worker state')+' · '+job.run_id+(job.source==='fixture'?' · Fictional test backup':'')+(job.error?' · '+(explanations[job.error]||'The worker refused the request'):''):value.worker?'No test result recorded.':'Recovery worker is unavailable.';
+    $('result').textContent=railway&&!value.worker?.railway_available?'The Railway staging restore is unavailable.':pending?(railway?'Railway':'Test')+' request queued for '+pending.run_id:job?(labels[job.state]||'Unknown worker state')+' · '+job.run_id+(job.source==='fixture'?' · Fictional test backup':'')+(job.error?' · '+(explanations[job.error]||'The worker refused the request'):''):value.worker?'No test result recorded.':'Recovery worker is unavailable.';
     if(job&&(job.state==='awaiting_approval'||job.error==='rollback_failed')){
       const detail=document.createElement('p');
       detail.textContent='Run Recover backup in GitHub Actions on '+(value.environment==='production'?'main':'staging')
@@ -99,7 +107,7 @@ button:disabled,input:disabled,select:disabled{opacity:.65;cursor:default}
     }
     updateButtons();
     $('submit').disabled=!ready(); $('identity').disabled=!ready();
-    $('run').disabled=!!pending||busy||!!(job&&!['succeeded','failed','recovered','rolled_back'].includes(job.state));
+    $('run').disabled=!!pending||busy||!!(job&&!finished.includes(job.state));
   }
   async function call(name, args) {
     const result=await rpc('tools/call',{name,arguments:args});
@@ -113,15 +121,16 @@ button:disabled,input:disabled,select:disabled{opacity:.65;cursor:default}
   }
   $('refresh').addEventListener('click',()=>{error('');void refresh();});
   function updateButtons(){
-    $('prepare').hidden=selection().fixture||!current?.worker?.recover_available;
+    $('prepare').hidden=railway||selection().fixture||!current?.worker?.recover_available;
     $('prepare').disabled=$('prepare').hidden||!ready();
     $('submit').disabled=!ready();
   }
   $('run').addEventListener('change',()=>{clearIdentity();updateButtons();});
-  async function submitRecovery(recover){
+  async function submitRecovery(mode){
     if(!ready())return;
     const {fixture,run:selected,inventory}=selection();
-    if(recover&&(fixture||!current.worker.recover_available))return;
+    const named=mode!=='test';
+    if((named&&fixture)||(mode==='recover'&&!current.worker.recover_available))return;
     const identity=$('identity').value.trim(); clearIdentity();
     const snapshot=current;
     busy=true; $('submit').disabled=true; $('prepare').disabled=true; $('identity').disabled=true; error('');
@@ -131,20 +140,20 @@ button:disabled,input:disabled,select:disabled{opacity:.65;cursor:default}
       const challenge=snapshot.worker.challenge, destination=inventory.destination_id;
       const encoder=new TextEncoder(); bytes=encoder.encode(identity);
       const publicKey=await crypto.subtle.importKey('spki',Uint8Array.from(atob(challenge.public_key),c=>c.charCodeAt(0)),{name:'RSA-OAEP',hash:'SHA-256'},false,['encrypt']);
-      const label=encoder.encode([snapshot.environment,selected,destination,challenge.id,...(recover?['recover']:[]),...(fixture?['fixture']:[])].join('|'));
+      const label=encoder.encode([snapshot.environment,selected,destination,challenge.id,...(named?[mode]:[]),...(fixture?['fixture']:[])].join('|'));
       const sealed=new Uint8Array(await crypto.subtle.encrypt({name:'RSA-OAEP',label},publicKey,bytes));
       // The host bridge receives only ciphertext, the exact run binding,
       // and a one-time public challenge. No raw identity or decrypted data.
-      pending=await call('admin_submit_sealed_recovery_test',{version:1,environment:snapshot.environment,run_id:selected,destination_id:destination,challenge_id:challenge.id,...(recover?{mode:'recover'}:{}),...(fixture?{source:'fixture'}:{}),sealed_identity:btoa(String.fromCharCode(...sealed))});
-      $('result').textContent='Test request queued for '+selected;
+      pending=await call('admin_submit_sealed_recovery_test',{version:1,environment:snapshot.environment,run_id:selected,destination_id:destination,challenge_id:challenge.id,...(named?{mode}:{}),...(fixture?{source:'fixture'}:{}),sealed_identity:btoa(String.fromCharCode(...sealed))});
+      $('result').textContent=(railway?'Railway':'Test')+' request queued for '+selected;
     } catch { error('The identity could not be sealed or submitted. Refresh and enter the key again.'); }
     finally { if(bytes)bytes.fill(0);busy=false;void refresh(); }
   }
   $('form').addEventListener('submit',event=>event.preventDefault());
-  $('submit').addEventListener('click',()=>void submitRecovery(false));
-  $('prepare').addEventListener('click',()=>void submitRecovery(true));
+  $('submit').addEventListener('click',()=>void submitRecovery(railway?'railway':'test'));
+  $('prepare').addEventListener('click',()=>void submitRecovery('recover'));
   $('identity').addEventListener('keydown',event=>{
-    if(event.key==='Enter'){event.preventDefault();void submitRecovery(false);}
+    if(event.key==='Enter'){event.preventDefault();void submitRecovery(railway?'railway':'test');}
   });
   window.addEventListener('message',event=>{
     if(event.source!==window.parent)return;

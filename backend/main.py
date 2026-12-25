@@ -40,6 +40,11 @@ STATIC_DIR = Path(__file__).resolve().parent / "static"
 
 @asynccontextmanager
 async def lifespan(app):
+    if _railway_staging("STAGING_RAILWAY_PAUSED"):
+        # A prepared migration may answer readiness probes only. Even startup
+        # seeders can write, so wait to run them until the new site is active.
+        yield
+        return
     _prepare_database()
     # Ensure system_settings seed rows exist and load/generate the master encryption key
     _bootstrap_system()
@@ -57,11 +62,19 @@ async def lifespan(app):
     # directly (see test_admin_metrics.py).
     test_mode = os.getenv("E2E_TEST") == "1"
     metrics_task = None if test_mode or os.getenv("SAMPLE_SYSTEM_METRICS", "1") == "0" else _start_metrics_sampler()
-    yield
-    from app.event_cache import close as _redis_close
-    _redis_close()
-    if metrics_task:
-        metrics_task.cancel()
+    try:
+        yield
+    finally:
+        from app.event_cache import close as _redis_close
+        _redis_close()
+        if metrics_task:
+            metrics_task.cancel()
+
+
+def _railway_staging(flag):
+    return (os.getenv(flag) == "1" and os.getenv("APP_ENV") == "staging"
+            and os.getenv("RAILWAY_ENVIRONMENT_ID") == "63ab966c-ebbd-4d19-b695-c76642c7059b"
+            and os.getenv("RAILWAY_SERVICE_ID") == "636871ae-f36d-48b4-8475-fcc1f498a227")
 
 
 def _prepare_database():
@@ -840,6 +853,7 @@ def health(railway_commit: str | None = None):
     from sqlalchemy import text
     from sqlalchemy.exc import SQLAlchemyError
     from scaffold.railway_readiness import ready
+    from services import railway_ledger
 
     def postgres_ready():
         if database.engine.dialect.name != "postgresql":
@@ -851,7 +865,10 @@ def health(railway_commit: str | None = None):
             return False
 
     headers = {"Cache-Control": "no-store"}
-    if not ready(railway_commit, os.environ, postgres_ready):
+    epoch = os.environ.get("RECOVERY_LEDGER_EPOCH")
+    has_railway_ledger = epoch or os.environ.get("RAILWAY_STAGING_LEDGER_TOKEN")
+    if (not ready(railway_commit, os.environ, postgres_ready)
+            or (railway_ledger.is_staging_web() and has_railway_ledger and not railway_ledger.ready_for_epoch(epoch))):
         return JSONResponse({"status": "unready"}, status_code=503, headers=headers)
     return JSONResponse({"status": "ok", "commit": railway_commit}, headers=headers)
 
@@ -1083,3 +1100,9 @@ app = CORSMiddleware(
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type"],
 )
+
+
+if _railway_staging("STAGING_RAILWAY_PAUSED"):
+    from scaffold.railway_readiness import pause_http
+
+    app = pause_http(app)

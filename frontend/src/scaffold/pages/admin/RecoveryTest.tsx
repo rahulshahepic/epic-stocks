@@ -21,6 +21,9 @@ const ERRORS: Record<string, string> = {
   interrupted: 'The worker was interrupted. Start another test.',
   unavailable: 'The host is not ready or lacks enough scratch space.',
   ledger_unverified: 'The backup or deletion records could not be verified in independent storage.',
+  railway_worker_unavailable: 'The staging host could not verify the private Railway worker.',
+  railway_transfer_failed: 'The staging host could not register the encrypted transfer.',
+  railway_restore_failed: 'The private Railway restore could not be confirmed.',
   rollback_failed: 'Rollback could not be verified. Resume this candidate from the protected workflow.',
   invalid_request: 'The request was refused.',
 }

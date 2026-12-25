@@ -286,32 +286,39 @@ def sha256_file(path):
     return digest.hexdigest()
 
 
-def complete_runs(store, environment):
+def archive_directory(environment, source="vps"):
+    if source == "vps" and environment in ("staging", "production"):
+        return environment
+    if source == "railway" and environment == "staging":
+        return "staging/railway"
+    raise BackupError("Invalid backup environment or source")
+
+
+def complete_runs(store, environment, *, source="vps"):
     """List exact run IDs with all three expected objects, not mere manifests.
 
     Object presence is a catalogue, not proof of successful decryption or restore.
     Ignore unrelated prefixes and malformed calendar dates.
     """
-    if environment not in ("staging", "production"):
-        raise BackupError("Invalid backup environment")
+    prefix = archive_directory(environment, source) + "/"
     required = {"manifest.json", "database.dump.age", "secrets.tar.age"}
     found = {}
-    for key in store.list(f"{environment}/"):
-        parts = key.split("/")
-        if (len(parts) == 3 and parts[0] == environment
-                and run_timestamp(parts[1]) and parts[2] in required):
-            found.setdefault(parts[1], set()).add(parts[2])
+    for key in store.list(prefix):
+        parts = key.removeprefix(prefix).split("/")
+        if key.startswith(prefix) and len(parts) == 2 and run_timestamp(parts[0]) and parts[1] in required:
+            found.setdefault(parts[0], set()).add(parts[1])
     return sorted((run for run, names in found.items() if names == required), reverse=True)
 
 
-def prune(store, environment, now, retention_days):
+def prune(store, environment, now, retention_days, *, source="vps"):
     """Delete complete runs past retention (always keeping the newest MIN_KEEP) and stale partial runs."""
     runs = {}
-    for key in store.list(f"{environment}/"):
-        parts = key.split("/")
-        if len(parts) == 3 and STAMP_RE.match(parts[1]):
-            runs.setdefault(parts[1], []).append(key)
-    complete = sorted((s for s, keys in runs.items() if f"{environment}/{s}/manifest.json" in keys), reverse=True)
+    prefix = archive_directory(environment, source) + "/"
+    for key in store.list(prefix):
+        parts = key.removeprefix(prefix).split("/")
+        if key.startswith(prefix) and len(parts) == 2 and run_timestamp(parts[0]):
+            runs.setdefault(parts[0], []).append(key)
+    complete = sorted((s for s, keys in runs.items() if f"{prefix}{s}/manifest.json" in keys), reverse=True)
     deleted = 0
     retained = set(complete)
     for stamp, keys in runs.items():
@@ -485,14 +492,15 @@ def _commit(deploy_path):
     return None
 
 
-def fetch(store, environment, stamp, dest):
+def fetch(store, environment, stamp, dest, *, source="vps"):
     """Publish the whole verified run in one same-filesystem rename."""
-    if environment not in ("staging", "production") or not run_timestamp(stamp):
-        raise BackupError("Invalid backup environment or run")
+    directory = archive_directory(environment, source)
+    if not run_timestamp(stamp):
+        raise BackupError("Invalid backup run")
     if dest.is_symlink() or (dest.exists() and (not dest.is_dir() or any(dest.iterdir()))):
         raise BackupError("Choose a new or empty restore directory with --dest")
     dest.parent.mkdir(parents=True, exist_ok=True)
-    prefix = f"{environment}/{stamp}"
+    prefix = f"{directory}/{stamp}"
     with tempfile.TemporaryDirectory(dir=dest.parent, prefix=".backup-fetch-") as temp:
         bundle = Path(temp) / "restore"
         bundle.mkdir(mode=0o700)
@@ -505,6 +513,8 @@ def fetch(store, environment, stamp, dest):
             raise BackupError("Invalid backup manifest") from exc
         if (type(manifest.get("format")) is not int or manifest["format"] != 1
                 or manifest.get("environment") != environment
+                or manifest.get("source", "vps") != source
+                or (source == "railway" and manifest.get("postgres_major") != 18)
                 or created.utcoffset() != timedelta(0) or created.strftime(STAMP_FORMAT) != stamp):
             raise BackupError("Backup manifest does not match the selected environment, run or format")
         for name, field in (("database.dump.age", "database_encrypted_sha256"),
@@ -529,6 +539,8 @@ def main(argv=None):
     p_fetch.add_argument("--environment", choices=("staging", "production"), required=True)
     p_fetch.add_argument("--run", default="latest")
     p_fetch.add_argument("--dest", type=Path, default=Path("restore"), help="New or empty directory (default: restore)")
+    for restore in (p_list, p_fetch):
+        restore.add_argument("--source", choices=("vps", "railway"), default="vps")
     args = parser.parse_args(argv)
     try:
         if args.command == "run":
@@ -539,7 +551,7 @@ def main(argv=None):
         if cfg is None:
             raise BackupError("Set BACKUP_R2_ACCOUNT_ID, BACKUP_BUCKET, BACKUP_ACCESS_KEY_ID and BACKUP_SECRET_ACCESS_KEY")
         store = Store(cfg["endpoint"], cfg["bucket"], cfg["access_key"], cfg["secret_key"])
-        complete = complete_runs(store, args.environment)
+        complete = complete_runs(store, args.environment, source=args.source)
         if args.command == "list":
             print("\n".join(complete) or "No complete backups.")
             return 0
@@ -547,10 +559,10 @@ def main(argv=None):
         if stamp not in complete:
             raise BackupError("No such complete backup run")
         try:
-            fetch(store, args.environment, stamp, args.dest)
+            fetch(store, args.environment, stamp, args.dest, source=args.source)
         except (OSError, http.client.HTTPException) as exc:
             raise BackupError("Could not download or publish the restore directory") from exc
-        print(f"Fetched {args.environment}/{stamp} into {args.dest}")
+        print(f"Fetched {archive_directory(args.environment, args.source)}/{stamp} into {args.dest}")
         return 0
     except BackupError as exc:
         print(f"Backup error: {exc}", file=sys.stderr)

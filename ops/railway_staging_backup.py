@@ -21,6 +21,7 @@ PROJECT = "75826cc1-c4ec-48d6-823a-328195cdd422"
 ENVIRONMENT = "63ab966c-ebbd-4d19-b695-c76642c7059b"
 SERVICE = "856b8676-f81a-4ea6-b665-2e2bb48ab4e4"
 LEDGER_HOST = "staging-deletion-ledger.railway.internal"
+LEDGER_PORT = 8080
 
 
 def inputs(env):
@@ -48,7 +49,7 @@ def inputs(env):
 def anchor_run(env, stamp, settings, manifest):
     payload = json.dumps({"run_id": stamp, "destination_id": destination_id(settings),
                           "manifest_sha256": hashlib.sha256(manifest).hexdigest()}).encode() + b"\n"
-    connection = http.client.HTTPConnection(LEDGER_HOST, 8080, timeout=20)
+    connection = http.client.HTTPConnection(LEDGER_HOST, LEDGER_PORT, timeout=20)
     try:
         connection.request("POST", "/anchor", body=payload, headers={
             "Content-Type": "application/json", "Authorization": "Bearer " + env["RAILWAY_STAGING_BACKUP_TOKEN"],
@@ -74,8 +75,8 @@ def secret_archive(recipient, env):
     with io.BytesIO() as clear:
         with tarfile.open(fileobj=clear, mode="w") as archive:
             for name in names:
-                value = (secrets[name] + "\n").encode()
-                if len(value) > 4097:
+                value = secrets[name].encode()
+                if len(value) > 4096:
                     raise backup.BackupError("A staging key exceeds the archive limit")
                 entry = tarfile.TarInfo(name)
                 entry.mode = 0o600
@@ -103,7 +104,7 @@ def run(env=os.environ, now=None):
     settings, config = inputs(env)
     started = now or datetime.now(timezone.utc)
     stamp = started.strftime(backup.STAMP_FORMAT)
-    prefix = "staging/" + stamp
+    prefix = backup.archive_directory("staging", "railway") + "/" + stamp
     store = backup.Store(config["endpoint"], config["bucket"], config["access_key"], config["secret_key"])
     if store.list(prefix + "/"):
         raise backup.BackupError("The staging backup run already exists")
@@ -119,7 +120,8 @@ def run(env=os.environ, now=None):
             raise backup.BackupError("Encrypted database backup exceeded the recoverable size limit")
         dump_hash = backup.sha256_file(dump)
         manifest = json.dumps({
-            "version": 1, "format": 1, "environment": "staging", "created_at_utc": started.isoformat(),
+            "version": 1, "format": 1, "environment": "staging", "source": "railway", "postgres_major": 18,
+            "created_at_utc": started.isoformat(),
             "commit": env["RAILWAY_GIT_COMMIT_SHA"], "database_plaintext_bytes": plain_size,
             "database_encrypted_sha256": dump_hash, "secrets_encrypted_sha256": hashlib.sha256(encrypted_keys).hexdigest(),
             "secret_files": names, "kek_included": True,
@@ -132,7 +134,7 @@ def run(env=os.environ, now=None):
         # separately locked manifest anchor have been acknowledged.
         put_new(store, f"{prefix}/manifest.json", manifest, len(manifest))
     try:
-        backup.prune(store, "staging", started, config["retention_days"])
+        backup.prune(store, "staging", started, config["retention_days"], source="railway")
     except (backup.BackupError, ValueError, OSError, ParseError):
         print("Railway staging R2 retention cleanup needs attention.")
     return stamp

@@ -101,13 +101,12 @@ test('transient status and old-instance readiness responses get bounded retries'
   assert.equal(responses.length, 0);
 });
 
-test('normal staging CI deploys the exact commit to active auxiliary services', async () => {
+async function deployWithBackupConfiguration(backupService) {
   const cron = '03f57be4-e895-4d6d-bb8e-c62863638e75';
   const ledger = '0520571c-41ed-4340-ac3c-10e9b328b111';
   const backup = '856b8676-f81a-4ea6-b665-2e2bb48ab4e4';
-  const web = '636871ae-f36d-48b4-8475-fcc1f498a227';
   const deployed = [];
-  const result = await deploy({ ...env, STAGING_DEPLOY_TARGET: 'both' }, async (url, options) => {
+  const result = deploy({ ...env, STAGING_DEPLOY_TARGET: 'both' }, async (url, options) => {
     if (url.startsWith('https://api.github.com/')) return ok({ object: { sha } });
     if (!url.startsWith('https://backboard.railway.com/')) return ok({ status: 'ok', commit: sha });
     const { query, variables } = JSON.parse(options.body);
@@ -117,7 +116,7 @@ test('normal staging CI deploys the exact commit to active auxiliary services', 
       const service = {
         [cron]: ['staging-scheduled-jobs', '*/15 * * * *'],
         [ledger]: ['staging-deletion-ledger', null],
-        [backup]: ['staging-r2-backups', '20 2 * * *'],
+        [backup]: backupService,
       }[variables.id];
       assert.ok(service);
       return ok({ data: {
@@ -133,6 +132,20 @@ test('normal staging CI deploys the exact commit to active auxiliary services', 
     }
     return ok({ data: { serviceInstance: { latestDeployment: { id, status: 'SUCCESS' } } } });
   }, sleep);
-  assert.equal(result, id);
-  assert.deepEqual(deployed, [web, ledger, backup, cron]);
+  return { result, deployed, auxiliaries: [ledger, backup, cron] };
+}
+
+test('normal staging CI deploys the exact commit to active auxiliary services', async () => {
+  const web = '636871ae-f36d-48b4-8475-fcc1f498a227';
+  const { result, deployed, auxiliaries } = await deployWithBackupConfiguration(['staging-r2-backups', '20 2 * * *']);
+  assert.equal(await result, id);
+  assert.deepEqual(deployed, [web, ...auxiliaries]);
+});
+
+test('normal staging CI stops before any auxiliary deploy for an unexpected backup name or schedule', async () => {
+  for (const service of [['wrong-service', '20 2 * * *'], ['staging-r2-backups', '*/10 * * * *']]) {
+    const { result, deployed, auxiliaries } = await deployWithBackupConfiguration(service);
+    await assert.rejects(result, /backup|auxiliary|schedule|service/i);
+    assert.ok(auxiliaries.every((auxiliary) => !deployed.includes(auxiliary)));
+  }
 });

@@ -1,3 +1,4 @@
+import hashlib
 import http.client
 import json
 import sys
@@ -11,6 +12,7 @@ from services import railway_ledger, tombstones
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ops"))
 import railway_deletion_ledger as server
+import railway_staging_backup as backup_worker
 
 
 TOKEN = "x" * 43
@@ -41,6 +43,8 @@ class RailwayLedgerTests(unittest.TestCase):
         self.addCleanup(self.server.shutdown)
         self.enterContext(patch.object(railway_ledger, "LEDGER_HOST", "127.0.0.1"))
         self.enterContext(patch.object(railway_ledger, "LEDGER_PORT", self.server.server_port))
+        self.enterContext(patch.object(backup_worker, "LEDGER_HOST", "127.0.0.1"))
+        self.enterContext(patch.object(backup_worker, "LEDGER_PORT", self.server.server_port))
         self.env = self.enterContext(patch.dict("os.environ", WEB_ENV, clear=True))
 
     def test_authenticated_readiness_and_durable_append(self):
@@ -115,3 +119,18 @@ class RailwayLedgerTests(unittest.TestCase):
                 finally:
                     connection.close()
         self.append.assert_called_once_with(f"backups/{DESTINATION}/20261224T100000Z", b"a" * 64)
+
+    def test_backup_client_anchors_the_exact_manifest_and_refuses_a_failed_ack(self):
+        settings = {"account_id": "a" * 32, "bucket": "fixture-backups", "recipient": "age1" + "a" * 58,
+                    "environment": "staging"}
+        run = "20261224T100000Z"
+        manifest = b'{"fixture": "these exact bytes are anchored"}\n'
+        with patch.object(backup_worker, "destination_id", return_value=DESTINATION):
+            backup_worker.anchor_run({"RAILWAY_STAGING_BACKUP_TOKEN": BACKUP_TOKEN}, run, settings, manifest)
+            self.append.assert_called_once_with(f"backups/{DESTINATION}/{run}", hashlib.sha256(manifest).hexdigest().encode())
+            with self.assertRaises(backup_worker.backup.BackupError):
+                backup_worker.anchor_run({"RAILWAY_STAGING_BACKUP_TOKEN": TOKEN}, run, settings, manifest)
+            self.append.assert_called_once()
+            self.append.side_effect = backup_worker.backup.BackupError("private writer unavailable")
+            with self.assertRaises(backup_worker.backup.BackupError):
+                backup_worker.anchor_run({"RAILWAY_STAGING_BACKUP_TOKEN": BACKUP_TOKEN}, run, settings, manifest)

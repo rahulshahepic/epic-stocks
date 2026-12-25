@@ -364,7 +364,8 @@ jobs:
 
             # Off-site backup failure must not prevent the app from deploying either;
             # the collector reports a missing, failed or overdue backup to diagnostics.
-            if ! BACKUP_R2_ACCOUNT_ID='${{ vars.BACKUP_R2_ACCOUNT_ID }}' \
+            if ! RAILWAY_STAGING_VPS_STANDBY="$railway_standby" \
+                 BACKUP_R2_ACCOUNT_ID='${{ vars.BACKUP_R2_ACCOUNT_ID }}' \
                  BACKUP_BUCKET='${{ vars.BACKUP_BUCKET }}' \
                  BACKUP_ACCESS_KEY_ID='${{ secrets.BACKUP_ACCESS_KEY_ID }}' \
                  BACKUP_SECRET_ACCESS_KEY='${{ secrets.BACKUP_SECRET_ACCESS_KEY }}' \
@@ -480,7 +481,6 @@ jobs:
     environment: staging
     steps:
       - name: Verify the requested commit is still trusted staging
-        if: inputs.railway_cutover_phase == 'prepare' || inputs.railway_cutover_phase == 'repair'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -504,9 +504,15 @@ jobs:
             deploy_git_dir=$(git rev-parse --absolute-git-dir)
             exec 9>>"$deploy_git_dir/epic-stocks-deploy.lock"
             flock -w 60 9
+            git fetch --no-tags origin refs/heads/staging
+            test "$(git rev-parse FETCH_HEAD)" = "$CUTOVER_COMMIT"
+            cutover_code=$(mktemp -d)
+            trap 'rm -rf -- "$cutover_code"' EXIT
+            git archive "$CUTOVER_COMMIT" ops backend/services | tar -x -C "$cutover_code"
             systemd-run --quiet --wait --pipe --collect \
               --property=EnvironmentFile=/etc/epic-stocks/backup.env \
-              /usr/bin/python3 /usr/local/lib/epic-stocks/railway_staging_cutover.py "$CUTOVER_PHASE" "$CUTOVER_COMMIT"
+              --setenv="PYTHONPATH=$cutover_code/backend" \
+              /usr/bin/python3 "$cutover_code/ops/railway_staging_cutover.py" "$CUTOVER_PHASE" "$CUTOVER_COMMIT"
 
   record-deployment:
     needs: deploy

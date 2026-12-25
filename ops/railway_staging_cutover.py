@@ -7,7 +7,7 @@ import re
 import secrets
 import tempfile
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import backup_database as backup
@@ -92,7 +92,8 @@ def configure_service(graphql, service, **settings):
 def require_service(graphql, service, name, *, idle_cron=False):
     result = graphql(
         "query ($id: String!, $environmentId: String!) { service(id: $id) { id name } "
-        "serviceInstance(serviceId: $id, environmentId: $environmentId) { cronSchedule source { repo image } } }",
+        "serviceInstance(serviceId: $id, environmentId: $environmentId) { cronSchedule source { repo image } "
+        "latestDeployment { id status } } }",
         {"id": service, "environmentId": ENVIRONMENT_ID}, "Railway staging service check",
     )
     if (result.get("service") != {"id": service, "name": name} or result.get("serviceInstance") is None
@@ -192,6 +193,39 @@ def verify_railway_backup(graphql, sha):
     return receipt
 
 
+def verify_railway_archive(run, sha, env):
+    settings, cfg = storage("staging", CONFIG_DIR, env)
+    store = backup.Store(cfg["endpoint"], cfg["bucket"], cfg["access_key"], cfg["secret_key"])
+    prefix = backup.archive_directory("staging", "railway")
+    try:
+        if run not in backup.complete_runs(store, "staging", source="railway"):
+            raise ValueError("incomplete archive")
+        _, reply, connection = store._request("GET", f"{prefix}/{run}/manifest.json")
+        try:
+            manifest = reply.read(16385)
+        finally:
+            connection.close()
+        if len(manifest) > 16384:
+            raise ValueError("oversize manifest")
+        document = json.loads(manifest)
+        expected = {"format": 1, "environment": "staging", "source": "railway", "postgres_major": 18, "commit": sha}
+        if (not isinstance(document, dict) or any(document.get(key) != value for key, value in expected.items())
+                or not isinstance(document["secret_files"], list)
+                or not all(re.fullmatch(r"[0-9a-f]{64}", document[field]) for field in (
+                    "database_encrypted_sha256", "secrets_encrypted_sha256",
+                ))
+                or not set(KEY_FILES).issubset(document["secret_files"])):
+            raise ValueError("wrong archive manifest")
+        created = datetime.fromisoformat(document["created_at_utc"])
+        if created.utcoffset() != timedelta(0) or created.strftime(backup.STAMP_FORMAT) != run:
+            raise ValueError("wrong archive date")
+        ledger = Ledger.configured("staging", {**env, "BACKUP_R2_ACCOUNT_ID": settings["account_id"],
+                                               "BACKUP_BUCKET": settings["bucket"]})
+        ledger.verified_entries(run, destination_id(settings), manifest)
+    except (backup.BackupError, OSError, ValueError, KeyError, TypeError, RecursionError):
+        raise RehearsalError("The exact Railway backup and its independent anchor could not be verified in R2.") from None
+
+
 def final_copy(graphql, worker, sha, deploy, env, state_dir, source_epoch):
     settings, cfg = storage("staging", CONFIG_DIR, env)
     before = source_snapshot(deploy)
@@ -261,18 +295,45 @@ def reopen_source(hold, *, resume_backups=True):
     hold.unlink(missing_ok=True)
 
 
+def stop_prepared_backup(graphql, pause=time.sleep):
+    service = require_service(graphql, BACKUP, "staging-r2-backups")
+    validate_source(service)
+    configure_service(graphql, BACKUP, cronSchedule=None)
+    set_worker_variables(graphql, BACKUP, {"RAILWAY_STAGING_BACKUP_ENABLED": "0"})
+    stopped = {"REMOVED", "FAILED", "CRASHED", "SKIPPED", "COMPLETED"}
+    cancelled = set()
+    for _ in range(12):
+        instance = require_service(graphql, BACKUP, "staging-r2-backups", idle_cron=True)
+        active = instance.get("latestDeployment")
+        if active is None or active.get("status") in stopped:
+            return
+        deployment, status = active.get("id"), active.get("status")
+        if not isinstance(deployment, str) or not re.fullmatch(r"[0-9a-f-]{36}", deployment):
+            break
+        if status == "SUCCESS" and staging_backup_receipt(graphql, deployment):
+            return  # The worker prints once, after its final R2 action.
+        if deployment not in cancelled and status != "REMOVING":
+            mutation = "deploymentCancel" if status in {"QUEUED", "INITIALIZING", "WAITING", "BUILDING", "NEEDS_APPROVAL"} else "deploymentStop"
+            response = graphql(f"mutation ($id: String!) {{ {mutation}(id: $id) }}", {"id": deployment},
+                               "stop preactivation staging backup")
+            if response.get(mutation) is not True:
+                break
+            cancelled.add(deployment)
+        pause(5)
+    raise RehearsalError("The preactivation Railway backup could not be stopped.")
+
+
 def abort_move(graphql, path, hold):
     if read_json(path).get("backup_armed"):
         try:
-            require_service(graphql, BACKUP, "staging-r2-backups")
-            configure_service(graphql, BACKUP, cronSchedule=None)
-            set_worker_variables(graphql, BACKUP, {"RAILWAY_STAGING_BACKUP_ENABLED": "0"})
+            stop_prepared_backup(graphql)
         except RehearsalError:
             # Restore app availability while preserving single-writer backup
             # ownership. The journal makes this cleanup retryable through Deploy.
             reopen_source(hold, resume_backups=False)
             raise RehearsalError("Hetzner is serving. Retry abort to disable Railway backups and restore Hetzner backup timers.") from None
     reopen_source(hold)
+    command(["systemctl", "start", "--no-block", source.BACKUP])
     path.unlink()
 
 
@@ -338,10 +399,11 @@ def cutover(app_sha, operation, environ=os.environ, state_dir=STATE_DIR, hold=HO
             deploy_web(graphql, app_sha)
             atomic_json(path, {"phase": "preparing", "commit": app_sha, "backup_armed": True})
             receipt = verify_railway_backup(graphql, app_sha)
+            verify_railway_archive(receipt, app_sha, environ)
             if source_snapshot(deploy) != before:
                 raise RehearsalError("The source changed while Railway was preparing staging.")
             atomic_json(path, {"phase": "prepared", "commit": app_sha, "database": database,
-                               "railway_backup_run": receipt})
+                               "backup_armed": True, "railway_backup_run": receipt})
         except Exception:
             abort_move(graphql, path, hold)
             raise

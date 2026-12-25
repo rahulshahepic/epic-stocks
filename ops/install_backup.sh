@@ -86,7 +86,8 @@ if ! command -v age >/dev/null 2>&1; then
 fi
 systemctl enable --now epic-stocks-recovery.timer
 systemctl enable --now epic-stocks-recovery.path
-if [[ "$backup_env" == staging && -e /var/lib/epic-stocks-recovery/railway-source-hold ]]; then
+if [[ "$backup_env" == staging &&
+      ( ${RAILWAY_STAGING_VPS_STANDBY:-false} == true || -e /var/lib/epic-stocks-recovery/railway-source-hold ) ]]; then
   exit 0
 fi
 systemctl enable --now epic-stocks-backup.timer

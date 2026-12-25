@@ -142,11 +142,15 @@ class DeployWorkflowTests(unittest.TestCase):
             self.assertIn(clause, job["if"])
         self.assertEqual(job["concurrency"], {"group": "epic-deploy-staging", "queue": "max"})
         verify, run = job["steps"]
-        self.assertEqual(verify["if"], "inputs.railway_cutover_phase == 'prepare' || inputs.railway_cutover_phase == 'repair'")
+        self.assertNotIn("if", verify)
         self.assertIn("git/ref/heads/staging", verify["run"])
         self.assertNotIn("if", run)
-        self.assertIn("flock -w 60", run["with"]["script"])
-        self.assertIn('"$CUTOVER_PHASE" "$CUTOVER_COMMIT"', run["with"]["script"])
+        script = run["with"]["script"]
+        self.assertIn("flock -w 60", script)
+        self.assertIn('test "$(git rev-parse FETCH_HEAD)" = "$CUTOVER_COMMIT"', script)
+        self.assertIn('git archive "$CUTOVER_COMMIT" ops backend/services', script)
+        self.assertIn('"$cutover_code/ops/railway_staging_cutover.py" "$CUTOVER_PHASE" "$CUTOVER_COMMIT"', script)
+        self.assertNotIn("/usr/local/lib/epic-stocks/railway_staging_cutover.py", script)
 
     def test_hold_blocks_staging_deploy_and_live_vps_standby_retains_barriers(self):
         import json
@@ -177,6 +181,7 @@ class DeployWorkflowTests(unittest.TestCase):
                     self.assertEqual(result.stdout, expected)
         self.assertIn('if [ "$railway_standby" = false ]; then\n  systemctl enable epic-stocks-jobs.timer', writer)
         self.assertIn('if [ "$railway_standby" = true ]; then\n  systemctl stop epic-stocks-backup.timer', writer)
+        self.assertIn('RAILWAY_STAGING_VPS_STANDBY="$railway_standby"', writer)
         self.assertIn('if [ "$railway_standby" = false ]; then\n  # Restore full site', writer)
 
     def test_retained_vps_backups_keep_their_existing_path_until_standby(self):
@@ -186,17 +191,19 @@ class DeployWorkflowTests(unittest.TestCase):
         installer = (WORKFLOWS.parents[1] / "ops" / "install_backup.sh").read_text()
         self.assertNotIn("awscli", installer)
         timers = installer[installer.index("systemctl enable --now epic-stocks-recovery.timer"):]
-        for environment, standby in (("staging", False), ("staging", True), ("production", True)):
-            with self.subTest(environment=environment, standby=standby), TemporaryDirectory() as temp:
+        for environment, held, standby in (("staging", False, False), ("staging", True, False),
+                                             ("staging", False, True), ("production", True, True)):
+            with self.subTest(environment=environment, held=held, standby=standby), TemporaryDirectory() as temp:
                 hold = Path(temp) / "railway-source-hold"
-                if standby:
+                if held:
                     hold.touch()
                 selected = timers.replace("/var/lib/epic-stocks-recovery/railway-source-hold", str(hold))
                 selected = selected.replace("/var/lib/epic-stocks-backup/status.json", str(Path(temp) / "status.json"))
-                prefix = f'backup_env={environment}\nsystemctl() {{ printf "%s\\n" "$*"; }}\n'
+                prefix = (f'backup_env={environment}\nRAILWAY_STAGING_VPS_STANDBY={str(standby).lower()}\n'
+                          'systemctl() { printf "%s\\n" "$*"; }\n')
                 result = subprocess.run(["bash", "-eu", "-c", prefix + selected], capture_output=True, text=True, check=True)
                 self.assertIn("enable --now epic-stocks-recovery.path", result.stdout)
-                if environment == "staging" and standby:
+                if environment == "staging" and (held or standby):
                     self.assertNotIn("epic-stocks-backup", result.stdout)
                 else:
                     self.assertIn("enable --now epic-stocks-backup.timer", result.stdout)

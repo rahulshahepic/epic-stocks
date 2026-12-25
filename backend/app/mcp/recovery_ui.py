@@ -37,12 +37,16 @@ def contents():
 
 
 def read(ctx, args):
-    if args.keys() - {"railway"} or ("railway" in args and args["railway"] is not True):
+    if args.keys() - {"railway"} or ("railway" in args and type(args["railway"]) is not bool):
         raise PublicValidationError("Unexpected argument")
     result = recovery_admin.status()
-    if args.get("railway"):
-        if result["environment"] != "staging":
-            raise PublicValidationError("Railway migration is available only on staging")
+    staging = result["environment"] == "staging"
+    if args.get("railway") and not staging:
+        raise PublicValidationError("Railway migration is available only on staging")
+    worker = result.get("worker") or {}
+    inventory = result.get("inventory") or {}
+    if (args.get("railway") is True or ("railway" not in args and staging and result.get("controls_available")
+            and worker.get("railway_available") and worker.get("challenge") and inventory.get("runs"))):
         result["railway_card"] = True
     return result
 
@@ -60,15 +64,16 @@ def submit(ctx, args):
 SCOPE = ADMIN_OPERATE
 OUTPUT = {"type": "object"}
 register(Tool(name="admin_show_recovery", title="Show backup recovery",
-              description="Open the backup recovery card. Use railway=true to open the staging Railway backup card. Never request or accept the private decryption identity in chat. It is entered only in the recovery interface.",
-              scope=SCOPE, input_schema=object_schema({"railway": {"type": "boolean", "const": True}}),
+              description="Open the backup recovery card. Staging opens the Railway card when the move is available. Set railway=false for the standard card. Enter the private decryption identity only in the recovery interface, never in chat.",
+              scope=SCOPE, input_schema=object_schema({"railway": {"type": "boolean"}}),
               output_schema=OUTPUT, handler=read, blocking_io=True,
               metadata={"ui": {"resourceUri": URI, "visibility": ["model", "app"]},
                         "openai/toolInvocation/invoking": "Opening backup recovery…",
                         "openai/toolInvocation/invoked": "Recovery status ready"}))
 register(Tool(name="admin_recovery_status", title="Refresh recovery status",
               description="Read the bounded host recovery result and exact retained-run inventory.",
-              scope=SCOPE, input_schema=object_schema({}), output_schema=OUTPUT, handler=read, blocking_io=True,
+              scope=SCOPE, input_schema=object_schema({}), output_schema=OUTPUT, handler=lambda _ctx, _args: recovery_admin.status(),
+              blocking_io=True,
               metadata={"ui": {"visibility": ["app"]}}))
 register(Tool(name="admin_submit_sealed_recovery_test", title="Submit sealed recovery test",
               description="Card-only operation. Accepts only a single-use sealed identity envelope from the recovery interface; never supply a plaintext key.",

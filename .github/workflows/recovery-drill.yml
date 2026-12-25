@@ -14,6 +14,7 @@ on:
       - 'ops/railway_staging_cutover.py'
       - 'ops/railway_backup_handoff.py'
       - 'ops/railway_staging_backup.py'
+      - 'ops/test_recovery_railway_backup.py'
       - 'ops/railway_deletion_ledger.py'
       - 'ops/railway-staging-r2-backup.Dockerfile'
       - 'ops/railway-staging-deletion-ledger.Dockerfile'
@@ -38,6 +39,7 @@ on:
       - 'ops/railway_staging_cutover.py'
       - 'ops/railway_backup_handoff.py'
       - 'ops/railway_staging_backup.py'
+      - 'ops/test_recovery_railway_backup.py'
       - 'ops/railway_deletion_ledger.py'
       - 'ops/railway-staging-r2-backup.Dockerfile'
       - 'ops/railway-staging-deletion-ledger.Dockerfile'
@@ -76,6 +78,10 @@ jobs:
           docker run --rm --network none --entrypoint python3 staging-r2-backup:check -c 'import railway_staging_backup'
           docker build --quiet -t staging-deletion-ledger:check -f ops/railway-staging-deletion-ledger.Dockerfile .
           docker run --rm --network none --entrypoint python staging-deletion-ledger:check -c 'import railway_deletion_ledger'
+      - name: Restore a Railway-origin archive on isolated PostgreSQL 18
+        env:
+          RUN_RAILWAY_PG18_DRILL: '1'
+        run: PYTHONPATH=backend:ops python3 -m unittest test_recovery_railway_backup
       - name: Run scratch recovery with fictional data
         env:
           RECOVERY_PREVIOUS_SHA: ${{ github.event.pull_request.base.sha }}

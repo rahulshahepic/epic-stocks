@@ -85,6 +85,20 @@ def test_production_admin_cannot_open_the_railway_card(monkeypatch):
     assert recovery_ui.read(None, {}) == {"environment": "production"}
 
 
+@pytest.mark.parametrize("unavailable", [None, "production", "controls", "worker", "challenge", "inventory"])
+def test_cached_admin_show_recovery_uses_no_argument_railway_card_only_when_ready(monkeypatch, unavailable):
+    prepared = {
+        "environment": "production" if unavailable == "production" else "staging",
+        "controls_available": unavailable != "controls",
+        "worker": {"railway_available": unavailable != "worker",
+                   "challenge": None if unavailable == "challenge" else {"id": "a" * 32}},
+        "inventory": {"runs": [] if unavailable == "inventory" else ["20261225T110000Z"]},
+    }
+    monkeypatch.setattr(recovery_admin, "status", lambda: dict(prepared))
+    assert recovery_ui.read(None, {}).get("railway_card", False) is (unavailable is None)
+    assert "railway_card" not in recovery_ui.read(None, {"railway": False})
+
+
 def test_unavailable_worker_refuses_the_railway_request_before_touching_queue(monkeypatch, tmp_path):
     run, destination, challenge = "20260101T000000Z", "b" * 64, "a" * 32
     monkeypatch.setattr(recovery_admin.backup_admin, "environment", lambda: "staging")

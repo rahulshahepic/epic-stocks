@@ -85,6 +85,14 @@ def resolve_client_ip(request) -> tuple[str, str]:
     The source string is what GET /api/admin/client-ip reports, so a deployment
     can be checked rather than assumed.
     """
+    from scaffold.railway_http import TRUSTED_IP
+    state = getattr(request, "scope", {}).get("state", {})
+    if TRUSTED_IP in state:
+        # Only the origin verifier can populate this scope state. Never fall
+        # back to a caller-supplied header or hop count on Railway.
+        resolved = state[TRUSTED_IP]
+        return (resolved, "header:CF-Connecting-IP") if resolved else (UNKNOWN, "unresolved")
+
     header = configured_ip_header()
     if header:
         raw = request.headers.get(header, "") or ""

@@ -306,7 +306,7 @@ class StagingCutoverTests(unittest.TestCase):
                                                   "railway_backup_run": BACKUP_RUN})
         self.assertEqual(self.deploy.call_args.args[-1], NEXT_SHA)
         self.assertEqual([call.args[1:] for call in self.target.call_args_list], [
-            (WEB, {"STAGING_RAILWAY_PAUSED": "0", "RUN_MIGRATIONS_ON_STARTUP": "1"}),
+            (WEB, {"STAGING_RAILWAY_PAUSED": "0", "RUN_MIGRATIONS_ON_STARTUP": "0"}),
             (BACKUP, {"RAILWAY_STAGING_BACKUP_ENABLED": "1"}),
             (CRON, {"RAILWAY_STAGING_JOBS_ENABLED": "1"}),
         ])

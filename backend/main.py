@@ -24,12 +24,14 @@ from scaffold.oauth.router import well_known_router as oauth_well_known_router
 from app.mcp import transport as mcp_transport
 from scaffold.auth import SessionRejected, clear_session_cookies, get_current_user
 from scaffold.body_limit import BodyLimitMiddleware
+from scaffold.railway_http import RailwayOriginMiddleware, RailwayHTTPPolicyMiddleware, provider_probe, READINESS_PATH
 from scaffold.synthetic_accounts import SyntheticAccountBusy
 from scaffold.crypto import encryption_enabled, decrypt_user_key, set_current_key
 from database import get_db
 from pydantic import BaseModel, Field
 
 from services.reviewer_fixtures import configure as configure_reviewer_fixtures
+from services.railway_ledger import is_staging_web
 from app.mcp.test_account_tools import _seed as seed_reviewer_fixture
 from app.demo import PROFILES as REVIEWER_PROFILES, VERSION as REVIEWER_FIXTURE_VERSION
 logger = logging.getLogger(__name__)
@@ -82,7 +84,7 @@ def _prepare_database():
         # Test environments use SQLite — skip Alembic, use create_all
         database.Base.metadata.create_all(bind=database.engine)
     else:
-        if os.getenv("RUN_MIGRATIONS_ON_STARTUP", "1") != "0":
+        if not is_staging_web() and os.getenv("RUN_MIGRATIONS_ON_STARTUP", "1") != "0":
             # Local PostgreSQL starts without a deploy workflow; run migrations there.
             from alembic.config import Config
             from alembic import command as alembic_command
@@ -334,7 +336,7 @@ def _start_metrics_sampler():
 # API routes that are always accessible during maintenance (all HTTP methods).
 # /api/report stays open during maintenance: downtime is when people most want
 # to report something, and a report touches no encrypted financial table.
-_MAINT_ALLOWED_EXACT = frozenset({"/api/health", "/api/status", "/api/config", "/api/sharing/invite-info", "/api/report", "/api/report/with-consent"})
+_MAINT_ALLOWED_EXACT = frozenset({READINESS_PATH, "/api/status", "/api/config", "/api/sharing/invite-info", "/api/report", "/api/report/with-consent"})
 _MAINT_ALLOWED_PREFIX = ("/api/auth/", "/api/admin/", "/api/push/", "/api/notifications/")
 # GET /api/me is needed for nav (profile info, is_admin flag).
 # Mutating methods on /api/me (DELETE = account deletion) must be blocked —
@@ -844,8 +846,6 @@ _fastapi_app.include_router(oauth_router.api_router)
 _fastapi_app.include_router(mcp_transport.router)
 
 
-@_fastapi_app.get("/api/health")
-@_fastapi_app.head("/api/health")
 def health(railway_commit: str | None = None):
     if railway_commit is None:
         return {"status": "ok"}
@@ -871,6 +871,38 @@ def health(railway_commit: str | None = None):
             or (railway_ledger.is_staging_web() and has_railway_ledger and not railway_ledger.ready_for_epoch(epoch))):
         return JSONResponse({"status": "unready"}, status_code=503, headers=headers)
     return JSONResponse({"status": "ok", "commit": railway_commit}, headers=headers)
+
+
+def railway_provider_readiness(request: Request):
+    # The public canonical health endpoint remains separately origin-authenticated.
+    # The provider checks its private healthcheck Host, not a public domain.
+    if not provider_probe(request.scope):
+        raise HTTPException(status_code=404, detail="Not found")
+    if not is_staging_web():
+        raise HTTPException(status_code=404, detail="Not found")
+    response = health(os.getenv("RAILWAY_GIT_COMMIT_SHA", ""))
+    if response.status_code == 200:
+        from alembic.config import Config
+        from alembic.migration import MigrationContext
+        from alembic.script import ScriptDirectory
+        from sqlalchemy.exc import SQLAlchemyError
+        try:
+            script = ScriptDirectory.from_config(Config(str(Path(__file__).parent / "alembic.ini")))
+            with database.engine.connect() as connection:
+                current = set(MigrationContext.configure(connection).get_current_heads())
+            if current == set(script.get_heads()):
+                return JSONResponse({"status": "ok"}, headers={"Cache-Control": "no-store"})
+        except SQLAlchemyError:
+            pass
+    return JSONResponse({"status": "unready"}, status_code=503, headers={"Cache-Control": "no-store"})
+
+
+@_fastapi_app.get(READINESS_PATH)
+@_fastapi_app.head(READINESS_PATH)
+def health_endpoint(request: Request, railway_commit: str | None = None):
+    if is_staging_web() and provider_probe(request.scope):
+        return railway_provider_readiness(request)
+    return health(railway_commit)
 
 
 @_fastapi_app.get("/api/status")
@@ -1106,3 +1138,10 @@ if _railway_staging("STAGING_RAILWAY_PAUSED"):
     from scaffold.railway_readiness import pause_http
 
     app = pause_http(app)
+
+
+# These wrappers are a no-op on the retained Hetzner service and on production.
+# The security response policy is outermost, including origin rejection and
+# recovery pause responses. Origin verification precedes CORS and body parsing.
+app = BodyLimitMiddleware(app, preflight_only=True)
+app = RailwayHTTPPolicyMiddleware(RailwayOriginMiddleware(app, is_staging_web), is_staging_web)

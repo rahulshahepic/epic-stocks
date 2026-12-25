@@ -29,7 +29,6 @@ CRON = "03f57be4-e895-4d6d-bb8e-c62863638e75"
 LEDGER = "0520571c-41ed-4340-ac3c-10e9b328b111"
 BACKUP = "856b8676-f81a-4ea6-b665-2e2bb48ab4e4"
 BACKUP_SCHEDULE = "20 2 * * *"
-PREVIEW = "https://web-staging-74ab2b68.up.railway.app"
 CANONICAL = "https://staging.epic-stocks.com"
 JOURNAL = "railway-cutover.json"
 HOLD = Path("/var/lib/epic-stocks-recovery/railway-source-hold")
@@ -83,7 +82,19 @@ def deploy_service(graphql, service, sha, ready, pause=time.sleep):
 
 
 def deploy_web(graphql, sha):
-    deploy_service(graphql, WEB, sha, lambda _deployment: health(PREVIEW, sha))
+    # Railway checks the private provider readiness endpoint on the exact
+    # deployment. A public/generated domain is not an authorized probe.
+    result = graphql(
+        "query ($serviceId: String!, $environmentId: String!) { "
+        "serviceInstance(serviceId: $serviceId, environmentId: $environmentId) { "
+        "healthcheckPath preDeployCommand } }",
+        {"serviceId": WEB, "environmentId": ENVIRONMENT_ID}, "staging readiness configuration",
+    )
+    config = result.get("serviceInstance") or {}
+    if (config.get("healthcheckPath") != "/api/health"
+            or config.get("preDeployCommand") != ["python -m railway_staging_migrate"]):
+        raise RehearsalError("Railway staging needs its private readiness and migration configuration.")
+    deploy_service(graphql, WEB, sha, lambda _deployment: True)
 
 
 def configure_service(graphql, service, **settings):
@@ -480,7 +491,7 @@ def cutover(app_sha, operation, environ=os.environ, state_dir=STATE_DIR, hold=HO
     atomic_json(path, {**state, "phase": "activating", "commit": app_sha})
     if operation == "repair":
         deploy_service(graphql, LEDGER, app_sha, lambda _deployment: True)
-    set_worker_variables(graphql, WEB, {"STAGING_RAILWAY_PAUSED": "0", "RUN_MIGRATIONS_ON_STARTUP": "1"})
+    set_worker_variables(graphql, WEB, {"STAGING_RAILWAY_PAUSED": "0", "RUN_MIGRATIONS_ON_STARTUP": "0"})
     deploy_web(graphql, app_sha)
     if not health(CANONICAL, app_sha):
         raise RehearsalError("The canonical staging hostname did not confirm the activated Railway build.")

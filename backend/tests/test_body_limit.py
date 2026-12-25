@@ -146,3 +146,25 @@ def test_an_ordinary_upload_is_unaffected(client):
 def test_a_get_is_never_intercepted(client):
     register_user(client)
     assert client.get("/api/health").status_code == 200
+
+
+def test_global_caddy_limit_applies_to_get_and_cors_preflight(client):
+    from scaffold.body_limit import GLOBAL_BODY_LIMIT
+
+    oversized = {"Content-Length": str(GLOBAL_BODY_LIMIT + 1)}
+    assert client.get("/api/health", headers=oversized).status_code == 413
+    response = client.options("/api/health", headers={
+        **oversized, "Origin": "capacitor://localhost", "Access-Control-Request-Method": "GET",
+    })
+    assert response.status_code == 413
+
+
+def test_global_ceiling_for_get_counts_chunked_body(client):
+    from scaffold.body_limit import GLOBAL_BODY_LIMIT
+
+    def chunks():
+        yield b"x" * (GLOBAL_BODY_LIMIT // 2)
+        yield b"x" * (GLOBAL_BODY_LIMIT // 2 + 1)
+
+    result = client.request("GET", "/api/health", content=chunks())
+    assert result.status_code == 413

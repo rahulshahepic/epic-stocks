@@ -1,6 +1,7 @@
 """Safe diagnostic envelopes. No arbitrary message, path or context leaves a source."""
 import json
 import os
+from services.deployment_identity import deployed_build
 import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -55,7 +56,7 @@ def utc(value):
 
 def identity():
     return {"environment": os.getenv("APP_ENV", "production"),
-            "api_build": build(os.getenv("COMMIT_SHA")),
+            "api_build": build(deployed_build()),
             "checked_at_utc": datetime.now(timezone.utc).isoformat()}
 
 
@@ -198,7 +199,7 @@ def record_scheduler(db, results, previous):
             continue
         state = "failed" if status == "failed" else "recovered" if status == "completed" and previous.get(job) == "failed" else None
         if state:
-            rows.append(event(f"{job}_{state}", now=now, api_build=os.getenv("COMMIT_SHA")))
+            rows.append(event(f"{job}_{state}", now=now, api_build=deployed_build()))
     value = json.dumps(sorted(rows, key=lambda r: r["timestamp_utc"])[-MAX_EVENTS:])
     if row is None:
         db.add(SystemSettings(key=SCHEDULER_HISTORY_KEY, value=value))

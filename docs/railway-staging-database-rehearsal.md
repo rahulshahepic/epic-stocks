@@ -103,13 +103,13 @@ credentials. The production environment is outside the migration.
    R2 backup, and verifies the final isolated Railway restore against the frozen source,
    including every recorded OAuth table. It stages the original signing and
    encryption keys and the existing Google settings directly in the private
-   Railway web configuration. Railway answers readiness while its public API
-   and scheduler are paused.
+   Railway web configuration. Railway answers its private provider readiness probe while the public API
+   and scheduler are paused; see the HTTP parity procedure below.
    The existing staging-only Railway project token is installed in the root-only
    backup environment on Hetzner. The masked path uses the installed Python R2
    client and gives Railway only an encrypted object and a short-lived GET URL.
-   The web retains its Railway proxy trust settings because its proxy topology
-   differs from Hetzner's. The move transfers the original unsubscribe key, mode
+   The staging web authenticates Cloudflare origin requests before trusting
+   CF-Connecting-IP; Railway proxy forwarding headers alone are not trusted. The move transfers the original unsubscribe key, mode
    and ChatGPT UI origin along with the login configuration.
    A failed preparation reports the affected step without printing private
    configuration. Check that Hetzner is serving again before retrying.
@@ -161,3 +161,10 @@ abort that cannot confirm the backup service stopped reopens Hetzner with its
 backup timers paused. Rerun abort to return backup ownership once Railway is
 reachable. A successful abort disables the Railway backup schedule, stops any
 unfinished backup, and queues a fresh VPS backup to refresh the host catalogue.
+
+
+### After activating Railway: HTTP policy and CDN
+
+Follow [the Railway staging HTTP and origin parity runbook](../OPERATIONS.md#railway-staging-http-and-origin-parity). The canonical proxied staging hostname is the only public route. Provider readiness is private and checks the database, ledger and schema; it needs no generated public hostname. The pre-deploy migration runs once per new web deployment, never at web startup. A paused recovery candidate does not write migrations; activation must verify the schema before serving.
+
+For regression and smoke-test evidence, use the existing fictional staging accounts, not real records or a new restore. Record exact build, private provider readiness, canonical Google sign-in, both MCP reads and refresh, static and private cache headers, direct-origin denials, and the next normal Deploy on issue #1136. Do not deploy production or reopen the old source writer as part of this milestone.

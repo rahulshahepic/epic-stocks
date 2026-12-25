@@ -109,7 +109,14 @@ for (const { fixture, railway, width, theme } of cases) {
         const backedOffReads = statusReads
         await page.clock.runFor(58000)
         expect(statusReads).toBe(backedOffReads)
+        const visibility = (hidden: boolean) => frame.locator('html').evaluate((_, next) => {
+          Object.defineProperty(document, 'hidden', { configurable: true, value: next })
+          document.dispatchEvent(new Event('visibilitychange'))
+        }, hidden)
+        await visibility(true)
         await page.clock.runFor(3000)
+        expect(statusReads).toBe(backedOffReads)
+        await visibility(false)
         await expect(keyField).toBeEditable()
         expect(statusReads).toBe(backedOffReads + 1)
         limitSubmission = false

@@ -226,6 +226,11 @@ button:disabled,input:disabled,select:disabled{opacity:.65;cursor:default}
   $('identity').addEventListener('keydown',event=>{
     if(event.key==='Enter'){event.preventDefault();void submitRecovery(railway?'railway':'test');}
   });
+  document.addEventListener('visibilitychange',()=>{
+    if(document.hidden) clearTimeout(timer);
+    else if(cooling()) deferRefresh();
+    else void refresh();
+  });
   window.addEventListener('message',event=>{
     if(event.source!==window.parent)return;
     const message=event.data;if(!message||message.jsonrpc!=='2.0')return;

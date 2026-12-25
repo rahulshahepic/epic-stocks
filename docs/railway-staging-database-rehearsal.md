@@ -76,6 +76,11 @@ OAuth fingerprints, and clears the temporary transfer. The original
 decryption identity stays in the recovery process. The card displays
 **Railway backup restore verified** when the exact worker confirms parity.
 
+During a staging deploy to the active Hetzner host, a read-only check uses the
+installed recovery client and the host's stored token. Look for **Verified the
+staging Railway token scope and private rehearsal worker** in the VPS deploy
+step before opening the card for a retry. The check does not start a restore.
+
 The release operator handles the remaining steps using the existing connected
 GitHub, Railway, Cloudflare, and staging MCP accounts. All Deploy phases below
 run on `staging` through the existing staging approval and deployment

@@ -8,7 +8,7 @@ import sys
 import unittest
 import uuid
 from contextlib import redirect_stdout
-from io import StringIO
+from io import BytesIO, StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
@@ -42,6 +42,33 @@ DISPATCH_ENV = {
 
 
 class RailwayStagingRehearsalTests(unittest.TestCase):
+    def test_host_preflight_identifies_railway_client_and_only_reads_staging(self):
+        service = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+        inputs = {"RAILWAY_REHEARSAL_WORKER_ID": service, "RAILWAY_STAGING_DEPLOY_TOKEN": "synthetic"}
+        answers = [
+            {"projectToken": {"projectId": migration.PROJECT_ID, "environmentId": migration.ENVIRONMENT_ID}},
+            {"service": {"id": service, "name": migration.WORKER_NAME}},
+        ]
+        with patch.object(migration.urllib.request, "build_opener") as opener:
+            send = opener.return_value.open
+            send.side_effect = [BytesIO(json.dumps({"data": data}).encode()) for data in answers]
+            self.assertEqual(migration.main(["verify-worker"], inputs),
+                             "Verified the staging Railway token scope and private rehearsal worker.")
+            opener.assert_called_with(migration.NoRedirect)
+            queries = []
+            for call in send.call_args_list:
+                request, = call.args
+                self.assertEqual(request.full_url, migration.RAILWAY_API)
+                self.assertEqual(request.get_method(), "POST")
+                self.assertEqual(request.get_header("User-agent"), "EpicStocks-Staging/1.0")
+                self.assertEqual(request.get_header("Project-access-token"), "synthetic")
+                self.assertEqual(call.kwargs, {"timeout": 15})
+                queries.append(json.loads(request.data))
+            self.assertEqual(queries, [
+                {"query": "query { projectToken { projectId environmentId } }", "variables": {}},
+                {"query": "query ($id: String!) { service(id: $id) { id name } }", "variables": {"id": service}},
+            ])
+
     def run_worker_import(self, inputs, restored, stdout):
         def run_command(command, **_kwargs):
             output = restored if command[0] == "psql" else b""

@@ -30,9 +30,14 @@ class RailwayRecoveryArchiveTests(unittest.TestCase):
     @unittest.skipUnless(os.environ.get("RUN_RAILWAY_PG18_DRILL") == "1", "requires isolated PostgreSQL 18 container")
     def test_railway_archive_restores_with_postgresql_18(self):
         database = "epic_stocks_rehearsal_197_2"
-        container = subprocess.run(["docker", "run", "--detach", "--rm", "--pull", "never", "--network", "none",
-                                    "-e", "POSTGRES_HOST_AUTH_METHOD=trust", "postgres:18-trixie"],
-                                   check=True, capture_output=True, text=True).stdout.strip()
+        # The previous CI step loads this tagged image into Docker. BuildKit may
+        # leave its untagged postgres base in the build cache only.
+        started = subprocess.run(["docker", "run", "--detach", "--rm", "--pull", "never", "--network", "none",
+                                  "--user", "root", "--entrypoint", "/usr/local/bin/docker-entrypoint.sh",
+                                  "-e", "POSTGRES_HOST_AUTH_METHOD=trust", "staging-r2-backup:check", "postgres"],
+                                 capture_output=True, text=True)
+        self.assertEqual(started.returncode, 0, started.stderr)
+        container = started.stdout.strip()
         self.addCleanup(subprocess.run, ["docker", "rm", "-f", "-v", container], capture_output=True)
         pg = ["docker", "exec", "-i", "-u", "postgres", container]
         for _ in range(45):

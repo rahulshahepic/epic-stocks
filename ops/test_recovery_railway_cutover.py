@@ -251,17 +251,18 @@ class StagingCutoverPartsTests(unittest.TestCase):
     def test_abort_stops_only_the_dedicated_backup_and_waits_for_it_to_stop(self):
         deployment = "a" * 36
 
-        def result(status):
+        def result(status, stopped=False):
             return {"service": {"id": BACKUP, "name": "staging-r2-backups"}, "serviceInstance": {
                 "source": {"repo": REPOSITORY}, "cronSchedule": None,
-                "latestDeployment": {"id": deployment, "status": status},
+                "latestDeployment": {"id": deployment, "status": status, "deploymentStopped": stopped},
             }}
 
-        for status, action in (("SUCCESS", "deploymentStop"), ("BUILDING", "deploymentCancel")):
+        for status, action, after in (("SUCCESS", "deploymentStop", result("SUCCESS", stopped=True)),
+                                      ("BUILDING", "deploymentCancel", result("REMOVED"))):
             with (self.subTest(status=status), patch("railway_staging_cutover.staging_backup_receipt", return_value=None),
                   patch("railway_staging_cutover.configure_service") as configure,
                   patch("railway_staging_cutover.set_worker_variables") as variables):
-                graphql = Mock(side_effect=[result(status), result(status), {action: True}, result("REMOVED")])
+                graphql = Mock(side_effect=[result(status), result(status), {action: True}, after])
                 stop_prepared_backup(graphql, pause=Mock())
                 configure.assert_called_once_with(graphql, BACKUP, cronSchedule=None)
                 variables.assert_called_once_with(graphql, BACKUP, {"RAILWAY_STAGING_BACKUP_ENABLED": "0"})

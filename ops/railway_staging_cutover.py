@@ -93,7 +93,7 @@ def require_service(graphql, service, name, *, idle_cron=False):
     result = graphql(
         "query ($id: String!, $environmentId: String!) { service(id: $id) { id name } "
         "serviceInstance(serviceId: $id, environmentId: $environmentId) { cronSchedule source { repo image } "
-        "latestDeployment { id status } } }",
+        "latestDeployment { id status deploymentStopped } } }",
         {"id": service, "environmentId": ENVIRONMENT_ID}, "Railway staging service check",
     )
     if (result.get("service") != {"id": service, "name": name} or result.get("serviceInstance") is None
@@ -310,8 +310,10 @@ def stop_prepared_backup(graphql, pause=time.sleep):
         deployment, status = active.get("id"), active.get("status")
         if not isinstance(deployment, str) or not re.fullmatch(r"[0-9a-f-]{36}", deployment):
             break
-        if status == "SUCCESS" and staging_backup_receipt(graphql, deployment):
-            return  # The worker prints once, after its final R2 action.
+        if status == "SUCCESS" and (active.get("deploymentStopped") is True or staging_backup_receipt(graphql, deployment)):
+            # Railway can retain SUCCESS after all instances stop. A worker
+            # receipt also confirms that no more R2 actions remain.
+            return
         if deployment not in cancelled and status != "REMOVING":
             mutation = "deploymentCancel" if status in {"QUEUED", "INITIALIZING", "WAITING", "BUILDING", "NEEDS_APPROVAL"} else "deploymentStop"
             response = graphql(f"mutation ($id: String!) {{ {mutation}(id: $id) }}", {"id": deployment},

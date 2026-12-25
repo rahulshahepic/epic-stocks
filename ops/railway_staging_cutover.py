@@ -117,30 +117,30 @@ def validate_source(instance):
     return connected
 
 
-def connect_service(graphql, service, instance):
-    if not validate_source(instance):
-        result = graphql(
-            "mutation ($id: String!, $input: ServiceConnectInput!) { serviceConnect(id: $id, input: $input) { id } }",
-            {"id": service, "input": {"repo": REPOSITORY, "branch": "staging"}}, "connect staging service source",
-        )
-        if result.get("serviceConnect") != {"id": service}:
-            raise RehearsalError("Railway refused the dedicated staging service source.")
+def require_autodeploy_disabled(graphql, service, name):
     result = graphql(
-        "mutation ($input: ServiceInstanceAutoDeployUpdateInput!) { serviceInstanceAutoDeployUpdate(input: $input) { enabled } }",
-        {"input": {"projectId": PROJECT_ID, "environmentId": ENVIRONMENT_ID, "serviceId": service, "enabled": False}},
-        "pin staging service deployments",
+        "query ($projectId: String!, $environmentId: String!, $serviceId: String!) { "
+        "serviceInstanceAutoDeployStatus(projectId: $projectId, environmentId: $environmentId, "
+        "serviceId: $serviceId) { enabled } }",
+        {"projectId": PROJECT_ID, "environmentId": ENVIRONMENT_ID, "serviceId": service},
+        f"check automatic deployments for {name}",
     )
-    if result.get("serviceInstanceAutoDeployUpdate") != {"enabled": False}:
-        raise RehearsalError("Could not pin staging service deployments to reviewed commits.")
+    if (result.get("serviceInstanceAutoDeployStatus") or {}).get("enabled") is not False:
+        raise RehearsalError(f"Disable automatic deployments for {name} before moving staging.")
+
+
+def require_auxiliary_sources(graphql, *, preparing=False):
+    for service, name in ((LEDGER, "staging-deletion-ledger"), (CRON, "staging-scheduled-jobs"),
+                          (BACKUP, "staging-r2-backups")):
+        instance = require_service(graphql, service, name, idle_cron=preparing and service in {CRON, BACKUP})
+        if not validate_source(instance):
+            raise RehearsalError(f"Connect {name} to the expected staging repository before moving staging.")
+        require_autodeploy_disabled(graphql, service, name)
 
 
 def prepare_auxiliaries(graphql, sha, settings, environ, database):
     current_backup, credentials = storage("staging", CONFIG_DIR, environ)
-    ledger_service = require_service(graphql, LEDGER, "staging-deletion-ledger")
-    cron_service = require_service(graphql, CRON, "staging-scheduled-jobs", idle_cron=True)
-    backup_service = require_service(graphql, BACKUP, "staging-r2-backups", idle_cron=True)
-    for instance in (ledger_service, cron_service, backup_service):
-        validate_source(instance)
+    require_auxiliary_sources(graphql, preparing=True)
     ledger_names = ("EPOCH", "ACCOUNT_ID", "BUCKET", "ACCESS_KEY_ID", "SECRET_ACCESS_KEY")
     ledger = {f"RECOVERY_LEDGER_{name}": environ.get(f"RECOVERY_LEDGER_{name}", "") for name in ledger_names}
     backup_account = {"BACKUP_R2_ACCOUNT_ID": current_backup["account_id"], "BACKUP_BUCKET": current_backup["bucket"]}
@@ -153,13 +153,11 @@ def prepare_auxiliaries(graphql, sha, settings, environ, database):
         **ledger, **backup_account, "APP_ENV": "staging", "PORT": "8080", "RAILWAY_STAGING_LEDGER_TOKEN": ledger_token,
         "RAILWAY_STAGING_BACKUP_TOKEN": backup_token, "BACKUP_DESTINATION_ID": destination_id(current_backup),
     })
-    connect_service(graphql, LEDGER, ledger_service)
     deploy_service(graphql, LEDGER, sha, lambda _deployment: True)
     configure_service(graphql, CRON, dockerfilePath="Dockerfile", startCommand=CRON_COMMAND, restartPolicyType="NEVER")
     set_worker_variables(graphql, CRON, {**{k: v for k, v in settings.items() if k not in {
         "OIDC_PROVIDERS", "STAGING_RAILWAY_PAUSED",
     }}, "APP_ENV": "staging", "RAILWAY_STAGING_JOBS_ENABLED": "0"})
-    connect_service(graphql, CRON, cron_service)
     configure_service(graphql, BACKUP, dockerfilePath="ops/railway-staging-r2-backup.Dockerfile", restartPolicyType="NEVER")
     set_worker_variables(graphql, BACKUP, {
         **backup_account, "APP_ENV": "staging", "PGHOST": "postgres.railway.internal", "PGPORT": "5432",
@@ -170,7 +168,6 @@ def prepare_auxiliaries(graphql, sha, settings, environ, database):
         "BACKUP_AGE_RECIPIENT": current_backup["recipient"], "BACKUP_RETENTION_DAYS": str(current_backup["retention_days"]),
         "RAILWAY_STAGING_BACKUP_TOKEN": backup_token, "RAILWAY_STAGING_BACKUP_ENABLED": "0",
     })
-    connect_service(graphql, BACKUP, backup_service)
     return {"RECOVERY_LEDGER_EPOCH": ledger["RECOVERY_LEDGER_EPOCH"], "RAILWAY_STAGING_LEDGER_TOKEN": ledger_token}
 
 
@@ -426,9 +423,7 @@ def cutover(app_sha, operation, environ=os.environ, state_dir=STATE_DIR, hold=HO
     if operation == "prepare":
         if hold.exists() or path.exists() or health(CANONICAL, app_sha):
             raise RehearsalError("A staging move is already active or the hostname already serves Railway.")
-        require_service(graphql, CRON, "staging-scheduled-jobs", idle_cron=True)
-        require_service(graphql, LEDGER, "staging-deletion-ledger")
-        require_service(graphql, BACKUP, "staging-r2-backups", idle_cron=True)
+        require_auxiliary_sources(graphql, preparing=True)
         rehearsal_sha = verified_rehearsal(state_dir / "railway-verified.json", app_sha)
         if rehearsal_sha != app_sha:
             print(f"Reusing staging backup rehearsal from {rehearsal_sha}.", flush=True)
@@ -477,9 +472,7 @@ def cutover(app_sha, operation, environ=os.environ, state_dir=STATE_DIR, hold=HO
             raise RehearsalError(f"Could not {step}. Hetzner resumed serving staging.") from None
         return "Final staging snapshot and Railway off-site backup verified. Railway is ready for the hostname switch."
 
-    for service, name in ((CRON, "staging-scheduled-jobs"), (BACKUP, "staging-r2-backups"), (LEDGER, "staging-deletion-ledger")):
-        if not validate_source(require_service(graphql, service, name)):
-            raise RehearsalError("The expected staging service is not connected to the staging repository.")
+    require_auxiliary_sources(graphql)
     if operation == "activate" and not health(CANONICAL, app_sha):
         raise RehearsalError("The canonical staging hostname has not reached the verified Railway build.")
     # Once activation begins, never reopen the old database from an error or

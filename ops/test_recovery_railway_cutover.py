@@ -10,7 +10,7 @@ from unittest.mock import Mock, patch
 
 from railway_staging_cutover import (
     BACKUP, BACKUP_SCHEDULE, CANONICAL, CRON, ENVIRONMENT_ID, JOURNAL, LEDGER, PROJECT_ID, REPOSITORY, WEB,
-    RehearsalError, connect_service, cutover, deploy_service, final_copy, prepare_auxiliaries, require_service,
+    RehearsalError, cutover, deploy_service, final_copy, prepare_auxiliaries, require_autodeploy_disabled, require_service,
     source, stop_prepared_backup, verified_rehearsal, verify_railway_archive, verify_railway_backup, web_settings,
 )
 from recovery_worker import atomic_json
@@ -49,6 +49,7 @@ class StagingCutoverTests(unittest.TestCase):
         self.source_commit = patch("railway_staging_cutover.backup._commit", return_value=SHA).start()
         self.scope = patch("railway_staging_cutover.verify_worker").start()
         self.require = patch("railway_staging_cutover.require_service", return_value={"source": {"repo": REPOSITORY}}).start()
+        self.autodeploy = patch("railway_staging_cutover.require_autodeploy_disabled").start()
         self.health = patch("railway_staging_cutover.health", return_value=False).start()
         self.target = patch("railway_staging_cutover.set_worker_variables").start()
         self.deploy = patch("railway_staging_cutover.deploy_web").start()
@@ -101,6 +102,36 @@ class StagingCutoverTests(unittest.TestCase):
             self.invoke("prepare")
         self.assertNotIn("private configuration", str(error.exception))
         self.freeze.assert_not_called()
+        self.assertFalse(self.journal.exists())
+
+    def test_prepare_requires_each_auxiliary_to_have_a_repository(self):
+        self.available_rehearsal()
+        for affected in (LEDGER, CRON, BACKUP):
+            with self.subTest(service=affected):
+                self.require.side_effect = lambda _, service, name, **kwargs: {
+                    "source": None if service == affected else {"repo": REPOSITORY},
+                }
+                with self.assertRaisesRegex(RehearsalError, "expected staging repository"):
+                    self.invoke("prepare")
+        self.freeze.assert_not_called()
+        self.assertFalse(self.hold.exists())
+        self.assertFalse(self.journal.exists())
+
+    def test_prepare_requires_manual_deployments_before_touching_the_source(self):
+        self.available_rehearsal()
+        for affected in (LEDGER, CRON, BACKUP):
+            with self.subTest(service=affected):
+                def check_autodeploy(_, service, name):
+                    if service == affected:
+                        raise RehearsalError("Automatic deployments are enabled.")
+
+                self.autodeploy.side_effect = check_autodeploy
+                with (patch("railway_staging_cutover.final_copy") as copy,
+                      self.assertRaisesRegex(RehearsalError, "Automatic deployments are enabled")):
+                    self.invoke("prepare")
+                copy.assert_not_called()
+        self.freeze.assert_not_called()
+        self.assertFalse(self.hold.exists())
         self.assertFalse(self.journal.exists())
 
     def test_unexpected_failure_after_copy_reports_the_step_and_reopens_staging(self):
@@ -242,7 +273,7 @@ class StagingCutoverTests(unittest.TestCase):
         self.health.return_value = True
         for affected in (CRON, BACKUP, LEDGER):
             with self.subTest(service=affected):
-                self.require.side_effect = lambda _, service, name: {
+                self.require.side_effect = lambda _, service, name, **kwargs: {
                     "source": {"repo": "other/repo" if service == affected else REPOSITORY},
                 }
                 with self.assertRaisesRegex(RehearsalError, "unexpected source"):
@@ -266,6 +297,9 @@ class StagingCutoverTests(unittest.TestCase):
         ordered.attach_mock(self.configure, "schedule")
         ordered.attach_mock(self.aux_deploy, "deploy")
         self.invoke("repair", NEXT_SHA)
+        self.assertEqual({call.args[1]: call.kwargs.get("idle_cron") for call in self.require.call_args_list
+                          if call.args[1] in (LEDGER, CRON, BACKUP)},
+                         dict.fromkeys((LEDGER, CRON, BACKUP), False))
         self.freeze.assert_not_called()
         self.assertTrue(self.hold.exists())
         self.assertEqual(read_json(self.journal), {"phase": "live", "commit": NEXT_SHA, "database": "scratch",
@@ -435,27 +469,18 @@ class StagingCutoverPartsTests(unittest.TestCase):
                                     "serviceInstance": instance})
         self.assertEqual(require_service(graphql, CRON, "staging-scheduled-jobs", idle_cron=True), instance)
 
-    def test_connect_service_refuses_unexpected_sources_before_any_mutation(self):
-        for upstream in ({"repo": "another/repository"}, {"image": "different/image"}):
-            with self.subTest(upstream=upstream):
-                graphql = Mock()
-                with self.assertRaisesRegex(RehearsalError, "unexpected source"):
-                    connect_service(graphql, LEDGER, {"source": upstream})
-                graphql.assert_not_called()
-
-    def test_connect_service_pins_only_the_expected_staging_source_and_disables_autodeploy(self):
-        expected_pin = {"input": {"projectId": PROJECT_ID, "environmentId": ENVIRONMENT_ID,
-                                  "serviceId": LEDGER, "enabled": False}}
-        graphql = Mock(side_effect=[{"serviceConnect": {"id": LEDGER}},
-                                    {"serviceInstanceAutoDeployUpdate": {"enabled": False}}])
-        connect_service(graphql, LEDGER, {"source": None})
-        self.assertEqual(graphql.call_args_list[0].args[1], {"id": LEDGER, "input": {"repo": REPOSITORY, "branch": "staging"}})
-        self.assertEqual(graphql.call_args_list[1].args[1], expected_pin)
-        graphql = Mock(return_value={"serviceInstanceAutoDeployUpdate": {"enabled": True}})
-        with self.assertRaisesRegex(RehearsalError, "Could not pin"):
-            connect_service(graphql, LEDGER, {"source": {"repo": REPOSITORY}})
-        graphql.assert_called_once()
-        self.assertEqual(graphql.call_args.args[1], expected_pin)
+    def test_requires_confirmed_disabled_autodeploy_without_mutating_railway(self):
+        graphql = Mock(return_value={"serviceInstanceAutoDeployStatus": {"enabled": False}})
+        require_autodeploy_disabled(graphql, LEDGER, "staging-deletion-ledger")
+        self.assertTrue(graphql.call_args.args[0].startswith("query "))
+        self.assertEqual(graphql.call_args.args[1], {
+            "projectId": PROJECT_ID, "environmentId": ENVIRONMENT_ID, "serviceId": LEDGER,
+        })
+        for result in ({}, {"serviceInstanceAutoDeployStatus": {"enabled": True}},
+                       {"serviceInstanceAutoDeployStatus": {"enabled": None}}):
+            graphql.return_value = result
+            with self.assertRaisesRegex(RehearsalError, "Disable automatic deployments"):
+                require_autodeploy_disabled(graphql, LEDGER, "staging-deletion-ledger")
 
     def test_web_carries_original_settings_and_refuses_missing_unsubscribe_key(self):
         with tempfile.TemporaryDirectory() as scratch:
@@ -564,12 +589,12 @@ class StagingCutoverPartsTests(unittest.TestCase):
     def test_auxiliary_secrets_and_scheduler_are_isolated_to_dedicated_services(self):
         backup_settings = {"account_id": "fixture", "bucket": "fixture", "recipient": "fixture", "retention_days": 30}
         credentials = {"access_key": "fixture-key", "secret_key": "fixture-secret"}
-        with (patch("railway_staging_cutover.require_service", return_value={}) as service,
+        with (patch("railway_staging_cutover.require_service", return_value={"source": {"repo": REPOSITORY}}) as service,
               patch("railway_staging_cutover.storage", return_value=(backup_settings, credentials)),
               patch("railway_staging_cutover.Ledger.configured"),
               patch("railway_staging_cutover.configure_service") as configure,
               patch("railway_staging_cutover.set_worker_variables") as variables,
-              patch("railway_staging_cutover.connect_service"),
+              patch("railway_staging_cutover.require_autodeploy_disabled"),
               patch("railway_staging_cutover.deploy_service") as deploy):
             settings = prepare_auxiliaries(Mock(), SHA, {
                 "DATABASE_URL": "fixture", "OIDC_PROVIDERS": "private", "JWT_SECRET": "fictional-jwt",
@@ -598,7 +623,9 @@ class StagingCutoverPartsTests(unittest.TestCase):
         self.assertNotIn("cronSchedule", configure.call_args_list[2].kwargs)
 
     def test_prepare_does_not_send_any_credentials_to_auxiliaries_with_an_unexpected_source(self):
-        with (patch("railway_staging_cutover.require_service", side_effect=[{}, {}, {"source": {"repo": "unrelated/repo"}}]),
+        approved = {"source": {"repo": REPOSITORY}}
+        with (patch("railway_staging_cutover.require_service", side_effect=[approved, approved, {"source": {"repo": "unrelated/repo"}}]),
+              patch("railway_staging_cutover.require_autodeploy_disabled"),
               patch("railway_staging_cutover.storage", return_value=({}, {})),
               patch("railway_staging_cutover.configure_service") as configure,
               patch("railway_staging_cutover.set_worker_variables") as variables):

@@ -139,6 +139,29 @@ class DeployWorkflowTests(unittest.TestCase):
                     expected = ["--remove-production-legacy", "12", "34"]
                 self.assertEqual(result.stdout.split(), expected)
 
+    def test_railway_mailbox_probe_only_runs_on_main_and_keeps_deploying_on_failure(self):
+        import subprocess
+
+        step = next(step for step in read_workflow("deploy.yml")["jobs"]["deploy"]["steps"]
+                    if step.get("name") == "Deploy to VPS")
+        script = step["with"]["script"]
+        boundary = script.index("--check-railway-mailbox")
+        start = script.rindex("\n\n", 0, boundary)
+        check = script[start:script.index("\n\n", boundary)]
+        for branch, exit_code in (("main", 0), ("main", 1), ("staging", 1)):
+            with self.subTest(branch=branch, exit_code=exit_code):
+                stub = 'systemd-run() { printf "%s\\n" "$@"; return ' + str(exit_code) + "; }\n"
+                probe = check.replace("${{ github.ref }}", "refs/heads/" + branch)
+                result = subprocess.run(["bash", "-eu", "-c", stub + probe + "\necho continued"],
+                                        capture_output=True, text=True, check=True)
+                output = result.stdout.splitlines()
+                self.assertEqual(output[-1], "continued")
+                self.assertEqual("--property=EnvironmentFile=/etc/epic-stocks/backup.env" in output,
+                                 branch == "main")
+                self.assertEqual("--check-railway-mailbox" in output, branch == "main")
+                self.assertEqual(any(line.startswith("::warning::") for line in output),
+                                 branch == "main" and exit_code == 1)
+
     def test_railway_move_dispatch_has_a_staging_only_gate_and_can_resume_old_commit(self):
         workflow = read_workflow("deploy.yml")
         phase = workflow["on"]["workflow_dispatch"]["inputs"]["railway_cutover_phase"]

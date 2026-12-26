@@ -96,6 +96,9 @@ def status():
         if (invalid_settings or state == "pending" or not settings["enabled"]
                 or observed.get("backup_destination_id") != destination_id(settings)):
             observed["last_success_ledger_anchored"] = None
+            if environment() == "staging":
+                observed["last_success_migration_state"] = None
+                observed["last_success_migration_excluded_tables"] = None
     restore = None
     if folder:
         try:

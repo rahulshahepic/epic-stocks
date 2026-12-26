@@ -26,8 +26,9 @@ from pathlib import Path
 import backup_database as backup
 from services.backup_protocol import (CONFIG_DIR, EMPTY_SETTINGS, destination_id, read_json, safe_inventory,
                                       validate_settings)
-from services.recovery_protocol import (CHALLENGE_TTL, REQUEST, VERSION, HEX_32,
-                                        fixture_destination, safe_challenge, safe_job, validate_request)
+from services.recovery_protocol import (CHALLENGE_TTL, REQUEST, VERSION, HEX_32, Refusal,
+                                        RAILWAY_RESTORE_REQUEST, RAILWAY_RESTORE_STATUS, fixture_destination,
+                                        safe_challenge, safe_job, safe_railway_restore_status, validate_request)
 
 STATE_DIR = Path("/var/lib/epic-stocks-recovery")
 LOCK = "worker.lock"
@@ -37,12 +38,6 @@ PUBLIC_STATUS = Path("/var/lib/epic-stocks-diagnostics/recovery.json")
 MAX_ARCHIVE = 2 * 1024**3
 MAX_SECRET = 1024 * 1024
 AGE_IDENTITY = re.compile(rb"AGE-SECRET-KEY-1[0-9A-Z]{58}")
-
-
-class Refusal(Exception):
-    def __init__(self, code):
-        self.code = code
-        super().__init__(code)
 
 
 def now():
@@ -75,8 +70,8 @@ def command(args, *, input=None, capture=False, timeout=120):
 
 def rsa_label(request):
     fields = [request[field] for field in ("environment", "run_id", "destination_id", "challenge_id")]
-    if request.get("mode") == "recover":
-        fields.append("recover")
+    if request.get("mode") in {"recover", "railway"}:
+        fields.append(request["mode"])
     if request.get("source") == "fixture":
         fields.append("fixture")
     return "|".join(fields).encode("ascii")
@@ -184,7 +179,7 @@ def fixture_inventory(environment, controls, env, clock, previous):
         return None
 
 
-def recovered_key(bundle, identity):
+def recovered_secrets(bundle, identity, names):
     # The encrypted archive contains a tightly bounded set of small files.
     # Never extract paths from a tar archive or persist decrypted contents.
     try:
@@ -200,15 +195,22 @@ def recovered_key(bundle, identity):
             if proc.wait(timeout=60) != 0:
                 raise Refusal("key_failed")
         with tarfile.open(fileobj=io.BytesIO(plaintext), mode="r:") as archive:
-            members = [member for member in archive.getmembers() if member.name == "key_encryption_key"]
-            if len(members) != 1 or not members[0].isfile() or members[0].size != 64:
-                raise Refusal("key_failed")
-            key = archive.extractfile(members[0]).read()
-            if not re.fullmatch(rb"[0-9a-fA-F]{64}", key):
-                raise Refusal("key_failed")
-            return key
+            secrets = {}
+            for name in names:
+                members = [member for member in archive.getmembers() if member.name == name]
+                if len(members) != 1 or not members[0].isfile() or not 32 <= members[0].size <= 4096:
+                    raise Refusal("key_failed")
+                secrets[name] = archive.extractfile(members[0]).read()
+            return secrets
     except (OSError, ValueError, tarfile.TarError, subprocess.SubprocessError):
         raise Refusal("key_failed") from None
+
+
+def recovered_key(bundle, identity):
+    key = recovered_secrets(bundle, identity, ["key_encryption_key"])["key_encryption_key"]
+    if not re.fullmatch(rb"[0-9a-fA-F]{64}", key):
+        raise Refusal("key_failed")
+    return key
 
 
 def names(job_id):
@@ -359,9 +361,52 @@ def perform(request, identity, controls, env, scratch, report):
     isolated_test(bundle, identity, request["challenge_id"], report, prepare=preparation)
 
 
+def relay_railway_restore(controls, public, env, clock):
+    """Run on the Hetzner host. The web app never receives mailbox credentials."""
+    from railway_restore_mailbox import Mailbox
+
+    settings, config = storage("production", controls, env)
+    target = destination_id(settings)
+    mailbox = Mailbox.configured(config, env)
+    current = safe_railway_restore_status(mailbox.status(), target, clock())
+    if current is None:
+        public.unlink(missing_ok=True)
+        return
+    try:
+        request = validate_request(read_json(controls / RAILWAY_RESTORE_REQUEST), "production",
+                                   allow_production_railway=True)
+    except (OSError, ValueError):
+        request = None
+    challenge = current["challenge"]
+    job = current["job"]
+    if (request and request.get("mode") == "railway" and request["destination_id"] == target
+            and (not job or request["challenge_id"] != job["id"])):
+        if challenge and request["challenge_id"] == challenge["id"]:
+            mailbox.send(request)
+            current["challenge"] = None
+            state, error = "queued", None
+        elif challenge:
+            # The worker has rotated the key and cannot accept this submission.
+            state, error = "failed", "expired"
+        else:
+            # A busy worker may publish the matching result on the next poll.
+            atomic_json(public, current, 0o644)
+            return
+        current["job"] = {"id": request["challenge_id"], "run_id": request["run_id"],
+                          "destination_id": target, "mode": "railway", "state": state,
+                          "updated_at": clock().isoformat(), "error": error}
+    atomic_json(public, current, 0o644)
+
+
 def process(environment, controls=CONFIG_DIR, directory=STATE_DIR, public=PUBLIC_STATUS,
             env=os.environ, clock=now, action=perform):
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if environment == "production" and env.get("RAILWAY_PRODUCTION_RESTORE_RELAY_SECRET"):
+        try:
+            relay_railway_restore(controls, public.parent / RAILWAY_RESTORE_STATUS, env, clock)
+        except (Refusal, backup.BackupError, OSError, ValueError, http.client.HTTPException):
+            # A mailbox outage must not interrupt the existing recovery worker.
+            (public.parent / RAILWAY_RESTORE_STATUS).unlink(missing_ok=True)
     state_path, private = directory / "state.json", directory / "challenge.pem"
     try:
         saved = read_json(state_path)
@@ -381,6 +426,16 @@ def process(environment, controls=CONFIG_DIR, directory=STATE_DIR, public=PUBLIC
     except (backup.BackupError, OSError, ValueError):
         recover_available = False
 
+    railway_available = False
+    if environment == "staging" and recover_available and env.get("RAILWAY_STAGING_DEPLOY_TOKEN"):
+        from railway_backup_handoff import railway_config
+
+        try:
+            railway_config(env)
+            railway_available = bool(shutil.which("age-keygen"))
+        except Refusal:
+            pass
+
     inventory = fixture_inventory(environment, controls, env, clock(), safe_inventory(saved.get("fixture_inventory")))
 
     def publish():
@@ -388,6 +443,7 @@ def process(environment, controls=CONFIG_DIR, directory=STATE_DIR, public=PUBLIC
             state = {"version": VERSION, "environment": environment, "challenge": challenge,
                      "job": job, "collected_at": clock().isoformat()}
             state["recover_available"] = recover_available
+            state["railway_available"] = railway_available
             state["fixture_inventory"] = inventory
             atomic_json(state_path, state)
             atomic_json(public, state, 0o644)
@@ -399,7 +455,7 @@ def process(environment, controls=CONFIG_DIR, directory=STATE_DIR, public=PUBLIC
         cleanup(job["id"])
         shutil.rmtree(directory / PENDING, ignore_errors=True)
         job.update(state="failed", error="expired", updated_at=clock().isoformat())
-    if job and job["state"] not in {"succeeded", "failed", "recovered", "rolled_back"}:
+    if job and job["state"] not in {"succeeded", "failed", "recovered", "rolled_back", "railway_verified"}:
         cleanup(job["id"])
         shutil.rmtree(directory / PENDING, ignore_errors=True)
         job.update(state="failed", error="interrupted", updated_at=clock().isoformat())
@@ -411,9 +467,10 @@ def process(environment, controls=CONFIG_DIR, directory=STATE_DIR, public=PUBLIC
         request = None
     if (request and challenge and request["challenge_id"] == challenge.get("id")
             and (not job or job["id"] != request["challenge_id"])):
+        mode = request.get("mode", "test")
         job = {"id": request["challenge_id"], "run_id": request["run_id"],
                "destination_id": request["destination_id"], "state": "checking",
-               "mode": request.get("mode", "test"),
+               "mode": mode,
                **({"source": "fixture"} if request.get("source") == "fixture" else {}),
                "error": None, "updated_at": clock().isoformat()}
         valid = safe_challenge(challenge, clock()) and private.is_file()
@@ -422,6 +479,8 @@ def process(environment, controls=CONFIG_DIR, directory=STATE_DIR, public=PUBLIC
         try:
             if not valid:
                 raise Refusal("expired")
+            if mode == "railway" and not railway_available:
+                raise Refusal("unavailable")
             identity = open_identity(private, request)
 
             def report(state):
@@ -441,11 +500,15 @@ def process(environment, controls=CONFIG_DIR, directory=STATE_DIR, public=PUBLIC
             thread.start()
             try:
                 with tempfile.TemporaryDirectory(prefix="test-", dir=directory) as temp:
-                    action(request, identity, controls, env, Path(temp), report)
+                    if mode == "railway":
+                        from railway_backup_handoff import restore_railway_backup
+                        restore_railway_backup(request, identity, controls, env, Path(temp), report)
+                    else:
+                        action(request, identity, controls, env, Path(temp), report)
             finally:
                 stopped.set()
                 thread.join()
-            state = "awaiting_approval" if request.get("mode") == "recover" else "succeeded"
+            state = {"recover": "awaiting_approval", "railway": "railway_verified"}.get(mode, "succeeded")
             job.update(state=state, error=None, updated_at=clock().isoformat())
         except Refusal as exc:
             job.update(state="failed", error=exc.code, updated_at=clock().isoformat())
@@ -461,6 +524,7 @@ def process(environment, controls=CONFIG_DIR, directory=STATE_DIR, public=PUBLIC
         # browser waiting indefinitely. Do not consume the current challenge.
         job = {"id": request["challenge_id"], "run_id": request["run_id"],
                "destination_id": request["destination_id"], "state": "failed",
+               "mode": request.get("mode", "test"),
                "error": "expired", "updated_at": clock().isoformat()}
     if not safe_challenge(challenge, clock()) or not private.is_file():
         challenge = new_challenge(private, clock())

@@ -19,9 +19,8 @@ The cap therefore has to live above the application, in the ASGI layer:
     so the multipart parser still streams and still spools to disk rather than
     being buffered whole in memory.
 
-Caddy enforces the same ceiling in front of the app (`request_body max_size`),
-which is where a flood should die. This is the half that survives someone
-reaching the container directly, and the half that can be different per path.
+The global ceiling matches Caddy; it also applies to all Railway HTTP
+methods, including bodies sent without a declared Content-Length.
 """
 import logging
 
@@ -29,6 +28,7 @@ logger = logging.getLogger(__name__)
 
 # DELETE is here because this app has one that carries a body
 # (DELETE /api/push/subscribe); the ceiling costs it nothing.
+GLOBAL_BODY_LIMIT = 16_000_000  # Caddy 16 MB (decimal)
 _BODY_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
 
@@ -39,28 +39,42 @@ class BodyLimitMiddleware:
     everything else.
     """
 
-    def __init__(self, app, limits: tuple[tuple[str, int], ...] = (), default: int = 1024 * 1024):
+    def __init__(self, app, limits: tuple[tuple[str, int], ...] = (), default: int = 1024 * 1024,
+                 *, preflight_only: bool = False):
         self.app = app
         self.limits = tuple(sorted(limits, key=lambda item: len(item[0]), reverse=True))
         self.default = default
+        self.preflight_only = preflight_only
 
     def limit_for(self, path: str) -> int:
         for prefix, limit in self.limits:
             if path == prefix or path.startswith(prefix):
-                return limit
-        return self.default
+                return min(limit, GLOBAL_BODY_LIMIT)
+        return min(self.default, GLOBAL_BODY_LIMIT)
 
     async def __call__(self, scope, receive, send):
-        if scope["type"] != "http" or scope.get("method", "GET") not in _BODY_METHODS:
+        if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
 
-        limit = self.limit_for(scope.get("path", ""))
-        headers = dict(scope.get("headers", []))
-        raw_length = headers.get(b"content-length")
+        if self.preflight_only:
+            names = {key for key, _ in scope.get("headers", [])}
+            if scope.get("method") != "OPTIONS" or not {b"origin", b"access-control-request-method"} <= names:
+                await self.app(scope, receive, send)
+                return
+
+        limit = (self.limit_for(scope.get("path", ""))
+                 if scope.get("method") in _BODY_METHODS else GLOBAL_BODY_LIMIT)
+        lengths = [v for k, v in scope.get("headers", []) if k == b"content-length"]
+        if len(lengths) > 1:
+            await self._too_large(scope, send, limit)
+            return
+        raw_length = lengths[0] if lengths else None
 
         if raw_length is not None:
             try:
+                if not raw_length.isdigit():
+                    raise ValueError
                 declared = int(raw_length)
             except ValueError:
                 await self._too_large(scope, send, limit)
@@ -79,7 +93,7 @@ class BodyLimitMiddleware:
         if over:
             await self._too_large(scope, send, limit)
             return
-        await self.app(scope, _replay(buffered), send)
+        await self.app(scope, _replay(buffered, receive), send)
 
     @staticmethod
     async def _buffer(receive, limit: int) -> tuple[list[dict], bool]:
@@ -104,7 +118,7 @@ class BodyLimitMiddleware:
         )
         body = (
             b'{"detail":"Request body too large (limit '
-            + str(limit // (1024 * 1024)).encode()
+            + str(limit // (1024 * 1024) if limit != GLOBAL_BODY_LIMIT else 16).encode()
             + b' MB)"}'
         )
         await send({
@@ -119,10 +133,10 @@ class BodyLimitMiddleware:
         await send({"type": "http.response.body", "body": body})
 
 
-def _replay(messages: list[dict]):
+def _replay(messages: list[dict], downstream_receive):
     """Hand the buffered messages back to the app, in order."""
     async def receive():
         if messages:
             return messages.pop(0)
-        return {"type": "http.disconnect"}
+        return await downstream_receive()
     return receive

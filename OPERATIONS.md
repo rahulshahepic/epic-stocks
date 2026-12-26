@@ -299,9 +299,123 @@ PostgreSQL data stays on `pg_data`; the proxy's maintenance files stay on the sh
 
 The staging environment's `STAGING_DEPLOY_TARGET` variable selects `hetzner` (default), `both`, or `railway`. A push to `staging` uses the existing Deploy workflow and its exact-commit tests. In `both`, the workflow deploys to Hetzner first and then deploys the same tested SHA to the Railway candidate. It records the shared staging deployment only after both steps succeed. The candidate uses isolated PostgreSQL and Redis, and its notifications and periodic jobs stay disabled while Hetzner owns staging traffic and writes.
 
-The Railway web service must be linked to the repository and use the staging environment. Keep provider-side GitHub auto-deploy disabled so GitHub Actions is the single deployment trigger. Use a dedicated staging-environment Railway project token in `RAILWAY_STAGING_DEPLOY_TOKEN`. The existing `RAILWAY_STAGING_TRANSFER_TOKEN` can supply temporary access while rehearsing; remove it after a dedicated deploy token is verified. Keep Railway's staging deployment health check at `/api/health` and configure a single staging web replica with `RUN_MIGRATIONS_ON_STARTUP=1` unless migrations run in an explicit pre-deploy step.
+The Railway web service must be linked to the repository and use the staging environment. Keep provider-side GitHub auto-deploy disabled so GitHub Actions is the single deployment trigger. Use a dedicated staging-environment Railway project token in `RAILWAY_STAGING_DEPLOY_TOKEN`. The existing `RAILWAY_STAGING_TRANSFER_TOKEN` can supply temporary access while rehearsing; remove it after a dedicated deploy token is verified. Keep one web replica, `RUN_MIGRATIONS_ON_STARTUP=0`, Railway pre-deploy command `python -m railway_staging_migrate`, and HTTP health check `/api/health` (120 seconds). The migration command refuses another service/environment, and readiness checks PostgreSQL, the private deletion ledger, actual Alembic heads, and the provider commit before accepting traffic.
 
-To verify credentials and the Railway deployment before enabling both targets, the owner can dispatch Deploy on the current `staging` commit with `railway_candidate`. This verifies Railway's deployment ID, the app's serving commit, and a PostgreSQL round trip on the candidate URL. A candidate-only run leaves the shared staging deploy tag untouched. Record the candidate result in [#1136](https://github.com/rahulshahepic/epic-stocks/issues/1136), including whether the API-deployed app reported the expected `RAILWAY_GIT_COMMIT_SHA`. After it succeeds, set `STAGING_DEPLOY_TARGET=both` and verify a normal deployment to both hosts. Switch to `railway` only after the database cutover, staging DNS, existing sign-ins and MCP connections are verified.
+The owner can dispatch Deploy on the current `staging` commit with `railway_candidate` to verify the pinned deployment and its provider health check. A candidate-only run leaves the shared staging deploy tag untouched. Candidate and dual-host deployments use the private provider probe, not a public origin URL. In active `railway` mode the workflow also verifies the exact serving commit through the canonical Cloudflare hostname. Record evidence in [#1136](https://github.com/rahulshahepic/epic-stocks/issues/1136). Never re-enable the old Hetzner writer because Railway has newer writes.
+
+### Railway production candidate (pre-cutover, #1136)
+
+Production remains served by Hetzner until Rahul approves the final migration. The separate private
+Railway project `Epic Stocks Production` (`073aed40-7c2d-4dd8-808e-54735da1ac26`), environment
+`3598448d-b8a5-4644-b7c5-7678393cc6c9`, has an isolated Postgres 18 database and Redis in US East.
+Its initial web deployment uses fictional keys and a fresh empty database, **not** the source
+production credentials or data. It has no public Railway domain or TCP proxy. Do not import a live
+backup into the initial serving deployment. Hold all writers and replace the fictional app keys with
+the authoritative source keys by a sealed, reviewed handoff before opening the restored database.
+
+- Production web is `bd4992ab-8711-48ae-a1ec-2b94982b9145`, one replica. Pin reviewed exact commits
+  (no automatic branch-following deploys); configure `python -m railway_production_migrate`,
+  `RUN_MIGRATIONS_ON_STARTUP=0` and the private `/api/health` check. Once the production-specific
+  build is deployed, the hold defaults closed; both `RAILWAY_PRODUCTION_CANDIDATE_PAUSED=0` and
+  `RAILWAY_PRODUCTION_WRITES_ENABLED=1` are required to leave it. Before then only the exact private
+  provider probe enters the app, startup bootstrap is skipped, and pre-deploy does not migrate.
+  Initialize/rehearse the disposable empty database independently before the held build, or the
+  schema-head healthcheck correctly fails. On the restored candidate, compare Alembic heads without
+  modifying it while held. Activation also requires the verified independent production ledger.
+- The production Cloudflare Tunnel `epic-stocks-production` (`ea557595-4b5a-4bc8-a61a-3f1f07e79604`)
+  has two always-on single-region connectors (US East and US West), each pinned to
+  `cloudflare/cloudflared:2026.12.2`; `PORT=2000`, `/ready`, 90-second timeout. Keep the initial
+  ingress fallback `http_status:404` until the reviewed, held web build and both connectors are
+  healthy. The future canonical route is `epic-stocks.com` to
+  `http://web.railway.internal:8000`, `httpHostHeader: epic-stocks.com`, followed by 404.
+  The production apex DNS is still unchanged. Two single-region services avoid the plan's
+  multi-region-per-service restriction; test each connector's private path before cutover.
+- Caddy replacement is the same application security/cache/body-limit middleware as staging,
+  with a separate exact production identity, canonical host and origin digest. The production-only
+  Cloudflare header rewrite is prepared **disabled**; enable it only as part of the approved ingress
+  transition. Keep all public Railway domains absent, including generated hostnames; configure the
+  native deny fallback if a public recovery path is ever authorized. Don't reuse staging proofs or
+  copy its R2 credentials. Validate production WAF and dynamic-cache bypass before DNS cutover; do
+  not modify unrelated zone-wide rules.
+- Production ledger service is `19cd8530-e09e-4c6e-a582-fa7610e5b5a7`, private only.
+  Its exact identity and distinct `RAILWAY_PRODUCTION_LEDGER_TOKEN` /
+  `RAILWAY_PRODUCTION_BACKUP_TOKEN` are required; independent locked production R2 ledger
+  configuration and durable readiness must be proven before enabling any production writer.
+  Keep the production backup, scheduler and restore services disabled during provisioning.
+  The backup image is `ops/railway-production-r2-backup.Dockerfile` and runs only in the enrolled
+  production backup service with `RAILWAY_PRODUCTION_BACKUP_ENABLED=1`. Give only that service the
+  production backup R2 credentials, recipient, private `PGHOST`/`PGPORT`/`PGDATABASE`/`PGUSER`/
+  `PGPASSWORD`, and the authoritative `JWT_SECRET` and `KEY_ENCRYPTION_KEY`. Supply the original
+  `UNSUBSCRIBE_SECRET` and `LEGACY_MASTER_KEY` if used and both VAPID keys together if push is used.
+  Keep the decryption identity offline. Set the same `RECOVERY_LEDGER_EPOCH` and
+  `RAILWAY_PRODUCTION_BACKUP_TOKEN` on the backup and ledger services. Set
+  `BACKUP_DESTINATION_ID` on the ledger to the ID derived from the production backup settings.
+  Completed archives appear under `production/railway/` after the independent ledger anchors the
+  manifest. Use `python3 ops/backup_database.py list --environment production --source railway`
+  to list encrypted archives. Use the same selectors with the `fetch` subcommand to download one.
+  The private Hetzner-to-Railway restore worker uses `ops/railway-production-restore.Dockerfile`
+  in the enrolled `production-db-rehearsal` service. It is disabled by default. Its only database
+  destination is the separate, private `production-restore-postgres` PostgreSQL 18 service, using
+  that service's password as `RAILWAY_RESTORE_DB_PASSWORD`. Do not alias that hostname to the
+  serving PostgreSQL service or attach it to web or scheduled jobs during restoration.
+  The worker reads the selected, anchored Hetzner archive from production R2 with the backup
+  credentials and verifies the separate locked record with distinct ledger credentials. It reads
+  backup settings from its service environment, including the existing public age recipient.
+  Mount an owner-only handoff directory at `/var/lib/epic-stocks-railway-restore` for the worker's
+  UID. With the image's `serve` command, the entrypoint restricts the mounted directory and
+  drops privileges before starting the worker. The worker exchanges only a signed
+  public challenge, a one-use browser-sealed request, and redacted status through a separate
+  private R2 mailbox. Set `RAILWAY_PRODUCTION_RESTORE_RELAY_SECRET` (32 random bytes in hex)
+  on the restore worker and in the GitHub production environment for the root-only Hetzner relay.
+  Both need `RAILWAY_RESTORE_MAILBOX_ACCOUNT_ID`, `RAILWAY_RESTORE_MAILBOX_BUCKET`,
+  `RAILWAY_RESTORE_MAILBOX_ACCESS_KEY_ID` and `RAILWAY_RESTORE_MAILBOX_SECRET_ACCESS_KEY`.
+  Scope the mailbox credentials to its own bucket and configure a short object lifetime there.
+  The restore worker can use read-only credentials for the backup bucket. Keep the mailbox
+  signing key distinct from all storage credentials and away from the web application.
+  Site Admin → Maintenance & Backups shows the private Railway restore button only with a
+  current verified worker challenge for the configured backup destination. The browser seals
+  the offline identity directly to that worker. The worker consumes the envelope once and creates a new database
+  named for the challenge, checks the restored encryption keys, reapplies verified account
+  deletions, and clears in-flight OAuth codes. It retains the remaining connector grants and
+  publishes a private receipt only after the deletion records have been rechecked. Do not use a
+  rehearsal database to release traffic. The approved final move requires a fresh copy taken
+  after fencing and draining writes so revoked connections cannot return from an older backup.
+  Follow [the signup-cohort reset in the restore runbook](#6-backups) on the final restored database
+  before opening writes, since off-site archives omit the usage markers.
+  The restore command does not connect the web service to the candidate or enable jobs. Before
+  using a real archive, verify the private masked handoff from Site Admin, then exercise Google
+  and both MCP connections on an isolated candidate with the authoritative app keys.
+- The production scheduler container uses the application image and `python -m railway_production_jobs`
+  every 15 minutes. Supply `DATABASE_URL` from the same private production database as web,
+  the runtime credentials used by scheduled jobs, and reference web's
+  `RAILWAY_PRODUCTION_CANDIDATE_PAUSED` and `RAILWAY_PRODUCTION_WRITES_ENABLED` flags. Set
+  `RAILWAY_PRODUCTION_JOBS_ENABLED=1` only after the cutover verifies one authoritative writer and
+  disables the Hetzner timers. The runner preserves the existing UTC completion markers and advisory
+  locks. Keep R2 and ledger append credentials out of the scheduler. The staging-only import scripts
+  remain scoped to staging. Validate the production restore path and the first anchored production
+  backup before enabling public writes. Retain the source backup and rollback path.
+- Before the last production backup, test the existing Admin MCP `set_maintenance` and
+  `end_maintenance` round trip with a staging or isolated fictional fixture. Ordinary maintenance
+  is deliberately not the candidate hold; it preserves Admin MCP but is **not a full write fence**.
+  Stop and drain user MCP, auth/account changes, scheduler and any other source writers; verify
+  the final consistency boundary and archive/ledger coverage. Do not toggle live maintenance,
+  transfer real data, change DNS, enable writers or release production without Rahul's approval.
+  After activation verify canonical browser/Google login, both existing MCP connections and fresh
+  connections, verified client IP, streaming, cache, direct-origin rejection, production backup,
+  and scheduler. Never return authority to stale Hetzner after Railway accepts newer writes.
+
+#### Railway staging HTTP and origin parity
+
+- Cloudflare must overwrite `X-Epic-Origin-Verify` with a randomly generated 32-byte URL-safe token on **only** `staging.epic-stocks.com`. Set the SHA-256 hex digest (not the token) in the Railway staging web variable `RAILWAY_STAGING_ORIGIN_SHA256`. No credential in GitHub, a deploy log, the browser response, or a public issue.
+- Retain the Railway staging web service's ordered native Edge Rules as defense in depth: **Allow** exact header value AND exact canonical host; then **Block** all unmatched paths (`*`, 403). The terminal allow precedes the catch-all, including requests with no header and either IP family. Do not allow based on hostname or forwarded headers alone. Neither a generated nor a custom public Railway domain is needed with the private tunnel. Leave Railway CDN caching off; keep existing Cloudflare WAF rules intact. Private tunnel traffic bypasses the public Railway edge, so the app independently verifies the proof, one valid CF-Connecting-IP, and exact Host; it strips the proof before routing and derives rate-limit IPs from the verified address, not arbitrary forwarding headers.
+- The only proof-free app path is the provider-private GET `/api/health` with Host `healthcheck.railway.app` and no query. Public `/api/health` and all other routes need the same proof as ordinary traffic. Do not add a public exception to the native edge rules for the provider probe.
+- Cloudflare's staging-only cache rule bypasses paths outside `/assets/`. The app sets immutable only on fingerprinted static assets; HTML, service worker and icons revalidate, API/OAuth/MCP and errors are no-store. Security headers and the normal/OAuth/maintenance CSP live in the app, not an extra proxy. The global body limit is 16,000,000 bytes, including chunked requests; more restrictive route limits still apply. The pause gate serves 503/no-store.
+- Rotate without opening the origin: set the new digest and previous digest in `RAILWAY_STAGING_ORIGIN_SHA256` and `RAILWAY_STAGING_ORIGIN_PREVIOUS_SHA256`; deploy and verify old traffic, then add a second exact native allow before the catch-all. Switch Cloudflare's overwrite to the new token and verify canonical traffic; remove the old native allow and previous digest, deploy again. Railway currently allows three rules. Never paste either value in a ticket.
+- The staging hostname uses a proxied CNAME to the remotely managed Cloudflare Tunnel `epic-stocks-staging` (`541f3dfa-499f-4785-9940-32a0b8752017.cfargotunnel.com`, automatic TTL). Ingress is exactly `staging.epic-stocks.com` to `http://web.railway.internal:8000` with `httpHostHeader: staging.epic-stocks.com`; the fallback is `http_status:404`. No public Railway origin or connector domain. Cloudflare authenticates and encrypts the outbound tunnel connection; the last HTTP hop stays inside Railway's encrypted private network. This replaces the unverified public origin TLS hop rather than changing the zone-wide SSL mode (Full) or enabling Full (strict). Do not unproxy the hostname or change production DNS.
+- Reproduce the staging connector as Railway service `staging-cloudflared` in **staging only**: one always-on replica in `us-west2`, pinned public image `cloudflare/cloudflared:2026.12.2`, start command `cloudflared tunnel --no-autoupdate --metrics 0.0.0.0:2000 run`, `PORT=2000`, private readiness `/ready` with 90-second timeout, restart policy Always. Put the remotely managed tunnel's credential only in the connector's service-scoped `TUNNEL_TOKEN` variable; do not include the token in the command, source, issue, PR, or logs. The token and the app origin proof are different secrets. Keep the staging-only Cloudflare overwrite in place. No web app or database redeploy is necessary to replace the connector.
+- For connector changes, confirm Railway readiness and Cloudflare tunnel health, then verify exact canonical health and existing signed-in browser and both MCP connections, including trusted client IP. After initial switch, remove any public Railway web domains only after those checks pass. Recheck canonical health, both MCPs, and absence of domains on web and connector; former direct target must not reach the app. During initial cutover, the old CNAME may be restored only while its protected public Railway route still exists. After removal, recover by restoring the known-good connector/configuration and checking tunnel health. Recreating a public origin is a separate owner-authorized emergency change: retain proof and edge deny, verify the new Railway target and certificate before switching DNS, never unproxy or revert to the stale Hetzner writer. A single staging connector is not high availability; separately size and review redundant production connectors before production migration.
+- Before calling staging parity complete, verify the exact deployed SHA; canonical anonymous and signed-in browser, Google callback, existing User and Admin MCP reads and refresh, streaming, PWA and static cache/304, oversized uploads and private readiness; direct Railway domain/target with absent or forged proof and forwarding headers must not reach the app. Test maintenance and failure paths with an isolated fixture, not a live recovery on the active database. Record results on #1136. The edge settings are staging-only; production promotion and deployment remain separately held.
+- A rollback to a pre-parity image requires removing the new pre-deploy command (the older image has no module) and deliberately restoring its expected migration configuration. Retain native origin protection and the Cloudflare overwrite; do not reopen a public origin or revive stale Hetzner writers. Use the normal reviewed staging deploy workflow and verify current database ownership before any rollback.
 
 ### Railway staging database transfer
 

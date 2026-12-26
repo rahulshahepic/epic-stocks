@@ -1,6 +1,7 @@
 import json
 import logging
 import os
+from services.deployment_identity import deployed_build
 import secrets
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -110,7 +111,7 @@ def deployment_status(admin: User = Depends(get_admin_user), db: Session = Depen
         state = "healthy"
 
     return DeploymentStatus(
-        build=os.getenv("COMMIT_SHA") or None,
+        build=deployed_build(),
         environment=os.getenv("APP_ENV", "production"),
         state=state,
         last_started_at=started,

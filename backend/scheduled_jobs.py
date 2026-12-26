@@ -193,11 +193,18 @@ def run_due(now: datetime | None = None) -> dict[str, str]:
         })
 
 
-if __name__ == "__main__":
-    import sys
-
+def main() -> int:
     logging.basicConfig(level=logging.INFO)
     statuses = run_due()
     logger.info("Scheduled job status: %s", statuses)
-    if "failed" in statuses.values():
-        sys.exit(1)
+    return int("failed" in statuses.values())
+
+
+if __name__ == "__main__":
+    import os
+
+    from scaffold.railway_production import PROJECT_ID
+
+    if os.getenv("RAILWAY_PROJECT_ID") == PROJECT_ID:
+        raise SystemExit("Use the guarded production Railway scheduler entry point")
+    raise SystemExit(main())

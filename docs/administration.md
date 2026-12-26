@@ -148,6 +148,10 @@ Upload success and restore testing are separate. **Automated test restore** in A
 
 ![Fictional Admin MCP recovery candidate awaiting owner approval on a phone](../screenshots/admin-recovery-card-mobile.png)
 
+**Restore to private Railway database** appears on production Site Admin when the private worker can reach its dedicated PostgreSQL database and publishes a current key for the configured backup destination. The Admin MCP card opens in **Private Railway restore** mode under the same conditions and can reopen to display the most recent result. In either interface, select the exact backup and enter its identity in the masked field. **Railway backup restore verified** means the private worker restored that backup, opened its recovered application keys and checked and reapplied the independent deletion records. The Railway database remains isolated. Switching live traffic requires a separate operation. If a worker interruption leaves an unfinished database, the worker withholds new keys until that candidate is resolved.
+
+![The private Railway restore card on a phone, with a fictional backup selected](../screenshots/railway-private-recovery-card-mobile.png)
+
 To verify the deployed staging Admin MCP card, select **Fictional test backup** and choose **Test restore**. The hosted staging drill publishes this backup from its own disposable database. Use the offline identity matching the staging public recipient in the masked field and wait for **Isolated restore verified · Fictional test backup**. The fictional backup is only available for tests on staging. [Fixture setup and verification](backup-recovery-acceptance.md#fictional-backup-for-deployed-staging-tests).
 
 ![Staging Admin MCP card with a fictional backup selected for Test restore](../screenshots/admin-recovery-fixture-mobile.png)

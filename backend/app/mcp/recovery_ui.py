@@ -41,12 +41,14 @@ def read(ctx, args):
         raise PublicValidationError("Unexpected argument")
     result = recovery_admin.status()
     staging = result["environment"] == "staging"
-    if args.get("railway") and not staging:
-        raise PublicValidationError("Railway migration is available only on staging")
-    worker = result.get("worker") or {}
+    worker = result.get("worker" if staging else "railway_worker") or {}
     inventory = result.get("inventory") or {}
-    if (args.get("railway") is True or ("railway" not in args and staging and result.get("controls_available")
-            and worker.get("railway_available") and worker.get("challenge") and inventory.get("runs"))):
+    ready = (result.get("controls_available") and worker.get("challenge") and inventory.get("runs")
+             and (worker.get("railway_available") if staging
+                  else worker.get("destination_id") == inventory.get("destination_id")))
+    if args.get("railway") is True and not staging and not ready:
+        raise PublicValidationError("The private Railway restore is unavailable")
+    if args.get("railway") is True or ("railway" not in args and ready):
         result["railway_card"] = True
     return result
 
@@ -70,7 +72,7 @@ def submit(ctx, args):
 SCOPE = ADMIN_OPERATE
 OUTPUT = {"type": "object"}
 register(Tool(name="admin_show_recovery", title="Show backup recovery",
-              description="Open the backup recovery card. Staging opens the Railway card when the move is available. Set railway=false for the standard card. Enter the private decryption identity only in the recovery interface, never in chat.",
+              description="Open the masked backup recovery card. It opens the Railway mode when its worker is ready. Set railway=false for the standard card. Enter the private decryption identity only in the recovery interface, never in chat.",
               scope=SCOPE, input_schema=object_schema({"railway": {"type": "boolean"}}),
               output_schema=OUTPUT, handler=read, blocking_io=True,
               metadata={"ui": {"resourceUri": URI, "visibility": ["model", "app"]},

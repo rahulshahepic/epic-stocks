@@ -124,8 +124,13 @@ jobs:
           APPROVED_LEGACY_BYTES: ${{ inputs.production_legacy_bytes }}
           RAILWAY_STAGING_DEPLOY_TOKEN: ${{ github.ref == 'refs/heads/staging' && (secrets.RAILWAY_STAGING_DEPLOY_TOKEN || secrets.RAILWAY_STAGING_TRANSFER_TOKEN) || '' }}
           RAILWAY_REHEARSAL_WORKER_ID: ${{ github.ref == 'refs/heads/staging' && vars.RAILWAY_REHEARSAL_WORKER_ID || '' }}
+          RAILWAY_PRODUCTION_RESTORE_RELAY_SECRET: ${{ github.ref == 'refs/heads/main' && secrets.RAILWAY_PRODUCTION_RESTORE_RELAY_SECRET || '' }}
+          RAILWAY_RESTORE_MAILBOX_ACCOUNT_ID: ${{ github.ref == 'refs/heads/main' && vars.RAILWAY_RESTORE_MAILBOX_ACCOUNT_ID || '' }}
+          RAILWAY_RESTORE_MAILBOX_BUCKET: ${{ github.ref == 'refs/heads/main' && vars.RAILWAY_RESTORE_MAILBOX_BUCKET || '' }}
+          RAILWAY_RESTORE_MAILBOX_ACCESS_KEY_ID: ${{ github.ref == 'refs/heads/main' && secrets.RAILWAY_RESTORE_MAILBOX_ACCESS_KEY_ID || '' }}
+          RAILWAY_RESTORE_MAILBOX_SECRET_ACCESS_KEY: ${{ github.ref == 'refs/heads/main' && secrets.RAILWAY_RESTORE_MAILBOX_SECRET_ACCESS_KEY || '' }}
         with:
-          envs: APPROVED_LEGACY_COUNT,APPROVED_LEGACY_BYTES,RAILWAY_STAGING_DEPLOY_TOKEN,RAILWAY_REHEARSAL_WORKER_ID
+          envs: APPROVED_LEGACY_COUNT,APPROVED_LEGACY_BYTES,RAILWAY_STAGING_DEPLOY_TOKEN,RAILWAY_REHEARSAL_WORKER_ID,RAILWAY_PRODUCTION_RESTORE_RELAY_SECRET,RAILWAY_RESTORE_MAILBOX_ACCOUNT_ID,RAILWAY_RESTORE_MAILBOX_BUCKET,RAILWAY_RESTORE_MAILBOX_ACCESS_KEY_ID,RAILWAY_RESTORE_MAILBOX_SECRET_ACCESS_KEY
           host: ${{ vars.VPS_HOST }}
           username: ${{ secrets.VPS_USER }}
           key: ${{ secrets.VPS_SSH_KEY }}

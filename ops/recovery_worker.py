@@ -27,7 +27,8 @@ import backup_database as backup
 from services.backup_protocol import (CONFIG_DIR, EMPTY_SETTINGS, destination_id, read_json, safe_inventory,
                                       validate_settings)
 from services.recovery_protocol import (CHALLENGE_TTL, REQUEST, VERSION, HEX_32, Refusal,
-                                        fixture_destination, safe_challenge, safe_job, validate_request)
+                                        RAILWAY_RESTORE_REQUEST, RAILWAY_RESTORE_STATUS, fixture_destination,
+                                        safe_challenge, safe_job, safe_railway_restore_status, validate_request)
 
 STATE_DIR = Path("/var/lib/epic-stocks-recovery")
 LOCK = "worker.lock"
@@ -360,9 +361,42 @@ def perform(request, identity, controls, env, scratch, report):
     isolated_test(bundle, identity, request["challenge_id"], report, prepare=preparation)
 
 
+def relay_railway_restore(controls, public, env, clock):
+    """Run on the Hetzner host. The web app never receives mailbox credentials."""
+    from railway_restore_mailbox import Mailbox
+
+    settings, config = storage("production", controls, env)
+    target = destination_id(settings)
+    mailbox = Mailbox.configured(config, env)
+    current = safe_railway_restore_status(mailbox.status(), target, clock())
+    if current is None:
+        public.unlink(missing_ok=True)
+        return
+    try:
+        request = validate_request(read_json(controls / RAILWAY_RESTORE_REQUEST), "production",
+                                   allow_production_railway=True)
+    except (OSError, ValueError):
+        request = None
+    challenge = current["challenge"]
+    if (request and request.get("mode") == "railway" and request["destination_id"] == target
+            and challenge and request["challenge_id"] == challenge["id"]):
+        mailbox.send(request)
+        current["challenge"] = None
+        current["job"] = {"id": request["challenge_id"], "run_id": request["run_id"],
+                          "destination_id": target, "mode": "railway", "state": "queued",
+                          "updated_at": clock().isoformat(), "error": None}
+    atomic_json(public, current, 0o644)
+
+
 def process(environment, controls=CONFIG_DIR, directory=STATE_DIR, public=PUBLIC_STATUS,
             env=os.environ, clock=now, action=perform):
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if environment == "production" and env.get("RAILWAY_PRODUCTION_RESTORE_RELAY_SECRET"):
+        try:
+            relay_railway_restore(controls, public.parent / RAILWAY_RESTORE_STATUS, env, clock)
+        except (Refusal, backup.BackupError, OSError, ValueError, http.client.HTTPException):
+            # A mailbox outage must not interrupt the existing recovery worker.
+            (public.parent / RAILWAY_RESTORE_STATUS).unlink(missing_ok=True)
     state_path, private = directory / "state.json", directory / "challenge.pem"
     try:
         saved = read_json(state_path)

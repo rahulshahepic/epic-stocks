@@ -11,6 +11,7 @@ const STATES: Record<string, string> = {
   succeeded: 'Isolated restore verified', failed: 'Recovery request failed',
   awaiting_approval: 'Candidate verified and awaiting owner approval', cutover: 'Applying approved recovery',
   recovered: 'Recovery complete', rolled_back: 'Recovery rolled back; previous database verified',
+  railway_verified: 'Private Railway restore verified',
 }
 const ERRORS: Record<string, string> = {
   expired: 'The one-time key submission expired. Refresh and try again.',
@@ -41,12 +42,14 @@ export function RecoveryTest() {
   const refresh = useCallback(async () => {
     try {
       const next = await api.adminRecoveryStatus()
-      const nextContext = [next.environment, next.inventory?.destination_id, next.worker?.challenge?.id].join('|')
+      const nextContext = [next.environment, next.inventory?.destination_id, next.worker?.challenge?.id,
+        next.railway_worker?.challenge?.id].join('|')
       if (nextContext !== context.current && input.current) input.current.value = ''
       context.current = nextContext
       setStatus(next)
       setRun(previous => next.inventory?.runs.includes(previous) ? previous : next.inventory?.runs[0] ?? '')
-      setPending(previous => previous && next.worker?.job?.id !== previous.job_id ? previous : null)
+      setPending(previous => previous && next.worker?.job?.id !== previous.job_id
+        && next.railway_worker?.job?.id !== previous.job_id ? previous : null)
     } catch {
       setStatus(null)
       setError('Recovery status is unavailable. Refresh before submitting another key.')
@@ -60,10 +63,15 @@ export function RecoveryTest() {
     return () => window.clearInterval(timer)
   }, [open, refresh])
 
-  const job = status?.worker?.job
-  const active = job && !['succeeded', 'failed', 'recovered', 'rolled_back'].includes(job.state)
-  const ready = !!status?.worker?.challenge && !!status.inventory?.runs.includes(run)
-    && status.controls_available && !busy && !pending && !active
+  const hostJob = status?.worker?.job
+  const railwayJob = status?.railway_worker?.job
+  const activeJob = [hostJob, railwayJob].find(value => value
+    && !['succeeded', 'failed', 'recovered', 'rolled_back', 'railway_verified'].includes(value.state))
+  const job = activeJob ?? [hostJob, railwayJob].filter(value => value != null)
+    .sort((left, right) => right.updated_at.localeCompare(left.updated_at))[0]
+  const ready = !!status?.inventory?.runs.includes(run) && status.controls_available && !busy && !pending && !activeJob
+  const hostReady = ready && !!status?.worker?.challenge
+  const railwayReady = ready && !!status?.railway_worker?.challenge
   const clearKey = () => { if (input.current) input.current.value = '' }
 
   return <div className="rounded-md border border-cs-border p-3">
@@ -91,13 +99,14 @@ export function RecoveryTest() {
           {job.error && <p>{ERRORS[job.error] ?? 'The recovery worker refused the request.'}</p>}
         </div>}
         {pending && <p role="status">Test request queued for {pending.run_id}. Waiting for the host result.</p>}
-        {!status.worker && <p>Recovery worker not available on this build.</p>}
+        {!status.worker && !status.railway_worker && <p>Recovery worker not available on this build.</p>}
         {!status.inventory && <p>No current retained-run inventory. Wait for a successful backup inventory.</p>}
-        {status.inventory && status.worker && <form className="space-y-3" onSubmit={event => {
+        {status.inventory && (status.worker || status.railway_worker) && <form className="space-y-3" onSubmit={event => {
           event.preventDefault()
-          if (!ready || !input.current) return
           const native = event.nativeEvent as SubmitEvent
-          const mode = native.submitter?.getAttribute('value') === 'recover' ? 'recover' : 'test'
+          const action = native.submitter?.getAttribute('value')
+          const mode = action === 'railway' || action === 'recover' ? action : 'test'
+          if (!input.current || !(mode === 'railway' ? railwayReady : hostReady)) return
           if (mode === 'recover' && !status.worker?.recover_available) return
           const identity = input.current.value.trim()
           clearKey()
@@ -114,21 +123,24 @@ export function RecoveryTest() {
           })()
         }}>
           <label className="block space-y-1"><span>Exact backup run (UTC)</span>
-            <select className={INPUT} value={run} disabled={!!busy || !!active || !!pending}
+            <select className={INPUT} value={run} disabled={!!busy || !!activeJob || !!pending}
               onChange={event => { clearKey(); setRun(event.target.value) }}>
               {status.inventory.runs.map(value => <option key={value} value={value}>{value}</option>)}
             </select>
           </label>
           <label className="block space-y-1"><span>Offline decryption identity</span>
             <input ref={input} type="password" className={INPUT} autoComplete="off" spellCheck={false}
-              maxLength={74} required disabled={!ready} />
+              maxLength={74} required disabled={!hostReady && !railwayReady} />
           </label>
-          <p className="text-xs text-cs-muted">Paste only the AGE-SECRET-KEY line. The browser seals it to a short-lived host key before submission.
+          <p className="text-xs text-cs-muted">Paste only the AGE-SECRET-KEY line. The browser seals it to the selected worker’s short-lived key before submission.
             The identity is cleared immediately and never entered in chat.</p>
           <div className="flex flex-wrap gap-2">
-            <button type="submit" className={BUTTON} disabled={!ready}>{busy ? 'Sealing…' : 'Test restore'}</button>
-            {status.worker.recover_available && <button type="submit" value="recover" className={BUTTON} disabled={!ready}>
+            {status.worker && <button type="submit" className={BUTTON} disabled={!hostReady}>{busy ? 'Sealing…' : 'Test restore'}</button>}
+            {status.worker?.recover_available && <button type="submit" value="recover" className={BUTTON} disabled={!hostReady}>
               Prepare recovery
+            </button>}
+            {status.railway_worker && <button type="submit" value="railway" className={BUTTON} disabled={!railwayReady}>
+              Restore to private Railway database
             </button>}
           </div>
         </form>}

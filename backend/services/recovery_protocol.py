@@ -13,6 +13,8 @@ from services.backup_protocol import destination_id, revision, run_timestamp, sa
 
 REQUEST = "recovery-request.json"
 STATUS = "recovery.json"
+RAILWAY_RESTORE_REQUEST = "railway-restore-request.json"
+RAILWAY_RESTORE_STATUS = "railway-restore.json"
 VERSION = 1
 ENVIRONMENTS = {"staging", "production"}
 JOB_STATES = {"queued", "checking", "restoring", "verifying", "succeeded", "awaiting_approval", "cutover", "recovered", "rolled_back", "railway_verified", "failed"}
@@ -118,3 +120,20 @@ def safe_status(value, environment, now):
             "railway_available": environment == "staging" and value.get("railway_available") is True,
             "challenge": safe_challenge(value.get("challenge"), now),
             "job": job, "collected_at": checked.isoformat()}
+
+
+def safe_railway_restore_status(value, destination, now):
+    if (not isinstance(value, dict) or value.get("version") != VERSION
+            or value.get("environment") != "production" or not _hex(destination, HEX_64)
+            or value.get("destination_id") != destination):
+        return None
+    checked = timestamp(value.get("collected_at"))
+    if not checked or not timedelta(seconds=-30) <= now - checked <= timedelta(minutes=3):
+        return None
+    job = safe_job(value.get("job"))
+    if job and (job["mode"] != "railway" or job["destination_id"] != destination or job.get("source")
+                or job["state"] not in {"queued", "checking", "railway_verified", "failed"}):
+        return None
+    return {"version": VERSION, "environment": "production", "destination_id": destination,
+            "challenge": safe_challenge(value.get("challenge"), now), "job": job,
+            "collected_at": checked.isoformat()}

@@ -361,13 +361,40 @@ def perform(request, identity, controls, env, scratch, report):
     isolated_test(bundle, identity, request["challenge_id"], report, prepare=preparation)
 
 
-def relay_railway_restore(controls, public, env, clock):
-    """Run on the Hetzner host. The web app never receives mailbox credentials."""
+def railway_restore_mailbox(controls, env):
     from railway_restore_mailbox import Mailbox
 
     settings, config = storage("production", controls, env)
-    target = destination_id(settings)
-    mailbox = Mailbox.configured(config, env)
+    return destination_id(settings), Mailbox.configured(config, env)
+
+
+def check_railway_restore_mailbox(controls, env, clock):
+    """Read and validate the status object without sending a restore request."""
+    if not env.get("RAILWAY_PRODUCTION_RESTORE_RELAY_SECRET"):
+        return "relay disabled"
+    try:
+        target, mailbox = railway_restore_mailbox(controls, env)
+    except (Refusal, backup.BackupError, OSError, ValueError):
+        return "host settings or credentials unavailable"
+    try:
+        payload = mailbox.status()
+    except Refusal:
+        return "mailbox status authentication or format check failed"
+    except (backup.BackupError, OSError, http.client.HTTPException):
+        return "mailbox read failed"
+    if payload is None:
+        return "mailbox status missing"
+    if payload.get("destination_id") != target:
+        return "backup destination mismatch"
+    current = safe_railway_restore_status(payload, target, clock())
+    if current is None:
+        return "mailbox status stale or invalid"
+    return "challenge ready" if current["challenge"] else "no current challenge"
+
+
+def relay_railway_restore(controls, public, env, clock):
+    """Run on the Hetzner host. The web app never receives mailbox credentials."""
+    target, mailbox = railway_restore_mailbox(controls, env)
     current = safe_railway_restore_status(mailbox.status(), target, clock())
     if current is None:
         public.unlink(missing_ok=True)
@@ -534,7 +561,14 @@ def process(environment, controls=CONFIG_DIR, directory=STATE_DIR, public=PUBLIC
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--environment", choices=("staging", "production"), required=True)
+    parser.add_argument("--check-railway-mailbox", action="store_true")
     args = parser.parse_args()
+    if args.check_railway_mailbox:
+        if args.environment != "production":
+            parser.error("The Railway mailbox check requires production configuration")
+        outcome = check_railway_restore_mailbox(CONFIG_DIR, os.environ, now)
+        print("Railway restore handoff: " + outcome)
+        raise SystemExit(outcome not in {"challenge ready", "relay disabled"})
     with (STATE_DIR / LOCK).open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         process(args.environment)

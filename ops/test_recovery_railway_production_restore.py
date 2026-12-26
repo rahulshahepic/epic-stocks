@@ -290,6 +290,32 @@ class WorkerTests(unittest.TestCase):
                 self.assertIsNone(mailbox.receive(previous))
                 restore.assert_not_called()
 
+    def test_host_mailbox_check_distinguishes_storage_signature_and_destination(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(worker, "check_database"):
+            directory = Path(tmp)
+            store = MemoryMailboxStore()
+            mailbox = Mailbox(store, MAILBOX_SECRET)
+            target = request()["destination_id"]
+            moment = worker.now()
+            worker.poll_mailbox(directory, ENV, mailbox, target, lambda: moment)
+            original = store.objects.copy()
+            env = {"RAILWAY_PRODUCTION_RESTORE_RELAY_SECRET": MAILBOX_SECRET}
+            with patch.object(host_worker, "railway_restore_mailbox", return_value=(target, mailbox)) as connect:
+                def check(at=moment):
+                    return host_worker.check_railway_restore_mailbox(directory, env, lambda: at)
+
+                self.assertEqual(check(), "challenge ready")
+                self.assertEqual(check(moment + timedelta(minutes=4)), "mailbox status stale or invalid")
+                connect.return_value = ("b" * 64, mailbox)
+                self.assertEqual(check(), "backup destination mismatch")
+                wrong_key = Mailbox(store, bytes(range(64, 96)).hex())
+                connect.return_value = (target, wrong_key)
+                self.assertEqual(check(), "mailbox status authentication or format check failed")
+                connect.return_value = (target, mailbox)
+                with patch.object(mailbox, "status", side_effect=BackupError("fictional storage failure")):
+                    self.assertEqual(check(), "mailbox read failed")
+            self.assertEqual(store.objects, original)
+
 
 @unittest.skipUnless(os.environ.get("RUN_PRIVATE_RAILWAY_RESTORE_DRILL") == "1",
                      "requires the isolated PostgreSQL 18 restore image")

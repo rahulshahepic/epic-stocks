@@ -144,7 +144,7 @@ class RailwayLedgerTests(unittest.TestCase):
                     "environment": "staging"}
         run = "20261224T100000Z"
         manifest = b'{"fixture": "these exact bytes are anchored"}\n'
-        with patch.object(backup_worker, "destination_id", return_value=DESTINATION):
+        with patch.object(backup_worker.archive, "destination_id", return_value=DESTINATION):
             backup_worker.anchor_run({"RAILWAY_STAGING_BACKUP_TOKEN": BACKUP_TOKEN}, run, settings, manifest)
             self.append.assert_called_once_with(f"backups/{DESTINATION}/{run}", hashlib.sha256(manifest).hexdigest().encode())
             with self.assertRaises(backup_worker.backup.BackupError):
@@ -153,3 +153,15 @@ class RailwayLedgerTests(unittest.TestCase):
             self.append.side_effect = backup_worker.backup.BackupError("private writer unavailable")
             with self.assertRaises(backup_worker.backup.BackupError):
                 backup_worker.anchor_run({"RAILWAY_STAGING_BACKUP_TOKEN": BACKUP_TOKEN}, run, settings, manifest)
+
+    def test_production_anchor_requires_the_active_ledger_epoch(self):
+        ledger = Mock()
+        request = {"run_id": "20261224T100000Z", "destination_id": DESTINATION,
+                   "manifest_sha256": "a" * 64}
+        for supplied in (request, {**request, "ledger_epoch": "b" * 32}):
+            self.assertIsNone(server.anchor_request(ledger, json.dumps(supplied), DESTINATION, epoch=EPOCH))
+        ledger.append.assert_not_called()
+        self.assertEqual(server.anchor_request(
+            ledger, json.dumps({**request, "ledger_epoch": EPOCH}), DESTINATION, epoch=EPOCH,
+        ), b"ok\n")
+        ledger.append.assert_called_once_with(f"backups/{DESTINATION}/20261224T100000Z", b"a" * 64)

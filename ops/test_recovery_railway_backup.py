@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+import railway_production_backup
 import railway_staging_backup as worker
 from backup_database import encrypted_dump, fetch
 from recovery_worker import recovered_key
@@ -23,18 +24,25 @@ class RailwayRecoveryArchiveTests(unittest.TestCase):
             identity = subprocess.run(["age-keygen"], capture_output=True, check=True).stdout
             recipient = subprocess.run(["age-keygen", "-y"], input=identity, capture_output=True,
                                        check=True).stdout.decode().strip()
-            ciphertext, _ = worker.secret_archive(recipient, env)
+            ciphertext, _ = worker.archive.secret_archive(recipient, env)
             (path / "secrets.tar.age").write_bytes(ciphertext)
             self.assertEqual(recovered_key(path, identity), env["KEY_ENCRYPTION_KEY"].encode())
 
     @unittest.skipUnless(os.environ.get("RUN_RAILWAY_PG18_DRILL") == "1", "requires isolated PostgreSQL 18 container")
     def test_railway_archive_restores_with_postgresql_18(self):
-        database = "epic_stocks_rehearsal_197_2"
+        for job, environment, database in (
+            (worker, "staging", "epic_stocks_rehearsal_197_2"),
+            (railway_production_backup, "production", "vesting"),
+        ):
+            with self.subTest(environment=environment):
+                self.assert_restores(job, environment, database)
+
+    def assert_restores(self, job, environment, database):
         # The previous CI step loads this tagged image into Docker. BuildKit may
         # leave its untagged postgres base in the build cache only.
         started = subprocess.run(["docker", "run", "--detach", "--rm", "--pull", "never", "--network", "none",
                                   "--user", "root", "--entrypoint", "/usr/local/bin/docker-entrypoint.sh",
-                                  "-e", "POSTGRES_HOST_AUTH_METHOD=trust", "staging-r2-backup:check", "postgres"],
+                                  "-e", "POSTGRES_HOST_AUTH_METHOD=trust", f"{environment}-r2-backup:check", "postgres"],
                                  capture_output=True, text=True)
         self.assertEqual(started.returncode, 0, started.stderr)
         container = started.stdout.strip()
@@ -51,7 +59,7 @@ class RailwayRecoveryArchiveTests(unittest.TestCase):
         subprocess.run([*pg, "psql", "-v", "ON_ERROR_STOP=1", "-d", database], check=True, capture_output=True,
                        input=b"CREATE TABLE oauth_grants (id integer PRIMARY KEY); INSERT INTO oauth_grants VALUES (7);")
 
-        def dump(command, recipient, path):
+        def dump(command, recipient, path, **_):
             return encrypted_dump([*pg, *command], recipient, path)
 
         store = Mock()
@@ -70,23 +78,24 @@ class RailwayRecoveryArchiveTests(unittest.TestCase):
         identity = subprocess.run(["age-keygen"], capture_output=True, check=True).stdout
         recipient = subprocess.run(["age-keygen", "-y"], input=identity, capture_output=True,
                                    check=True).stdout.decode().strip()
+        token_prefix = f"RAILWAY_{environment.upper()}_BACKUP_"
         env = {
-            "APP_ENV": "staging", "RAILWAY_PROJECT_ID": worker.PROJECT, "RAILWAY_ENVIRONMENT_ID": worker.ENVIRONMENT,
-            "RAILWAY_SERVICE_ID": worker.SERVICE, "RAILWAY_GIT_COMMIT_SHA": "a" * 40,
-            "RAILWAY_STAGING_BACKUP_TOKEN": "x" * 43, "RAILWAY_STAGING_BACKUP_ENABLED": "1",
+            "APP_ENV": environment, "RAILWAY_PROJECT_ID": job.PROJECT, "RAILWAY_ENVIRONMENT_ID": job.ENVIRONMENT,
+            "RAILWAY_SERVICE_ID": job.SERVICE, "RAILWAY_GIT_COMMIT_SHA": "a" * 40,
+            token_prefix + "TOKEN": "x" * 43, token_prefix + "ENABLED": "1", "RECOVERY_LEDGER_EPOCH": "e" * 32,
             "BACKUP_R2_ACCOUNT_ID": "a" * 32, "BACKUP_BUCKET": "fixture-backups", "BACKUP_AGE_RECIPIENT": recipient,
             "BACKUP_ACCESS_KEY_ID": "fixture-id", "BACKUP_SECRET_ACCESS_KEY": "fixture-secret",
             "PGHOST": "postgres.railway.internal", "PGPORT": "5432", "PGDATABASE": database,
             "PGUSER": "postgres", "PGPASSWORD": "fictional", "JWT_SECRET": "a" * 32, "KEY_ENCRYPTION_KEY": "b" * 64,
         }
         date = datetime(2026, 12, 24, 22, 0, tzinfo=timezone.utc)
-        with (patch.object(worker.backup, "Store", return_value=store),
-              patch.object(worker.backup, "encrypted_dump", side_effect=dump),
-              patch.object(worker, "anchor_run") as anchor):
-            run = worker.run(env, date)
+        with (patch.object(job.backup, "Store", return_value=store),
+              patch.object(job.backup, "encrypted_dump", side_effect=dump),
+              patch.object(job, "anchor_run") as anchor):
+            run = job.run(env, date)
         with tempfile.TemporaryDirectory() as temporary:
             bundle = Path(temporary) / "backup"
-            fetch(store, "staging", run, bundle, source="railway")
+            fetch(store, environment, run, bundle, source="railway")
             anchor.assert_called_once()
             self.assertEqual(anchor.call_args.args[-1], (bundle / "manifest.json").read_bytes())
             self.assertEqual(recovered_key(bundle, identity), env["KEY_ENCRYPTION_KEY"].encode())

@@ -341,11 +341,29 @@ the authoritative source keys by a sealed, reviewed handoff before opening the r
   Its exact identity and distinct `RAILWAY_PRODUCTION_LEDGER_TOKEN` /
   `RAILWAY_PRODUCTION_BACKUP_TOKEN` are required; independent locked production R2 ledger
   configuration and durable readiness must be proven before enabling any production writer.
-  The production backup, scheduler and isolated recovery-worker services have been reserved but
-  remain unconnected/disabled. The staging-only backup/import scripts must not be pointed at
-  production. Implement and independently review production-specific backup/restore and scheduled
-  jobs, validate source archive/keys/deletion coverage, and prove the first anchored off-site backup
-  before enabling public writes. Keep the source backup and rollback path intact.
+  Keep the production backup, scheduler and restore services disabled during provisioning.
+  The backup image is `ops/railway-production-r2-backup.Dockerfile` and runs only in the enrolled
+  production backup service with `RAILWAY_PRODUCTION_BACKUP_ENABLED=1`. Give only that service the
+  production backup R2 credentials, recipient, private `PGHOST`/`PGPORT`/`PGDATABASE`/`PGUSER`/
+  `PGPASSWORD`, and the authoritative `JWT_SECRET` and `KEY_ENCRYPTION_KEY`. Supply the original
+  `UNSUBSCRIBE_SECRET` and `LEGACY_MASTER_KEY` if used and both VAPID keys together if push is used.
+  Keep the decryption identity offline. Set the same `RECOVERY_LEDGER_EPOCH` and
+  `RAILWAY_PRODUCTION_BACKUP_TOKEN` on the backup and ledger services. Set
+  `BACKUP_DESTINATION_ID` on the ledger to the ID derived from the production backup settings.
+  Completed archives appear under `production/railway/` after the independent ledger anchors the
+  manifest. Use `python3 ops/backup_database.py list --environment production --source railway`
+  to list encrypted archives. Use the same selectors with the `fetch` subcommand to download one.
+  Recovery independently authenticates the manifest and reapplies current deletion records before
+  opening writes.
+- The production scheduler container uses the application image and `python -m railway_production_jobs`
+  every 15 minutes. Supply `DATABASE_URL` from the same private production database as web,
+  the runtime credentials used by scheduled jobs, and reference web's
+  `RAILWAY_PRODUCTION_CANDIDATE_PAUSED` and `RAILWAY_PRODUCTION_WRITES_ENABLED` flags. Set
+  `RAILWAY_PRODUCTION_JOBS_ENABLED=1` only after the cutover verifies one authoritative writer and
+  disables the Hetzner timers. The runner preserves the existing UTC completion markers and advisory
+  locks. Keep R2 and ledger append credentials out of the scheduler. The staging-only import scripts
+  remain scoped to staging. Validate the production restore path and the first anchored production
+  backup before enabling public writes. Retain the source backup and rollback path.
 - Before the last production backup, test the existing Admin MCP `set_maintenance` and
   `end_maintenance` round trip with a staging or isolated fictional fixture. Ordinary maintenance
   is deliberately not the candidate hold; it preserves Admin MCP but is **not a full write fence**.

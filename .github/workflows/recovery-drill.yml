@@ -14,6 +14,9 @@ on:
       - 'ops/railway_staging_cutover.py'
       - 'ops/railway_backup_handoff.py'
       - 'ops/railway_staging_backup.py'
+      - 'ops/railway_production_backup.py'
+      - 'ops/railway_backup_archive.py'
+      - 'ops/railway-production-r2-backup.Dockerfile'
       - 'ops/test_recovery_railway_backup.py'
       - 'ops/railway_deletion_ledger.py'
       - 'ops/railway-staging-r2-backup.Dockerfile'
@@ -39,6 +42,9 @@ on:
       - 'ops/railway_staging_cutover.py'
       - 'ops/railway_backup_handoff.py'
       - 'ops/railway_staging_backup.py'
+      - 'ops/railway_production_backup.py'
+      - 'ops/railway_backup_archive.py'
+      - 'ops/railway-production-r2-backup.Dockerfile'
       - 'ops/test_recovery_railway_backup.py'
       - 'ops/railway_deletion_ledger.py'
       - 'ops/railway-staging-r2-backup.Dockerfile'
@@ -76,6 +82,8 @@ jobs:
           set -euo pipefail
           docker build --quiet -t staging-r2-backup:check -f ops/railway-staging-r2-backup.Dockerfile .
           docker run --rm --network none --entrypoint python3 staging-r2-backup:check -c 'import railway_staging_backup'
+          docker build --quiet -t production-r2-backup:check -f ops/railway-production-r2-backup.Dockerfile .
+          docker run --rm --network none production-r2-backup:check
           docker build --quiet -t staging-deletion-ledger:check -f ops/railway-staging-deletion-ledger.Dockerfile .
           docker run --rm --network none --entrypoint python staging-deletion-ledger:check -c 'import railway_deletion_ledger'
       - name: Restore a Railway-origin archive on isolated PostgreSQL 18

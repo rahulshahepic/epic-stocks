@@ -370,6 +370,8 @@ the authoritative source keys by a sealed, reviewed handoff before opening the r
   publishes a private receipt only after the deletion records have been rechecked. Do not use a
   rehearsal database to release traffic. The approved final move requires a fresh copy taken
   after fencing and draining writes so revoked connections cannot return from an older backup.
+  Follow [the signup-cohort reset in the restore runbook](#6-backups) on the final restored database
+  before opening writes, since off-site archives omit the usage markers.
   The restore command does not connect the web service to the candidate or enable jobs. Before
   using a real archive, verify the private masked handoff from Site Admin, then exercise Google
   and both MCP connections on an isolated candidate with the authoritative app keys.

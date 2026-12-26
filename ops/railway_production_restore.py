@@ -1,6 +1,7 @@
 """Restore an authenticated Hetzner backup to an isolated Railway database."""
 import argparse
 import fcntl
+from http.client import HTTPException
 import os
 import stat
 import subprocess
@@ -53,7 +54,7 @@ def restore_dump(bundle, identity, database, env):
 def verified_entries(ledger, run, target, manifest):
     try:
         return ledger.verified_entries(run, target, manifest)
-    except (backup.BackupError, OSError, ValueError, RecursionError):
+    except (backup.BackupError, HTTPException, OSError, ParseError, ValueError, RecursionError):
         raise Refusal("ledger_unverified") from None
 
 
@@ -86,30 +87,29 @@ def restore(request, identity, env):
         try:
             backup.fetch(store, "production", run, bundle, source="vps")
             manifest = (bundle / "manifest.json").read_bytes()
-        except (backup.BackupError, OSError, ValueError):
+        except (backup.BackupError, HTTPException, OSError, ParseError, ValueError):
             raise Refusal("archive_failed") from None
         entries = verified_entries(ledger, run, target, manifest)
         key = recovered_key(bundle, identity)
-        created = False
+        # CREATE DATABASE fails if the name exists. Never restore to, clean
+        # or reuse an existing database when a request is replayed.
+        command(["createdb", "--template", "template0", database], db_env, timeout=30)
+        verified = False
         try:
-            # CREATE DATABASE fails if the name exists. Never restore to, clean
-            # or reuse an existing database when a request is replayed.
-            command(["createdb", "--template", "template0", database], db_env, timeout=30)
-            created = True
             restore_dump(bundle, identity, database, db_env)
             url = f"postgresql://postgres@{RESTORE_DATABASE_HOST}:5432/{database}"
             command([sys.executable, "-m", "recovery_candidate", "--railway-migration", job],
                     {**db_env, "DATABASE_URL": url}, input=key + b"\n" + entries)
             if entries != verified_entries(ledger, run, target, manifest):
                 raise Refusal("ledger_unverified")
+            verified = True
             return {"database": database, "run_id": run, "state": "verified"}
-        except (OSError, subprocess.SubprocessError, Refusal):
-            if created:
+        finally:
+            if not verified:
                 try:
-                    command(["dropdb", database], db_env, timeout=30)
+                    command(["dropdb", "--force", database], db_env, timeout=30)
                 except (OSError, subprocess.SubprocessError):
                     raise Refusal("rollback_failed") from None
-            raise
 
 
 def consume(directory, env):
@@ -147,7 +147,7 @@ def main(argv=None):
         return 0
     except Refusal as exc:
         print(f"Railway restore refused: {exc.code}", file=sys.stderr)
-    except (OSError, ValueError, ParseError, backup.BackupError, subprocess.SubprocessError):
+    except (OSError, ValueError, ParseError, HTTPException, backup.BackupError, subprocess.SubprocessError):
         print("Railway restore failed", file=sys.stderr)
     return 1
 

@@ -9,14 +9,16 @@ import sys
 import tempfile
 import unittest
 from datetime import datetime, timezone
+from http.client import IncompleteRead
 from pathlib import Path
 from unittest.mock import Mock, patch
+from xml.etree.ElementTree import ParseError
 
 import railway_production_restore as worker
 from backup_database import BackupError, encrypted_dump
 from railway_backup_archive import secret_archive
 from recovery_ledger import LOCKED, Ledger, encode
-from recovery_worker import new_challenge, rsa_label
+from recovery_worker import rsa_label
 from scaffold import railway_production as production
 from services.backup_protocol import destination_id
 from services.recovery_protocol import REQUEST, Refusal, validate_request
@@ -82,7 +84,8 @@ class WorkerTests(unittest.TestCase):
             bundle.mkdir()
             (bundle / "manifest.json").write_bytes(b"fictional")
 
-        for responses in ([BackupError("untrusted anchor")], [b"original", b"changed"]):
+        for responses in ([BackupError("untrusted anchor")], [b"original", b"changed"],
+                          [b"original", IncompleteRead(b"truncated")], [b"original", ParseError("bad listing")]):
             with self.subTest(responses=responses):
                 ledger = Mock()
                 ledger.verified_entries.side_effect = responses
@@ -95,7 +98,7 @@ class WorkerTests(unittest.TestCase):
                 if len(responses) == 1:
                     cmd.assert_not_called()
                 else:
-                    self.assertEqual(cmd.call_args_list[-1].args[0], ["dropdb", f"epic_restore_{JOB}"])
+                    self.assertEqual(cmd.call_args_list[-1].args[0], ["dropdb", "--force", f"epic_restore_{JOB}"])
                     for call in cmd.call_args_list:
                         self.assertEqual(call.args[1]["PGHOST"], production.RESTORE_DATABASE_HOST)
 
@@ -113,6 +116,42 @@ class WorkerTests(unittest.TestCase):
             worker.restore(request(), b"fictional", ENV)
         self.assertEqual(cmd.call_count, 1)
         self.assertEqual(cmd.call_args.args[0][0], "createdb")
+
+    def test_incomplete_archive_is_refused_without_creating_a_database(self):
+        for error in (IncompleteRead(b"truncated"), ParseError("bad response")):
+            with (self.subTest(error=error), patch.object(worker.Ledger, "configured"),
+                  patch.object(worker.backup, "fetch", side_effect=error),
+                  patch.object(worker, "command") as cmd, self.assertRaisesRegex(Refusal, "archive_failed")):
+                worker.restore(request(), b"fictional", ENV)
+            cmd.assert_not_called()
+
+    def test_cli_checks_enrollment_before_opening_handoff(self):
+        with (patch.dict(os.environ, {}, clear=True), patch.object(worker, "HANDOFF") as handoff,
+              patch("sys.stderr", new_callable=io.StringIO)):
+            self.assertEqual(worker.main(["challenge"]), 1)
+        handoff.lstat.assert_not_called()
+
+    def test_cli_refuses_wrong_handoff_permissions_or_owner(self):
+        with (tempfile.TemporaryDirectory() as t, patch.dict(os.environ, ENV, clear=True),
+              patch.object(worker, "HANDOFF", Path(t)), patch.object(worker, "new_challenge") as generate,
+              patch("sys.stderr", new_callable=io.StringIO)):
+            Path(t).chmod(0o750)
+            self.assertEqual(worker.main(["challenge"]), 1)
+            Path(t).chmod(0o700)
+            with patch.object(worker.os, "getuid", return_value=Path(t).stat().st_uid + 1):
+                self.assertEqual(worker.main(["challenge"]), 1)
+        generate.assert_not_called()
+
+    def test_cli_publishes_challenge_and_removes_previous_receipt_on_failure(self):
+        with (tempfile.TemporaryDirectory() as t, patch.dict(os.environ, ENV, clear=True),
+              patch.object(worker, "HANDOFF", Path(t)), patch("sys.stderr", new_callable=io.StringIO)):
+            with patch.object(worker, "new_challenge", return_value={"id": JOB}):
+                self.assertEqual(worker.main(["challenge"]), 0)
+            self.assertEqual(json.loads((Path(t) / worker.CHALLENGE).read_text()), {"id": JOB})
+            (Path(t) / worker.RECEIPT).write_text("{}")
+            with patch.object(worker, "consume", side_effect=Refusal("ledger_unverified")):
+                self.assertEqual(worker.main(["restore"]), 1)
+            self.assertFalse((Path(t) / worker.RECEIPT).exists())
 
 
 @unittest.skipUnless(os.environ.get("RUN_PRIVATE_RAILWAY_RESTORE_DRILL") == "1",
@@ -159,7 +198,9 @@ class WorkerIntegrationTest(unittest.TestCase):
         store.download.side_effect = lambda key, path: path.write_bytes(objects[key])
 
         private = directory / worker.PRIVATE_KEY
-        challenge = new_challenge(private, worker.now())
+        with patch.dict(os.environ, env, clear=True), patch.object(worker, "HANDOFF", directory):
+            self.assertEqual(worker.main(["challenge"]), 0)
+        challenge = json.loads((directory / worker.CHALLENGE).read_text())
         document = request(env, challenge_id=challenge["id"])
         recipient_key = directory / "challenge.der"
         recipient_key.write_bytes(base64.b64decode(challenge["public_key"]))
@@ -171,7 +212,6 @@ class WorkerIntegrationTest(unittest.TestCase):
             input=key_line, check=True, capture_output=True,
         ).stdout
         document["sealed_identity"] = base64.b64encode(sealed).decode()
-        (directory / worker.CHALLENGE).write_text(json.dumps(challenge))
         (directory / REQUEST).write_text(json.dumps(document))
 
         ledger_prefix = "production/fictional/"
@@ -194,8 +234,11 @@ class WorkerIntegrationTest(unittest.TestCase):
         ledger_store._request.side_effect = ledger_request
         ledger_store.list.side_effect = lambda prefix: [key for key in ledger_objects if key.startswith(prefix)]
         with (patch.object(worker, "RecoveryStore", return_value=store),
-              patch.object(worker.Ledger, "configured", return_value=Ledger(ledger_store, ledger_prefix))):
-            result = worker.consume(directory, env)
+              patch.object(worker.Ledger, "configured", return_value=Ledger(ledger_store, ledger_prefix)),
+              patch.dict(os.environ, env, clear=True), patch.object(worker, "HANDOFF", directory),
+              patch("sys.stderr", new_callable=io.StringIO) as errors):
+            self.assertEqual(worker.main(["restore"]), 0, errors.getvalue())
+        result = json.loads((directory / worker.RECEIPT).read_text())
         self.assertEqual(result, {"database": f"epic_restore_{challenge['id']}", "run_id": RUN, "state": "verified"})
         self.assertFalse(private.exists())
         self.assertFalse((directory / REQUEST).exists())
@@ -223,8 +266,8 @@ command.upgrade(Config("/app/alembic.ini"), "head")
 with SessionLocal() as db:
     initialize_master_key(db)
     created = datetime(2025, 1, 1, tzinfo=timezone.utc)
-    kept = User(email="kept@example.test", google_id="kept-subject", created_at=created)
-    deleted = User(email="deleted@example.test", google_id="deleted-subject", created_at=created)
+    kept = User(email="kept@example.test", provider_name="google", google_id="kept-subject", created_at=created)
+    deleted = User(email="deleted@example.test", provider_name="google", google_id="deleted-subject", created_at=created)
     db.add_all([kept, deleted])
     db.flush()
     assert kept.encrypted_key

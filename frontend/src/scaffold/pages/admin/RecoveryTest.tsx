@@ -69,6 +69,7 @@ export function RecoveryTest() {
     && !['succeeded', 'failed', 'recovered', 'rolled_back', 'railway_verified'].includes(value.state))
   const job = activeJob ?? [hostJob, railwayJob].filter(value => value != null)
     .sort((left, right) => right.updated_at.localeCompare(left.updated_at))[0]
+  const privateRailwayJob = job != null && job === railwayJob
   const ready = !!status?.inventory?.runs.includes(run) && status.controls_available && !busy && !pending && !activeJob
   const hostReady = ready && !!status?.worker?.challenge
   const railwayReady = ready && !!status?.railway_worker?.challenge
@@ -90,13 +91,13 @@ export function RecoveryTest() {
         {job && <div role="status" className="rounded-md border border-cs-border p-3">
           <p className="font-medium">{STATES[job.state] ?? 'Unknown worker state'}</p>
           <p>Run: {job.run_id}{job.source === 'fixture' && ' · Fictional test backup'}</p>
-          {job.mode !== 'railway' && (job.state === 'awaiting_approval' || job.error === 'rollback_failed') && <>
+          {!privateRailwayJob && (job.state === 'awaiting_approval' || job.error === 'rollback_failed') && <>
             <p>Candidate ID: <code className="break-all">{job.id}</code></p>
             <p>Run Recover backup in GitHub Actions on {status.environment === 'production' ? 'main' : 'staging'} with this candidate ID.
               New candidates expire after 30 minutes.</p>
             <p>A successful cutover retains the replaced database. Delete it only with a later, separately approved cleanup operation after salvage is no longer needed.</p>
           </>}
-          {job.error && <p>{job.mode === 'railway' && ['interrupted', 'rollback_failed'].includes(job.error)
+          {job.error && <p>{privateRailwayJob && ['interrupted', 'rollback_failed'].includes(job.error)
             ? 'The private Railway restore stopped. A new key is available after the worker checks for an unfinished database.'
             : ERRORS[job.error] ?? 'The recovery worker refused the request.'}</p>}
         </div>}

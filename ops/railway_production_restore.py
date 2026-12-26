@@ -200,7 +200,11 @@ def poll_mailbox(directory, env, mailbox, target, clock=now):
     if not challenge or not private.is_file():
         previous_id = stored.get("id") if isinstance(stored, dict) else None
         if isinstance(previous_id, str) and HEX_32.fullmatch(previous_id) and (not job or job["id"] != previous_id):
-            previous_request = receive(previous_id)
+            try:
+                previous_request = receive(previous_id)
+            except (Refusal, ValueError):
+                mailbox.remove(previous_id)
+                previous_request = None
             if previous_request is not None:
                 job = request_job(previous_request, "failed", "expired")
                 atomic_json(job_path, job)

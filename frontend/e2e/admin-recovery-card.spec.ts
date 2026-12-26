@@ -136,9 +136,16 @@ for (const { fixture, railway, environment, width, theme } of cases) {
       displayedJob = { id: privateCandidate, run_id: run, state: 'failed', error: 'expired' }
       await refresh.click()
       await expect(result).toHaveText('Recovery request failed · ' + run + ' · The one-time submission expired.')
-      displayedJob = { id: privateCandidate, run_id: run, state: 'railway_verified' }
-      await refresh.click()
-      await expect(result).toHaveText('Railway backup restore verified · ' + run)
+      for (const error of ['interrupted', 'rollback_failed'] as const) {
+        displayedJob = { id: privateCandidate, run_id: run, state: 'failed', error }
+        await refresh.click()
+        await expect(result).toContainText('A new key is available after the worker checks for an unfinished database.')
+        await expect(frame.getByText(/Run Recover backup in GitHub Actions/i)).toHaveCount(0)
+        expect((await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()).violations).toEqual([])
+        displayedJob = { id: privateCandidate, run_id: run, state: 'railway_verified' }
+        await refresh.click()
+        await expect(result).toHaveText('Railway backup restore verified · ' + run)
+      }
       expect((await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()).violations).toEqual([])
       return
     }

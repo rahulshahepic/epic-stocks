@@ -205,11 +205,23 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(panel.getByText(/Test request queued/)).toBeVisible()
     await expect(key).toHaveValue('')
     expect(submitted).toBe(1)
-    job = { id: challenge, run_id: run, destination_id: destination, state: 'railway_verified', error: null,
-      updated_at: new Date().toISOString() }
-    await panel.getByRole('button', { name: 'Refresh recovery status' }).click()
-    await expect(panel.getByRole('status').filter({ hasText: 'Private Railway restore verified' })).toBeVisible()
     await panel.evaluate(element => { element.id = 'admin-backup-panel' })
+    const refresh = panel.getByRole('button', { name: 'Refresh recovery status' })
+    const verified = panel.getByRole('status').filter({ hasText: 'Private Railway restore verified' })
+    for (const error of ['interrupted', 'rollback_failed'] as const) {
+      job = { id: challenge, run_id: run, destination_id: destination, state: 'failed', error,
+        updated_at: new Date().toISOString() }
+      await refresh.click()
+      const report = panel.getByRole('status').filter({ hasText: 'Recovery request failed' })
+      await expect(report).toContainText('A new key is available after the worker checks for an unfinished database.')
+      await expect(report.getByText(/Run Recover backup in GitHub Actions/i)).toHaveCount(0)
+      expect((await new AxeBuilder({ page }).include('#admin-backup-panel')
+        .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()).violations).toEqual([])
+      job = { id: challenge, run_id: run, destination_id: destination, state: 'railway_verified', error: null,
+        updated_at: new Date().toISOString() }
+      await refresh.click()
+      await expect(verified).toBeVisible()
+    }
     expect((await new AxeBuilder({ page }).include('#admin-backup-panel')
       .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()).violations).toEqual([])
   })

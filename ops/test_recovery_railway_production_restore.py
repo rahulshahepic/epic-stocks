@@ -264,6 +264,32 @@ class WorkerTests(unittest.TestCase):
             self.assertIsNotNone(mailbox.status()["challenge"])
             check.assert_called_once_with(ENV)
 
+    def test_expired_envelope_does_not_block_new_keys_after_relay_configuration_changes(self):
+        for changed in ("signing key", "destination"):
+            with (self.subTest(changed=changed), tempfile.TemporaryDirectory() as tmp,
+                  patch.object(worker, "check_database"), patch.object(worker, "restore") as restore):
+                directory = Path(tmp)
+                store = MemoryMailboxStore()
+                mailbox = Mailbox(store, MAILBOX_SECRET)
+                target = request()["destination_id"]
+                moment = worker.now()
+                worker.poll_mailbox(directory, ENV, mailbox, target, lambda: moment)
+                previous = mailbox.status()["challenge"]["id"]
+                mailbox.send(request(challenge_id=previous))
+
+                if changed == "signing key":
+                    mailbox = Mailbox(store, bytes(range(64, 96)).hex())
+                else:
+                    target = "b" * 64
+                moment += timedelta(minutes=11)
+                worker.poll_mailbox(directory, ENV, mailbox, target, lambda: moment)
+                new_status = mailbox.status()
+                self.assertNotEqual(new_status["challenge"]["id"], previous)
+                self.assertEqual(new_status["destination_id"], target)
+                self.assertIsNone(new_status["job"])
+                self.assertIsNone(mailbox.receive(previous))
+                restore.assert_not_called()
+
 
 @unittest.skipUnless(os.environ.get("RUN_PRIVATE_RAILWAY_RESTORE_DRILL") == "1",
                      "requires the isolated PostgreSQL 18 restore image")
@@ -327,6 +353,7 @@ class WorkerIntegrationTest(unittest.TestCase):
                 self.assertEqual(worker.main(["challenge"]), 0)
             challenge = json.loads((directory / worker.CHALLENGE).read_text())
         document = request(env, challenge_id=challenge["id"])
+        self.assertFalse(worker.interrupted_candidate_exists(challenge["id"], env))
         recipient_key = directory / "challenge.der"
         recipient_key.write_bytes(base64.b64decode(challenge["public_key"]))
         key_line = next(line for line in identity.splitlines() if line.startswith(b"AGE-SECRET-KEY-"))
@@ -394,6 +421,7 @@ class WorkerIntegrationTest(unittest.TestCase):
                 self.assertEqual(worker.main(["restore"]), 0, errors.getvalue())
         result = json.loads((directory / worker.RECEIPT).read_text())
         self.assertEqual(result, {"database": f"epic_restore_{challenge['id']}", "run_id": RUN, "state": "verified"})
+        self.assertTrue(worker.interrupted_candidate_exists(challenge["id"], env))
         self.assertFalse(private.exists())
         self.assertFalse((directory / REQUEST).exists())
         query = ("SELECT google_id FROM users ORDER BY google_id; "

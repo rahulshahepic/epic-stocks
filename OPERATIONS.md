@@ -372,6 +372,10 @@ the authoritative source keys by a sealed, reviewed handoff before opening the r
   Scope the mailbox credentials to its own bucket and configure a short object lifetime there.
   The restore worker can use read-only credentials for the backup bucket. Keep the mailbox
   signing key distinct from all storage credentials and away from the web application.
+  The normal Hetzner production deploy reads the signed mailbox status using the installed
+  host settings and reports one result in its log. This check leaves restore requests and live
+  data alone. A ready challenge verifies the mailbox read. The production recovery card confirms
+  that the host worker has passed that status to the app.
   Site Admin → Maintenance & Backups shows the private Railway restore button only with a
   current verified worker challenge for the configured backup destination. The browser seals
   the offline identity directly to that worker. The worker consumes the envelope once and creates a new database

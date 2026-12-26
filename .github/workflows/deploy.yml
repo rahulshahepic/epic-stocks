@@ -394,6 +394,15 @@ jobs:
               exit 1
             fi
 
+            if [ "${{ github.ref }}" = 'refs/heads/main' ]; then
+              if ! systemd-run --quiet --wait --pipe --collect \
+                   --property=EnvironmentFile=/etc/epic-stocks/backup.env \
+                   /usr/bin/python3 /usr/local/lib/epic-stocks/recovery_worker.py \
+                   --environment production --check-railway-mailbox; then
+                echo "::warning::The private Railway restore handoff could not be verified."
+              fi
+            fi
+
             # Check the installed recovery client with the host's stored staging credentials.
             if [ "${{ github.ref }}" = "refs/heads/staging" ] && [ "$railway_standby" = false ] \
                 && [ -n "${RAILWAY_STAGING_DEPLOY_TOKEN:-}" ] && [ -n "${RAILWAY_REHEARSAL_WORKER_ID:-}" ]; then

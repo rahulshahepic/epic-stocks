@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import os
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -31,6 +32,13 @@ JOB = "3" * 32
 RUN = "20261226T014207Z"
 KEY = bytes(range(32)).hex()
 MAILBOX_SECRET = bytes(range(32, 64)).hex()
+MAILBOX_ENV = {
+    "RAILWAY_PRODUCTION_RESTORE_RELAY_SECRET": MAILBOX_SECRET,
+    "RAILWAY_RESTORE_MAILBOX_ACCOUNT_ID": "c" * 32,
+    "RAILWAY_RESTORE_MAILBOX_BUCKET": "fictional-mailbox",
+    "RAILWAY_RESTORE_MAILBOX_ACCESS_KEY_ID": "fictional-mailbox-id",
+    "RAILWAY_RESTORE_MAILBOX_SECRET_ACCESS_KEY": "fictional-mailbox-secret",
+}
 ENV = {
     "APP_ENV": "production",
     "RAILWAY_PROJECT_ID": production.PROJECT_ID,
@@ -315,6 +323,43 @@ class WorkerTests(unittest.TestCase):
                 with patch.object(mailbox, "status", side_effect=BackupError("fictional storage failure")):
                     self.assertEqual(check(), "mailbox read failed")
             self.assertEqual(store.objects, original)
+            with patch.object(host_worker, "railway_restore_mailbox", return_value=(target, mailbox)):
+                mailbox.publish({**mailbox.status(), "challenge": None})
+                self.assertEqual(check(), "no current challenge")
+                store.objects.clear()
+                self.assertEqual(check(), "mailbox status missing")
+
+    def test_host_mailbox_check_handles_missing_settings_and_unencodable_key(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            controls = Path(tmp)
+            self.assertEqual(host_worker.check_railway_restore_mailbox(controls, {}, worker.now),
+                             "relay disabled")
+            self.assertEqual(host_worker.check_railway_restore_mailbox(controls, MAILBOX_ENV, worker.now),
+                             "host settings or credentials unavailable")
+            bad_id = {**ENV, **MAILBOX_ENV, "RAILWAY_RESTORE_MAILBOX_ACCESS_KEY_ID": "bad\u2019key"}
+            with patch("http.client.HTTPSConnection.connect", side_effect=AssertionError("Unexpected network use")):
+                self.assertEqual(host_worker.check_railway_restore_mailbox(controls, bad_id, worker.now),
+                                 "mailbox read failed")
+
+    def test_host_mailbox_check_cli_prints_only_the_fixed_result_and_sets_exit_status(self):
+        cases = (
+            ("production", {}, 0, "Railway restore handoff: relay disabled"),
+            ("production", MAILBOX_ENV, 1, "Railway restore handoff: host settings or credentials unavailable"),
+            ("staging", {}, 2, ""),
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            for environment, env, code, expected in cases:
+                args = ["recovery_worker.py", "--environment", environment, "--check-railway-mailbox"]
+                with (self.subTest(environment=environment, code=code), patch.dict(os.environ, env, clear=True),
+                      patch("sys.argv", args), patch("sys.stdout", new_callable=io.StringIO) as stdout,
+                      patch("sys.stderr", new_callable=io.StringIO) as stderr,
+                      patch("services.backup_protocol.CONFIG_DIR", Path(tmp)),
+                      self.assertRaises(SystemExit) as exited):
+                    runpy.run_path(host_worker.__file__, run_name="__main__")
+                self.assertEqual(exited.exception.code, code)
+                self.assertEqual(stdout.getvalue().strip(), expected)
+                if environment == "staging":
+                    self.assertIn("requires production configuration", stderr.getvalue())
 
 
 @unittest.skipUnless(os.environ.get("RUN_PRIVATE_RAILWAY_RESTORE_DRILL") == "1",

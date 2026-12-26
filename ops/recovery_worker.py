@@ -380,7 +380,7 @@ def check_railway_restore_mailbox(controls, env, clock):
         payload = mailbox.status()
     except Refusal:
         return "mailbox status authentication or format check failed"
-    except (backup.BackupError, OSError, http.client.HTTPException):
+    except (backup.BackupError, OSError, ValueError, http.client.HTTPException):
         return "mailbox read failed"
     if payload is None:
         return "mailbox status missing"

@@ -96,6 +96,8 @@ def test_production_card_uses_only_a_matching_private_worker(monkeypatch):
     assert "railway_card" not in recovery_ui.read(None, {"railway": False})
     state["railway_worker"]["destination_id"] = "c" * 64
     assert "railway_card" not in recovery_ui.read(None, {})
+    state["railway_worker"] = {"destination_id": target, "job": {"id": "b" * 32, "state": "checking"}}
+    assert recovery_ui.read(None, {})["railway_card"] is True
 
 
 @pytest.mark.parametrize("unavailable", [None, "production", "controls", "worker", "challenge", "inventory"])

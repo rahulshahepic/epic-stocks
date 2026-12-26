@@ -8,7 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from http.client import IncompleteRead
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -205,6 +205,64 @@ class WorkerTests(unittest.TestCase):
                         RAILWAY_RESTORE_MAILBOX_ACCESS_KEY_ID=ENV["BACKUP_ACCESS_KEY_ID"])
         with self.assertRaisesRegex(Refusal, "unavailable"):
             Mailbox.configured(config, settings)
+
+    def test_expiry_returns_the_original_job_before_or_after_the_host_relays_it(self):
+        for already_relayed in (False, True):
+            with (self.subTest(already_relayed=already_relayed), tempfile.TemporaryDirectory() as tmp,
+                  patch.object(worker, "check_database"), patch.object(worker, "restore") as restore):
+                directory = Path(tmp)
+                mailbox = Mailbox(MemoryMailboxStore(), MAILBOX_SECRET)
+                env = {**ENV, "BACKUP_DESTINATION_EPOCH": "b" * 32}
+                settings, config = worker.storage(env, "production")
+                target = destination_id(settings)
+                moment = worker.now()
+
+                def clock():
+                    return moment
+
+                with (patch.object(host_worker, "storage", return_value=(settings, config)),
+                      patch.object(Mailbox, "configured", return_value=mailbox)):
+                    worker.poll_mailbox(directory, env, mailbox, target, clock)
+                    challenge = mailbox.status()["challenge"]["id"]
+                    envelope = request(env, challenge_id=challenge)
+                    worker.atomic_json(directory / RAILWAY_RESTORE_REQUEST, envelope)
+                    public = directory / RAILWAY_RESTORE_STATUS
+                    if already_relayed:
+                        host_worker.relay_railway_restore(directory, public, env, clock)
+                        self.assertEqual(json.loads(public.read_text())["job"]["state"], "queued")
+                        self.assertEqual(mailbox.receive(challenge), envelope)
+
+                    moment += timedelta(minutes=11)
+                    worker.poll_mailbox(directory, env, mailbox, target, clock)
+                    host_worker.relay_railway_restore(directory, public, env, clock)
+                    status = json.loads(public.read_text())
+                    self.assertNotEqual(status["challenge"]["id"], challenge)
+                    self.assertEqual(status["job"]["id"], challenge)
+                    self.assertEqual(status["job"]["state"], "failed")
+                    self.assertEqual(status["job"]["error"], "expired")
+                    self.assertIsNone(mailbox.receive(challenge))
+                    restore.assert_not_called()
+
+    def test_interrupted_candidate_blocks_new_challenges_until_it_is_resolved(self):
+        with (tempfile.TemporaryDirectory() as tmp, patch.object(worker, "check_database") as check,
+              patch.object(worker, "interrupted_candidate_exists", side_effect=[True, False]) as exists):
+            directory = Path(tmp)
+            mailbox = Mailbox(MemoryMailboxStore(), MAILBOX_SECRET)
+            target = request()["destination_id"]
+            worker.atomic_json(directory / worker.JOB, {
+                "id": JOB, "run_id": RUN, "destination_id": target,
+                "mode": "railway", "state": "checking", "error": None, "updated_at": worker.now().isoformat(),
+            })
+            (directory / worker.PRIVATE_KEY).write_text("fictional")
+            worker.poll_mailbox(directory, ENV, mailbox, target)
+            self.assertFalse((directory / worker.PRIVATE_KEY).exists())
+            self.assertIsNone(mailbox.status()["challenge"])
+            self.assertEqual(mailbox.status()["job"]["error"], "interrupted")
+            exists.assert_called_once_with(JOB, ENV)
+            check.assert_not_called()
+            worker.poll_mailbox(directory, ENV, mailbox, target)
+            self.assertIsNotNone(mailbox.status()["challenge"])
+            check.assert_called_once_with(ENV)
 
 
 @unittest.skipUnless(os.environ.get("RUN_PRIVATE_RAILWAY_RESTORE_DRILL") == "1",

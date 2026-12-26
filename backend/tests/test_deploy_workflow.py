@@ -104,9 +104,19 @@ class DeployWorkflowTests(unittest.TestCase):
         step = next(step for step in read_workflow("deploy.yml")["jobs"]["deploy"]["steps"] if step.get("name") == "Deploy to VPS")
         script = step["with"]["script"]
         selection = script[script.index("legacy_args=()"):script.index("# Serialize changes to this checkout")]
+        relay_values = {
+            "RAILWAY_PRODUCTION_RESTORE_RELAY_SECRET": "secrets",
+            "RAILWAY_RESTORE_MAILBOX_ACCOUNT_ID": "vars",
+            "RAILWAY_RESTORE_MAILBOX_BUCKET": "vars",
+            "RAILWAY_RESTORE_MAILBOX_ACCESS_KEY_ID": "secrets",
+            "RAILWAY_RESTORE_MAILBOX_SECRET_ACCESS_KEY": "secrets",
+        }
         self.assertEqual(set(step["with"]["envs"].split(",")), {
             "APPROVED_LEGACY_COUNT", "APPROVED_LEGACY_BYTES", "RAILWAY_STAGING_DEPLOY_TOKEN", "RAILWAY_REHEARSAL_WORKER_ID",
+            *relay_values,
         })
+        for name, source in relay_values.items():
+            self.assertEqual(step["env"][name], "${{ github.ref == 'refs/heads/main' && " + source + "." + name + " || '' }}")
         from itertools import product
         for event, branch, actor, staging, production in product(
             ("push", "workflow_dispatch"), ("staging", "main"), ("rahulshahepic", "collaborator"),

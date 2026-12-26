@@ -124,9 +124,12 @@ button:disabled,input:disabled,select:disabled{opacity:.65;cursor:default}
     $('result').hidden=false;
     const previous=attempt&&job?.id!==attempt ? 'Previous request · ' : '';
     if(pending) $('result').textContent=(railway?'Railway':'Test')+' request queued for '+pending.run_id;
+    else if(railway&&value.environment==='staging'&&!railwayReady()) $('result').textContent='Railway staging restore is unavailable.';
     else if(job) $('result').textContent=previous+(labels[job.state]||'Unknown worker state')+' · '+job.run_id
       +(job.source==='fixture'?' · Fictional test backup':'')
-      +(job.error?' · '+(explanations[job.error]||'The worker refused the request'):'');
+      +(job.error?' · '+(railway&&value.environment==='production'&&['interrupted','rollback_failed'].includes(job.error)
+        ?'A new key is available after the worker checks for an unfinished database.'
+        :explanations[job.error]||'The worker refused the request'):'');
     else if(railway&&!railwayReady()) $('result').textContent='The private Railway restore is unavailable.';
     else $('result').textContent=worker?'No test result recorded.':'Recovery worker is unavailable.';
     if(!railway&&job&&(job.state==='awaiting_approval'||job.error==='rollback_failed')){
@@ -148,7 +151,8 @@ button:disabled,input:disabled,select:disabled{opacity:.65;cursor:default}
   function handleRateLimit(exception) {
     if(!rateLimited(exception.message)) return false;
     retryAt=Date.now()+60000;
-    error('Recovery status is rate limited. This card will check again in one minute.');
+    error(current?.environment==='staging'?'Staging is limiting requests. This card will check again in one minute.'
+      :'Recovery status is rate limited. This card will check again in one minute.');
     return true;
   }
   async function refresh() {
@@ -221,7 +225,8 @@ button:disabled,input:disabled,select:disabled{opacity:.65;cursor:default}
       $('result').textContent=(railway?'Railway':'Test')+' request queued for '+selected;
     } catch(exception) {
       if(!handleRateLimit(exception)) {
-        if(sending) error('The recovery host did not confirm this submission. Check for a new restore status before trying again.');
+        if(sending) error((current?.environment==='staging'?'Staging':'The recovery host')
+          +' did not confirm this submission. Check for a new restore status before trying again.');
         else if(bytes) error('The card could not encrypt the identity.');
         else error('The card could not check the selected backup.');
       }

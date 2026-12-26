@@ -43,9 +43,10 @@ def read(ctx, args):
     staging = result["environment"] == "staging"
     worker = result.get("worker" if staging else "railway_worker") or {}
     inventory = result.get("inventory") or {}
-    ready = (result.get("controls_available") and worker.get("challenge") and inventory.get("runs")
-             and (worker.get("railway_available") if staging
-                  else worker.get("destination_id") == inventory.get("destination_id")))
+    ready = (result.get("controls_available") and inventory.get("runs")
+             and (worker.get("challenge") and worker.get("railway_available") if staging
+                  else worker.get("destination_id") == inventory.get("destination_id")
+                  and (worker.get("challenge") or worker.get("job"))))
     if args.get("railway") is True and not staging and not ready:
         raise PublicValidationError("The private Railway restore is unavailable")
     if args.get("railway") is True or ("railway" not in args and ready):

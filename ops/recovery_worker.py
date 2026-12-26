@@ -378,13 +378,23 @@ def relay_railway_restore(controls, public, env, clock):
     except (OSError, ValueError):
         request = None
     challenge = current["challenge"]
+    job = current["job"]
     if (request and request.get("mode") == "railway" and request["destination_id"] == target
-            and challenge and request["challenge_id"] == challenge["id"]):
-        mailbox.send(request)
-        current["challenge"] = None
+            and (not job or request["challenge_id"] != job["id"])):
+        if challenge and request["challenge_id"] == challenge["id"]:
+            mailbox.send(request)
+            current["challenge"] = None
+            state, error = "queued", None
+        elif challenge:
+            # The worker has rotated the key and cannot accept this submission.
+            state, error = "failed", "expired"
+        else:
+            # A busy worker may publish the matching result on the next poll.
+            atomic_json(public, current, 0o644)
+            return
         current["job"] = {"id": request["challenge_id"], "run_id": request["run_id"],
-                          "destination_id": target, "mode": "railway", "state": "queued",
-                          "updated_at": clock().isoformat(), "error": None}
+                          "destination_id": target, "mode": "railway", "state": state,
+                          "updated_at": clock().isoformat(), "error": error}
     atomic_json(public, current, 0o644)
 
 

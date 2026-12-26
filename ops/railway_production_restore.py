@@ -21,7 +21,7 @@ from recovery_worker import (
 )
 from scaffold.railway_production import RESTORE_DATABASE_HOST, restore_database
 from services.backup_protocol import destination_id, read_json
-from services.recovery_protocol import REQUEST, VERSION, Refusal, safe_challenge, safe_job, validate_request
+from services.recovery_protocol import HEX_32, REQUEST, VERSION, Refusal, safe_challenge, safe_job, validate_request
 
 HANDOFF = Path("/var/lib/epic-stocks-railway-restore")
 CHALLENGE = "challenge.json"
@@ -80,6 +80,15 @@ def check_database(env):
                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     if result.stdout.strip() != b"18":
         raise Refusal("unavailable")
+
+
+def interrupted_candidate_exists(job, env):
+    database = restore_database(job, env)
+    result = subprocess.run(
+        ["psql", "-XAt", "-c", f"SELECT 1 FROM pg_database WHERE datname = '{database}'"],
+        env=database_environment(env), check=True, timeout=15, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+    )
+    return result.stdout.strip() == b"1"
 
 
 def restore(request, identity, env):
@@ -160,6 +169,20 @@ def poll_mailbox(directory, env, mailbox, target, clock=now):
         mailbox.publish({"version": VERSION, "environment": "production", "destination_id": target,
                          "challenge": challenge, "job": job, "collected_at": clock().isoformat()})
 
+    def receive(challenge_id):
+        payload = mailbox.receive(challenge_id)
+        if payload is None:
+            return None
+        request = validate_request(payload, "production", allow_production_railway=True)
+        if (request.get("mode") != "railway" or request["challenge_id"] != challenge_id
+                or request["destination_id"] != target):
+            raise Refusal("invalid_request")
+        return request
+
+    def request_job(request, state, error=None):
+        return {"id": request["challenge_id"], "run_id": request["run_id"], "destination_id": target,
+                "mode": "railway", "state": state, "error": error, "updated_at": clock().isoformat()}
+
     if job and job["state"] == "checking":
         # A crash did not produce a verified candidate. Do not reopen its key.
         challenge_path.unlink(missing_ok=True)
@@ -167,22 +190,30 @@ def poll_mailbox(directory, env, mailbox, target, clock=now):
         (directory / REQUEST).unlink(missing_ok=True)
         job.update(state="failed", error="interrupted", updated_at=clock().isoformat())
         atomic_json(job_path, job)
-    challenge = safe_challenge(read_optional(challenge_path), clock())
+    if job and job["error"] in {"interrupted", "rollback_failed"}:
+        if interrupted_candidate_exists(job["id"], env):
+            publish(None)
+            return
+
+    stored = read_optional(challenge_path)
+    challenge = safe_challenge(stored, clock())
     if not challenge or not private.is_file():
+        previous_id = stored.get("id") if isinstance(stored, dict) else None
+        if isinstance(previous_id, str) and HEX_32.fullmatch(previous_id) and (not job or job["id"] != previous_id):
+            previous_request = receive(previous_id)
+            if previous_request is not None:
+                job = request_job(previous_request, "failed", "expired")
+                atomic_json(job_path, job)
+                mailbox.remove(previous_id)
         check_database(env)
         challenge = new_challenge(private, clock())
         atomic_json(challenge_path, challenge)
     publish(challenge)
-    payload = mailbox.receive(challenge["id"])
-    if payload is None:
+    request = receive(challenge["id"])
+    if request is None:
         return
-    request = validate_request(payload, "production", allow_production_railway=True)
-    if (request.get("mode") != "railway" or request["challenge_id"] != challenge["id"]
-            or request["destination_id"] != target):
-        raise Refusal("invalid_request")
 
-    job = {"id": challenge["id"], "run_id": request["run_id"], "destination_id": target,
-           "mode": "railway", "state": "checking", "error": None, "updated_at": clock().isoformat()}
+    job = request_job(request, "checking")
     atomic_json(job_path, job)
     publish(None)
     stopped = threading.Event()
@@ -192,7 +223,7 @@ def poll_mailbox(directory, env, mailbox, target, clock=now):
             try:
                 publish(None)
             except (Refusal, OSError, HTTPException, backup.BackupError):
-                return
+                continue
 
     pulse = threading.Thread(target=heartbeat, daemon=True)
     pulse.start()

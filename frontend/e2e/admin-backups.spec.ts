@@ -200,7 +200,7 @@ for (const theme of ['light', 'dark'] as const) {
     await key.press('Tab')
     const restore = panel.getByRole('button', { name: 'Restore to private Railway database' })
     await expect(restore).toBeFocused()
-    await expect(page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
     await restore.press('Enter')
     await expect(panel.getByText(/Test request queued/)).toBeVisible()
     await expect(key).toHaveValue('')

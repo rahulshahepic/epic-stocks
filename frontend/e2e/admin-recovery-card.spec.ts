@@ -8,14 +8,16 @@ if (process.env.RECOVERY_CHROMIUM) {
 }
 
 const cases = [
-  { fixture: false, railway: false, width: 375, theme: 'dark' },
-  { fixture: false, railway: true, width: 375, theme: 'light' },
-  { fixture: false, railway: true, width: 375, theme: 'dark' },
-  ...(['light', 'dark'] as const).flatMap(theme => [375, 1200].map(width => ({ fixture: true, railway: false, width, theme }))),
+  { fixture: false, railway: false, environment: 'staging', width: 375, theme: 'dark' },
+  ...(['staging', 'production'] as const).flatMap(environment => (['light', 'dark'] as const)
+    .map(theme => ({ fixture: false, railway: true, environment, width: 375, theme }))),
+  ...(['light', 'dark'] as const).flatMap(theme => [375, 1200]
+    .map(width => ({ fixture: true, railway: false, environment: 'staging', width, theme }))),
 ] as const
-for (const { fixture, railway, width, theme } of cases) {
+for (const { fixture, railway, environment, width, theme } of cases) {
+  const production = environment === 'production'
   test(fixture ? `Admin MCP card tests a fictional backup (${width}px, ${theme})`
-    : railway ? `Admin MCP card seals a Railway staging backup request (${theme})`
+    : railway ? `Admin MCP card seals a Railway ${environment} backup request (${theme})`
       : 'Admin MCP card seals a recovery candidate and displays owner approval', async ({ page }, testInfo) => {
     if (railway) test.slow()
     await page.setViewportSize({ width, height: 812 })
@@ -36,7 +38,7 @@ for (const { fixture, railway, width, theme } of cases) {
     let statusReads = 0
     let railwayAvailable = railway
     const state = {
-      environment: 'staging',
+      environment,
       railway_card: railway,
       controls_available: true,
       inventory: { destination_id: destination, runs: [run] },
@@ -48,6 +50,14 @@ for (const { fixture, railway, width, theme } of cases) {
         job: null,
       },
     }
+    const privateCandidate = 'e'.repeat(32)
+    const privateKeys = production ? generateKeyPairSync('rsa', { modulusLength: 2048 }) : null
+    const privateWorker = privateKeys && {
+      environment, destination_id: destination,
+      challenge: { id: privateCandidate, public_key: privateKeys.publicKey.export({ type: 'spki', format: 'der' }).toString('base64'),
+        expires_at: new Date(Date.now() + 600000).toISOString() },
+      job: null,
+    }
     await page.exposeFunction('cardRequest', (name: string, args: Record<string, unknown>) => {
       if (name === 'admin_submit_sealed_recovery_test') {
         submits++
@@ -58,6 +68,9 @@ for (const { fixture, railway, width, theme } of cases) {
       }
       statusReads++
       if (failRefresh) return { __error: true }
+      if (privateWorker) return { ...state, railway_worker: envelope
+        ? { ...privateWorker, challenge: null, job: displayedJob }
+        : privateWorker }
       return envelope ? {
         ...state,
         worker: { ...state.worker, challenge: null, railway_available: railwayAvailable,
@@ -92,6 +105,43 @@ for (const { fixture, railway, width, theme } of cases) {
     await refresh.focus()
     await page.keyboard.press('Tab')
     await expect(frame.getByLabel('Exact backup run (UTC)')).toBeFocused()
+    if (privateKeys && privateWorker) {
+      await expect(frame.getByRole('heading', { name: 'Private Railway restore' })).toBeVisible()
+      await expect(keyField).toHaveAttribute('type', 'password')
+      await expect(frame.getByRole('button', { name: 'Prepare recovery' })).toBeHidden()
+      if (process.env.RECOVERY_CARD_CAPTURE === '1' && theme === 'light') {
+        await frame.locator('main').screenshot({ path: '../screenshots/railway-private-recovery-card-mobile.png' })
+      }
+      privateWorker.destination_id = fictionalDestination
+      await keyField.fill(identity)
+      await keyField.press('Enter')
+      await expect(frame.getByRole('alert')).toHaveText('Recovery is unavailable for this backup selection.')
+      await expect(keyField).toHaveValue('')
+      expect(submits).toBe(0)
+
+      privateWorker.destination_id = destination
+      await refresh.click()
+      await keyField.fill(identity)
+      await keyField.press('Enter')
+      const result = frame.getByRole('status').and(frame.locator('#result'))
+      await expect(result).toHaveText('Railway request queued for ' + run)
+      await expect(keyField).toHaveValue('')
+      expect(envelope).toMatchObject({ environment, mode: 'railway', run_id: run,
+        destination_id: destination, challenge_id: privateCandidate })
+      expect(JSON.stringify(envelope)).not.toContain(identity)
+      expect(privateDecrypt({ key: privateKeys.privateKey, padding: constants.RSA_PKCS1_OAEP_PADDING,
+        oaepHash: 'sha256', oaepLabel: Buffer.from([environment, run, destination, privateCandidate, 'railway'].join('|')) },
+      Buffer.from(String(envelope?.sealed_identity), 'base64')).toString()).toBe(identity)
+
+      displayedJob = { id: privateCandidate, run_id: run, state: 'failed', error: 'expired' }
+      await refresh.click()
+      await expect(result).toHaveText('Recovery request failed · ' + run + ' · The one-time submission expired.')
+      displayedJob = { id: privateCandidate, run_id: run, state: 'railway_verified' }
+      await refresh.click()
+      await expect(result).toHaveText('Railway backup restore verified · ' + run)
+      expect((await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()).violations).toEqual([])
+      return
+    }
     if (railway) {
       await expect(frame.getByRole('heading', { name: 'Railway staging database' })).toBeVisible()
       await expect(frame.getByRole('button', { name: 'Prepare recovery' })).toBeHidden()

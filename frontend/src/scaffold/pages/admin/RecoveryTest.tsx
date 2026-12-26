@@ -90,13 +90,15 @@ export function RecoveryTest() {
         {job && <div role="status" className="rounded-md border border-cs-border p-3">
           <p className="font-medium">{STATES[job.state] ?? 'Unknown worker state'}</p>
           <p>Run: {job.run_id}{job.source === 'fixture' && ' · Fictional test backup'}</p>
-          {(job.state === 'awaiting_approval' || job.error === 'rollback_failed') && <>
+          {job.mode !== 'railway' && (job.state === 'awaiting_approval' || job.error === 'rollback_failed') && <>
             <p>Candidate ID: <code className="break-all">{job.id}</code></p>
             <p>Run Recover backup in GitHub Actions on {status.environment === 'production' ? 'main' : 'staging'} with this candidate ID.
               New candidates expire after 30 minutes.</p>
             <p>A successful cutover retains the replaced database. Delete it only with a later, separately approved cleanup operation after salvage is no longer needed.</p>
           </>}
-          {job.error && <p>{ERRORS[job.error] ?? 'The recovery worker refused the request.'}</p>}
+          {job.error && <p>{job.mode === 'railway' && ['interrupted', 'rollback_failed'].includes(job.error)
+            ? 'The private Railway restore stopped. A new key is available after the worker checks for an unfinished database.'
+            : ERRORS[job.error] ?? 'The recovery worker refused the request.'}</p>}
         </div>}
         {pending && <p role="status">Test request queued for {pending.run_id}. Waiting for the host result.</p>}
         {!status.worker && !status.railway_worker && <p>Recovery worker not available on this build.</p>}

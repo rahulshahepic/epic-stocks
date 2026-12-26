@@ -24,7 +24,7 @@ from services.tombstone_protocol import entry_for
 
 JOB = "3" * 32
 RUN = "20261226T014207Z"
-KEY = "a" * 64
+KEY = bytes(range(32)).hex()
 ENV = {
     "APP_ENV": "production",
     "RAILWAY_PROJECT_ID": production.PROJECT_ID,

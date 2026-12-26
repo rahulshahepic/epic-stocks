@@ -38,7 +38,7 @@ class RailwayBackupTests(unittest.TestCase):
         self.trace = Mock()
         self.trace.attach_mock(self.store, "storage")
         self.dump = self.enterContext(patch.object(worker.backup, "encrypted_dump", side_effect=self.fixture_dump))
-        self.keys = self.enterContext(patch.object(worker.subprocess, "run", side_effect=self.fixture_keys))
+        self.keys = self.enterContext(patch.object(worker.archive.subprocess, "run", side_effect=self.fixture_keys))
         self.anchor = self.enterContext(patch.object(worker, "anchor_run"))
         self.trace.attach_mock(self.anchor, "anchor")
         self.prune = self.enterContext(patch.object(worker.backup, "prune"))
@@ -47,7 +47,7 @@ class RailwayBackupTests(unittest.TestCase):
         self.assertIn("--dbname=epic_stocks_rehearsal_197_2", command)
         self.assertNotIn(ENV["PGPASSWORD"], command)
         self.assertEqual(recipient, ENV["BACKUP_AGE_RECIPIENT"])
-        for table in worker.EXCLUDED_TABLES:
+        for table in worker.backup.EXCLUDED_TABLES:
             self.assertIn(f"--exclude-table-data=public.{table}", command)
         path.write_bytes(b"encrypted fictional dump")
         return 23

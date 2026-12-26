@@ -1009,8 +1009,7 @@ def test_railway_backups_cannot_enter_the_vps_catalogue_or_be_pruned_by_it(s3, t
         backup.fetch(store, "staging", stamp, tmp_path / "vps")
     backup.fetch(store, "staging", stamp, tmp_path / "railway", source="railway")
     assert json.loads((tmp_path / "railway/manifest.json").read_bytes())["postgres_major"] == 18
-    with pytest.raises(backup.BackupError, match="Invalid backup environment or source"):
-        backup.complete_runs(store, "production", source="railway")
+    assert backup.complete_runs(store, "production", source="railway") == []
 
     backup.prune(store, "staging", NOW, 30)
     assert backup.complete_runs(store, "staging", source="railway") == railway_runs
@@ -1029,6 +1028,33 @@ def test_railway_fetch_rejects_inconsistent_manifest_source_and_major(s3, tmp_pa
         FakeS3.objects[path] = json.dumps({**manifest, **additional}).encode()
         with pytest.raises(backup.BackupError, match="selected environment, run or format"):
             backup.fetch(store, "staging", stamp, tmp_path / "out", source="railway")
+
+
+
+def test_production_railway_fetch_requires_ledger_epoch_and_uses_only_its_prefix(s3, tmp_path):
+    store = backup.Store(s3, "bkt", "AKID", "SECRET")
+    stamp = NOW.strftime(backup.STAMP_FORMAT)
+    prefix = f"production/railway/{stamp}"
+    dump, keys = b"fictional encrypted dump", b"fictional encrypted keys"
+    manifest = {
+        "format": 1, "environment": "production", "source": "railway", "postgres_major": 18,
+        "created_at_utc": NOW.isoformat(), "database_encrypted_sha256": backup.hashlib.sha256(dump).hexdigest(),
+        "secrets_encrypted_sha256": backup.hashlib.sha256(keys).hexdigest(),
+    }
+    FakeS3.objects[f"{prefix}/database.dump.age"] = dump
+    FakeS3.objects[f"{prefix}/secrets.tar.age"] = keys
+    FakeS3.objects[f"{prefix}/manifest.json"] = json.dumps(manifest).encode()
+    dest = tmp_path / "restore"
+    with pytest.raises(backup.BackupError, match="selected environment, run or format"):
+        backup.fetch(store, "production", stamp, dest, source="railway")
+    assert not dest.exists()
+    assert backup.complete_runs(store, "production") == []
+    assert backup.complete_runs(store, "staging", source="railway") == []
+    manifest["ledger_epoch"] = "e" * 32
+    FakeS3.objects[f"{prefix}/manifest.json"] = json.dumps(manifest).encode()
+    assert backup.complete_runs(store, "production", source="railway") == [stamp]
+    backup.fetch(store, "production", stamp, dest, source="railway")
+    assert (dest / "database.dump.age").read_bytes() == dump
 
 
 def test_inventory_reports_newest_exact_runs_after_upload(host):

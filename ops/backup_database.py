@@ -216,14 +216,14 @@ def dump_command(deploy_path):
             *(f"--exclude-table-data=public.{table}" for table in EXCLUDED_TABLES), "vesting"]
 
 
-def encrypted_dump(cmd, recipient, dest):
+def encrypted_dump(cmd, recipient, dest, *, dump_env=None):
     """pg_dump stdout -> age stdin -> dest. Returns plaintext size; checks the PGDMP header."""
     with dest.open("wb") as out:
         # Inherit stderr so age's setup/write errors reach the systemd journal.
         age = subprocess.Popen(["age", "-r", recipient], stdin=subprocess.PIPE, stdout=out)
         size, head = 0, b""
         try:
-            dump = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            dump = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=dump_env)
             try:
                 while chunk := dump.stdout.read(CHUNK):
                     if len(head) < 5:
@@ -289,8 +289,8 @@ def sha256_file(path):
 def archive_directory(environment, source="vps"):
     if source == "vps" and environment in ("staging", "production"):
         return environment
-    if source == "railway" and environment == "staging":
-        return "staging/railway"
+    if source == "railway" and environment in ("staging", "production"):
+        return f"{environment}/railway"
     raise BackupError("Invalid backup environment or source")
 
 
@@ -515,6 +515,9 @@ def fetch(store, environment, stamp, dest, *, source="vps"):
                 or manifest.get("environment") != environment
                 or manifest.get("source", "vps") != source
                 or (source == "railway" and manifest.get("postgres_major") != 18)
+                or (environment == "production" and source == "railway"
+                    and (not isinstance(manifest.get("ledger_epoch"), str)
+                         or not re.fullmatch(r"[a-f0-9]{32}", manifest["ledger_epoch"])))
                 or created.utcoffset() != timedelta(0) or created.strftime(STAMP_FORMAT) != stamp):
             raise BackupError("Backup manifest does not match the selected environment, run or format")
         for name, field in (("database.dump.age", "database_encrypted_sha256"),

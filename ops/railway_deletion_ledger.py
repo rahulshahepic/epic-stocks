@@ -40,11 +40,13 @@ def config(env):
     return token, epoch, backup_token, destination
 
 
-def anchor_request(ledger, data, destination):
+def anchor_request(ledger, data, destination, *, epoch=None):
     try:
         request = json.loads(data)
-        if (not isinstance(request, dict)
-                or set(request) != {"run_id", "destination_id", "manifest_sha256"}
+        fields = {"run_id", "destination_id", "manifest_sha256"}
+        if epoch is not None:
+            fields.add("ledger_epoch")
+        if (not isinstance(request, dict) or set(request) != fields or request.get("ledger_epoch") != epoch
                 or request["destination_id"] != destination or not run_timestamp(request["run_id"])
                 or not isinstance(request["manifest_sha256"], str)
                 or not re.fullmatch(r"[0-9a-f]{64}", request["manifest_sha256"])):
@@ -55,7 +57,7 @@ def anchor_request(ledger, data, destination):
     return b"ok\n"
 
 
-def handler(ledger, token, epoch, backup_token, destination):
+def handler(ledger, token, epoch, backup_token, destination, *, require_anchor_epoch=False):
     expected = ("Bearer " + token).encode("ascii")
     expected_backup = ("Bearer " + backup_token).encode("ascii")
 
@@ -109,7 +111,11 @@ def handler(ledger, token, epoch, backup_token, destination):
             if len(data) != int(lengths[0]):
                 self.reply(400)
                 return
-            acknowledgement = anchor_request(ledger, data, destination) if is_anchor else handle_request(ledger, data)
+            if is_anchor:
+                acknowledgement = anchor_request(ledger, data, destination,
+                                                 epoch=epoch if require_anchor_epoch else None)
+            else:
+                acknowledgement = handle_request(ledger, data)
             if acknowledgement != b"ok\n":
                 self.reply(503)
                 return
@@ -130,7 +136,9 @@ def main():
         # Startup health is available only once this identity demonstrates a
         # durable append in the same independent, locked environment ledger.
         ledger.append("railway-ready", (environment + "-append-v1").encode("ascii"))
-        with PrivateServer(("::", 8080), handler(ledger, token, epoch, backup_token, destination)) as server:
+        writer = handler(ledger, token, epoch, backup_token, destination,
+                         require_anchor_epoch=environment == "production")
+        with PrivateServer(("::", 8080), writer) as server:
             server.serve_forever()
     except (ValueError, BackupError, OSError):
         raise SystemExit("The private Railway ledger could not start") from None

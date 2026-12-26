@@ -5,7 +5,7 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
-COPY ops/backup_database.py ops/railway_staging_backup.py ops/staging_backup_migration.py \
+COPY ops/backup_database.py ops/railway_staging_backup.py ops/railway_backup_archive.py ops/staging_backup_migration.py \
      ops/railway_staging_rehearsal.py ./
 COPY backend/services/backup_protocol.py ./services/
 

@@ -119,3 +119,14 @@ def test_production_backup_is_disabled_without_opt_in(publication):
     constructor, _, _, _, _ = publication
     assert worker.run({}, NOW) is None
     constructor.assert_not_called()
+
+
+
+@pytest.mark.parametrize("missing", ["VAPID_PRIVATE_KEY", "VAPID_PUBLIC_KEY"])
+def test_production_backup_refuses_an_incomplete_push_key_pair(missing, publication):
+    _, store, connection, _, _ = publication
+    with pytest.raises(worker.backup.BackupError, match="complete pair"):
+        worker.run({**ENV, missing: ""}, NOW)
+    store._request.assert_not_called()
+    connection.request.assert_not_called()
+    worker.backup.prune.assert_not_called()

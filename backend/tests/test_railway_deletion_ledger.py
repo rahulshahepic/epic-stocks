@@ -4,6 +4,7 @@ import json
 import sys
 import threading
 import unittest
+from contextlib import nullcontext
 from http.server import HTTPServer
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -154,14 +155,50 @@ class RailwayLedgerTests(unittest.TestCase):
             with self.assertRaises(backup_worker.backup.BackupError):
                 backup_worker.anchor_run({"RAILWAY_STAGING_BACKUP_TOKEN": BACKUP_TOKEN}, run, settings, manifest)
 
-    def test_production_anchor_requires_the_active_ledger_epoch(self):
-        ledger = Mock()
+    def test_running_ledger_enforces_epoch_only_for_production(self):
         request = {"run_id": "20261224T100000Z", "destination_id": DESTINATION,
                    "manifest_sha256": "a" * 64}
-        for supplied in (request, {**request, "ledger_epoch": "b" * 32}):
-            self.assertIsNone(server.anchor_request(ledger, json.dumps(supplied), DESTINATION, epoch=EPOCH))
-        ledger.append.assert_not_called()
-        self.assertEqual(server.anchor_request(
-            ledger, json.dumps({**request, "ledger_epoch": EPOCH}), DESTINATION, epoch=EPOCH,
-        ), b"ok\n")
-        ledger.append.assert_called_once_with(f"backups/{DESTINATION}/20261224T100000Z", b"a" * 64)
+        for environment in ("staging", "production"):
+            with self.subTest(environment=environment):
+                ledger = Mock()
+                listener = Mock(return_value=nullcontext(Mock()))
+                with (patch.dict("os.environ", {"APP_ENV": environment}),
+                      patch.object(server, "config", return_value=(TOKEN, EPOCH, BACKUP_TOKEN, DESTINATION)),
+                      patch.object(server.Ledger, "configured", return_value=ledger),
+                      patch.object(server, "PrivateServer", listener)):
+                    server.main()
+                ledger.append.assert_called_once_with("railway-ready", f"{environment}-append-v1".encode())
+                ledger.reset_mock()
+
+                with HTTPServer(("127.0.0.1", 0), listener.call_args.args[1]) as http_server:
+                    thread = threading.Thread(target=http_server.serve_forever, kwargs={"poll_interval": 0.05})
+                    thread.start()
+                    try:
+                        production = environment == "production"
+                        for fields, wanted in (
+                            ({"ledger_epoch": "b" * 32}, 503),
+                            ({}, 503 if production else 200),
+                            ({"ledger_epoch": EPOCH}, 200 if production else 503),
+                        ):
+                            with self.subTest(fields=fields):
+                                ledger.append.reset_mock()
+                                connection = http.client.HTTPConnection("127.0.0.1", http_server.server_port, timeout=3)
+                                try:
+                                    connection.request(
+                                        "POST", "/anchor", json.dumps({**request, **fields}),
+                                        {"Authorization": f"Bearer {BACKUP_TOKEN}"},
+                                    )
+                                    response = connection.getresponse()
+                                    self.assertEqual(response.status, wanted)
+                                    response.read()
+                                finally:
+                                    connection.close()
+                                if wanted == 200:
+                                    ledger.append.assert_called_once_with(
+                                        f"backups/{DESTINATION}/20261224T100000Z", b"a" * 64,
+                                    )
+                                else:
+                                    ledger.append.assert_not_called()
+                    finally:
+                        http_server.shutdown()
+                        thread.join()

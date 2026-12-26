@@ -353,8 +353,8 @@ the authoritative source keys by a sealed, reviewed handoff before opening the r
   Completed archives appear under `production/railway/` after the independent ledger anchors the
   manifest. Use `python3 ops/backup_database.py list --environment production --source railway`
   to list encrypted archives. Use the same selectors with the `fetch` subcommand to download one.
-  Recovery independently authenticates the manifest and reapplies current deletion records before
-  opening writes.
+  The production Railway restore path still needs to be implemented. Before opening writes, that
+  path must independently authenticate the manifest and reapply current deletion records.
 - The production scheduler container uses the application image and `python -m railway_production_jobs`
   every 15 minutes. Supply `DATABASE_URL` from the same private production database as web,
   the runtime credentials used by scheduled jobs, and reference web's

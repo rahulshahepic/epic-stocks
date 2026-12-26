@@ -62,11 +62,20 @@ button:disabled,input:disabled,select:disabled{opacity:.65;cursor:default}
   function error(text) { $('error').textContent=text; $('error').hidden=!text; }
   function clearIdentity() { $('identity').value=''; }
   function active(job) { return job && !finished.includes(job.state); }
+  function selectedWorker(value=current) {
+    return railway&&value?.environment==='production'?value.railway_worker:value?.worker;
+  }
+  function activeJob() { return active(current?.worker?.job)||active(current?.railway_worker?.job); }
+  function railwayReady(value=current) {
+    const worker=selectedWorker(value);
+    return value?.environment==='staging'?worker?.railway_available
+      :worker?.destination_id&&worker.destination_id===value?.inventory?.destination_id&&worker?.challenge;
+  }
   function deferRefresh() {
     clearTimeout(timer);
     if (!connected || document.hidden) return;
     if (cooling()) timer=setTimeout(refresh,retryAt-Date.now());
-    else if (pending || (active(current?.worker?.job) && current.worker.job.state!=='awaiting_approval')) {
+    else if (pending || (active(selectedWorker()?.job) && selectedWorker().job.state!=='awaiting_approval')) {
       timer=setTimeout(refresh,15000);
     }
   }
@@ -77,26 +86,30 @@ button:disabled,input:disabled,select:disabled{opacity:.65;cursor:default}
     return {fixture, run, inventory};
   }
   function ready() {
-    return !busy&&!reading&&!cooling()&&!pending&&!active(current?.worker?.job)
+    return !busy&&!reading&&!cooling()&&!pending&&!activeJob()
       &&current?.controls_available&&selection().inventory?.runs.includes(selection().run)
-      &&(!railway||current?.worker?.railway_available)
-      &&current?.worker?.challenge;
+      &&(!railway||railwayReady())
+      &&selectedWorker()?.challenge;
   }
   function apply(value) {
     if (!value || !['staging','production'].includes(value.environment)) throw new Error('Invalid recovery state');
     const before = $('run').value;
+    const previousWorker=selectedWorker();
+    if(value.railway_card===true) railway=true;
+    const worker=selectedWorker(value);
     if(current?.environment!==value.environment||current?.inventory?.destination_id!==value.inventory?.destination_id
         ||current?.fixture_inventory?.destination_id!==value.fixture_inventory?.destination_id
-        ||current?.worker?.challenge?.id!==value.worker?.challenge?.id)clearIdentity();
-    if(value.railway_card===true&&value.environment==='staging') railway=true;
+        ||previousWorker?.challenge?.id!==worker?.challenge?.id)clearIdentity();
     current=value;
-    const job=value.worker?.job;
+    const job=worker?.job;
     if(pending&&job?.id===pending.job_id) pending=null;
     $('environment').textContent='Environment: '+value.environment;
     const runs = (value.inventory?.runs??[]).map(run=>[run,run]);
     if(railway){
-      $('title').textContent='Railway staging database';
-      $('intro').textContent='Verify the staging backup on Railway so the existing account and MCP connections can move.';
+      $('title').textContent=value.environment==='staging'?'Railway staging database':'Private Railway restore';
+      $('intro').textContent=value.environment==='staging'
+        ?'Verify the staging backup on Railway so the existing account and MCP connections can move.'
+        :'Verify a backup in an isolated Railway database. This does not switch live traffic.';
       $('submit').textContent='Verify backup on Railway';
       $('recovery-note').hidden=true;
     } else if(value.environment==='staging'){
@@ -107,16 +120,19 @@ button:disabled,input:disabled,select:disabled{opacity:.65;cursor:default}
     }));
     if(runs.some(([id])=>id===before)) $('run').value=before;
     else if(before)clearIdentity();
-    $('form').hidden=!runs.length||!value.worker||['awaiting_approval','cutover'].includes(job?.state);
+    $('form').hidden=!runs.length||!worker||['awaiting_approval','cutover'].includes(job?.state);
     $('result').hidden=false;
     const previous=attempt&&job?.id!==attempt ? 'Previous request · ' : '';
-    if(railway&&!value.worker?.railway_available) $('result').textContent='The Railway staging restore is unavailable.';
-    else if(pending) $('result').textContent=(railway?'Railway':'Test')+' request queued for '+pending.run_id;
+    if(pending) $('result').textContent=(railway?'Railway':'Test')+' request queued for '+pending.run_id;
+    else if(railway&&value.environment==='staging'&&!railwayReady()) $('result').textContent='Railway staging restore is unavailable.';
     else if(job) $('result').textContent=previous+(labels[job.state]||'Unknown worker state')+' · '+job.run_id
       +(job.source==='fixture'?' · Fictional test backup':'')
-      +(job.error?' · '+(explanations[job.error]||'The worker refused the request'):'');
-    else $('result').textContent=value.worker?'No test result recorded.':'Recovery worker is unavailable.';
-    if(job&&(job.state==='awaiting_approval'||job.error==='rollback_failed')){
+      +(job.error?' · '+(railway&&value.environment==='production'&&['interrupted','rollback_failed'].includes(job.error)
+        ?'A new key is available after the worker checks for an unfinished database.'
+        :explanations[job.error]||'The worker refused the request'):'');
+    else if(railway&&!railwayReady()) $('result').textContent='The private Railway restore is unavailable.';
+    else $('result').textContent=worker?'No test result recorded.':'Recovery worker is unavailable.';
+    if(!railway&&job&&(job.state==='awaiting_approval'||job.error==='rollback_failed')){
       const detail=document.createElement('p');
       detail.textContent='Run Recover backup in GitHub Actions on '+(value.environment==='production'?'main':'staging')
         +' with candidate ID '+job.id+'. New candidates expire after 30 minutes. A successful cutover retains the replaced database; delete it only with a later approved cleanup operation.';
@@ -135,7 +151,8 @@ button:disabled,input:disabled,select:disabled{opacity:.65;cursor:default}
   function handleRateLimit(exception) {
     if(!rateLimited(exception.message)) return false;
     retryAt=Date.now()+60000;
-    error('Staging is limiting requests. This card will check again in one minute.');
+    error(current?.environment==='staging'?'Staging is limiting requests. This card will check again in one minute.'
+      :'Recovery status is rate limited. This card will check again in one minute.');
     return true;
   }
   async function refresh() {
@@ -145,13 +162,13 @@ button:disabled,input:disabled,select:disabled{opacity:.65;cursor:default}
     updateButtons();
     try {
       apply(await call('admin_recovery_status',{}));
-      if(recoveringFromLimit||(attempt&&current.worker?.job?.id===attempt)) error('');
+      if(recoveringFromLimit||(attempt&&selectedWorker()?.job?.id===attempt)) error('');
       retryAt=0;
     } catch(exception) {
       clearIdentity();
       if(!handleRateLimit(exception)) {
         error('Recovery status is unavailable. Refresh before entering a key.');
-        if(!active(current?.worker?.job)&&!pending) current=null;
+        if(!activeJob()&&!pending) current=null;
       }
     } finally {
       reading=false;
@@ -166,7 +183,7 @@ button:disabled,input:disabled,select:disabled{opacity:.65;cursor:default}
     $('prepare').disabled=$('prepare').hidden||!ready();
     $('submit').disabled=!ready();
     $('identity').disabled=!ready();
-    $('run').disabled=!!pending||busy||!!active(current?.worker?.job);
+    $('run').disabled=!!pending||busy||!!activeJob();
   }
   $('run').addEventListener('change',()=>{clearIdentity();updateButtons();});
   async function submitRecovery(mode){
@@ -187,11 +204,11 @@ button:disabled,input:disabled,select:disabled{opacity:.65;cursor:default}
     let sending=false;
     try {
       apply(await call('admin_recovery_status',{}));
-      const challenge=current.worker?.challenge;
+      const challenge=selectedWorker()?.challenge;
       const fresh=selection();
       if(current.environment!==environment||fresh.run!==selected||fresh.inventory?.destination_id!==destination
-          ||!current.controls_available||active(current.worker?.job)||!challenge
-          ||Date.parse(challenge.expires_at)<=Date.now()||(railway&&!current.worker?.railway_available)
+          ||!current.controls_available||activeJob()||!challenge
+          ||Date.parse(challenge.expires_at)<=Date.now()||(railway&&!railwayReady())
           ||(mode==='recover'&&!current.worker?.recover_available)) {
         error('Recovery is unavailable for this backup selection.');
         return;
@@ -208,7 +225,8 @@ button:disabled,input:disabled,select:disabled{opacity:.65;cursor:default}
       $('result').textContent=(railway?'Railway':'Test')+' request queued for '+selected;
     } catch(exception) {
       if(!handleRateLimit(exception)) {
-        if(sending) error('Staging did not confirm this submission. Check for a new restore status before trying again.');
+        if(sending) error((current?.environment==='staging'?'Staging':'The recovery host')
+          +' did not confirm this submission. Check for a new restore status before trying again.');
         else if(bytes) error('The card could not encrypt the identity.');
         else error('The card could not check the selected backup.');
       }

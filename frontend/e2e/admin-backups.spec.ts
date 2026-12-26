@@ -156,6 +156,76 @@ test('retained backup selection requires confirmation for the new exact run', as
 })
 
 for (const theme of ['light', 'dark'] as const) {
+  test(`production Railway restore seals the key to the private worker (${theme})`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: theme })
+    const { generateKeyPairSync, privateDecrypt } = await import('node:crypto')
+    const keys = generateKeyPairSync('rsa', { modulusLength: 2048 })
+    const run = '20261226T014207Z'
+    const challenge = 'c'.repeat(32)
+    const destination = 'a'.repeat(64)
+    const identity = 'AGE-SECRET-KEY-1' + 'A'.repeat(58)
+    let job: unknown = null
+    let submitted = 0
+    await page.route('**/api/admin/backups**', async route => {
+      const path = new URL(route.request().url()).pathname
+      if (path.endsWith('/recovery/status')) {
+        return route.fulfill({ json: {
+          environment: 'production', controls_available: true, worker: null,
+          inventory: { observed_at_utc: new Date().toISOString(), destination_id: destination, runs: [run], truncated: false },
+          railway_worker: { environment: 'production', destination_id: destination, collected_at: new Date().toISOString(), job,
+            challenge: job ? null : { id: challenge,
+              public_key: keys.publicKey.export({ type: 'spki', format: 'der' }).toString('base64'),
+              expires_at: new Date(Date.now() + 600000).toISOString() } },
+        } })
+      }
+      if (path.endsWith('/recovery/test')) {
+        const body = route.request().postDataJSON()
+        expect(JSON.stringify(body)).not.toContain(identity)
+        expect(body).toMatchObject({ environment: 'production', mode: 'railway', run_id: run,
+          destination_id: destination, challenge_id: challenge })
+        const ciphertext = Buffer.from(body.sealed_identity, 'base64')
+        const label = Buffer.from(['production', run, destination, challenge, 'railway'].join('|'))
+        expect(privateDecrypt({ key: keys.privateKey, oaepHash: 'sha256', oaepLabel: label }, ciphertext).toString()).toBe(identity)
+        submitted += 1
+        return route.fulfill({ json: { queued: true, job_id: challenge, run_id: run } })
+      }
+      return route.fulfill({ json: backupStatus })
+    })
+    const panel = await openBackups(page)
+    await panel.getByRole('button', { name: 'Open recovery test' }).click()
+    const key = panel.getByLabel('Offline decryption identity')
+    await expect(key).toBeEditable()
+    await expect(key).toHaveAttribute('type', 'password')
+    await key.fill(identity)
+    await key.press('Tab')
+    const restore = panel.getByRole('button', { name: 'Restore to private Railway database' })
+    await expect(restore).toBeFocused()
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+    await restore.press('Enter')
+    await expect(panel.getByText(/Test request queued/)).toBeVisible()
+    await expect(key).toHaveValue('')
+    expect(submitted).toBe(1)
+    await panel.evaluate(element => { element.id = 'admin-backup-panel' })
+    const refresh = panel.getByRole('button', { name: 'Refresh recovery status' })
+    const verified = panel.getByRole('status').filter({ hasText: 'Private Railway restore verified' })
+    for (const error of ['interrupted', 'rollback_failed'] as const) {
+      job = { id: challenge, run_id: run, destination_id: destination, state: 'failed', error,
+        updated_at: new Date().toISOString() }
+      await refresh.click()
+      const report = panel.getByRole('status').filter({ hasText: 'Recovery request failed' })
+      await expect(report).toContainText('A new key is available after the worker checks for an unfinished database.')
+      await expect(report.getByText(/Run Recover backup in GitHub Actions/i)).toHaveCount(0)
+      expect((await new AxeBuilder({ page }).include('#admin-backup-panel')
+        .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()).violations).toEqual([])
+      job = { id: challenge, run_id: run, destination_id: destination, state: 'railway_verified', error: null,
+        updated_at: new Date().toISOString() }
+      await refresh.click()
+      await expect(verified).toBeVisible()
+    }
+    expect((await new AxeBuilder({ page }).include('#admin-backup-panel')
+      .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()).violations).toEqual([])
+  })
+
   test(`automated test restore seals a fictional identity and waits for host verification (${theme})`, async ({ page }) => {
     await page.emulateMedia({ colorScheme: theme })
     const { generateKeyPairSync } = await import('node:crypto')

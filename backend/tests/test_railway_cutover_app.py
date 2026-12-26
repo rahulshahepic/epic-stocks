@@ -78,11 +78,26 @@ def test_exact_build_health_requires_the_enrolled_railway_ledger(monkeypatch, le
         connect.assert_not_called()
 
 
-def test_production_admin_cannot_open_the_railway_card(monkeypatch):
+def test_production_admin_cannot_open_the_railway_card_without_the_private_worker(monkeypatch):
     monkeypatch.setattr(recovery_admin, "status", lambda: {"environment": "production"})
-    with pytest.raises(PublicValidationError, match="only on staging"):
+    with pytest.raises(PublicValidationError, match="private Railway restore is unavailable"):
         recovery_ui.read(None, {"railway": True})
     assert recovery_ui.read(None, {}) == {"environment": "production"}
+
+
+def test_production_card_uses_only_a_matching_private_worker(monkeypatch):
+    target = "a" * 64
+    state = {"environment": "production", "controls_available": True,
+             "inventory": {"destination_id": target, "runs": ["20261226T014207Z"]},
+             "railway_worker": {"destination_id": target, "challenge": {"id": "b" * 32}}}
+    monkeypatch.setattr(recovery_admin, "status", lambda: dict(state))
+    assert recovery_ui.read(None, {"railway": True})["railway_card"] is True
+    assert recovery_ui.read(None, {})["railway_card"] is True
+    assert "railway_card" not in recovery_ui.read(None, {"railway": False})
+    state["railway_worker"]["destination_id"] = "c" * 64
+    assert "railway_card" not in recovery_ui.read(None, {})
+    state["railway_worker"] = {"destination_id": target, "job": {"id": "b" * 32, "state": "checking"}}
+    assert recovery_ui.read(None, {})["railway_card"] is True
 
 
 @pytest.mark.parametrize("unavailable", [None, "production", "controls", "worker", "challenge", "inventory"])

@@ -362,9 +362,19 @@ the authoritative source keys by a sealed, reviewed handoff before opening the r
   credentials and verifies the separate locked record with distinct ledger credentials. It reads
   backup settings from its service environment, including the existing public age recipient.
   Mount an owner-only handoff directory at `/var/lib/epic-stocks-railway-restore` for the worker's
-  UID. With the service explicitly enabled, its `challenge` command writes a short-lived public
-  challenge. The approved masked handoff must submit a production Railway recovery envelope into
-  this directory. The `restore` command consumes that envelope once. It creates a new database
+  UID. With the image's `serve` command, the entrypoint restricts the mounted directory and
+  drops privileges before starting the worker. The worker exchanges only a signed
+  public challenge, a one-use browser-sealed request, and redacted status through a separate
+  private R2 mailbox. Set `RAILWAY_PRODUCTION_RESTORE_RELAY_SECRET` (32 random bytes in hex)
+  on the restore worker and in the GitHub production environment for the root-only Hetzner relay.
+  Both need `RAILWAY_RESTORE_MAILBOX_ACCOUNT_ID`, `RAILWAY_RESTORE_MAILBOX_BUCKET`,
+  `RAILWAY_RESTORE_MAILBOX_ACCESS_KEY_ID` and `RAILWAY_RESTORE_MAILBOX_SECRET_ACCESS_KEY`.
+  Scope the mailbox credentials to its own bucket and configure a short object lifetime there.
+  The restore worker can use read-only credentials for the backup bucket. Keep the mailbox
+  signing key distinct from all storage credentials and away from the web application.
+  Site Admin → Maintenance & Backups shows the private Railway restore button only with a
+  current verified worker challenge for the configured backup destination. The browser seals
+  the offline identity directly to that worker. The worker consumes the envelope once and creates a new database
   named for the challenge, checks the restored encryption keys, reapplies verified account
   deletions, and clears in-flight OAuth codes. It retains the remaining connector grants and
   publishes a private receipt only after the deletion records have been rechecked. Do not use a

@@ -1051,20 +1051,23 @@ export interface SealedRecoveryRequest {
   destination_id: string
   challenge_id: string
   sealed_identity: string
-  mode?: 'recover'
+  mode?: 'recover' | 'railway'
+}
+
+export interface RecoveryWorkerStatus {
+  collected_at: string
+  environment: 'staging' | 'production'
+  recover_available?: boolean
+  challenge: { id: string; public_key: string; expires_at: string } | null
+  job: { id: string; run_id: string; destination_id: string; source?: 'fixture'; state: 'queued' | 'checking' | 'restoring' | 'verifying' | 'succeeded' | 'awaiting_approval' | 'cutover' | 'recovered' | 'rolled_back' | 'railway_verified' | 'failed'; updated_at: string; error: string | null } | null
 }
 
 export interface RecoveryStatus {
   environment: 'staging' | 'production'
   controls_available: boolean
   inventory: { observed_at_utc: string; destination_id: string; runs: string[]; truncated: boolean } | null
-  worker: {
-    collected_at: string
-    environment: 'staging' | 'production'
-    recover_available?: boolean
-    challenge: { id: string; public_key: string; expires_at: string } | null
-    job: { id: string; run_id: string; destination_id: string; source?: 'fixture'; state: 'queued' | 'checking' | 'restoring' | 'verifying' | 'succeeded' | 'awaiting_approval' | 'cutover' | 'recovered' | 'rolled_back' | 'failed'; updated_at: string; error: string | null } | null
-  } | null
+  worker: RecoveryWorkerStatus | null
+  railway_worker?: (RecoveryWorkerStatus & { destination_id: string }) | null
 }
 
 export interface BackupSettings {

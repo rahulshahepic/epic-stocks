@@ -8,25 +8,29 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from http.client import IncompleteRead
 from pathlib import Path
 from unittest.mock import Mock, patch
 from xml.etree.ElementTree import ParseError
 
 import railway_production_restore as worker
+import recovery_worker as host_worker
 from backup_database import BackupError, encrypted_dump
 from railway_backup_archive import secret_archive
+from railway_restore_mailbox import STATUS as MAILBOX_STATUS, Mailbox
 from recovery_ledger import LOCKED, Ledger, encode
 from recovery_worker import rsa_label
 from scaffold import railway_production as production
+from services import recovery_admin
 from services.backup_protocol import destination_id
-from services.recovery_protocol import REQUEST, Refusal, validate_request
+from services.recovery_protocol import RAILWAY_RESTORE_REQUEST, RAILWAY_RESTORE_STATUS, REQUEST, Refusal, validate_request
 from services.tombstone_protocol import entry_for
 
 JOB = "3" * 32
 RUN = "20261226T014207Z"
 KEY = bytes(range(32)).hex()
+MAILBOX_SECRET = bytes(range(32, 64)).hex()
 ENV = {
     "APP_ENV": "production",
     "RAILWAY_PROJECT_ID": production.PROJECT_ID,
@@ -49,6 +53,24 @@ def request(env=ENV, **values):
         "destination_id": destination_id(settings), "challenge_id": JOB,
         "sealed_identity": base64.b64encode(b"a" * 256).decode(), **values,
     }
+
+
+class MemoryMailboxStore:
+    def __init__(self):
+        self.objects = {}
+
+    def _request(self, method, key, *, body=None, extra=None):
+        if method == "PUT":
+            if extra and key in self.objects:
+                raise BackupError("PUT failed: HTTP 412 PreconditionFailed")
+            self.objects[key] = body
+            return 200, b"", Mock()
+        if key not in self.objects:
+            raise BackupError("GET failed: HTTP 404 NoSuchKey")
+        return 200, io.BytesIO(self.objects[key]), Mock()
+
+    def delete(self, key):
+        self.objects.pop(key, None)
 
 
 class WorkerTests(unittest.TestCase):
@@ -153,11 +175,132 @@ class WorkerTests(unittest.TestCase):
                 self.assertEqual(worker.main(["restore"]), 1)
             self.assertFalse((Path(t) / worker.RECEIPT).exists())
 
+    def test_mailbox_requires_authentic_messages_bound_to_exact_object(self):
+        store = MemoryMailboxStore()
+        mailbox = Mailbox(store, MAILBOX_SECRET)
+        oracle = request()
+        mailbox.send(oracle)
+        mailbox.send(oracle)
+        self.assertEqual(mailbox.receive(JOB), oracle)
+        with self.assertRaisesRegex(Refusal, "invalid_request"):
+            mailbox.send({**oracle, "run_id": "20261226T014207Z".replace("07Z", "08Z")})
+        payload = store.objects[mailbox.request_key(JOB)]
+        store.objects[MAILBOX_STATUS] = payload
+        with self.assertRaisesRegex(Refusal, "invalid_request"):
+            mailbox.status()
+        store.objects[mailbox.request_key(JOB)] = payload + b" "
+        with self.assertRaisesRegex(Refusal, "invalid_request"):
+            mailbox.receive(JOB)
+
+    def test_mailbox_refuses_archive_bucket_and_archive_credentials(self):
+        _, config = worker.storage(ENV, "production")
+        settings = {**ENV, "RAILWAY_PRODUCTION_RESTORE_RELAY_SECRET": MAILBOX_SECRET,
+                    "RAILWAY_RESTORE_MAILBOX_ACCOUNT_ID": ENV["BACKUP_R2_ACCOUNT_ID"],
+                    "RAILWAY_RESTORE_MAILBOX_BUCKET": ENV["BACKUP_BUCKET"],
+                    "RAILWAY_RESTORE_MAILBOX_ACCESS_KEY_ID": "dedicated-id",
+                    "RAILWAY_RESTORE_MAILBOX_SECRET_ACCESS_KEY": "dedicated-secret"}
+        with self.assertRaisesRegex(Refusal, "unavailable"):
+            Mailbox.configured(config, settings)
+        settings.update(RAILWAY_RESTORE_MAILBOX_BUCKET="another-bucket",
+                        RAILWAY_RESTORE_MAILBOX_ACCESS_KEY_ID=ENV["BACKUP_ACCESS_KEY_ID"])
+        with self.assertRaisesRegex(Refusal, "unavailable"):
+            Mailbox.configured(config, settings)
+
+    def test_expiry_returns_the_original_job_before_or_after_the_host_relays_it(self):
+        for already_relayed in (False, True):
+            with (self.subTest(already_relayed=already_relayed), tempfile.TemporaryDirectory() as tmp,
+                  patch.object(worker, "check_database"), patch.object(worker, "restore") as restore):
+                directory = Path(tmp)
+                mailbox = Mailbox(MemoryMailboxStore(), MAILBOX_SECRET)
+                env = {**ENV, "BACKUP_DESTINATION_EPOCH": "b" * 32}
+                settings, config = worker.storage(env, "production")
+                target = destination_id(settings)
+                moment = worker.now()
+
+                def clock():
+                    return moment
+
+                with (patch.object(host_worker, "storage", return_value=(settings, config)),
+                      patch.object(Mailbox, "configured", return_value=mailbox)):
+                    worker.poll_mailbox(directory, env, mailbox, target, clock)
+                    challenge = mailbox.status()["challenge"]["id"]
+                    envelope = request(env, challenge_id=challenge)
+                    worker.atomic_json(directory / RAILWAY_RESTORE_REQUEST, envelope)
+                    public = directory / RAILWAY_RESTORE_STATUS
+                    if already_relayed:
+                        host_worker.relay_railway_restore(directory, public, env, clock)
+                        self.assertEqual(json.loads(public.read_text())["job"]["state"], "queued")
+                        self.assertEqual(mailbox.receive(challenge), envelope)
+
+                    moment += timedelta(minutes=11)
+                    worker.poll_mailbox(directory, env, mailbox, target, clock)
+                    host_worker.relay_railway_restore(directory, public, env, clock)
+                    status = json.loads(public.read_text())
+                    self.assertNotEqual(status["challenge"]["id"], challenge)
+                    self.assertEqual(status["job"]["id"], challenge)
+                    self.assertEqual(status["job"]["state"], "failed")
+                    self.assertEqual(status["job"]["error"], "expired")
+                    self.assertIsNone(mailbox.receive(challenge))
+                    restore.assert_not_called()
+
+    def test_interrupted_candidate_blocks_new_challenges_until_it_is_resolved(self):
+        with (tempfile.TemporaryDirectory() as tmp, patch.object(worker, "check_database") as check,
+              patch.object(worker, "interrupted_candidate_exists", side_effect=[True, False]) as exists):
+            directory = Path(tmp)
+            mailbox = Mailbox(MemoryMailboxStore(), MAILBOX_SECRET)
+            target = request()["destination_id"]
+            worker.atomic_json(directory / worker.JOB, {
+                "id": JOB, "run_id": RUN, "destination_id": target,
+                "mode": "railway", "state": "checking", "error": None, "updated_at": worker.now().isoformat(),
+            })
+            (directory / worker.PRIVATE_KEY).write_text("fictional")
+            worker.poll_mailbox(directory, ENV, mailbox, target)
+            self.assertFalse((directory / worker.PRIVATE_KEY).exists())
+            self.assertIsNone(mailbox.status()["challenge"])
+            self.assertEqual(mailbox.status()["job"]["error"], "interrupted")
+            exists.assert_called_once_with(JOB, ENV)
+            check.assert_not_called()
+            worker.poll_mailbox(directory, ENV, mailbox, target)
+            self.assertIsNotNone(mailbox.status()["challenge"])
+            check.assert_called_once_with(ENV)
+
+    def test_expired_envelope_does_not_block_new_keys_after_relay_configuration_changes(self):
+        for changed in ("signing key", "destination"):
+            with (self.subTest(changed=changed), tempfile.TemporaryDirectory() as tmp,
+                  patch.object(worker, "check_database"), patch.object(worker, "restore") as restore):
+                directory = Path(tmp)
+                store = MemoryMailboxStore()
+                mailbox = Mailbox(store, MAILBOX_SECRET)
+                target = request()["destination_id"]
+                moment = worker.now()
+                worker.poll_mailbox(directory, ENV, mailbox, target, lambda: moment)
+                previous = mailbox.status()["challenge"]["id"]
+                mailbox.send(request(challenge_id=previous))
+
+                if changed == "signing key":
+                    mailbox = Mailbox(store, bytes(range(64, 96)).hex())
+                else:
+                    target = "b" * 64
+                moment += timedelta(minutes=11)
+                worker.poll_mailbox(directory, ENV, mailbox, target, lambda: moment)
+                new_status = mailbox.status()
+                self.assertNotEqual(new_status["challenge"]["id"], previous)
+                self.assertEqual(new_status["destination_id"], target)
+                self.assertIsNone(new_status["job"])
+                self.assertIsNone(mailbox.receive(previous))
+                restore.assert_not_called()
+
 
 @unittest.skipUnless(os.environ.get("RUN_PRIVATE_RAILWAY_RESTORE_DRILL") == "1",
                      "requires the isolated PostgreSQL 18 restore image")
 class WorkerIntegrationTest(unittest.TestCase):
     def test_sealed_restore_replays_deletions_and_keeps_remaining_connector_grants(self):
+        self.run_fictional_restore(use_mailbox=False)
+
+    def test_site_admin_relay_delivers_sealed_identity_to_private_worker_and_returns_result(self):
+        self.run_fictional_restore(use_mailbox=True)
+
+    def run_fictional_restore(self, use_mailbox):
         with tempfile.TemporaryDirectory() as t:
             directory = Path(t)
             data = directory / "pg"
@@ -166,12 +309,12 @@ class WorkerIntegrationTest(unittest.TestCase):
             subprocess.run(["pg_ctl", "-D", data, "-l", directory / "postgres.log",
                             "-o", "-h 127.0.0.1 -p 5432", "-w", "start"], check=True, capture_output=True)
             try:
-                self.exercise_worker(directory)
+                self.exercise_worker(directory, use_mailbox)
             finally:
                 subprocess.run(["pg_ctl", "-D", data, "-m", "immediate", "-w", "stop"],
                                check=True, capture_output=True)
 
-    def exercise_worker(self, directory):
+    def exercise_worker(self, directory, use_mailbox):
         pg = {"PGHOST": "127.0.0.1", "PGPORT": "5432", "PGUSER": "postgres", "PATH": os.environ["PATH"]}
         subprocess.run(["createdb", "fictional_source"], env=pg, check=True, capture_output=True)
         source_url = "postgresql://postgres@127.0.0.1:5432/fictional_source"
@@ -198,10 +341,19 @@ class WorkerIntegrationTest(unittest.TestCase):
         store.download.side_effect = lambda key, path: path.write_bytes(objects[key])
 
         private = directory / worker.PRIVATE_KEY
-        with patch.dict(os.environ, env, clear=True), patch.object(worker, "HANDOFF", directory):
-            self.assertEqual(worker.main(["challenge"]), 0)
-        challenge = json.loads((directory / worker.CHALLENGE).read_text())
+        settings, _ = worker.storage(env, "production")
+        target = destination_id(settings)
+        store_mailbox = MemoryMailboxStore()
+        mailbox = Mailbox(store_mailbox, MAILBOX_SECRET)
+        if use_mailbox:
+            worker.poll_mailbox(directory, env, mailbox, target)
+            challenge = mailbox.status()["challenge"]
+        else:
+            with patch.dict(os.environ, env, clear=True), patch.object(worker, "HANDOFF", directory):
+                self.assertEqual(worker.main(["challenge"]), 0)
+            challenge = json.loads((directory / worker.CHALLENGE).read_text())
         document = request(env, challenge_id=challenge["id"])
+        self.assertFalse(worker.interrupted_candidate_exists(challenge["id"], env))
         recipient_key = directory / "challenge.der"
         recipient_key.write_bytes(base64.b64decode(challenge["public_key"]))
         key_line = next(line for line in identity.splitlines() if line.startswith(b"AGE-SECRET-KEY-"))
@@ -212,7 +364,6 @@ class WorkerIntegrationTest(unittest.TestCase):
             input=key_line, check=True, capture_output=True,
         ).stdout
         document["sealed_identity"] = base64.b64encode(sealed).decode()
-        (directory / REQUEST).write_text(json.dumps(document))
 
         ledger_prefix = "production/fictional/"
         deletion = encode(entry_for(
@@ -237,9 +388,40 @@ class WorkerIntegrationTest(unittest.TestCase):
               patch.object(worker.Ledger, "configured", return_value=Ledger(ledger_store, ledger_prefix)),
               patch.dict(os.environ, env, clear=True), patch.object(worker, "HANDOFF", directory),
               patch("sys.stderr", new_callable=io.StringIO) as errors):
-            self.assertEqual(worker.main(["restore"]), 0, errors.getvalue())
+            if use_mailbox:
+                controls = directory / "host-controls"
+                controls.mkdir()
+                diagnostics = directory / "host-diagnostics"
+                diagnostics.mkdir()
+                public = diagnostics / RAILWAY_RESTORE_STATUS
+                host_env = {**env, "BACKUP_SETTINGS_DIR": str(controls),
+                            "DIAGNOSTICS_HOST_FILE": str(diagnostics / "host.json")}
+                backup_status = {"restore_inventory": {"destination_id": target, "runs": [RUN]},
+                                 "settings": settings, "controls_available": True}
+                with (patch.dict(os.environ, host_env, clear=True),
+                      patch.object(recovery_admin.backup_admin, "status", return_value=backup_status),
+                      patch.object(Mailbox, "configured", return_value=Mailbox(store_mailbox, MAILBOX_SECRET))):
+                    host_worker.relay_railway_restore(controls, public, host_env, worker.now)
+                    self.assertEqual(recovery_admin.status()["railway_worker"]["challenge"], challenge)
+                    with self.assertRaises(ValueError):
+                        recovery_admin.request_test({**document, "destination_id": "f" * 64})
+                    self.assertTrue(recovery_admin.request_test(document)["queued"])
+                    self.assertFalse((controls / REQUEST).exists())
+                    self.assertNotIn(key_line, (controls / RAILWAY_RESTORE_REQUEST).read_bytes())
+                    host_worker.relay_railway_restore(controls, public, host_env, worker.now)
+                    self.assertNotIn(key_line, b"".join(store_mailbox.objects.values()))
+                    worker.poll_mailbox(directory, env, mailbox, target)
+                    host_worker.relay_railway_restore(controls, public, host_env, worker.now)
+                    self.assertEqual(recovery_admin.status()["railway_worker"]["job"]["state"], "railway_verified")
+                    self.assertIsNone(mailbox.receive(challenge["id"]))
+                    with self.assertRaises(ValueError):
+                        recovery_admin.request_test(document)
+            else:
+                (directory / REQUEST).write_text(json.dumps(document))
+                self.assertEqual(worker.main(["restore"]), 0, errors.getvalue())
         result = json.loads((directory / worker.RECEIPT).read_text())
         self.assertEqual(result, {"database": f"epic_restore_{challenge['id']}", "run_id": RUN, "state": "verified"})
+        self.assertTrue(worker.interrupted_candidate_exists(challenge["id"], env))
         self.assertFalse(private.exists())
         self.assertFalse((directory / REQUEST).exists())
         query = ("SELECT google_id FROM users ORDER BY google_id; "

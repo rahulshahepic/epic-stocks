@@ -21,7 +21,9 @@ for name in BACKUP_R2_ACCOUNT_ID BACKUP_BUCKET BACKUP_ACCESS_KEY_ID BACKUP_SECRE
             BACKUP_AGE_RECIPIENT BACKUP_RETENTION_DAYS \
             RECOVERY_LEDGER_EPOCH RECOVERY_LEDGER_ACCOUNT_ID RECOVERY_LEDGER_BUCKET \
             RECOVERY_LEDGER_ACCESS_KEY_ID RECOVERY_LEDGER_SECRET_ACCESS_KEY \
-            RAILWAY_REHEARSAL_WORKER_ID RAILWAY_STAGING_DEPLOY_TOKEN; do
+            RAILWAY_REHEARSAL_WORKER_ID RAILWAY_STAGING_DEPLOY_TOKEN RAILWAY_PRODUCTION_RESTORE_RELAY_SECRET \
+            RAILWAY_RESTORE_MAILBOX_ACCOUNT_ID RAILWAY_RESTORE_MAILBOX_BUCKET \
+            RAILWAY_RESTORE_MAILBOX_ACCESS_KEY_ID RAILWAY_RESTORE_MAILBOX_SECRET_ACCESS_KEY; do
   value=${!name:-}
   if [[ "$value" == *$'\n'* || "$value" == *$'\r'* ]]; then
     echo "$name contains a line break" >&2; exit 1
@@ -38,6 +40,7 @@ install -m 644 "$script_dir/railway_backup_handoff.py" "$script_dir/railway_stag
 install -m 644 "$script_dir/../backend/services/backup_protocol.py" /usr/local/lib/epic-stocks/services/backup_protocol.py
 install -m 644 "$script_dir/backup_database.py" /usr/local/lib/epic-stocks/backup_database.py
 install -m 644 "$script_dir/recovery_worker.py" /usr/local/lib/epic-stocks/recovery_worker.py
+install -m 644 "$script_dir/railway_restore_mailbox.py" /usr/local/lib/epic-stocks/railway_restore_mailbox.py
 install -m 644 "$script_dir/../backend/services/recovery_protocol.py" /usr/local/lib/epic-stocks/services/recovery_protocol.py
 install -m 644 "$script_dir/recovery_ledger.py" "$script_dir/recovery_cutover.py" /usr/local/lib/epic-stocks/
 install -m 644 "$script_dir/../backend/services/tombstone_protocol.py" /usr/local/lib/epic-stocks/services/
@@ -59,6 +62,12 @@ if [[ "$backup_env" == staging && -n "${RAILWAY_STAGING_DEPLOY_TOKEN:-}" ]]; the
   printf '%s\n' "RAILWAY_SOURCE_DEPLOY_PATH=$deploy_path" \
       "RAILWAY_REHEARSAL_WORKER_ID=${RAILWAY_REHEARSAL_WORKER_ID:-}" \
       "RAILWAY_STAGING_DEPLOY_TOKEN=$RAILWAY_STAGING_DEPLOY_TOKEN" >> "$config_file"
+fi
+if [[ "$backup_env" == production ]]; then
+  for name in RAILWAY_PRODUCTION_RESTORE_RELAY_SECRET RAILWAY_RESTORE_MAILBOX_ACCOUNT_ID \
+              RAILWAY_RESTORE_MAILBOX_BUCKET RAILWAY_RESTORE_MAILBOX_ACCESS_KEY_ID RAILWAY_RESTORE_MAILBOX_SECRET_ACCESS_KEY; do
+    printf '%s=%s\n' "$name" "${!name:-}" >> "$config_file"
+  done
 fi
 install -m 600 "$config_file" /etc/epic-stocks/backup.env
 

@@ -7,23 +7,27 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 from pathlib import Path
 from xml.etree.ElementTree import ParseError
 
 import backup_database as backup
 from railway_backup_archive import storage
+from railway_restore_mailbox import Mailbox
 from recovery_ledger import Ledger
 from recovery_worker import (
     RecoveryStore, atomic_json, new_challenge, now, open_identity, recovered_key,
 )
 from scaffold.railway_production import RESTORE_DATABASE_HOST, restore_database
 from services.backup_protocol import destination_id, read_json
-from services.recovery_protocol import REQUEST, Refusal, safe_challenge, validate_request
+from services.recovery_protocol import HEX_32, REQUEST, VERSION, Refusal, safe_challenge, safe_job, validate_request
 
 HANDOFF = Path("/var/lib/epic-stocks-railway-restore")
 CHALLENGE = "challenge.json"
 PRIVATE_KEY = "challenge.pem"
 RECEIPT = "restore-result.json"
+JOB = "relay-job.json"
 
 
 def command(args, env, *, input=None, stdin=None, timeout=900):
@@ -58,9 +62,7 @@ def verified_entries(ledger, run, target, manifest):
         raise Refusal("ledger_unverified") from None
 
 
-def restore(request, identity, env):
-    job, run = request["challenge_id"], request["run_id"]
-    database = restore_database(job, env)
+def database_environment(env):
     password = env.get("RAILWAY_RESTORE_DB_PASSWORD")
     if not password:
         raise Refusal("unavailable")
@@ -68,8 +70,31 @@ def restore(request, identity, env):
         "PATH", "APP_ENV", "RAILWAY_PROJECT_ID", "RAILWAY_ENVIRONMENT_ID",
         "RAILWAY_SERVICE_ID", "RAILWAY_PRODUCTION_RESTORE_ENABLED",
     ) if key in env}
-    db_env.update(PGHOST=RESTORE_DATABASE_HOST, PGPORT="5432", PGUSER="postgres",
-                  PGDATABASE="postgres", PGPASSWORD=password, PGCONNECT_TIMEOUT="10")
+    return {**db_env, "PGHOST": RESTORE_DATABASE_HOST, "PGPORT": "5432", "PGUSER": "postgres",
+            "PGDATABASE": "postgres", "PGPASSWORD": password, "PGCONNECT_TIMEOUT": "10"}
+
+
+def check_database(env):
+    result = subprocess.run(["psql", "-XAt", "-c", "SELECT current_setting('server_version_num')::integer / 10000"],
+                            env=database_environment(env), check=True, timeout=15,
+                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    if result.stdout.strip() != b"18":
+        raise Refusal("unavailable")
+
+
+def interrupted_candidate_exists(job, env):
+    database = restore_database(job, env)
+    result = subprocess.run(
+        ["psql", "-XAt", "-c", f"SELECT 1 FROM pg_database WHERE datname = '{database}'"],
+        env=database_environment(env), check=True, timeout=15, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+    )
+    return result.stdout.strip() == b"1"
+
+
+def restore(request, identity, env):
+    job, run = request["challenge_id"], request["run_id"]
+    database = restore_database(job, env)
+    db_env = database_environment(env)
 
     settings, cfg = storage(env, "production")
     target = destination_id(settings)
@@ -126,9 +151,123 @@ def consume(directory, env):
     return restore(request, identity, env)
 
 
+def read_optional(path):
+    try:
+        return read_json(path)
+    except FileNotFoundError:
+        return None
+
+
+def poll_mailbox(directory, env, mailbox, target, clock=now):
+    """Publish only a signed, short-lived public challenge and redacted status."""
+    private = directory / PRIVATE_KEY
+    job_path = directory / JOB
+    job = safe_job(read_optional(job_path))
+    challenge_path = directory / CHALLENGE
+
+    def publish(challenge):
+        mailbox.publish({"version": VERSION, "environment": "production", "destination_id": target,
+                         "challenge": challenge, "job": job, "collected_at": clock().isoformat()})
+
+    def receive(challenge_id):
+        payload = mailbox.receive(challenge_id)
+        if payload is None:
+            return None
+        request = validate_request(payload, "production", allow_production_railway=True)
+        if (request.get("mode") != "railway" or request["challenge_id"] != challenge_id
+                or request["destination_id"] != target):
+            raise Refusal("invalid_request")
+        return request
+
+    def request_job(request, state, error=None):
+        return {"id": request["challenge_id"], "run_id": request["run_id"], "destination_id": target,
+                "mode": "railway", "state": state, "error": error, "updated_at": clock().isoformat()}
+
+    if job and job["state"] == "checking":
+        # A crash did not produce a verified candidate. Do not reopen its key.
+        challenge_path.unlink(missing_ok=True)
+        private.unlink(missing_ok=True)
+        (directory / REQUEST).unlink(missing_ok=True)
+        job.update(state="failed", error="interrupted", updated_at=clock().isoformat())
+        atomic_json(job_path, job)
+    if job and job["error"] in {"interrupted", "rollback_failed"}:
+        if interrupted_candidate_exists(job["id"], env):
+            publish(None)
+            return
+
+    stored = read_optional(challenge_path)
+    challenge = safe_challenge(stored, clock())
+    if not challenge or not private.is_file():
+        previous_id = stored.get("id") if isinstance(stored, dict) else None
+        if isinstance(previous_id, str) and HEX_32.fullmatch(previous_id) and (not job or job["id"] != previous_id):
+            try:
+                previous_request = receive(previous_id)
+            except (Refusal, ValueError):
+                mailbox.remove(previous_id)
+                previous_request = None
+            if previous_request is not None:
+                job = request_job(previous_request, "failed", "expired")
+                atomic_json(job_path, job)
+                mailbox.remove(previous_id)
+        check_database(env)
+        challenge = new_challenge(private, clock())
+        atomic_json(challenge_path, challenge)
+    publish(challenge)
+    request = receive(challenge["id"])
+    if request is None:
+        return
+
+    job = request_job(request, "checking")
+    atomic_json(job_path, job)
+    publish(None)
+    stopped = threading.Event()
+
+    def heartbeat():
+        while not stopped.wait(30):
+            try:
+                publish(None)
+            except (Refusal, OSError, HTTPException, backup.BackupError):
+                continue
+
+    pulse = threading.Thread(target=heartbeat, daemon=True)
+    pulse.start()
+    try:
+        (directory / RECEIPT).unlink(missing_ok=True)
+        atomic_json(directory / REQUEST, request)
+        atomic_json(directory / RECEIPT, consume(directory, env))
+        state, error = "railway_verified", None
+    except Refusal as exc:
+        state, error = "failed", exc.code
+    except (OSError, ValueError, ParseError, HTTPException, backup.BackupError, subprocess.SubprocessError):
+        state, error = "failed", "candidate_failed"
+    finally:
+        stopped.set()
+        pulse.join()
+        (directory / REQUEST).unlink(missing_ok=True)
+        challenge_path.unlink(missing_ok=True)
+        private.unlink(missing_ok=True)
+    job.update(state=state, error=error, updated_at=clock().isoformat())
+    atomic_json(job_path, job)
+    publish(None)
+    # A delete retry is unnecessary: there is no longer a key for this envelope.
+    mailbox.remove(challenge["id"])
+
+
+def serve(directory, env):
+    settings, config = storage(env, "production")
+    target = destination_id(settings)
+    mailbox = Mailbox.configured(config, env)
+    while True:
+        try:
+            poll_mailbox(directory, env, mailbox, target)
+        except (Refusal, OSError, ValueError, ParseError, HTTPException, backup.BackupError, subprocess.SubprocessError):
+            print("Railway restore handoff could not be refreshed", file=sys.stderr)
+        time.sleep(20)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("challenge", "restore"))
+    parser.add_argument("action", choices=("challenge", "restore", "serve"))
     args = parser.parse_args(argv)
     try:
         # Refuse before opening a handoff or touching any external service.
@@ -141,9 +280,11 @@ def main(argv=None):
             fcntl.flock(lock, fcntl.LOCK_EX)
             if args.action == "challenge":
                 atomic_json(HANDOFF / CHALLENGE, new_challenge(HANDOFF / PRIVATE_KEY, now()))
-            else:
+            elif args.action == "restore":
                 (HANDOFF / RECEIPT).unlink(missing_ok=True)
                 atomic_json(HANDOFF / RECEIPT, consume(HANDOFF, os.environ))
+            else:
+                serve(HANDOFF, os.environ)
         return 0
     except Refusal as exc:
         print(f"Railway restore refused: {exc.code}", file=sys.stderr)

@@ -17,6 +17,10 @@ on:
       - 'ops/railway_production_backup.py'
       - 'ops/railway_backup_archive.py'
       - 'ops/railway-production-r2-backup.Dockerfile'
+      - 'ops/railway-production-restore.Dockerfile'
+      - 'ops/railway_production_restore.py'
+      - 'ops/test_recovery_railway_production_restore.py'
+      - 'backend/scaffold/railway_production.py'
       - 'ops/test_recovery_railway_backup.py'
       - 'ops/railway_deletion_ledger.py'
       - 'ops/railway-staging-r2-backup.Dockerfile'
@@ -45,6 +49,10 @@ on:
       - 'ops/railway_production_backup.py'
       - 'ops/railway_backup_archive.py'
       - 'ops/railway-production-r2-backup.Dockerfile'
+      - 'ops/railway-production-restore.Dockerfile'
+      - 'ops/railway_production_restore.py'
+      - 'ops/test_recovery_railway_production_restore.py'
+      - 'backend/scaffold/railway_production.py'
       - 'ops/test_recovery_railway_backup.py'
       - 'ops/railway_deletion_ledger.py'
       - 'ops/railway-staging-r2-backup.Dockerfile'
@@ -90,6 +98,13 @@ jobs:
         env:
           RUN_RAILWAY_PG18_DRILL: '1'
         run: PYTHONPATH=backend:ops python3 -m unittest test_recovery_railway_backup
+      - name: Verify the private production restore with fictional data
+        run: |
+          docker build --quiet -t production-restore:check -f ops/railway-production-restore.Dockerfile .
+          docker run --rm --network none --add-host production-restore-postgres.railway.internal:127.0.0.1 \
+            --entrypoint /opt/restore/bin/python -e RUN_PRIVATE_RAILWAY_RESTORE_DRILL=1 \
+            -v "$PWD/ops/test_recovery_railway_production_restore.py:/app/test_restore_worker.py:ro" \
+            production-restore:check -m unittest test_restore_worker
       - name: Run scratch recovery with fictional data
         env:
           RECOVERY_PREVIOUS_SHA: ${{ github.event.pull_request.base.sha }}

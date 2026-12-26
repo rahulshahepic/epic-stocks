@@ -353,8 +353,28 @@ the authoritative source keys by a sealed, reviewed handoff before opening the r
   Completed archives appear under `production/railway/` after the independent ledger anchors the
   manifest. Use `python3 ops/backup_database.py list --environment production --source railway`
   to list encrypted archives. Use the same selectors with the `fetch` subcommand to download one.
-  The production Railway restore path still needs to be implemented. Before opening writes, that
-  path must independently authenticate the manifest and reapply current deletion records.
+  The private Hetzner-to-Railway restore worker uses `ops/railway-production-restore.Dockerfile`
+  in the enrolled `production-db-rehearsal` service. It is disabled by default. Its only database
+  destination is the separate, private `production-restore-postgres` PostgreSQL 18 service, using
+  that service's password as `RAILWAY_RESTORE_DB_PASSWORD`. Do not alias that hostname to the
+  serving PostgreSQL service or attach it to web or scheduled jobs during restoration.
+  The worker reads the selected, anchored Hetzner archive from production R2 with the backup
+  credentials and verifies the separate locked record with distinct ledger credentials. It reads
+  backup settings from its service environment, including the existing public age recipient.
+  Mount an owner-only handoff directory at `/var/lib/epic-stocks-railway-restore` for the worker's
+  UID. With the service explicitly enabled, its `challenge` command writes a short-lived public
+  challenge. The approved masked handoff must submit a production Railway recovery envelope into
+  this directory. The `restore` command consumes that envelope once. It creates a new database
+  named for the challenge, checks the restored encryption keys, reapplies verified account
+  deletions, and clears in-flight OAuth codes. It retains the remaining connector grants and
+  publishes a private receipt only after the deletion records have been rechecked. Do not use a
+  rehearsal database to release traffic. The approved final move requires a fresh copy taken
+  after fencing and draining writes so revoked connections cannot return from an older backup.
+  Follow [the signup-cohort reset in the restore runbook](#6-backups) on the final restored database
+  before opening writes, since off-site archives omit the usage markers.
+  The restore command does not connect the web service to the candidate or enable jobs. Before
+  using a real archive, verify the private masked handoff from Site Admin, then exercise Google
+  and both MCP connections on an isolated candidate with the authoritative app keys.
 - The production scheduler container uses the application image and `python -m railway_production_jobs`
   every 15 minutes. Supply `DATABASE_URL` from the same private production database as web,
   the runtime credentials used by scheduled jobs, and reference web's

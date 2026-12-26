@@ -136,8 +136,9 @@ class WorkerIntegrationTest(unittest.TestCase):
         pg = {"PGHOST": "127.0.0.1", "PGPORT": "5432", "PGUSER": "postgres", "PATH": os.environ["PATH"]}
         subprocess.run(["createdb", "fictional_source"], env=pg, check=True, capture_output=True)
         source_url = "postgresql://postgres@127.0.0.1:5432/fictional_source"
-        subprocess.run([sys.executable, "-c", SEED], check=True, capture_output=True,
-                       env={**pg, "DATABASE_URL": source_url, "KEY_ENCRYPTION_KEY": KEY})
+        seeded = subprocess.run([sys.executable, "-c", SEED], capture_output=True, text=True,
+                                env={**pg, "DATABASE_URL": source_url, "KEY_ENCRYPTION_KEY": KEY})
+        self.assertEqual(seeded.returncode, 0, seeded.stderr)
         identity = subprocess.run(["age-keygen"], check=True, capture_output=True).stdout
         recipient = subprocess.run(["age-keygen", "-y"], input=identity, check=True,
                                    capture_output=True).stdout.decode().strip()

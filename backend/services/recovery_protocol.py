@@ -51,12 +51,13 @@ def fixture_destination(settings):
     return revision({"staging_test_fixture": destination_id(settings)})
 
 
-def validate_request(value, environment):
+def validate_request(value, environment, *, allow_production_railway=False):
     if (not isinstance(value, dict)
             or set(value) - {"mode", "source"} != {"version", "environment", "run_id", "destination_id",
                               "challenge_id", "sealed_identity"}
             or value.get("mode", "test") not in MODES
-            or (value.get("mode") == "railway" and environment != "staging")
+            or (value.get("mode") == "railway" and environment != "staging"
+                and not (environment == "production" and allow_production_railway))
             or ("source" in value and (value["source"] != "fixture"
                 or environment != "staging" or value.get("mode", "test") != "test"))
             or type(value["version"]) is not int or value["version"] != VERSION

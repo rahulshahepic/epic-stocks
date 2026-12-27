@@ -1,3 +1,6 @@
+Warning: truncated output (original token count: 24929)
+Total output lines: 1136
+
 # Operations Guide
 
 This document covers deployment, security hardening, monitoring, and incident response. **Sections marked "Infrastructure" are not in this repository and must be configured manually for each deployment.** Sections marked "In this repo" apply automatically to all deployments.
@@ -373,8 +376,8 @@ the authoritative source keys by a sealed, reviewed handoff before opening the r
   The restore worker can use read-only credentials for the backup bucket. Keep the mailbox
   signing key distinct from all storage credentials and away from the web application.
   The owner-only Deploy workflow's `prepare_production_railway` option transfers existing
-  runtime settings from the still-running Hetzner app and root-only backup configuration to
-  the three fixed Railway production services. It checks their exact project and service
+  runtime settings from the still-running Hetzner app and non-secret backup settings to
+  the three fixed Railway production services. The Railway backup worker uses its own\n  bucket-scoped credentials. It checks the exact project and service
   identities, disabled automatic deployments and absent schedules before any update. It uses
   the temporary GitHub production environment secret `RAILWAY_PRODUCTION_TRANSFER_TOKEN`,
   scoped only to that Railway environment; it never prints settings or transfers database
@@ -433,194 +436,7 @@ the authoritative source keys by a sealed, reviewed handoff before opening the r
 
 ### Railway staging database transfer
 
-Follow the [Railway staging database rehearsal](docs/railway-staging-database-rehearsal.md) before switching staging to an existing data copy on Railway.
-
-### Redis cache persistence verification
-
-Redis is a cache only: it holds decrypted timelines. Compose disables RDB and
-AOF persistence and overrides the image's anonymous `/data` volume with tmpfs.
-The normal Deploy workflow records the previous Compose Redis service's
-anonymous local data volume before shutdown, then verifies the replacement's
-runtime Redis settings and tmpfs mount after the healthy site is restored. It
-removes only captured, detached cache volumes (never prunes Docker volumes or
-touches database/proxy mounts). The pending cache identities survive interrupted
-deployments; the next deploy retries them.
-
-The deployment records a bounded cleanup report in the existing read-only host
-diagnostics mount and in the Deploy log. The Admin MCP
-`admin_host_diagnostics.redis_cache_cleanup` field includes the exact build,
-time, active persistent-volume bytes (zero after the runtime mount/config checks),
-number of captured volumes removed, unattributed legacy snapshot candidate
-count and logical bytes, uninspectable volume count, and elapsed milliseconds.
-A missing or mismatched report is unavailable, never a verified zero. A
-historically detached anonymous volume has no reliable ownership; inventory
-recognizes standard Redis snapshot/AOF names using file metadata only, but
-never reads cache contents or removes an unattributed volume. A nonzero
-candidate count, failed cleanup, or uninspectable volume leaves the report
-`attention_required`; keep #1102 open if legacy cleanup cannot be verified.
-A runtime persistence or mount failure fails Deploy. This procedure verifies
-Docker persistence artifacts, not physical-media erasure or swap contents.
-
-If the inventory fields are null, check the Deploy log and Admin MCP's bounded
-`inventory_failure` code. `volume_list_unavailable` means the Docker listing
-failed, `volume_limit_exceeded` means more than 16,384 detached anonymous volumes,
-`docker_root_unavailable` means the Docker root could not be established, and
-`inventory_time_limit_exceeded` means the metadata walk reached its 30-second
-budget (checked between volumes). Docker commands have separate timeouts.
-The capture/removal limit remains 512; the larger inventory is read-only.
-A failed scan reports no partial counts. Both reports omit paths, volume IDs
-and raw errors.
-An empty successful listing reports zero inventory counts without accessing
-the Docker root. A failed scan keeps the cleanup unverified.
-
-#### One-time remediation of already-detached legacy volumes
-
-On the dedicated Epic Stocks staging host, an authorized operator can run the
-Deploy workflow on the `staging` branch with `remove_staging_redis_legacy`
-selected. The input defaults off and the job rejects it for all other branches.
-After the runtime persistence and mount checks pass, this mode removes only
-detached anonymous local Docker volumes containing a single regular `dump.rdb`
-in the expected mountpoint. It retains mixed, attached, named, custom-mounted
-and uninspectable volumes, reports aggregate counts and repeats the normal
-inventory. Compare the exact-build Deploy log with staging Admin MCP before
-clearing the staging hold.
-
-For the dedicated production host, Rahul can explicitly request the same
-remediation in the Deploy workflow on `main`, using
-`remove_production_redis_legacy` and the exact candidate count and logical byte
-count from the latest production `host_diagnostics` report. Selecting the flag
-attests that the host is dedicated to Epic Stocks and there are no other
-current or historical Redis workloads whose snapshots could be in the set.
-Do not select it if that attribution cannot be established. The flag defaults
-off, is only accepted for an owner-dispatched `main` run, and the production
-job still requires Rahul's GitHub environment approval. Regular deployments
-never opt in. No direct server login is needed.
-
-This production mode requires a complete inventory matching the approved
-count and bytes, with no uninspectable volumes. Before removing any legacy
-candidate it preflights the entire set: each must be a detached anonymous local
-volume with no custom options or other application labels, at the expected
-mountpoint, containing only one regular non-symlink, non-hard-linked
-`dump.rdb`. It rechecks its metadata identity and detachment immediately
-before each individual removal; a mismatch or failure stops further removal.
-There is no forced removal or global prune. The mode fails the explicit
-cleanup run unless the final inventory verifies zero candidates, bytes, and
-failures. A new inventory and explicit owner authorization are needed if the
-inventory has changed. Compare the exact-build Deploy report and production
-Admin MCP before closing the issue. Never inspect or publish snapshot contents.
-
-Start with the normal deployment and its exact-build log/Admin MCP report on
-each environment. If the candidate count, bytes, cleanup failures and
-uninspectable count are zero and the runtime checks pass, nothing else is
-needed on that host. An earlier Redis container may have already been removed
-before capture was introduced, however; its old anonymous volume can remain
-detached without ownership metadata.
-
-If candidates remain, an authorized VPS operator can identify them using
-metadata only, in a private root shell on the affected environment. Confirm
-the environment and deployment checkout first; do not run this on both hosts
-at once or during a deployment. This is an exceptional historical-data
-remediation procedure, not a step a normal automated Deploy runs against unknown
-volumes. Any production remediation requires Rahul's explicit authorization.
-
-```bash
-docker volume ls --filter dangling=true --filter driver=local --quiet
-```
-
-Consider only a 64-character lowercase hexadecimal anonymous volume name
-from that list. Inspect it individually with `docker volume inspect` and
-confirm it is a local Docker-managed volume with no custom mount options,
-that its mountpoint is the conventional `_data` directory under Docker's
-reported root, and that the directory/entries are not symlinks. List the
-directory names/types and logical sizes (including the immediate contents of
-an `appendonlydir`) without opening, copying, grepping or uploading any
-snapshot. For a single candidate locally, set `candidate` to the verified ID
-and `mountpoint` to the verified conventional mountpoint, then use:
-
-```bash
-docker volume inspect "$candidate"
-find -P "$mountpoint" -maxdepth 2 -printf '%y %s %f\n'
-```
-
-A Redis-only candidate has no files except standard Redis RDB/AOF
-artifacts such as `dump.rdb`, `temp-*.rdb`, `appendonly.aof`, or the regular
-AOF segments and manifest under `appendonlydir`. Mixed, unexpected, or
-uninspectable content is not eligible for removal. A filename alone is not
-proof of ownership: corroborate the volume against this stack's historical
-container/deployment records and the host's service inventory. If ownership
-cannot be established, leave the volume untouched and report the blocker.
-
-For each individually confirmed old Epic Stocks Redis cache volume, check it
-is still in the detached local-volume list immediately before removing that
-specific volume with `docker volume rm "$verified_volume"`, where the
-variable is the single verified ID. Never use a bulk-delete loop, force, a
-global volume prune, or remove a named or referenced volume. Docker must
-refuse removal if the volume has become attached. Do not delete files inside
-an unidentified volume. Keep raw names and file details out of GitHub and
-connector responses.
-
-Re-run verification through the next normal gated Deploy and read back
-`admin_host_diagnostics.redis_cache_cleanup` for that exact build. A zero
-candidate count and logical bytes, zero failed/uninspectable counts, zero
-active persistent-volume bytes, both runtime checks true, and
-`state: verified` are required on staging and production. A failed status-file
-publication is a failed verification, even though the site may be healthy;
-the deployment recreates the diagnostics directory if missing. Record only
-aggregate evidence on #1102. Never claim physical-media erasure from this
-check.
-
-**Step 3 — Health polling**
-
-If `/api/health` returns `{"status": "ok"}` within 60 seconds, the deploy succeeds. If not, the job prints diagnostic information and exits 1 (fails the workflow):
-
-```
-=== docker compose ps ===
-=== docker compose logs (last 40 lines) ===
-=== recent commits ===
-MANUAL ROLLBACK INSTRUCTIONS: ...
-```
-
-No automatic rollback. The deploy runs Alembic before starting the app; reverting code after a schema migration requires manual review (see §7 Runbook).
-
-### Daily jobs
-
-`epic-stocks-jobs.timer` starts a one-off app container every 15 minutes. The container runs `python -m scheduled_jobs`, not Uvicorn. It runs nightly maintenance after 03:00 UTC, and notifications and the admin digest as separate jobs after 07:00 UTC. If installed after those times, the next firing runs the jobs for the current UTC day. Successful UTC dates live in `system_settings` as `scheduled:maintenance:last_completed`, `scheduled:notifications:last_completed`, and `scheduled:admin_digest:last_completed`; the corresponding `last_completed_at` keys record actual UTC finish times. A failed or missed job is retried at the next timer firing on the same day without rerunning the others. The scheduler holds one digest lock across all recipient commits. If a provider rejects one address or times out, the digest still attempts the remaining admins. Each success gets a hashed-address completion marker. The job reports failure until every pending recipient succeeds, and subsequent runs that UTC day skip recorded successes. The timer is installed by `.github/workflows/deploy.yml` on both VPS hosts before the old app is taken down. No host-side manual installation is needed.
-
-To inspect a deployment, check `systemctl status epic-stocks-jobs.timer`, `systemctl status epic-stocks-jobs.service`, and `journalctl -u epic-stocks-jobs.service -n 100`. Check the recorded days with `docker compose exec db psql -U postgres -d vesting -c "SELECT key, value FROM system_settings WHERE key LIKE 'scheduled:%:last_completed';"`. If the timer fails, fix the tracked service/timer or app code through a PR and redeploy; the next invocation catches up for the current UTC day. If a site is down past midnight, old notification days are intentionally not replayed. An external send can be repeated if the process dies after sending but before recording success; per-user `last_notified_at` limits repeat user notifications.
-
-#### Notification recovery
-
-When no channel accepts a personal reminder, the job reports failure only for temporary delivery errors such as timeouts, connection failures, HTTP 408, 429 or 5xx, and SMTP 4xx. It first commits successful accounts and removes expired push subscriptions (404 or 410). Permanent rejections such as HTTP 403 or 422 and SMTP 550 do not count as delivery and are skipped for the rest of the UTC day. The next timer run retries only pending channels using current preferences. One accepted channel completes the account’s batch. Missing provider configuration alone does not trigger retries. A provider timeout can still mean a message was accepted without acknowledgment.
-
-The `scheduled:notifications:pending` setting contains the UTC day and pending account IDs with subscription IDs or an email flag. It contains no addresses or message content. The job discards stale entries on the next day and removes the setting when the queue clears. Shared summaries remain best effort and are skipped on personal retries.
-
-Admins can check this from a phone in **Admin → Deployment**. The API returns the running backend build, environment, last runner start and finish, latest job results and completion timestamps. The panel shows each due time for the current UTC job day in the phone's timezone and labels the completed UTC day. A completed notifications or digest job may have had no eligible recipients, and the panel cannot prove provider delivery. Runs completed before timestamps were introduced show their UTC day with the time unavailable until the next successful run. The panel warns if the check is older than 35 minutes, a job failed, a due job remains incomplete, or the frontend and backend builds differ. The runner writes its heartbeat in `system_settings` on each invocation; this measures actual job execution, not merely an enabled systemd timer. If the database itself is unavailable, the panel shows an error instead. The separate `admin_deploy_runs` tool reads GitHub Actions outcomes; the browser panel continues to show scheduler status.
-
-For local development with no systemd timer, run `docker compose run --rm app python -m scheduled_jobs` to check due jobs. The Hetzner workflow writes `DB_POOL_SIZE=10` and `DB_MAX_OVERFLOW=20` into `.env` unless overridden by GitHub environment variables, preserving the prior VPS pool capacity. For request-based hosting, schedule the same CLI every 15 minutes, set `RUN_MIGRATIONS_ON_STARTUP=0` after a separate migration step, and set `SAMPLE_SYSTEM_METRICS=0`; size `DB_POOL_SIZE`, `DB_MAX_OVERFLOW`, and maximum instance count together against the PostgreSQL connection limit.
-
-`APP_ENV` keeps its GitHub environment-variable override: `vars.APP_ENV` wins when set. Otherwise `main` defaults to `production` and every other ref defaults to `staging`, matching the existing Deploy job's environment selection. This includes a `workflow_dispatch` from a feature branch; it targets staging by default. The collector uses the exact resolved value from `.env`; it supports `staging` and `production`, and an unsupported override warns and leaves host diagnostics unavailable without blocking the app release.
-
-### Diagnostic sources and staging smoke test
-
-The VPS deploy calls `ops/install_diagnostics.sh` to install `epic-stocks-diagnostics.service` and its one-minute timer. The collector script is copied to the root-owned `/usr/local/lib/epic-stocks/collect_diagnostics.py`, so `ProtectHome=true` works even when the repository checkout is under `/root` or `/home`. The whole diagnostics setup is best-effort: an installation or systemd failure emits a workflow warning and the application deployment continues. The initial collection is queued with `systemctl start --no-block`. Verify the collector heartbeat after deployment; a successful app deployment does not establish that diagnostics are available. The host-only collector runs fixed `docker inspect` and `systemctl show` metadata commands and measures disk usage. It does not read request bodies, container logs, journal messages, process environments or SQL. The service is hardened with a read-only filesystem (except its state directory), no new privileges and Unix sockets only. Docker access remains privileged, but stays outside the web container. Only `/var/lib/epic-stocks-diagnostics/host.json` is exposed to the app through a read-only directory mount. Do not mount the Docker socket or journal into the app.
-
-The collector persists up to 96 event envelopes for 72 hours (UTC timestamp, environment, API build, component, severity, enumerated code and opaque reference). Snapshots are atomically replaced and capped at 256 KiB. The reader independently validates envelopes, environment, timestamp and limits. A heartbeat older than three minutes reports `stale`; a missing, oversized, malformed or wrong-environment snapshot reports `unavailable`. Gaps over three minutes add `collector_gap`. Collection samples transitions, so brief failures between samples can be missed. A failed scheduler service includes failures before the app can connect to the database; the scheduled-jobs CLI separately retains job failure/recovery metadata in `system_settings`, with a 35-minute freshness threshold.
-
-`admin_deploy_runs` reads only the connected environment's branch (`staging` or `main`) from the latest 20 public Deploy workflow runs. It reports run IDs, commit, status/conclusion, start and last-update times, a latest failed run and successful-run correlation for the running API build. GitHub's workflow metadata does not supply the exact deploy-job finish time: `last_updated_at_utc` is explicitly a metadata update, not a fabricated completion time. Follow the returned GitHub run link using the GitHub app for exact job timing and detailed logs. Missing/denied GitHub data is explicit; private forks need the connected GitHub app rather than an app credential.
-
-To enable `admin_edge_summary` and Admin → **Cloudflare edge**, add `DIAGNOSTICS_CF_ZONE_ID` as a GitHub **environment variable**, and `DIAGNOSTICS_CF_API_TOKEN` as an **environment secret**, on staging first. Use an Analytics **Read** token restricted to the required Cloudflare zone; do not reuse the Cloudflare management connector's write credential or a global key. Configure production independently when promoting. No token is sent to MCP clients. The query filters the exact `DOMAIN`. The aggregate dataset requires Pro or above. On Free zones, the fallback requests only the action field for up to 1,000 sampled events and counts them in the app. Both paths expose only action counts and never request IPs, cookies, URLs or raw requests. Its sampled 30-minute window ends two minutes before collection to allow ingestion delay. Counts are not a complete HTTP log or proof that an origin is healthy. Missing credentials, permissions, plan support, provider failures and oversized responses return `unavailable` with a fixed `reason` (`not_configured`, `denied`, `rejected` or `provider_error`) and never the provider's message; successes and failures cache for two minutes. GitHub queries need no credential for this public repository.
-
-Before production promotion:
-
-1. Deploy the reviewed PR to **staging**. Confirm the collector timer is installed by the workflow and call all eight admin tools from the staging phone connection. Check `environment`, `api_build`, `source`, `state` and `collected_at_utc` on each source. Confirm `admin_deploy_runs` matches the running build once its Deploy run finishes (allow two minutes for cache expiry).
-2. Run `pytest backend/tests/test_diagnostics.py backend/tests/test_scheduled_jobs.py backend/tests/test_mcp_admin.py backend/tests/test_mcp_audit.py` locally/CI. These inject synthetic container OOM/restart, scheduler failure/recovery and collector gaps without affecting real user jobs. They verify redaction, retention, stale/missing sources, provider errors, per-call auditing and current-admin revocation.
-3. On staging, call `admin_read_infrastructure` with operation `host_diagnostics` and confirm heartbeats advance; use operation `scheduler_history` and confirm it becomes available after the next 15-minute job invocation. Compare the returned build to the current staging deploy. A synthetic unit test alone does not prove the VPS unit runs.
-4. With staging's read token configured, compare `admin_edge_summary` to Cloudflare Security Events filtered to `staging.epic-stocks.com` and the returned UTC window. Confirm production traffic never appears in staging counts.
-5. Disconnect the staging diagnostic connection or remove its admin membership and confirm calls fail. Reconnect only as needed. Record the live staging results in the PR before promoting to production; repeat the phone checks on the separate production connection after its approved deployment.
-
-### GitHub Actions secrets and variables required
-
-These are the only values that need to be set in GitHub. Cryptographic secrets (JWT, encryption key, VAPID keys, Postgres password) are generated on the server on first deploy and never stored in GitHub.
+Follow the [Railway staging da…4929 tokens truncated…, Postgres password) are generated on the server on first deploy and never stored in GitHub.
 
 | Name | Type | Description |
 |------|------|-------------|

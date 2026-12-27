@@ -21,13 +21,16 @@ BACKUP = "2abb3bac-1006-4902-9299-74276cbc0854"
 REPOSITORY = "rahulshahepic/epic-stocks"
 DOMAIN = "epic-stocks.com"
 TOKEN_NAME = "RAILWAY_PRODUCTION_TRANSFER_TOKEN"
+BACKUP_ENV_FILE = Path("/etc/epic-stocks/backup.env")
 RUNTIME = (
     "OIDC_PROVIDERS", "ADMIN_EMAIL", "EMAIL_PROVIDER", "RESEND_API_KEY",
     "RESEND_FROM", "SMTP_HOST", "SMTP_PORT", "SMTP_USER", "SMTP_PASSWORD",
     "SMTP_FROM", "VAPID_PRIVATE_KEY", "VAPID_PUBLIC_KEY", "EPIC_MODE",
     "CHATGPT_UI_ORIGIN", "LEGACY_MASTER_KEY", "CACHE_INVALIDATE_SECRET",
-    "JWT_SECRET", "KEY_ENCRYPTION_KEY", "RECOVERY_LEDGER_EPOCH",
+    "JWT_SECRET", "KEY_ENCRYPTION_KEY", "RECOVERY_LEDGER_EPOCH", "UNSUBSCRIBE_SECRET",
 )
+BACKUP_CONFIGURATION = ("BACKUP_R2_ACCOUNT_ID", "BACKUP_BUCKET",
+                        "BACKUP_AGE_RECIPIENT", "BACKUP_RETENTION_DAYS")
 BACKUP_KEYS = ("JWT_SECRET", "KEY_ENCRYPTION_KEY", "UNSUBSCRIBE_SECRET",
                "LEGACY_MASTER_KEY", "VAPID_PRIVATE_KEY", "VAPID_PUBLIC_KEY",
                "RECOVERY_LEDGER_EPOCH")
@@ -68,34 +71,30 @@ def source_settings(deploy):
     require(bool(env.get("VAPID_PRIVATE_KEY")) == bool(env.get("VAPID_PUBLIC_KEY")))
     for name in ("JWT_SECRET", "KEY_ENCRYPTION_KEY"):
         require((deploy / ".secrets" / name.lower()).read_text().strip() == env[name])
-    unsubscribe = (deploy / ".secrets" / "unsubscribe_secret").read_text().strip()
-    require(len(unsubscribe) >= 32)
-    return {**{k: env.get(k, "") for k in RUNTIME}, "UNSUBSCRIBE_SECRET": unsubscribe}
+    # An empty value preserves the source app's JWT-derived signing key and
+    # clears any dedicated unsubscribe key left by the Railway rehearsal.
+    return {**{k: env.get(k, "") for k in RUNTIME}, "DOMAIN": DOMAIN, "APP_URL": "https://" + DOMAIN}
 
 
 def backup_settings():
     from recovery_worker import storage
     from services.backup_protocol import CONFIG_DIR
 
-    file = Path("/etc/epic-stocks/backup.env")
-    require(stat.S_IMODE(file.stat().st_mode) & 0o077 == 0)
+    require(stat.S_IMODE(BACKUP_ENV_FILE.stat().st_mode) & 0o077 == 0)
     # install_backup.sh writes literal one-line NAME=value records, not shell code.
-    allow = {"BACKUP_R2_ACCOUNT_ID", "BACKUP_BUCKET", "BACKUP_ACCESS_KEY_ID",
-             "BACKUP_SECRET_ACCESS_KEY", "BACKUP_AGE_RECIPIENT", "BACKUP_RETENTION_DAYS"}
+    allow = {*BACKUP_CONFIGURATION, "BACKUP_ACCESS_KEY_ID", "BACKUP_SECRET_ACCESS_KEY"}
     env = {}
-    for line in file.read_text().splitlines():
+    for line in BACKUP_ENV_FILE.read_text().splitlines():
         name, sep, value = line.partition("=")
         if sep and name in allow:
             require(name not in env)
             env[name] = value
-    settings, config = storage("production", CONFIG_DIR, env)
+    settings, _ = storage("production", CONFIG_DIR, env)
     return {
         "BACKUP_R2_ACCOUNT_ID": settings["account_id"],
         "BACKUP_BUCKET": settings["bucket"],
         "BACKUP_AGE_RECIPIENT": settings["recipient"],
         "BACKUP_RETENTION_DAYS": str(settings["retention_days"]),
-        "BACKUP_ACCESS_KEY_ID": config["access_key"],
-        "BACKUP_SECRET_ACCESS_KEY": config["secret_key"],
     }
 
 
@@ -143,10 +142,15 @@ def transfer(graphql, runtime, backup):
     # Only existing target-specific services and a fixed list of variables.
     # Never replace unrelated variables, database references or origin/ledger tokens.
     upsert(graphql, WEB, {**runtime, **HOLD, "RUN_MIGRATIONS_ON_STARTUP": "0"})
+    print("Held Railway production web settings updated.")
     upsert(graphql, JOBS, {**{k: v for k, v in runtime.items() if k != "OIDC_PROVIDERS"},
                            "RAILWAY_PRODUCTION_JOBS_ENABLED": "0"})
-    upsert(graphql, BACKUP, {**backup, **{k: runtime[k] for k in BACKUP_KEYS},
+    print("Disabled Railway production scheduler settings updated.")
+    # Railway uses its own bucket-scoped credential. Preserve it and keep the
+    # Hetzner credential on Hetzner.
+    upsert(graphql, BACKUP, {**{k: backup[k] for k in BACKUP_CONFIGURATION}, **{k: runtime[k] for k in BACKUP_KEYS},
                              "RAILWAY_PRODUCTION_BACKUP_ENABLED": "0"})
+    print("Disabled Railway production backup settings updated.")
 
 
 def main():

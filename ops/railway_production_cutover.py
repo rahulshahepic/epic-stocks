@@ -13,6 +13,8 @@ import time
 from datetime import datetime, timedelta, timezone
 from functools import partial
 from pathlib import Path
+from urllib.error import HTTPError
+from urllib.request import Request, build_opener
 
 import backup_database as backup
 import recovery_cutover as source
@@ -23,7 +25,7 @@ from railway_production_settings import (
     HOLD as WEB_HOLD, source_settings, service_check, transfer, upsert,
 )
 from railway_restore_mailbox import Mailbox
-from railway_staging_rehearsal import FINGERPRINT_SQL, MAX_DUMP_BYTES, railway, api_request
+from railway_staging_rehearsal import FINGERPRINT_SQL, MAX_DUMP_BYTES, NoRedirect, api_request, railway
 from recovery_ledger import Ledger
 from recovery_worker import STATE_DIR, atomic_json, command, storage
 from services.backup_protocol import CONFIG_DIR, destination_id, read_json, run_timestamp
@@ -140,11 +142,29 @@ def log_matches(graphql, deployment, expected):
     return any(expected.fullmatch(x.get("message", "").strip()) for x in result.get("deploymentLogs") or [])
 
 
-def health(sha):
+def source_route(*, held):
+    request = Request(f"{CANONICAL}/api/health?cutover_probe={secrets.token_hex(8)}",
+                      headers={"Cache-Control": "no-cache"})
     try:
-        return api_request(CANONICAL + "/api/health?production_move=" + sha,
-                           {"Cache-Control": "no-cache"}, step="canonical production health") == {
-                               "status": "ok", "commit": sha}
+        with build_opener(NoRedirect).open(request, timeout=15) as response:
+            return not held and response.status == 200 and response.headers.get("X-Epic-Cutover-Origin") == "hetzner"
+    except HTTPError as exc:
+        with exc:
+            return held and exc.code == 503 and exc.headers.get("X-Epic-Cutover-Origin") == "hetzner"
+    except OSError:
+        return False
+
+
+def health(sha, database, *phases):
+    match = re.fullmatch(r"epic_move_([a-f0-9]{32})", database)
+    if not match:
+        return False
+    move = match[1]
+    url = f"{CANONICAL}/api/health?railway_commit={sha}&production_move={move}&probe={secrets.token_hex(8)}"
+    try:
+        reply = api_request(url, {"Cache-Control": "no-cache"}, step="canonical production health")
+        return any(reply == {"status": "ok", "commit": sha, "production_move": move, "phase": phase}
+                   for phase in phases)
     except Exception:
         return False
 
@@ -153,7 +173,7 @@ def preflight(graphql, sha, deploy_path, env):
     scope(graphql)
     require(re.fullmatch(r"[a-f0-9]{40}", sha) and backup._commit(deploy_path) == sha,
             "Deploy the reviewed main commit on Hetzner before the final move.")
-    require(health(sha), "Canonical source health did not confirm the reviewed commit.")
+    require(source_route(held=False), "Canonical health did not confirm the serving Hetzner source.")
     source.require_open_site()
     runtime = source_settings(deploy_path)
     settings, cfg = storage("production", CONFIG_DIR, env)
@@ -231,6 +251,16 @@ def worker_cleanup(graphql, sha):
     upsert(graphql, RESTORE, {**dict.fromkeys(FIELDS, ""), "RAILWAY_PRODUCTION_RESTORE_ENABLED": "1"})
     config(graphql, RESTORE, startCommand=RESTORE_COMMAND, restartPolicyType="ON_FAILURE")
     deploy(graphql, RESTORE, "production-db-rehearsal", sha)
+
+
+def verify_transfer_worker(graphql, sha):
+    try:
+        worker_setup(graphql)
+        deploy(graphql, RESTORE, "production-db-rehearsal", sha,
+               receipt=lambda d: log_matches(graphql, d, re.compile(r"Production final-copy preflight verified\.")))
+    except Exception:
+        worker_cleanup(graphql, sha)
+        raise
 
 
 def snapshot(graphql, sha, deploy_path, env, runtime, settings, cfg, mailbox):
@@ -327,21 +357,17 @@ def candidate_backup(graphql, sha, env, settings, cfg):
 def prepare(graphql, sha, deploy_path, env, journal, hold):
     require(not journal.exists() and not hold.exists(), "An existing production move needs resolution.")
     runtime, settings, cfg, mailbox = preflight(graphql, sha, deploy_path, env)
-    try:
-        worker_setup(graphql)
-        deploy(graphql, RESTORE, "production-db-rehearsal", sha,
-               receipt=lambda d: log_matches(graphql, d, re.compile(r"Production final-copy preflight verified\.")))
-    except Exception:
-        worker_cleanup(graphql, sha)
-        raise
+    verify_transfer_worker(graphql, sha)
     atomic_json(journal, {"phase": "preparing", "commit": sha})
     try:
         hold.touch(mode=0o600, exist_ok=False)
         source.maintenance(True)
+        require(source_route(held=True), "Canonical traffic did not confirm Hetzner maintenance.")
         drain_source()
         database, run, digest = snapshot(graphql, sha, deploy_path, env, runtime, settings, cfg, mailbox)
         url = DB_URL + database
-        upsert(graphql, WEB, {**WEB_HOLD, "DATABASE_URL": url})
+        upsert(graphql, WEB, {**WEB_HOLD, "DATABASE_URL": url,
+                             "RAILWAY_PRODUCTION_MOVE": database.removeprefix("epic_move_")})
         upsert(graphql, JOBS, {**WEB_HOLD, "DATABASE_URL": url, "RAILWAY_PRODUCTION_JOBS_ENABLED": "0"})
         upsert(graphql, BACKUP, {"PGDATABASE": database})
         deploy(graphql, WEB, "web", sha)
@@ -366,7 +392,8 @@ def prepare(graphql, sha, deploy_path, env, journal, hold):
 def abort(graphql, state, journal, hold):
     require(state.get("phase") in {"preparing", "prepared", "aborted"},
             "Cannot resume old production after activation may have accepted writes.")
-    require(not health(state["commit"]), "Restore the original source DNS route before aborting.")
+    require(source_route(held=True) or source_route(held=False),
+            "Restore the original Hetzner DNS route before aborting.")
     resume_source(hold)
     worker_cleanup(graphql, state["commit"])
     journal.unlink()
@@ -377,19 +404,21 @@ def activate(graphql, state, journal, hold):
             and run_timestamp(state.get("railway_backup", "")), "No verified production candidate is prepared.")
     sha, database = state["commit"], state["database"]
     require(re.fullmatch(r"epic_move_[a-f0-9]{32}", database), "Wrong final database name.")
-    require(health(sha), "The canonical route does not confirm the held Railway candidate.")
+    phases = ("held", "live") if state["phase"] == "activating" else ("held",)
+    require(health(sha, database, *phases), "The canonical route does not confirm the expected Railway database.")
     # Record the irrevocable boundary *before* changing a writer switch.
     atomic_json(journal, {**state, "phase": "activating"})
     upsert(graphql, WEB, {"RAILWAY_PRODUCTION_CANDIDATE_PAUSED": "0", "RAILWAY_PRODUCTION_WRITES_ENABLED": "1"})
     deploy(graphql, WEB, "web", sha)
-    require(health(sha), "The activated Railway build is not healthy; source remains held.")
+    require(health(sha, database, "live"), "The activated Railway build is not healthy; source remains held.")
     # Leave both schedules off until the operator verifies Google/MCP access.
     atomic_json(journal, {**state, "phase": "verifying"})
 
 
 def finish(graphql, state, journal, hold):
     require(hold.exists() and state.get("phase") in {"verifying", "finishing"}
-            and health(state["commit"]), "Verify canonical Railway access before enabling writers.")
+            and health(state["commit"], state["database"], "live"),
+            "Verify canonical Railway access before enabling writers.")
     sha = state["commit"]
     atomic_json(journal, {**state, "phase": "finishing"})
     command(["systemctl", "disable", *TIMERS])
@@ -408,6 +437,7 @@ def main():
     parser.add_argument("operation", choices=("preflight", "prepare", "abort", "activate", "finish"))
     parser.add_argument("commit")
     args = parser.parse_args()
+    require(os.environ.get("EPIC_PRODUCTION_CUTOVER") == "1", "Use the protected production Deploy workflow.")
     require(bool(re.fullmatch(r"[a-f0-9]{40}", args.commit)), "Invalid reviewed commit.")
     token = os.environ.get(TOKEN_NAME, "")
     require(bool(re.fullmatch(r"[!-~]+", token)), "Missing production-only Railway project token.")
@@ -425,6 +455,8 @@ def main():
         if args.operation == "preflight":
             require(not journal.exists() and not hold.exists(), "Existing production move.")
             preflight(graphql, args.commit, deploy_path, env)
+            verify_transfer_worker(graphql, args.commit)
+            worker_cleanup(graphql, args.commit)
             print("Production candidate preflight passed; source still serving.")
         elif args.operation == "prepare":
             prepare(graphql, args.commit, deploy_path, env, journal, hold)
@@ -442,9 +474,6 @@ def main():
 
 
 if __name__ == "__main__":
-    # Draft safety interlock. Remove only after the protected workflow, route checks,
-    # backup integration, and independent acceptance tests are complete.
-    sys.exit("Draft implementation: production execution disabled.")
     os.umask(0o077)
     try:
         main()

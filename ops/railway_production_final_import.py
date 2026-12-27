@@ -198,9 +198,6 @@ def preflight(env):
 
 
 if __name__ == "__main__":
-    # Draft safety interlock. Remove only after the protected workflow, route checks,
-    # backup integration, and independent acceptance tests are complete.
-    sys.exit("Draft implementation: production execution disabled.")
     os.umask(0o077)
     try:
         if sys.argv[1:] == ["preflight"]:

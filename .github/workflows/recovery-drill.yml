@@ -109,10 +109,10 @@ jobs:
           docker build --quiet -t production-restore:check -f ops/railway-production-restore.Dockerfile .
           for phase in final-preflight final-import; do
             if output="$(docker run --rm --network none production-restore:check "$phase" 2>&1)"; then
-              echo "Draft final-copy entry point unexpectedly succeeded" >&2
+              echo "Final-copy entry point unexpectedly accepted an unenrolled service" >&2
               exit 1
             fi
-            test "$output" = "Draft implementation: production execution disabled."
+            test "$output" = "Production final-copy worker refused or failed; no receipt issued."
           done
           docker run --rm --network none --add-host production-restore-postgres.railway.internal:127.0.0.1 \
             --add-host postgres.railway.internal:127.0.0.1 \

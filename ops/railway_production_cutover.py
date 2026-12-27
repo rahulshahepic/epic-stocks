@@ -35,7 +35,7 @@ LEDGER = "19cd8530-e09e-4c6e-a582-fa7610e5b5a7"
 TUNNELS = {"c6baa02d-2aaa-4be6-a12f-ca4cbccd2a94": "production-cloudflared",
            "8649c524-9eca-4c4f-a6fb-51a8e8b64210": "production-cloudflared-west"}
 JOURNAL = "railway-production-cutover.json"
-SOURCE_HOLD = "railway-production-source-hold"
+SOURCE_HOLD = backup.PRODUCTION_SOURCE_HOLD.name
 CANONICAL = "https://epic-stocks.com"
 RESTORE_COMMAND = "/usr/local/bin/epic-restore-entrypoint serve"
 IMPORT_COMMAND = "/usr/local/bin/epic-restore-entrypoint final-import"
@@ -216,8 +216,8 @@ def drain_source():
 def resume_source(hold):
     source.compose("up", "-d", "--no-deps", "--wait", "--wait-timeout", "120", "app", timeout=150)
     source.maintenance(False)
-    command(["systemctl", "start", *TIMERS])
     hold.unlink(missing_ok=True)
+    command(["systemctl", "start", *TIMERS])
 
 
 def worker_setup(graphql):

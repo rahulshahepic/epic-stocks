@@ -162,6 +162,14 @@ jobs:
               echo "::error::Could not acquire the deploy lock for this checkout within five minutes."
               exit 1
             fi
+            if [ '${{ github.ref }}' = refs/heads/main ] && {
+              [ -e /var/lib/epic-stocks-recovery/railway-production-source-hold ] ||
+              [ -e /var/lib/epic-stocks-recovery/railway-production-cutover.json ];
+            }; then
+              echo "::error::The production Railway cutover owns this source. The ordinary VPS deploy cannot restart it."
+              exit 1
+            fi
+
             railway_standby=false
             if [ '${{ github.ref }}' = refs/heads/staging ] && { [ -e /var/lib/epic-stocks-recovery/railway-source-hold ] || [ -e /var/lib/epic-stocks-recovery/railway-cutover.json ]; }; then
               if ! python3 -c 'import json; assert json.load(open("/var/lib/epic-stocks-recovery/railway-cutover.json"))["phase"] == "live"'; then

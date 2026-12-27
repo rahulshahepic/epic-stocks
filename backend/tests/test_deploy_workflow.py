@@ -300,6 +300,43 @@ class DeploymentRecordTests(unittest.TestCase):
         self.assertLess(script.index("flock -w"), script.index("git fetch origin"))
         self.assertLess(script.index("git rev-parse FETCH_HEAD"), script.index("docker network create"))
 
+    def test_production_cutover_blocks_ordinary_vps_deploy_inside_lock(self):
+        import subprocess
+        from tempfile import TemporaryDirectory
+
+        deploy = read_workflow("deploy.yml")["jobs"]["deploy"]
+        script = next(step for step in deploy["steps"] if step.get("name") == "Deploy to VPS")["with"]["script"]
+        start = script.index("if [ '${{ github.ref }}' = refs/heads/main ] && {")
+        end = script.index("railway_standby=false")
+        self.assertLess(script.index("flock -w"), start)
+        self.assertLess(end, script.index("git fetch origin"))
+        guard = script[start:end]
+        with TemporaryDirectory() as state_dir:
+            guard = guard.replace("/var/lib/epic-stocks-recovery", state_dir)
+            invocation = guard.replace("${{ github.ref }}", "refs/heads/main")
+            self.assertEqual(subprocess.run(["bash", "-c", invocation], capture_output=True).returncode, 0)
+            for marker in ("railway-production-source-hold", "railway-production-cutover.json"):
+                with self.subTest(marker=marker):
+                    path = Path(state_dir) / marker
+                    path.touch()
+                    result = subprocess.run(["bash", "-c", invocation], capture_output=True)
+                    self.assertEqual(result.returncode, 1)
+                    self.assertIn(b"cannot restart", result.stdout)
+                    staging = guard.replace("${{ github.ref }}", "refs/heads/staging")
+                    self.assertEqual(subprocess.run(["bash", "-c", staging], capture_output=True).returncode, 0)
+                    path.unlink()
+
+    def test_source_writer_units_honor_production_hold(self):
+        units = WORKFLOWS.parents[1] / "ops" / "systemd"
+        for name in ("jobs", "backup", "recovery"):
+            with self.subTest(name=name):
+                unit = (units / f"epic-stocks-{name}.service").read_text()
+                unit_settings = unit.split("[Service]", 1)[0]
+                self.assertIn(
+                    "\nConditionPathExists=!/var/lib/epic-stocks-recovery/railway-production-source-hold\n",
+                    unit_settings,
+                )
+
     def test_only_successful_branch_deployments_can_tag(self):
         jobs = read_workflow("deploy.yml")["jobs"]
         tag = jobs["record-deployment"]

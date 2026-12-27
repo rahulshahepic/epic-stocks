@@ -4,6 +4,7 @@ import json
 from http.client import HTTPException
 from xml.etree.ElementTree import ParseError
 import os
+import runpy
 import subprocess
 import tempfile
 import unittest
@@ -61,6 +62,10 @@ class WorkerTests(unittest.TestCase):
         process(ENVIRONMENT, controls=self.controls, directory=self.private, public=self.public,
                 env={}, clock=lambda: self.clock, action=action)
         return json.loads(self.public.read_text())
+
+    def test_script_and_imported_worker_share_refusal_type(self):
+        script = runpy.run_path(worker_module.__file__)
+        self.assertIs(script['Refusal'], Refusal)
 
     def test_worker_accepts_sealed_exact_run_once_and_reports_result(self):
         first = self.execute()

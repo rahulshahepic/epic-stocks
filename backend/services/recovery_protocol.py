@@ -13,14 +13,24 @@ from services.backup_protocol import destination_id, revision, run_timestamp, sa
 
 REQUEST = "recovery-request.json"
 STATUS = "recovery.json"
+RAILWAY_RESTORE_REQUEST = "railway-restore-request.json"
+RAILWAY_RESTORE_STATUS = "railway-restore.json"
 VERSION = 1
 ENVIRONMENTS = {"staging", "production"}
-JOB_STATES = {"queued", "checking", "restoring", "verifying", "succeeded", "awaiting_approval", "cutover", "recovered", "rolled_back", "failed"}
+JOB_STATES = {"queued", "checking", "restoring", "verifying", "succeeded", "awaiting_approval", "cutover", "recovered", "rolled_back", "railway_verified", "failed"}
+MODES = ("test", "recover", "railway")
 ERRORS = {"expired", "invalid_request", "destination_changed", "archive_failed",
-          "key_failed", "candidate_failed", "interrupted", "unavailable", "ledger_unverified", "rollback_failed"}
+          "key_failed", "candidate_failed", "interrupted", "unavailable", "ledger_unverified", "rollback_failed",
+          "railway_worker_unavailable", "railway_transfer_failed", "railway_restore_failed"}
 HEX_32 = re.compile(r"^[0-9a-f]{32}$")
 HEX_64 = re.compile(r"^[0-9a-f]{64}$")
 CHALLENGE_TTL = timedelta(minutes=10)
+
+
+class Refusal(Exception):
+    def __init__(self, code):
+        self.code = code
+        super().__init__(code)
 
 
 def _hex(value, pattern):
@@ -43,11 +53,13 @@ def fixture_destination(settings):
     return revision({"staging_test_fixture": destination_id(settings)})
 
 
-def validate_request(value, environment):
+def validate_request(value, environment, *, allow_production_railway=False):
     if (not isinstance(value, dict)
             or set(value) - {"mode", "source"} != {"version", "environment", "run_id", "destination_id",
                               "challenge_id", "sealed_identity"}
-            or value.get("mode", "test") not in ("test", "recover")
+            or value.get("mode", "test") not in MODES
+            or (value.get("mode") == "railway" and environment != "staging"
+                and not (environment == "production" and allow_production_railway))
             or ("source" in value and (value["source"] != "fixture"
                 or environment != "staging" or value.get("mode", "test") != "test"))
             or type(value["version"]) is not int or value["version"] != VERSION
@@ -84,7 +96,7 @@ def safe_job(value):
             or (state == "failed") != (error is not None)):
         return None
     return {"id": value["id"], "run_id": value["run_id"],
-            "mode": "recover" if value.get("mode") == "recover" else "test",
+            "mode": value["mode"] if value.get("mode") in MODES else "test",
             **({"source": "fixture"} if value.get("source") == "fixture" else {}),
             "destination_id": value["destination_id"], "state": state,
             "updated_at": updated.isoformat(), "error": error}
@@ -100,5 +112,28 @@ def safe_status(value, environment, now):
     inventory = safe_inventory(value.get("fixture_inventory")) if environment == "staging" else None
     if inventory and now - timestamp(inventory["observed_at_utc"]) > timedelta(minutes=6):
         inventory = None
-    return {"environment": environment, "fixture_inventory": inventory, "recover_available": value.get("recover_available") is True, "challenge": safe_challenge(value.get("challenge"), now),
-            "job": safe_job(value.get("job")), "collected_at": checked.isoformat()}
+    job = safe_job(value.get("job"))
+    if environment != "staging" and job and job["mode"] == "railway":
+        job = None
+    return {"environment": environment, "fixture_inventory": inventory,
+            "recover_available": value.get("recover_available") is True,
+            "railway_available": environment == "staging" and value.get("railway_available") is True,
+            "challenge": safe_challenge(value.get("challenge"), now),
+            "job": job, "collected_at": checked.isoformat()}
+
+
+def safe_railway_restore_status(value, destination, now):
+    if (not isinstance(value, dict) or value.get("version") != VERSION
+            or value.get("environment") != "production" or not _hex(destination, HEX_64)
+            or value.get("destination_id") != destination):
+        return None
+    checked = timestamp(value.get("collected_at"))
+    if not checked or not timedelta(seconds=-30) <= now - checked <= timedelta(minutes=3):
+        return None
+    job = safe_job(value.get("job"))
+    if job and (job["mode"] != "railway" or job["destination_id"] != destination or job.get("source")
+                or job["state"] not in {"queued", "checking", "railway_verified", "failed"}):
+        return None
+    return {"version": VERSION, "environment": "production", "destination_id": destination,
+            "challenge": safe_challenge(value.get("challenge"), now), "job": job,
+            "collected_at": checked.isoformat()}

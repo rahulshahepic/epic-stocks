@@ -6,6 +6,7 @@ safe metadata and opaque references for correlation.
 """
 import base64
 import os
+from services.deployment_identity import deployed_build
 import re
 from datetime import datetime, timedelta, timezone
 
@@ -23,7 +24,7 @@ from .tools import Tool, ToolContext, object_schema, register
 def _identity() -> dict:
     return {
         "environment": os.getenv("APP_ENV", "production"),
-        "api_build": os.getenv("COMMIT_SHA") or None,
+        "api_build": deployed_build(),
         "checked_at_utc": datetime.now(timezone.utc).isoformat(),
     }
 

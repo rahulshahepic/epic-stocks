@@ -107,3 +107,28 @@ def test_full_production_catalog_keeps_staging_actions_out(client, monkeypatch):
     assert {"admin_show_recovery", "admin_recovery_status", "admin_submit_sealed_recovery_test"} <= names
     assert {"admin_read_infrastructure", "admin_manage_content", "admin_private_report"} <= names
     assert not {"admin_prepare_review_account", "admin_pair_review_browser", "admin_check_invitation_reset"} & names
+
+
+def test_operator_maintenance_round_trip_keeps_the_same_admin_grant(client, monkeypatch):
+    build = "f" * 40
+    monkeypatch.setenv("COMMIT_SHA", build)
+    _, operator = _admin_session(client, OPERATOR)
+    switches = {"operation": "get_site_switches", "parameters": {}}
+
+    def active():
+        return operator("admin_read_operator_status", switches)["result"]["maintenance"]["active"]
+
+    assert not active()
+    before = client.get("/api/grants").status_code
+    assert before != 503
+    operator("admin_manage_site_switches", {"operation": "set_maintenance", "parameters": {"active": True}})
+    try:
+        assert active()
+        response = client.get("/api/grants")
+        assert response.status_code == 503
+        assert "no-store" in response.headers["cache-control"]
+        assert operator("admin_deployment_status")["api_build"] == build
+    finally:
+        operator("admin_manage_site_switches", {"operation": "end_maintenance", "parameters": {}})
+    assert not active()
+    assert client.get("/api/grants").status_code == before

@@ -10,15 +10,25 @@ import re
 import json
 
 
-def main():
-    apply_ledger = sys.argv[1:] == ["--apply-ledger"]
-    if sys.argv[1:] and not apply_ledger:
+def main(argv=None):
+    args = sys.argv[1:] if argv is None else argv
+    migration = len(args) == 2 and args[0] == "--railway-migration"
+    apply_ledger = migration or args == ["--apply-ledger"]
+    if args and not apply_ledger:
+        return 1
+    if migration:
+        from scaffold.railway_production import RESTORE_DATABASE_HOST, restore_database
+        try:
+            database = restore_database(args[1])
+        except ValueError:
+            return 1
+        expected_url = f"postgresql://postgres@{RESTORE_DATABASE_HOST}:5432/{database}"
+    else:
+        expected_url = "postgresql://postgres@candidate:5432/postgres"
+    if os.environ.get("DATABASE_URL") != expected_url:
         return 1
     key = sys.stdin.buffer.readline(66).rstrip(b"\n")
     if not re.fullmatch(rb"[0-9a-fA-F]{64}", key):
-        return 1
-    # Fixed isolated hostname, never accept a caller-provided database target.
-    if os.environ.get("DATABASE_URL") != "postgresql://postgres@candidate:5432/postgres":
         return 1
     os.environ["KEY_ENCRYPTION_KEY"] = key.decode("ascii")
     try:
@@ -41,10 +51,11 @@ def main():
             initialize_master_key(db)
             if apply_ledger:
                 apply_tombstones(db, entries=entries)
-                # Sessions and connector authorizations from older backups must
-                # not silently become valid again after cutover.
-                for table in ("oauth_auth_codes", "oauth_grants"):
-                    db.execute(text(f"DELETE FROM {table}"))
+                db.execute(text("DELETE FROM oauth_auth_codes"))
+                # Disaster recovery can revive previously revoked grants. A
+                # planned move uses a final write-fenced copy to retain grants.
+                if not migration:
+                    db.execute(text("DELETE FROM oauth_grants"))
                 db.commit()
             # Decrypt actual stored keys, and check any stored encrypted grant
             # fields without returning balances or identity information.

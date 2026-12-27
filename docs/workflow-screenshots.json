@@ -3,7 +3,8 @@
     "capture_kind": "fictional MCP card capture",
     "pngs": [
       "admin-recovery-card-mobile.png",
-      "admin-recovery-fixture-mobile.png"
+      "admin-recovery-fixture-mobile.png",
+      "railway-private-recovery-card-mobile.png"
     ]
   },
   "account-safety.spec.ts": {

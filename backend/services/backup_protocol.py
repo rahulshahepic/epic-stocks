@@ -154,6 +154,20 @@ def safe_status(value, environment):
     anchored = value.get("last_success_ledger_anchored")
     result["last_success_ledger_anchored"] = (anchored if type(anchored) is bool
         and result["last_success_run"] and result["last_success_utc"] else None)
+    if environment == "staging":
+        migration_states = {"candidate", "probe_unavailable", "excluded_data", "source_changed",
+                            "keys_missing", "ledger_unverified"}
+        excluded = {"sensitive_reports", "sensitive_report_documents", "product_usage_days",
+                    "email_announcements", "email_announcement_recipients"}
+        state = value.get("last_success_migration_state")
+        tables = value.get("last_success_migration_excluded_tables")
+        valid = (isinstance(state, str) and state in migration_states and result["last_success_run"]
+                 and result["last_success_utc"] and isinstance(tables, list)
+                 and len(tables) <= len(excluded) and all(isinstance(t, str) and t in excluded for t in tables)
+                 and len(set(tables)) == len(tables) and (state == "excluded_data") == bool(tables)
+                 and (state != "candidate" or result["last_success_ledger_anchored"] is True))
+        result["last_success_migration_state"] = state if valid else None
+        result["last_success_migration_excluded_tables"] = sorted(tables) if valid else None
     result["error"] = error_summary(value.get("error"))
     result["prune_error"] = error_summary(value.get("prune_error"))
     result["inventory"] = safe_inventory(value.get("inventory"))

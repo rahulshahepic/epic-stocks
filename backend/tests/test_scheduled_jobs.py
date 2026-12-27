@@ -1,6 +1,8 @@
 """The same job entry point is used by the Hetzner timer and future cloud jobs."""
 from datetime import datetime, timedelta, timezone
 import json
+import runpy
+from unittest.mock import Mock
 
 import pytest
 
@@ -173,3 +175,34 @@ def test_optional_measurement_cleanup_failure_does_not_stop_daily_jobs(setup_db,
     result = jobs.run_due(_at(8))
     assert result == {'onboarding_cleanup': 'failed', 'notifications': 'completed', 'admin_digest': 'completed'}
     assert len(calls) == 2
+
+
+
+@pytest.mark.parametrize("project", [None, "staging-project"])
+def test_generic_scheduler_cli_still_starts_on_hetzner_and_staging(project, monkeypatch):
+    if project is None:
+        monkeypatch.delenv("RAILWAY_PROJECT_ID", raising=False)
+    else:
+        monkeypatch.setenv("RAILWAY_PROJECT_ID", project)
+    start = Mock(side_effect=RuntimeError("regular scheduler reached its database"))
+    monkeypatch.setattr(jobs.database, "SessionLocal", start)
+    with pytest.raises(RuntimeError, match="regular scheduler reached its database"):
+        runpy.run_module("scheduled_jobs", run_name="__main__")
+    start.assert_called_once_with()
+
+
+def test_generic_scheduler_cli_refuses_production_before_database_access(monkeypatch):
+    from scaffold.railway_production import PROJECT_ID
+
+    monkeypatch.setenv("RAILWAY_PROJECT_ID", PROJECT_ID)
+    start = Mock(side_effect=AssertionError("the production scheduler must use its guarded entry point"))
+    monkeypatch.setattr(jobs.database, "SessionLocal", start)
+    with pytest.raises(SystemExit, match="Use the guarded production Railway scheduler entry point"):
+        runpy.run_module("scheduled_jobs", run_name="__main__")
+    start.assert_not_called()
+
+
+@pytest.mark.parametrize(("result", "exit_status"), [("completed", 0), ("failed", 1)])
+def test_scheduler_entry_point_propagates_the_result(result, exit_status, monkeypatch):
+    monkeypatch.setattr(jobs, "run_due", lambda: {"notifications": result})
+    assert jobs.main() == exit_status

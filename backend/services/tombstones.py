@@ -18,6 +18,7 @@ import socket
 from datetime import datetime, timezone
 
 from services import tombstone_protocol as protocol
+from services import railway_ledger
 
 logger = logging.getLogger(__name__)
 
@@ -55,6 +56,9 @@ def retain_deletion_intent(provider_name, subject, created_at):
         return
     entry = protocol.entry_for(provider_name, subject, created_at, datetime.now(timezone.utc))
     try:
+        if railway_ledger.is_railway_web():
+            railway_ledger.retain(entry)
+            return
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
             connection.settimeout(8)
             connection.connect("/run/epic-stocks-ledger/append.sock")

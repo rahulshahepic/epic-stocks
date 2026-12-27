@@ -153,6 +153,16 @@ def test_operator_tools_reject_unrecognized_arguments(client):
             assert "Unexpected argument" in call(tool.name, {"unknown": True}, ok=False)
 
 
+def test_recovery_status_reads_without_card_arguments(client, monkeypatch):
+    from services import recovery_admin
+
+    _, call = _admin_session(client, OPERATOR)
+    fixture = {"environment": "staging", "controls_available": True}
+    monkeypatch.setattr(recovery_admin, "status", lambda: fixture)
+    assert call("admin_recovery_status") == fixture
+    assert "Unexpected argument" in call("admin_recovery_status", {"railway": True}, ok=False)
+
+
 def test_operator_notification_uses_explicit_user_and_existing_preferences(client):
     register_user(client, "recipient@example.com")
     _, call = _admin_session(client, OPERATOR)

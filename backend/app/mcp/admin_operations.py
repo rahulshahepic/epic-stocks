@@ -1,5 +1,6 @@
 """Direct Site Admin and Content Admin operations for explicitly authorized operators."""
 import os
+from services.deployment_identity import deployed_build
 
 from fastapi import HTTPException
 from fastapi.encoders import jsonable_encoder
@@ -88,7 +89,7 @@ def _register(name, description, action, *, properties=None, required=(), body=N
         else:
             result = execute()
         return {"environment": os.getenv("APP_ENV", "production"),
-                "api_build": os.getenv("COMMIT_SHA") or None, "result": result}
+                "api_build": deployed_build(), "result": result}
 
     schema = object_schema(properties, list(required))
     if definitions:
@@ -470,7 +471,7 @@ def _check_invitation_reset(_ctx, args):
             db.commit()
             counts = admin.reset_invitations(1, admin=db.get(User, 1), db=db)
             remaining = db.query(Invitation).filter(Invitation.status != "revoked").count()
-            return {"environment": "staging", "api_build": os.getenv("COMMIT_SHA"),
+            return {"environment": "staging", "api_build": deployed_build(),
                     **counts, "remaining_requests": remaining}
     finally:
         engine.dispose()

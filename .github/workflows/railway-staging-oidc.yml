@@ -1,0 +1,76 @@
+name: Transfer staging Google sign-in configuration
+on:
+  push:
+    branches: [staging]
+    paths: [.github/workflows/railway-staging-oidc.yml]
+permissions: {}
+concurrency: railway-staging-oidc-transfer
+
+jobs:
+  transfer:
+    if: github.repository == 'rahulshahepic/epic-stocks' && github.ref == 'refs/heads/staging'
+    environment: staging
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Copy Google configuration to Railway staging
+        env:
+          RAILWAY_PROJECT_TOKEN: ${{ secrets.RAILWAY_STAGING_TRANSFER_TOKEN }}
+          OIDC_PROVIDERS: ${{ secrets.OIDC_PROVIDERS }}
+        run: |
+          node --input-type=module <<'JS'
+          const projectId = '75826cc1-c4ec-48d6-823a-328195cdd422';
+          const environmentId = '63ab966c-ebbd-4d19-b695-c76642c7059b';
+          const serviceId = '636871ae-f36d-48b4-8475-fcc1f498a227';
+          const { RAILWAY_PROJECT_TOKEN, OIDC_PROVIDERS } = process.env;
+
+          async function request(query, variables = {}) {
+            const response = await fetch('https://backboard.railway.com/graphql/v2', {
+              method: 'POST',
+              redirect: 'error',
+              headers: {
+                'Content-Type': 'application/json',
+                'Project-Access-Token': RAILWAY_PROJECT_TOKEN,
+              },
+              body: JSON.stringify({ query, variables }),
+              signal: AbortSignal.timeout(15000),
+            });
+            if (!response.ok) return null;
+            const result = await response.json();
+            return result.errors?.length ? null : result.data;
+          }
+
+          async function main() {
+            if (!RAILWAY_PROJECT_TOKEN || !OIDC_PROVIDERS) return false;
+            const providers = JSON.parse(OIDC_PROVIDERS);
+            if (!Array.isArray(providers) || !providers.some(provider =>
+              provider?.name === 'google' &&
+              provider.client_id === '113544699348-l61u50geehdg6ln85gd4cuja99qsn8gh.apps.googleusercontent.com' &&
+              typeof provider.client_secret === 'string' && provider.client_secret.trim()
+            )) return false;
+            const scope = await request('query { projectToken { projectId environmentId } }');
+            if (scope?.projectToken?.projectId !== projectId ||
+                scope.projectToken.environmentId !== environmentId) return false;
+
+            const result = await request(
+              'mutation ($input: VariableCollectionUpsertInput!) { variableCollectionUpsert(input: $input) }',
+              {
+                input: {
+                  projectId, environmentId, serviceId,
+                  variables: { OIDC_PROVIDERS },
+                  replace: false,
+                  skipDeploys: true,
+                },
+              },
+            );
+            return result?.variableCollectionUpsert === true;
+          }
+
+          const transferred = await main().catch(() => false);
+          if (!transferred) {
+            console.error('Staging OIDC transfer failed. Check the scope, inputs, and Railway variable-write permission.');
+            process.exitCode = 1;
+          } else {
+            console.log('Staging OIDC configuration transferred.');
+          }
+          JS

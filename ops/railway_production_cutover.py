@@ -7,7 +7,6 @@ import os
 import re
 import secrets
 import stat
-import subprocess
 import sys
 import tempfile
 import time
@@ -20,7 +19,7 @@ import recovery_cutover as source
 from railway_backup_handoff import assert_deletions_covered, new_transport_identity
 from railway_production_final_import import coordinates, FIELDS
 from railway_production_settings import (
-    PROJECT, ENVIRONMENT, WEB, JOBS, BACKUP, REPOSITORY, TOKEN_NAME, BACKUP_ENV_FILE,
+    PROJECT, ENVIRONMENT, WEB, JOBS, BACKUP, TOKEN_NAME, BACKUP_ENV_FILE,
     HOLD as WEB_HOLD, source_settings, service_check, transfer, upsert,
 )
 from railway_restore_mailbox import Mailbox

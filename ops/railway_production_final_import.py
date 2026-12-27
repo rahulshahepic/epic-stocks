@@ -14,7 +14,6 @@ from railway_restore_mailbox import Mailbox
 from railway_staging_rehearsal import FINGERPRINT_SQL, MAX_DUMP_BYTES
 from recovery_ledger import Ledger
 from services.backup_protocol import destination_id, run_timestamp
-from services.recovery_protocol import Refusal
 from services.tombstone_protocol import validate_document
 from scaffold.railway_production import PROJECT_ID, ENVIRONMENT_ID, RESTORE_SERVICE_ID
 

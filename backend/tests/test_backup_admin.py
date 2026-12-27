@@ -454,3 +454,36 @@ def test_recovery_card_requires_operator_scope(client, host_settings):
     assert call("admin_show_recovery")["environment"] == "staging"
     assert call("admin_submit_sealed_recovery_test", {"identity": "fictional"}, ok=False)
     assert not (host_settings[0] / "recovery-request.json").exists()
+
+
+def test_railway_worker_receipt_is_shared_with_admin_mcp_and_http(client, db_session, host_settings, monkeypatch):
+    from scaffold.models import SystemSettings
+    from services.backup_protocol import RAILWAY_STATUS_KEY
+    from tests.test_mcp_admin import _admin_session
+    from scaffold.oauth.scopes import ADMIN_READ, ADMIN_OPERATE
+
+    # Even an apparently healthy legacy snapshot cannot stand in for a Railway receipt.
+    value = observed(host_settings[1], last_success_ledger_anchored=True)
+    monkeypatch.setattr(backup_admin, "is_railway_web", lambda: True)
+    admin_login(client)
+    assert client.get("/api/admin/backups").json()["state"] == "unavailable"
+
+    now = datetime.now(timezone.utc).isoformat()
+    value.update(source="railway", collected_at_utc=now,
+                 inventory={"observed_at_utc": now, "destination_id": value["backup_destination_id"],
+                            "runs": [RUN], "truncated": False})
+    row = SystemSettings(key=RAILWAY_STATUS_KEY, value=json.dumps(value))
+    db_session.add(row)
+    db_session.commit()
+    _, call = _admin_session(client, [ADMIN_READ, ADMIN_OPERATE])
+    result = call("admin_get_backups")["result"]
+    assert result == client.get("/api/admin/backups").json()
+    assert result["state"] == "succeeded"
+    assert result["backup"]["last_success_ledger_anchored"] is True
+    assert result["restore_inventory"]["runs"] == [RUN]
+    assert result["controls_available"] is False
+
+    for changed in ({"environment": "production"}, {"source": "vps"}, {"backup_destination_id": "0" * 64}):
+        row.value = json.dumps({**value, **changed})
+        db_session.commit()
+        assert client.get("/api/admin/backups").json()["state"] == "unavailable"

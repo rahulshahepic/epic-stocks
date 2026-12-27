@@ -1,6 +1,5 @@
 """Protected production move: prepare, abort, activate and resume without stale writers."""
 import argparse
-import fcntl
 import hashlib
 import json
 import os
@@ -81,15 +80,6 @@ def instance(graphql, service, name):
     return result["serviceInstance"]
 
 
-def no_autodeploy(graphql, service):
-    data = graphql(
-        "query ($projectId: String!, $environmentId: String!, $serviceId: String!) { "
-        "serviceInstanceAutoDeployStatus(projectId: $projectId, environmentId: $environmentId, serviceId: $serviceId) { enabled } }",
-        {"projectId": PROJECT, "environmentId": ENVIRONMENT, "serviceId": service}, "production auto-deploy check")
-    require((data.get("serviceInstanceAutoDeployStatus") or {}).get("enabled") is False,
-            "Disable automatic deployment on the production candidate.")
-
-
 def variables(graphql, service):
     # The token is scoped to this project/environment; values never leave this process.
     result = graphql("query ($projectId: String!, $environmentId: String!, $serviceId: String!) { "
@@ -167,6 +157,14 @@ def health(sha, database, *phases):
                    for phase in phases)
     except Exception:
         return False
+
+
+def wait_for_live_route(sha, database):
+    for _ in range(5):
+        if health(sha, database, "live"):
+            return True
+        time.sleep(5)
+    return health(sha, database, "live")
 
 
 def preflight(graphql, sha, deploy_path, env):
@@ -380,13 +378,18 @@ def prepare(graphql, sha, deploy_path, env, journal, hold):
         # Neither DNS nor activation could have occurred yet. Resume source
         # first, even if cleanup needs a later retry.
         resume_source(hold)
-        atomic_json(journal, {"phase": "aborted", "commit": sha})
         try:
-            worker_cleanup(graphql, sha)
+            complete_abort(graphql, sha, journal)
         except Exception:
-            raise MoveError("Hetzner reopened; private transfer worker cleanup still required.") from None
-        journal.unlink()
+            raise MoveError("Hetzner reopened; Railway cleanup still required.") from None
         raise MoveError("Final copy failed; Hetzner reopened with the original database.") from None
+
+
+def complete_abort(graphql, sha, journal):
+    atomic_json(journal, {"phase": "aborted", "commit": sha})
+    upsert(graphql, BACKUP, {"RAILWAY_PRODUCTION_BACKUP_ENABLED": "0"})
+    worker_cleanup(graphql, sha)
+    journal.unlink()
 
 
 def abort(graphql, state, journal, hold):
@@ -395,8 +398,7 @@ def abort(graphql, state, journal, hold):
     require(source_route(held=True) or source_route(held=False),
             "Restore the original Hetzner DNS route before aborting.")
     resume_source(hold)
-    worker_cleanup(graphql, state["commit"])
-    journal.unlink()
+    complete_abort(graphql, state["commit"], journal)
 
 
 def activate(graphql, state, journal, hold):
@@ -410,7 +412,7 @@ def activate(graphql, state, journal, hold):
     atomic_json(journal, {**state, "phase": "activating"})
     upsert(graphql, WEB, {"RAILWAY_PRODUCTION_CANDIDATE_PAUSED": "0", "RAILWAY_PRODUCTION_WRITES_ENABLED": "1"})
     deploy(graphql, WEB, "web", sha)
-    require(health(sha, database, "live"), "The activated Railway build is not healthy; source remains held.")
+    require(wait_for_live_route(sha, database), "The activated Railway build is not healthy; source remains held.")
     # Leave both schedules off until the operator verifies Google/MCP access.
     atomic_json(journal, {**state, "phase": "verifying"})
 
@@ -448,7 +450,7 @@ def main():
     # The checked-in Workflow holds the deploy lock. Recovery holds its own lock;
     # both are necessary to prevent another operation from changing the source.
     with (STATE_DIR / "worker.lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        source.acquire_lock(lock, timeout=60)
         require(not (STATE_DIR / "cutover").exists(), "Resolve the active recovery first.")
         journal, hold = STATE_DIR / JOURNAL, STATE_DIR / SOURCE_HOLD
         scope(graphql)

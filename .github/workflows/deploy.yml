@@ -106,16 +106,14 @@ jobs:
            (needs.test-deploy-commit.result == 'skipped' &&
             needs.staging-evidence.result == 'success' &&
             needs.staging-evidence.outputs.reuse == 'true')) }}
-    # Distinct production commits must be able to await approval independently.
-    # The checkout lock serializes them after approval.
+    # Serialize normal production releases with the protected cutover operations.
     concurrency:
-      group: epic-deploy-${{ github.ref_name == 'main' && github.sha || 'staging' }}
+      group: ${{ github.ref_name == 'main' && 'epic-production-railway-cutover' || 'epic-deploy-staging' }}
       queue: max
     runs-on: ubuntu-latest
     environment: ${{ github.ref_name == 'main' && 'production' || 'staging' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
-        if: github.ref == 'refs/heads/staging'
         with:
           persist-credentials: false
       - name: Select staging target
@@ -127,7 +125,7 @@ jobs:
           REMOVE_STAGING_REDIS_LEGACY: ${{ inputs.remove_staging_redis_legacy }}
         run: node scripts/deploy_railway_staging.mjs target
       - name: Deploy to VPS
-        if: github.ref != 'refs/heads/staging' || steps.staging-route.outputs.target == 'hetzner' || steps.staging-route.outputs.target == 'both'
+        if: github.ref == 'refs/heads/staging' && (steps.staging-route.outputs.target == 'hetzner' || steps.staging-route.outputs.target == 'both')
         uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2  # v1.2.5
         env:
           APPROVED_LEGACY_COUNT: ${{ inputs.production_legacy_count }}
@@ -508,6 +506,14 @@ jobs:
           RAILWAY_STAGING_DEPLOY_TOKEN: ${{ secrets.RAILWAY_STAGING_DEPLOY_TOKEN || secrets.RAILWAY_STAGING_TRANSFER_TOKEN }}
           GH_TOKEN: ${{ github.token }}
         run: node scripts/deploy_railway_staging.mjs deploy
+
+      - name: Deploy the approved production commit to Railway
+        if: github.ref == 'refs/heads/main'
+        env:
+          RAILWAY_PRODUCTION_DEPLOY_TOKEN: ${{ secrets.RAILWAY_PRODUCTION_DEPLOY_TOKEN || secrets.RAILWAY_PRODUCTION_TRANSFER_TOKEN }}
+          REMOVE_PRODUCTION_REDIS_LEGACY: ${{ inputs.remove_production_redis_legacy }}
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/deploy_railway_production.mjs
 
   railway-staging-cutover:
     if: >-

@@ -13,7 +13,7 @@ from scaffold.railway_production import ENVIRONMENT_ID, PROJECT_ID, WEB_SERVICE_
 from scaffold.railway_readiness import pause_production_http
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ops"))
-import railway_production_cutover as cutover  # noqa: E402
+import railway_production_cutover as cutover
 
 
 SHA = "a" * 40

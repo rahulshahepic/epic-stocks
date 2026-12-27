@@ -22,8 +22,9 @@
     @nocache path / /index.html /sw.js /manifest.json /favicon.svg /favicon.ico /favicon-16x16.png /favicon-32x32.png /apple-touch-icon.png
     header @nocache Cache-Control "no-cache"
 
-    @production_route_probe path /api/health
-    header @production_route_probe X-Epic-Cutover-Origin hetzner
+    @health path /api/health
+    header @health Cache-Control "no-store"
+    header @health X-Epic-Cutover-Origin hetzner
 
     # Per-app maintenance sentinel — path uses app name to avoid collisions
     # when multiple apps share the same appdata volume.

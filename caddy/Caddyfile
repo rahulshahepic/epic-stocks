@@ -21,6 +21,9 @@
     @nocache path / /index.html /sw.js /manifest.json /favicon.svg /favicon.ico /favicon-16x16.png /favicon-32x32.png /apple-touch-icon.png
     header @nocache Cache-Control "no-cache"
 
+    @health path /api/health
+    header @health Cache-Control "no-store"
+
     # Deploy-time full downtime: Caddy serves a static page when the app
     # container is stopped.  Rotation and admin-toggled maintenance are handled
     # by the app itself (MaintenanceMiddleware) — no Caddy involvement needed.

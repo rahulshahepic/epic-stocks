@@ -2,6 +2,7 @@
 Description=Run due Epic Stocks daily jobs
 Requires=docker.service
 After=docker.service
+ConditionPathExists=!/var/lib/epic-stocks-recovery/railway-production-source-hold
 
 [Service]
 Type=oneshot

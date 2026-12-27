@@ -43,14 +43,17 @@ class DeployWorkflowTests(unittest.TestCase):
         self.assertEqual(tests["needs"], "staging-evidence")
         self.assertEqual(tests["if"], "${{ !cancelled() && needs.staging-evidence.outputs.reuse != 'true' "
                          "&& !inputs.prepare_production_railway "
-                         "&& (!inputs.railway_cutover_phase || inputs.railway_cutover_phase == 'none') }}")
+                         "&& (!inputs.railway_cutover_phase || inputs.railway_cutover_phase == 'none') "
+                         "&& (!inputs.production_railway_cutover_phase || inputs.production_railway_cutover_phase == 'none') }}")
         self.assertEqual(jobs["caddy-validate"]["if"],
                          "${{ !inputs.prepare_production_railway && "
-                         "(!inputs.railway_cutover_phase || inputs.railway_cutover_phase == 'none') }}")
+                         "(!inputs.railway_cutover_phase || inputs.railway_cutover_phase == 'none') "
+                         "&& (!inputs.production_railway_cutover_phase || inputs.production_railway_cutover_phase == 'none') }}")
         self.assertEqual(set(jobs["deploy"]["needs"]), {"caddy-validate", "staging-evidence", "test-deploy-commit"})
         self.assertEqual(
             " ".join(jobs["deploy"]["if"].split()),
             "${{ !cancelled() && !inputs.prepare_production_railway && needs.caddy-validate.result == 'success' && "
+            "(!inputs.production_railway_cutover_phase || inputs.production_railway_cutover_phase == 'none') && "
             "(github.event_name != 'workflow_dispatch' || !inputs.railway_candidate || "
             "(github.ref == 'refs/heads/staging' && github.actor == 'rahulshahepic' && "
             "github.triggering_actor == 'rahulshahepic' && !inputs.remove_staging_redis_legacy && "
@@ -187,6 +190,21 @@ class DeployWorkflowTests(unittest.TestCase):
         self.assertIn('"$cutover_code/ops/railway_staging_cutover.py" "$CUTOVER_PHASE" "$CUTOVER_COMMIT"', script)
         self.assertNotIn("/usr/local/lib/epic-stocks/railway_staging_cutover.py", script)
 
+    def test_production_move_uses_owner_gate_and_the_running_host_commit_to_resume(self):
+        workflow = read_workflow("deploy.yml")
+        job = workflow["jobs"]["railway-production-cutover"]
+        self.assertEqual(job["environment"], "production")
+        for clause in ("github.repository == 'rahulshahepic/epic-stocks'", "github.ref == 'refs/heads/main'",
+                       "github.event_name == 'workflow_dispatch'", "github.actor == 'rahulshahepic'",
+                       "github.triggering_actor == 'rahulshahepic'", "inputs.railway_cutover_phase == 'none'",
+                       "!inputs.prepare_production_railway", "!inputs.remove_production_redis_legacy"):
+            self.assertIn(clause, job["if"])
+        script = job["steps"][0]["with"]["script"]
+        self.assertLess(script.index("flock -w 60 9"), script.index("case"))
+        self.assertIn('test "$(git rev-parse FETCH_HEAD)" = "$CUTOVER_COMMIT"', script)
+        self.assertIn("CUTOVER_COMMIT=$(git rev-parse HEAD)", script)
+        self.assertIn('git archive "$CUTOVER_COMMIT" ops backend/services backend/scaffold', script)
+
     def test_hold_blocks_staging_deploy_and_live_vps_standby_retains_barriers(self):
         import json
         import subprocess
@@ -299,6 +317,43 @@ class DeploymentRecordTests(unittest.TestCase):
         script = next(step for step in deploy["steps"] if step.get("name") == "Deploy to VPS")["with"]["script"]
         self.assertLess(script.index("flock -w"), script.index("git fetch origin"))
         self.assertLess(script.index("git rev-parse FETCH_HEAD"), script.index("docker network create"))
+
+    def test_production_cutover_blocks_ordinary_vps_deploy_inside_lock(self):
+        import subprocess
+        from tempfile import TemporaryDirectory
+
+        deploy = read_workflow("deploy.yml")["jobs"]["deploy"]
+        script = next(step for step in deploy["steps"] if step.get("name") == "Deploy to VPS")["with"]["script"]
+        start = script.index("if [ '${{ github.ref }}' = refs/heads/main ] && {")
+        end = script.index("railway_standby=false")
+        self.assertLess(script.index("flock -w"), start)
+        self.assertLess(end, script.index("git fetch origin"))
+        guard = script[start:end]
+        with TemporaryDirectory() as state_dir:
+            guard = guard.replace("/var/lib/epic-stocks-recovery", state_dir)
+            invocation = guard.replace("${{ github.ref }}", "refs/heads/main")
+            self.assertEqual(subprocess.run(["bash", "-c", invocation], capture_output=True).returncode, 0)
+            for marker in ("railway-production-source-hold", "railway-production-cutover.json"):
+                with self.subTest(marker=marker):
+                    path = Path(state_dir) / marker
+                    path.touch()
+                    result = subprocess.run(["bash", "-c", invocation], capture_output=True)
+                    self.assertEqual(result.returncode, 1)
+                    self.assertIn(b"cannot restart", result.stdout)
+                    staging = guard.replace("${{ github.ref }}", "refs/heads/staging")
+                    self.assertEqual(subprocess.run(["bash", "-c", staging], capture_output=True).returncode, 0)
+                    path.unlink()
+
+    def test_source_writer_units_honor_production_hold(self):
+        units = WORKFLOWS.parents[1] / "ops" / "systemd"
+        for name in ("jobs", "backup", "recovery"):
+            with self.subTest(name=name):
+                unit = (units / f"epic-stocks-{name}.service").read_text()
+                unit_settings = unit.split("[Service]", 1)[0]
+                self.assertIn(
+                    "\nConditionPathExists=!/var/lib/epic-stocks-recovery/railway-production-source-hold\n",
+                    unit_settings,
+                )
 
     def test_only_successful_branch_deployments_can_tag(self):
         jobs = read_workflow("deploy.yml")["jobs"]

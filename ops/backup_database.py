@@ -15,6 +15,7 @@ import io
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 import tarfile
@@ -32,6 +33,7 @@ from services.backup_protocol import (CONFIG_DIR, EMPTY_SETTINGS, INVENTORY_LIMI
 from staging_backup_migration import EXCLUDED_TABLES, assess, source_snapshot
 
 STATUS_FILE = Path("/var/lib/epic-stocks-backup/status.json")
+PRODUCTION_SOURCE_HOLD = Path("/var/lib/epic-stocks-recovery/railway-production-source-hold")
 STAMP_FORMAT = "%Y%m%dT%H%M%SZ"
 STAMP_RE = re.compile(r"^\d{8}T\d{6}Z$")
 MIN_KEEP = 7
@@ -362,7 +364,7 @@ def write_status(path, **fields):
 
 
 def run(environment, deploy_path, status_path=STATUS_FILE, env=os.environ, now=None, cmd=None, settings_path=None,
-        *, frozen_staging_epoch=None):
+        *, frozen_staging_epoch=None, frozen_production_epoch=None):
     started = time.monotonic()
     now = now or datetime.now(timezone.utc)
     attempt = now.isoformat()
@@ -376,6 +378,17 @@ def run(environment, deploy_path, status_path=STATUS_FILE, env=os.environ, now=N
             except FileNotFoundError:
                 pass
         cfg = config(env, settings)
+        if frozen_production_epoch is not None:
+            if (environment != "production" or frozen_staging_epoch is not None or cfg is None
+                    or not re.fullmatch(r"[0-9a-f]{32}", frozen_production_epoch)
+                    or env.get("RECOVERY_LEDGER_EPOCH") != frozen_production_epoch):
+                raise BackupError("Frozen production backup requires an exact ledger epoch and configured storage.")
+            try:
+                mode = PRODUCTION_SOURCE_HOLD.lstat().st_mode
+            except FileNotFoundError:
+                raise BackupError("Frozen production backup requires the source hold.") from None
+            if not stat.S_ISREG(mode) or mode & 0o077:
+                raise BackupError("Frozen production backup requires a private source hold file.")
     except (BackupError, ValueError, OSError) as exc:
         write_status(status_path, environment=environment, configured=True, last_attempt_utc=attempt,
                      credentials_configured=credentials_configured,
@@ -410,7 +423,11 @@ def run(environment, deploy_path, status_path=STATUS_FILE, env=os.environ, now=N
             if env.get("RECOVERY_LEDGER_EPOCH") and settings is not None:
                 from recovery_ledger import Ledger
                 epoch = env["RECOVERY_LEDGER_EPOCH"]
-                if environment == "staging" and frozen_staging_epoch is not None:
+                if frozen_production_epoch is not None:
+                    # The protected coordinator checked the running app's epoch
+                    # before draining its writers under the deploy and recovery locks.
+                    covered = True
+                elif environment == "staging" and frozen_staging_epoch is not None:
                     # The migration has verified the running app's ledger
                     # epoch before stopping it under the staging deploy lock.
                     covered = frozen_staging_epoch == epoch
@@ -424,6 +441,8 @@ def run(environment, deploy_path, status_path=STATUS_FILE, env=os.environ, now=N
                 if covered:
                     ledger = Ledger.configured(environment, {**env,
                         "BACKUP_R2_ACCOUNT_ID": settings["account_id"], "BACKUP_BUCKET": settings["bucket"]})
+            if frozen_production_epoch is not None and ledger is None:
+                raise BackupError("Frozen production backup requires the deletion ledger.")
             before = source_snapshot(deploy_path) if environment == "staging" and cmd is None else None
             plain_size = encrypted_dump(cmd or dump_command(deploy_path), cfg["recipient"], dump_path)
             dump_hash = sha256_file(dump_path)

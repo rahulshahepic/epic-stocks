@@ -15,17 +15,28 @@ are authorized by this draft. The live Hetzner source remains authoritative.
    encrypted transfer; restore only into a new private candidate database.
    Verify all-table fingerprint, schema, keys, deletion coverage and exact SHA.
 4. Deploy held web against the verified candidate and verify a Railway backup.
-5. Verify the canonical route has changed to the Railway tunnel while both
-   web services are still held. Before enabling writes, durably mark authority
-   as moved. After that point never reopen the old database automatically.
+5. Switch the canonical DNS route once, while both web services are held. Check
+   that requests reach the intended held Railway instance before allowing writes.
+   If that check fails, restore the recorded Hetzner DNS record, verify the old
+   route, and lift the source hold. Railway has accepted no writes at this point.
+   Record the point at which Railway becomes the writer before enabling writes.
 6. Test canonical Google sign-in and existing MCP sessions, enable Railway
    schedules and keep the original source frozen for later retirement.
 
+If the app has already accepted writes on Railway, put it in maintenance again,
+drain writes, and restore a fresh Railway backup into a compatible private
+PostgreSQL instance on Hetzner. Verify the database and sign-in before moving DNS.
+Keep the original Hetzner database available separately until the move settles.
+This fallback uses the existing backup and restore process; there is no automatic
+reverse migration. Confirm PostgreSQL compatibility before using that fallback.
+
 ## Before ready for review
 
-- Wire the role and dependencies into the restore image and the protected
-  workflow; verify actual Railway GraphQL shapes, service contracts and secrets.
-- Implement and test the frozen production backup epoch guard.
+- Use the existing private restore image for the final copy. Its draft commands
+  are packaged but remain disabled. Wire the protected workflow and verify the
+  Railway service contracts before enabling the commands.
+- The frozen production backup guard and the ordinary VPS deployment and
+  systemd holds have focused tests. Verify them together in the isolated drill.
 - Require exact Cloudflare route/held candidate identification (same SHA alone
   is insufficient); capture source route and verify rollback before reopening.
 - Persist source writer guards across reboot and normal deploy; stop candidate

@@ -12,6 +12,7 @@ from alembic.migration import MigrationContext
 from alembic.script import ScriptDirectory
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
+from sqlalchemy.exc import SQLAlchemyError
 
 import main
 from railway_production_migrate import migrate
@@ -60,6 +61,7 @@ def postgres_ready(monkeypatch):
     monkeypatch.setattr(main.database, "engine", SimpleNamespace(
         dialect=SimpleNamespace(name="postgresql"), connect=lambda: nullcontext(postgres),
     ))
+    return postgres
 
 
 @pytest.fixture
@@ -264,6 +266,43 @@ def test_real_app_active_production_requires_ledger_at_startup_and_for_exact_bui
         assert ledger.request.call_args.args == ("GET", "/health")
     else:
         connect.assert_not_called()
+
+
+@pytest.mark.parametrize("active,database,result", [
+    (False, "expected", "held"),
+    (True, "expected", "live"),
+    (False, "another_database", None),
+    (False, None, None),
+])
+def test_real_cutover_health_checks_the_imported_database(
+    production_env, postgres_ready, monkeypatch, active, database, result,
+):
+    move = "b" * 32
+    monkeypatch.setenv("RAILWAY_PRODUCTION_MOVE", move)
+    if active:
+        for key, value in ACTIVE.items():
+            monkeypatch.setenv(key, value)
+        monkeypatch.setattr(railway_ledger, "ready_for_epoch", lambda _: True)
+
+    def query(statement):
+        if str(statement) == "SELECT current_database()":
+            if database is None:
+                raise SQLAlchemyError("Fictional database connection lost")
+            return Mock(**{"scalar_one.return_value": f"epic_move_{move}" if database == "expected" else database})
+        assert str(statement) == "SELECT 1"
+        return Mock(**{"scalar_one.return_value": 1})
+
+    postgres_ready.execute.side_effect = query
+    response = TestClient(main.app).get(
+        READINESS_PATH, headers=VALID, params={"railway_commit": COMMIT, "production_move": move},
+    )
+    if result is None:
+        assert response.status_code == 503
+        assert response.json() == {"status": "unready"}
+    else:
+        assert response.status_code == 200
+        assert response.json() == {"status": "ok", "commit": COMMIT, "production_move": move, "phase": result}
+    assert "no-store" in response.headers["Cache-Control"]
 
 
 def test_real_app_account_deletion_waits_for_production_ledger_acknowledgement(client, db_session, monkeypatch):

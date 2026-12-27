@@ -54,6 +54,16 @@ def test_both_configs_route_the_same_paths():
     )
 
 
+def test_only_the_deployed_health_route_marks_hetzner_origin():
+    app, single = _read("app.caddy"), _read("Caddyfile")
+    assert ("@health", "/api/health") in _matchers(app)
+    origin_headers = [line.strip() for line in app.splitlines() if "X-Epic-Cutover-Origin" in line]
+    assert origin_headers == ["header @health X-Epic-Cutover-Origin hetzner"]
+    assert "X-Epic-Cutover-Origin" not in single
+    for config in (app, single):
+        assert 'header @health Cache-Control "no-store"' in config
+
+
 def _policy_in_handle(config: str, matcher: str) -> str | None:
     """The Content-Security-Policy inside `handle <matcher> { ... }`.
 

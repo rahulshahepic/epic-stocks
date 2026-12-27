@@ -305,6 +305,8 @@ The owner can dispatch Deploy on the current `staging` commit with `railway_cand
 
 ### Railway production candidate (pre-cutover, #1136)
 
+For the one-time production move, follow the [Railway production cutover runbook](ops/railway-production-cutover.md).
+
 Production remains served by Hetzner until Rahul approves the final migration. The separate private
 Railway project `Epic Stocks Production` (`073aed40-7c2d-4dd8-808e-54735da1ac26`), environment
 `3598448d-b8a5-4644-b7c5-7678393cc6c9`, has an isolated Postgres 18 database and Redis in US East.

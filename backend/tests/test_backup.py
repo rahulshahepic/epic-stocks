@@ -266,6 +266,59 @@ def test_frozen_epoch_only_anchors_exact_staging_source(host, monkeypatch, envir
     assert json.loads(status_path.read_text())["last_success_ledger_anchored"] is anchored
 
 
+@pytest.mark.parametrize(("environment", "frozen_epoch", "hold_kind", "error"), [
+    ("production", "b" * 32, "private", None),
+    ("production", "c" * 32, "private", "exact ledger epoch"),
+    ("staging", "b" * 32, "private", "exact ledger epoch"),
+    ("production", "b" * 32, "missing", "requires the source hold"),
+    ("production", "b" * 32, "symlink", "private source hold file"),
+    ("production", "b" * 32, "public", "private source hold file"),
+])
+def test_frozen_production_backup_requires_hold_and_anchoring(
+    host, monkeypatch, environment, frozen_epoch, hold_kind, error,
+):
+    from types import SimpleNamespace
+
+    deploy, env, status_path = host
+    env.update(BACKUP_R2_ACCOUNT_ID="a" * 32, RECOVERY_LEDGER_EPOCH="b" * 32)
+    hold = deploy / "source-hold"
+    monkeypatch.setattr(backup, "PRODUCTION_SOURCE_HOLD", hold)
+    if hold_kind == "symlink":
+        target = deploy / "other"
+        target.touch(mode=0o600)
+        hold.symlink_to(target)
+    elif hold_kind != "missing":
+        hold.touch(mode=0o600)
+        if hold_kind == "public":
+            hold.chmod(0o644)
+
+    anchors = []
+    ledger = SimpleNamespace(anchor=lambda *values: anchors.append(values))
+    monkeypatch.setitem(sys.modules, "recovery_ledger", SimpleNamespace(
+        Ledger=SimpleNamespace(configured=lambda kind, config: ledger)))
+    actual_run = backup.subprocess.run
+
+    def command(args, *pos, **kwargs):
+        assert args[0] != "docker", "The source app is stopped."
+        return actual_run(args, *pos, **kwargs)
+
+    monkeypatch.setattr(backup.subprocess, "run", command)
+    args = dict(env=env, now=NOW, cmd=dump_cmd(), frozen_production_epoch=frozen_epoch)
+    if error:
+        with pytest.raises(backup.BackupError, match=error):
+            backup.run(environment, deploy, status_path, **args)
+        assert json.loads(status_path.read_text())["last_result"] == "failed"
+        assert not anchors and not FakeS3.objects
+        return
+
+    assert backup.run(environment, deploy, status_path, **args) == 0
+    status = json.loads(status_path.read_text())
+    stamp = NOW.strftime(backup.STAMP_FORMAT)
+    assert status["last_success_ledger_anchored"] is True
+    assert anchors == [(stamp, status["backup_destination_id"],
+                        FakeS3.objects[f"production/{stamp}/manifest.json"])]
+
+
 @pytest.mark.parametrize("kind", ["missing", "blank", "symlink"])
 def test_incomplete_kek_never_publishes_manifest(host, kind, tmp_path):
     deploy, env, status_path = host

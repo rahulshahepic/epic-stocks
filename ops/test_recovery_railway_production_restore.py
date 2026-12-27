@@ -15,6 +15,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 from xml.etree.ElementTree import ParseError
 
+import railway_production_final_import as final_copy
 import railway_production_restore as worker
 import recovery_worker as host_worker
 from backup_database import BackupError, encrypted_dump
@@ -79,6 +80,12 @@ class MemoryMailboxStore:
 
     def delete(self, key):
         self.objects.pop(key, None)
+
+    def download(self, key, path, *, max_bytes):
+        payload = self.objects[key]
+        if len(payload) > max_bytes:
+            raise BackupError("Fixture object exceeds download bound")
+        path.write_bytes(payload)
 
 
 class WorkerTests(unittest.TestCase):
@@ -371,7 +378,10 @@ class WorkerIntegrationTest(unittest.TestCase):
     def test_site_admin_relay_delivers_sealed_identity_to_private_worker_and_returns_result(self):
         self.run_fictional_restore(use_mailbox=True)
 
-    def run_fictional_restore(self, use_mailbox):
+    def test_final_copy_keeps_fictional_accounts_and_mcp_connections(self):
+        self.run_fictional_restore(use_mailbox=True, one_time_copy=True)
+
+    def run_fictional_restore(self, use_mailbox, *, one_time_copy=False):
         with tempfile.TemporaryDirectory() as t:
             directory = Path(t)
             data = directory / "pg"
@@ -380,12 +390,12 @@ class WorkerIntegrationTest(unittest.TestCase):
             subprocess.run(["pg_ctl", "-D", data, "-l", directory / "postgres.log",
                             "-o", "-h 127.0.0.1 -p 5432", "-w", "start"], check=True, capture_output=True)
             try:
-                self.exercise_worker(directory, use_mailbox)
+                self.exercise_worker(directory, use_mailbox, one_time_copy=one_time_copy)
             finally:
                 subprocess.run(["pg_ctl", "-D", data, "-m", "immediate", "-w", "stop"],
                                check=True, capture_output=True)
 
-    def exercise_worker(self, directory, use_mailbox):
+    def exercise_worker(self, directory, use_mailbox, *, one_time_copy):
         pg = {"PGHOST": "127.0.0.1", "PGPORT": "5432", "PGUSER": "postgres", "PATH": os.environ["PATH"]}
         subprocess.run(["createdb", "fictional_source"], env=pg, check=True, capture_output=True)
         source_url = "postgresql://postgres@127.0.0.1:5432/fictional_source"
@@ -398,6 +408,9 @@ class WorkerIntegrationTest(unittest.TestCase):
         env = {**ENV, "PATH": os.environ["PATH"], "BACKUP_AGE_RECIPIENT": recipient}
         dump = directory / "dump.age"
         encrypted_dump(["pg_dump", "-Fc", "fictional_source"], recipient, dump, dump_env=pg)
+        if one_time_copy:
+            self.exercise_final_copy(pg, env, identity, dump)
+            return
         secrets, _ = secret_archive(recipient, {"JWT_SECRET": "j" * 32, "KEY_ENCRYPTION_KEY": KEY})
         ciphertext = dump.read_bytes()
         manifest = encode({
@@ -504,6 +517,47 @@ class WorkerIntegrationTest(unittest.TestCase):
             actual = subprocess.run(["psql", "-At", "-v", "ON_ERROR_STOP=1", "-d", database, "-c", query],
                                     env=pg, check=True, capture_output=True)
             self.assertEqual(actual.stdout, expected)
+
+    def exercise_final_copy(self, pg, env, identity, dump):
+        sha = "c" * 40
+        env = {**env, "RAILWAY_PRODUCTION_RESTORE_ENABLED": "0",
+               "RAILWAY_GIT_COMMIT_SHA": sha, "FINAL_MOVE_ID": JOB,
+               "FINAL_MOVE_DB_USER": "postgres", "FINAL_MOVE_DB_PASSWORD": "fictional",
+               "FINAL_MOVE_AGE_IDENTITY": identity.decode(), "FINAL_MOVE_KEK": KEY}
+        database, snapshot_key, request_key, receipt_key = final_copy.coordinates(JOB)
+        dump_bytes = dump.read_bytes()
+        settings, _ = worker.storage(env, "production")
+        frozen_digest = final_copy.fingerprint("fictional_source", pg)
+        now = datetime(2026, 12, 26, 1, 45, tzinfo=timezone.utc)
+        manifest = b'{"environment":"production","format":1}'
+        source = MemoryMailboxStore()
+        source.objects[f"production/{RUN}/manifest.json"] = manifest
+        transfer = MemoryMailboxStore()
+        transfer.objects[snapshot_key] = dump_bytes
+        mailbox = Mailbox(transfer, MAILBOX_SECRET)
+        mailbox.write(request_key, {
+            "version": 1, "environment": "production", "move": JOB, "commit": sha,
+            "source_run": RUN, "destination": destination_id(settings),
+            "manifest_sha256": hashlib.sha256(manifest).hexdigest(),
+            "database_sha256": frozen_digest, "object_sha256": hashlib.sha256(dump_bytes).hexdigest(),
+            "bytes": len(dump_bytes), "expires": (now + timedelta(minutes=10)).isoformat(),
+        }, once=True)
+        ledger = Mock()
+        ledger.verified_entries.return_value = b'{"version":1,"entries":[]}'
+        with (patch.object(final_copy.Mailbox, "configured", return_value=mailbox),
+              patch.object(final_copy.backup, "Store", return_value=source),
+              patch.object(final_copy.Ledger, "configured", return_value=ledger)):
+            self.assertEqual(final_copy.import_final(env, clock=lambda: now), database)
+
+        receipt = mailbox.read(receipt_key)
+        self.assertEqual(receipt["database"], database)
+        self.assertEqual(receipt["database_sha256"], frozen_digest)
+        self.assertEqual(final_copy.fingerprint("fictional_source", pg), frozen_digest)
+        self.assertEqual(final_copy.fingerprint(database, pg), frozen_digest)
+        query = "SELECT count(*) FROM oauth_grants; SELECT count(*) FROM oauth_auth_codes;"
+        readback = subprocess.run(["psql", "-XAt", "-d", database, "-c", query],
+                                  env=pg, check=True, capture_output=True)
+        self.assertEqual(readback.stdout, b"3\n1\n")
 
 
 SEED = """

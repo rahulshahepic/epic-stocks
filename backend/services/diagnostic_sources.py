@@ -66,7 +66,9 @@ def _cached(key, source, action):
 def deployments():
     environment = identity()["environment"]
     branch = {"staging": "staging", "production": "main"}.get(environment)
-    repo = os.getenv("DIAGNOSTICS_GITHUB_REPOSITORY", "")
+    # Railway sets no DIAGNOSTICS_GITHUB_REPOSITORY but names its connected repository.
+    repo = os.getenv("DIAGNOSTICS_GITHUB_REPOSITORY") or "/".join(
+        os.getenv(key, "") for key in ("RAILWAY_GIT_REPO_OWNER", "RAILWAY_GIT_REPO_NAME"))
     if branch is None or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo):
         return {**identity(), "source": "github_actions", "state": "unavailable", "collected_at_utc": None}
 

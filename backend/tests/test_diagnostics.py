@@ -357,7 +357,10 @@ def test_deploy_runs_accept_a_full_github_page_and_stay_bounded(monkeypatch):
              'repository': {'padding': 'x' * 15_400}} for n in range(20)]
     body = json.dumps({'total_count': 20, 'workflow_runs': rows}).encode()
     assert len(body) > diag.MAX_BYTES
-    responses = [body, b' ' * (sources.GITHUB_RUNS_MAX_BYTES + 1)]
+    # Valid apart from its size, so only the cap can refuse it.
+    oversized = json.dumps({'total_count': 20, 'workflow_runs': rows, 'padding': 'x' * (1_048_577 - len(body))}).encode()
+    assert 1_048_576 < len(oversized) < 1_049_000
+    responses = [body, oversized]
     with httpx.Client(transport=httpx.MockTransport(
             lambda request: httpx.Response(200, content=responses.pop(0)))) as provider:
         monkeypatch.setattr(sources.httpx, 'stream', provider.stream)
@@ -370,6 +373,33 @@ def test_deploy_runs_accept_a_full_github_page_and_stay_bounded(monkeypatch):
         result = sources.deployments()
         assert result['state'] == 'unavailable' and result['reason'] == 'provider_error'
     sources._cache.clear()
+
+
+@pytest.mark.parametrize('explicit, owner, name, expected', [
+    (None, 'railway', 'project', 'railway/project'),
+    ('', 'railway', 'project', 'railway/project'),
+    ('owner/explicit', 'railway', 'project', 'owner/explicit'),
+    (None, 'railway', None, None),
+    (None, None, None, None),
+    (None, '../evil', 'project', None),
+])
+def test_deploy_runs_repository_falls_back_to_railway(monkeypatch, explicit, owner, name, expected):
+    for key, value in (('DIAGNOSTICS_GITHUB_REPOSITORY', explicit),
+                       ('RAILWAY_GIT_REPO_OWNER', owner), ('RAILWAY_GIT_REPO_NAME', name)):
+        monkeypatch.delenv(key, raising=False)
+        if value is not None:
+            monkeypatch.setenv(key, value)
+    urls = []
+
+    def response(method, url, **kwargs):
+        urls.append(url)
+        return {'total_count': 0, 'workflow_runs': []}
+    monkeypatch.setattr(sources, '_json', response)
+    sources._cache.clear()
+    result = sources.deployments()
+    sources._cache.clear()
+    assert result['state'] == ('available' if expected else 'unavailable')
+    assert urls == ([f'https://api.github.com/repos/{expected}/actions/workflows/deploy.yml/runs'] if expected else [])
 
 
 def test_collector_has_no_scheduler_success_before_first_run(tmp_path, monkeypatch):

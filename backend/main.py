@@ -910,6 +910,27 @@ def railway_provider_readiness(request: Request):
 def health_endpoint(request: Request, railway_commit: str | None = None):
     if is_railway_web() and provider_probe(request.scope):
         return railway_provider_readiness(request)
+    from scaffold.railway_readiness import production_cutover_probe
+
+    move = production_cutover_probe(request.scope)
+    if move:
+        from sqlalchemy import text
+        from sqlalchemy.exc import SQLAlchemyError
+
+        response = health(railway_commit or "")
+        if response.status_code != 200:
+            return response
+        try:
+            with database.engine.connect() as connection:
+                name = connection.execute(text("SELECT current_database()")).scalar_one()
+        except SQLAlchemyError:
+            name = None
+        headers = {"Cache-Control": "no-store"}
+        if name != f"epic_move_{move}":
+            return JSONResponse({"status": "unready"}, status_code=503, headers=headers)
+        phase = "held" if railway_production.candidate_paused() else "live"
+        return JSONResponse({"status": "ok", "commit": railway_commit, "production_move": move,
+                             "phase": phase}, headers=headers)
     return health(railway_commit)
 
 

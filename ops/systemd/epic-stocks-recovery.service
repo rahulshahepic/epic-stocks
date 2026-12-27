@@ -2,6 +2,7 @@
 Description=Isolated Epic Stocks backup test restore
 After=docker.service
 Requires=docker.service
+ConditionPathExists=!/var/lib/epic-stocks-recovery/railway-production-source-hold
 
 [Service]
 Type=oneshot

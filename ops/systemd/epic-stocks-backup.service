@@ -2,6 +2,7 @@
 Description=Encrypted off-site Epic Stocks database backup
 After=docker.service
 Requires=docker.service
+ConditionPathExists=!/var/lib/epic-stocks-recovery/railway-production-source-hold
 
 [Service]
 Type=oneshot

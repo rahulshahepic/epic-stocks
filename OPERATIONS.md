@@ -372,6 +372,16 @@ the authoritative source keys by a sealed, reviewed handoff before opening the r
   Scope the mailbox credentials to its own bucket and configure a short object lifetime there.
   The restore worker can use read-only credentials for the backup bucket. Keep the mailbox
   signing key distinct from all storage credentials and away from the web application.
+  The owner-only Deploy workflow's `prepare_production_railway` option transfers existing
+  runtime settings from the still-running Hetzner app and root-only backup configuration to
+  the three fixed Railway production services. It checks their exact project and service
+  identities, disabled automatic deployments and absent schedules before any update. It uses
+  the temporary GitHub production environment secret `RAILWAY_PRODUCTION_TRANSFER_TOKEN`,
+  scoped only to that Railway environment; it never prints settings or transfers database
+  connection variables. It leaves the web hold and both job switches closed, does not deploy
+  a service, and does not restart Hetzner or modify DNS. Verify the held web's exact reviewed
+  deployment after the transfer; revoke the temporary token and delete the GitHub secret
+  when no longer needed. This is independent of the final fenced backup and restore.
   The normal Hetzner production deploy reads the signed mailbox status using the installed
   host settings and reports one result in its log. This check leaves restore requests and live
   data alone. A ready challenge verifies the mailbox read. The production recovery card confirms

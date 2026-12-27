@@ -347,6 +347,31 @@ def test_provider_transport_bounds_and_redirect_refusal(monkeypatch):
             sources._json('GET', 'https://api.github.com/example')
 
 
+def test_deploy_runs_accept_a_full_github_page_and_stay_bounded(monkeypatch):
+    monkeypatch.setenv('APP_ENV', 'production')
+    monkeypatch.setenv('DIAGNOSTICS_GITHUB_REPOSITORY', 'owner/project')
+    monkeypatch.setenv('COMMIT_SHA', 'a' * 40)
+    # GitHub repeats full repository metadata on every run: about 15.4 KB each.
+    rows = [{'id': n + 1, 'head_branch': 'main', 'event': 'push', 'status': 'completed', 'conclusion': 'success',
+             'head_sha': 'a' * 40, 'created_at': '2026-07-20T12:00:00Z', 'updated_at': '2026-07-20T12:01:00Z',
+             'repository': {'padding': 'x' * 15_400}} for n in range(20)]
+    body = json.dumps({'total_count': 20, 'workflow_runs': rows}).encode()
+    assert len(body) > diag.MAX_BYTES
+    responses = [body, b' ' * (sources.GITHUB_RUNS_MAX_BYTES + 1)]
+    with httpx.Client(transport=httpx.MockTransport(
+            lambda request: httpx.Response(200, content=responses.pop(0)))) as provider:
+        monkeypatch.setattr(sources.httpx, 'stream', provider.stream)
+        sources._cache.clear()
+        result = sources.deployments()
+        assert result['state'] == 'available' and len(result['records']) == 20
+        assert result['running_build_successful_run']['run_id'] == 1
+        assert 'padding' not in json.dumps(result)
+        sources._cache.clear()
+        result = sources.deployments()
+        assert result['state'] == 'unavailable' and result['reason'] == 'provider_error'
+    sources._cache.clear()
+
+
 def test_collector_has_no_scheduler_success_before_first_run(tmp_path, monkeypatch):
     collector = collector_module()
     values = {'docker': None, 'systemctl': 'Result=success\nExecMainStartTimestampMonotonic=0\nActiveState=inactive'}

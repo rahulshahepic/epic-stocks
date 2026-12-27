@@ -12,18 +12,22 @@ import httpx
 from .diagnostics import MAX_BYTES, build, identity, utc
 from scaffold.errors import PublicValidationError
 
+# GitHub repeats full repository metadata on every run (about 15 KB each), so 20
+# runs exceed the shared diagnostic bound.
+GITHUB_RUNS_MAX_BYTES = 1_048_576
+
 _cache = {}
 _lock = threading.Lock()
 
 
-def _json(method, url, **kwargs):
+def _json(method, url, max_bytes=MAX_BYTES, **kwargs):
     # Fixed provider URLs only, no redirects and no arbitrary URLs from tool input.
     with httpx.stream(method, url, timeout=8, follow_redirects=False, **kwargs) as response:
         response.raise_for_status()
         raw = bytearray()
         for chunk in response.iter_bytes():
             raw.extend(chunk)
-            if len(raw) > MAX_BYTES:
+            if len(raw) > max_bytes:
                 raise PublicValidationError("Diagnostic response too large")
         return json.loads(raw)
 
@@ -68,6 +72,7 @@ def deployments():
 
     def fetch():
         data = _json("GET", f"https://api.github.com/repos/{repo}/actions/workflows/deploy.yml/runs",
+                     max_bytes=GITHUB_RUNS_MAX_BYTES,
                      params={"branch": branch, "per_page": 20}, headers={"Accept": "application/vnd.github+json"})
         rows = data["workflow_runs"]
         if not isinstance(rows, list) or len(rows) > 20:

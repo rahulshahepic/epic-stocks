@@ -182,6 +182,28 @@ def run_due(now: datetime | None = None) -> dict[str, str]:
         except Exception:
             logger.exception("Email announcement queue could not be processed")
             result["email_announcements"] = "failed"
+        # The former web sampler also bounded the error log. Keep that cleanup
+        # independent of provider credentials and only on the enrolled Railway worker.
+        from services import railway_metrics, error_retention
+        if railway_metrics.is_worker():
+            try:
+                with database.SessionLocal() as db:
+                    error_retention.trim(db)
+                    db.commit()
+            except Exception:
+                logger.warning("Railway error log retention unavailable")
+        # Provider access is separate from the web and cannot break daily jobs.
+        try:
+            with database.SessionLocal() as db:
+                railway_metrics.collect(db, now)
+        except Exception:
+            # Do not log provider exceptions or requests (they can contain a credential).
+            logger.warning("Railway metrics collection unavailable")
+            try:
+                with database.SessionLocal() as db:
+                    railway_metrics.record_status(db, "provider_error", now)
+            except Exception:
+                logger.warning("Railway metrics status unavailable")
         return result
     except Exception:
         result["runner"] = "failed"

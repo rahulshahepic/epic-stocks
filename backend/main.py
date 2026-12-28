@@ -69,7 +69,7 @@ async def lifespan(app):
     # backend test wall-clock time. Tests cover these functions by calling them
     # directly (see test_admin_metrics.py).
     test_mode = os.getenv("E2E_TEST") == "1"
-    metrics_task = None if test_mode or os.getenv("SAMPLE_SYSTEM_METRICS", "1") == "0" else _start_metrics_sampler()
+    metrics_task = None if test_mode or is_railway_web() or os.getenv("SAMPLE_SYSTEM_METRICS", "1") == "0" else _start_metrics_sampler()
     try:
         yield
     finally:
@@ -205,15 +205,8 @@ def _sample_metrics():
             SystemMetric.aggregated == False,
         ).delete(synchronize_session=False)
 
-        # Trim error_logs to the most recent 500 entries
-        keep_ids = [
-            row[0] for row in
-            db.query(ErrorLog.id).order_by(ErrorLog.timestamp.desc()).limit(500).all()
-        ]
-        if keep_ids:
-            db.query(ErrorLog).filter(ErrorLog.id.notin_(keep_ids)).delete(synchronize_session=False)
-        else:
-            db.query(ErrorLog).delete()
+        from services.error_retention import trim
+        trim(db)
 
         db.commit()
     except Exception:

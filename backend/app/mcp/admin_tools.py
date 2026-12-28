@@ -16,7 +16,8 @@ from scaffold.oauth import admin_actions, admin_requests
 from scaffold.oauth.scopes import ADMIN_READ, ADMIN_WRITE, ADMIN_REPORT_SENSITIVE
 from scaffold.routers.admin import _mcp_status, admin_reports, deployment_status, mcp_usage
 from scaffold.errors import PublicValidationError
-from services import diagnostics, diagnostic_sources
+from services import diagnostics, diagnostic_sources, railway_metrics
+from services.railway_ledger import is_railway_web
 
 from .tools import Tool, ToolContext, object_schema, register
 
@@ -55,7 +56,9 @@ def _deployment(ctx: ToolContext, args: dict) -> dict:
 
 
 def _metrics(ctx: ToolContext, args: dict) -> dict:
-    hours = _integer(args, "hours", 24, 1, 168)
+    hours = _integer(args, "hours", 24, 1, railway_metrics.WINDOWS[-1])
+    if is_railway_web():
+        return railway_metrics.read(ctx.db, hours)
     cutoff = datetime.now(timezone.utc) - timedelta(hours=hours)
     rows = (ctx.db.query(SystemMetric)
             .filter(SystemMetric.timestamp >= cutoff)
@@ -149,8 +152,8 @@ register(Tool(
 ))
 register(Tool(
     name="admin_system_metrics", title="Site system metrics",
-    description="Read up to 96 recent CPU, RAM, database size, cache and error-count samples from the connected environment. Timestamps are UTC; older samples may be daily aggregates.",
-    input_schema=object_schema({"hours": {"type": "integer", "minimum": 1, "maximum": 168, "default": 24}}),
+    description="Read up to 96 recent CPU, RAM and storage samples per service on Railway, including recent replica reporting. On a VPS, read host and application samples. Timestamps are UTC; missing data is not zero.",
+    input_schema=object_schema({"hours": {"type": "integer", "minimum": 1, "maximum": railway_metrics.WINDOWS[-1], "default": 24}}),
     scope=ADMIN_READ, handler=_metrics,
 ))
 register(Tool(
@@ -169,7 +172,12 @@ register(Tool(
 
 
 def _host(ctx: ToolContext, args: dict) -> dict:
-    return diagnostics.host_snapshot(_integer(args, "limit", 20, 1, 50))
+    limit = _integer(args, "limit", 20, 1, 50)
+    if is_railway_web():
+        return {**_identity(), "source": "vps_collector", "state": "not_applicable",
+                "collected_at_utc": None, "records": [],
+                "coverage": "VPS container and disk diagnostics do not apply on Railway. Use system_metrics and scheduler_history."}
+    return diagnostics.host_snapshot(limit)
 
 
 def _scheduler_history(ctx: ToolContext, args: dict) -> dict:

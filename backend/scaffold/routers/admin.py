@@ -2,6 +2,8 @@ import json
 import logging
 import os
 from services.deployment_identity import deployed_build
+from services.railway_ledger import is_railway_web
+from services import railway_metrics
 import secrets
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -41,6 +43,7 @@ class AdminStats(BaseModel):
     ram_used_mb: float | None = None
     ram_total_mb: float | None = None
     new_reports: int = 0
+    hosting: str = "vps"
 
 
 class ScheduledJobStatus(BaseModel):
@@ -169,7 +172,8 @@ def admin_stats(admin: User = Depends(get_admin_user), db: Session = Depends(get
         except Exception:
             db_size = 0
 
-    latest = db.query(SystemMetric).order_by(SystemMetric.timestamp.desc()).first()
+    railway = is_railway_web()
+    latest = None if railway else db.query(SystemMetric).order_by(SystemMetric.timestamp.desc()).first()
 
     return AdminStats(
         total_users=total_users,
@@ -178,6 +182,7 @@ def admin_stats(admin: User = Depends(get_admin_user), db: Session = Depends(get
         total_loans=total_loans,
         total_prices=total_prices,
         new_reports=new_reports,
+        hosting="railway" if railway else "vps",
         db_size_bytes=db_size,
         cpu_percent=latest.cpu_percent if latest else None,
         ram_used_mb=latest.ram_used_mb if latest else None,
@@ -548,6 +553,8 @@ def admin_metrics(
     admin: User = Depends(get_admin_user),
     db: Session = Depends(get_db),
 ):
+    if is_railway_web():
+        return []  # Never present imported VPS samples as Railway telemetry.
     cutoff = datetime.now(timezone.utc) - timedelta(hours=max(1, min(hours, 720)))
     rows = (
         db.query(SystemMetric)
@@ -570,6 +577,14 @@ def admin_metrics(
         )
         for r in rows
     ]
+
+
+@router.get("/railway-metrics")
+def admin_railway_metrics(hours: int = 72, admin: User = Depends(get_admin_user), db: Session = Depends(get_db)):
+    if not is_railway_web():
+        raise HTTPException(404, "Railway metrics do not apply to this deployment")
+    from services.railway_metrics_auth import pairing_view
+    return {**railway_metrics.read(db, hours), "pairing": pairing_view(db)}
 
 
 class DbTableInfo(BaseModel):

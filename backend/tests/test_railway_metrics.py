@@ -137,3 +137,61 @@ def test_missing_credential_is_explicit(db_session, monkeypatch):
     metrics.collect(db_session, NOW)
     result = metrics.read(db_session, 24, NOW)
     assert result['state'] == 'unavailable' and result['reason'] == 'not_configured'
+
+
+def test_scheduler_collects_and_preserves_snapshot_on_provider_failure(db_session, monkeypatch, caplog):
+    import scheduled_jobs as jobs
+    from scaffold.models import ErrorLog
+
+    enroll(monkeypatch)
+    now = NOW - timedelta(hours=1)
+    monkeypatch.setattr(metrics, '_fetch', fake_fetch)
+    monkeypatch.setattr(metrics, '_inventory', lambda *_: {SERVICE: {'name': 'Fictional web', 'deployment_status': 'SUCCESS'}})
+    calls = []
+    monkeypatch.setattr(jobs, '_JOBS', (('notifications', jobs.time(7), 555555555, calls.append),))
+    assert jobs.run_due(now) == {'notifications': 'completed'}
+    assert calls == [now.date()]
+    old = {h: db_session.get(SystemSettings, metrics.PREFIX + str(h)).value for h in metrics.WINDOWS}
+    assert all(metrics.read(db_session, h, now)['state'] == 'available' for h in metrics.WINDOWS)
+    # Retention must run even on a tick where the provider fails.
+    db_session.add_all([ErrorLog(error_ref=f'synthetic-{i}', timestamp=now + timedelta(seconds=i)) for i in range(505)])
+    db_session.commit()
+
+    def unavailable(*_):
+        raise RuntimeError('synthetic-private-provider-response')
+
+    monkeypatch.setattr(metrics, '_fetch', unavailable)
+    next_tick = now + timedelta(minutes=15)
+    assert jobs.run_due(next_tick) == {'notifications': 'already_done_or_running'}
+    db_session.expire_all()
+    assert all(db_session.get(SystemSettings, metrics.PREFIX + str(h)).value == old[h] for h in old)
+    result = metrics.read(db_session, 24, next_tick)
+    assert result['state'] == 'stale' and result['reason'] == 'provider_error'
+    assert db_session.query(ErrorLog).count() == 500
+    assert not db_session.query(ErrorLog).filter_by(error_ref='synthetic-0').count()
+    assert db_session.query(ErrorLog).filter_by(error_ref='synthetic-504').count() == 1
+    assert 'Railway metrics collection unavailable' in caplog.text
+    assert 'synthetic-private-provider-response' not in caplog.text
+    assert json.loads(db_session.get(SystemSettings, 'scheduled:runner:last_results').value) == {
+        'notifications': 'already_done_or_running',
+    }
+
+
+@pytest.mark.parametrize('railway_web', [True, False])
+def test_scheduler_non_enrolled_hosts_do_not_collect_or_trim(db_session, monkeypatch, railway_web):
+    import scheduled_jobs as jobs
+    from scaffold.models import ErrorLog
+
+    enroll(monkeypatch, worker=False)
+    if not railway_web:
+        for name in ('RAILWAY_PROJECT_ID', 'RAILWAY_ENVIRONMENT_ID', 'RAILWAY_SERVICE_ID'):
+            monkeypatch.delenv(name)
+    db_session.add_all([ErrorLog(error_ref=f'synthetic-{i}') for i in range(505)])
+    db_session.commit()
+    monkeypatch.setattr(metrics, '_fetch', lambda *_: pytest.fail('non-enrolled host must not contact Railway'))
+    monkeypatch.setattr(jobs, '_JOBS', ())
+    assert jobs.run_due(NOW) == {}
+    db_session.expire_all()
+    assert db_session.query(ErrorLog).count() == 505
+    assert db_session.get(SystemSettings, metrics.PREFIX + '24') is None
+    assert db_session.get(SystemSettings, metrics.STATUS_KEY) is None

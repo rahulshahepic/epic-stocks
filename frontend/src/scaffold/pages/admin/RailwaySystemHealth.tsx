@@ -35,10 +35,14 @@ export function RailwaySystemHealth({ stats, hours, onWindowChange }: { stats: A
   const metrics = useAdminRead(request)
   const data = metrics.result.status === 'ready' ? metrics.result.data : null
   const unavailable = metrics.result.status === 'error' || data?.state === 'unavailable'
+  const stale = data?.state === 'stale'
+  const reason = data?.reason === 'not_configured' ? 'The monitoring integration is not configured. ' : data?.reason === 'authorization_required' ? 'The private scheduler needs Railway authorization. ' : data?.reason === 'provider_error' ? 'The Railway API could not be read. ' : ''
   return <AdminSection title="System Health" action={<div className="flex gap-1">{WINDOWS.map(w => <button key={w.hours} type="button" aria-pressed={hours === w.hours} onClick={() => onWindowChange(w.hours)} className={`rounded px-2 py-0.5 text-xs font-medium ${hours === w.hours ? 'bg-cs-brand text-white' : 'text-cs-muted hover:text-cs-text'}`}>{w.label}</button>)}</div>}>
     <p className="mt-3 text-xs text-cs-text-2">Railway · database size <strong>{formatBytes(stats.db_size_bytes)}</strong></p>
     {metrics.result.status === 'loading' && <p role="status" className="mt-3 text-xs text-cs-text-2">Loading Railway metrics…</p>}
-    {unavailable && <><p role="alert" className="mt-3 text-xs text-red-700 dark:text-red-300">Railway metrics are unavailable. {data?.reason === 'not_configured' ? 'The monitoring integration is not configured. ' : data?.reason === 'authorization_required' ? 'The private scheduler needs Railway authorization. ' : data?.reason === 'provider_error' ? 'The Railway API could not be read. ' : ''}Database size is still available independently.</p><button type="button" onClick={metrics.refresh} className="mt-2 rounded border border-cs-border-strong px-3 py-2 text-xs text-cs-text">Retry Railway metrics</button></>}
+    {unavailable && <><p role="alert" className="mt-3 text-xs text-red-700 dark:text-red-300">Railway metrics are unavailable. {reason}Database size is still available independently.</p></>}
+    {stale && <p role="alert" className="mt-3 text-xs text-amber-800 dark:text-amber-200">Railway metrics are stale; the readings below are historical, not current. {reason}</p>}
+    {(unavailable || stale) && <button type="button" onClick={metrics.refresh} className="mt-2 rounded border border-cs-border-strong px-3 py-2 text-xs text-cs-text">Retry Railway metrics</button>}
     {data?.pairing?.state === 'waiting' && data.pairing.code && <div className="mt-3 rounded border border-cs-border-strong p-3 text-sm text-cs-text">
       <p role="status" className="font-medium">Connect Railway monitoring</p>
       <p className="mt-1 text-xs text-cs-text-2">Open Railway's pairing page, enter this code, and select only the Epic Stocks project for this environment. Grant Viewer access, not management access.</p>
@@ -46,7 +50,6 @@ export function RailwaySystemHealth({ stats, hours, onWindowChange }: { stats: A
       <a href="https://railway.com/activate" target="_blank" rel="noreferrer" className="text-cs-text underline">Open Railway pairing page (new tab)</a>
       <p className="mt-1 text-xs text-cs-text-2">Expires {data.pairing.expires_at_utc ? new Date(data.pairing.expires_at_utc).toLocaleTimeString() : 'shortly'}. After authorization, retry the metrics.</p>
     </div>}
-    {data?.state === 'stale' && <p role="alert" className="mt-3 text-xs text-amber-800 dark:text-amber-200">Railway metrics are stale; the readings below are historical, not current.</p>}
     {data?.collected_at_utc && <p className="mt-2 text-xs text-cs-text-2">Collected {new Date(data.collected_at_utc).toLocaleString()}. Recent replica reporting is not a readiness check; scheduled jobs may be idle.</p>}
     {data?.services.map(s => <article key={s.id} className="mt-4 border-t border-cs-border pt-3">
       <h4 className="text-sm font-semibold text-cs-text">{s.name}</h4>

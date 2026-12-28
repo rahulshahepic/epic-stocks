@@ -195,3 +195,20 @@ def test_scheduler_non_enrolled_hosts_do_not_collect_or_trim(db_session, monkeyp
     assert db_session.query(ErrorLog).count() == 505
     assert db_session.get(SystemSettings, metrics.PREFIX + '24') is None
     assert db_session.get(SystemSettings, metrics.STATUS_KEY) is None
+
+
+def test_metrics_graphql_error_rejects_partial_payload(monkeypatch):
+    import httpx
+
+    def handler(request):
+        assert str(request.url) == metrics.API and request.method == 'POST'
+        assert request.headers['authorization'] == 'Bearer synthetic-token'
+        payload = json.loads(request.content)
+        assert payload['variables']['environmentId'] == metrics.ENVIRONMENTS['staging'][1]
+        return httpx.Response(200, json={'errors': [{'message': 'synthetic private provider detail'}],
+                                         'data': {'railqlQuery': {'series': []}}})
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        monkeypatch.setattr(httpx, 'stream', client.stream)
+        with pytest.raises(ValueError, match='^Railway metrics unavailable$'):
+            metrics._fetch('synthetic-token', metrics.ENVIRONMENTS['staging'][1],
+                           metrics.SIGNALS['cpu_cores'], NOW - timedelta(hours=1), NOW, 900)

@@ -3,6 +3,7 @@ import json
 from datetime import datetime, timedelta, timezone
 
 import pytest
+import httpx
 from cryptography.exceptions import InvalidTag
 
 from scaffold.models import SystemSettings
@@ -139,3 +140,29 @@ def test_auth_state_is_not_readable_with_other_key_or_client(db_session, monkeyp
     monkeypatch.setenv("RAILWAY_METRICS_OAUTH_CLIENT_ID", "rlwy_oaci_OtherApp")
     with pytest.raises(InvalidTag):
         auth._load(db_session, auth._config())
+
+
+@pytest.mark.parametrize(("status", "body", "error"), [
+    (200, b'{"access_token":"synthetic"}', None),
+    (400, b'{"error":"authorization_pending"}', None),
+    (401, b'{"error":"invalid_grant"}', None),
+    (302, b'{"error":"redirect"}', "Monitoring OAuth unavailable"),
+    (500, b'{"error":"outage"}', "Monitoring OAuth unavailable"),
+    (200, b'x' * (auth.MAX_RESPONSE + 1), "Monitoring OAuth response too large"),
+])
+def test_oauth_http_response_is_bounded_and_never_redirects(monkeypatch, status, body, error):
+    def handler(request):
+        assert request.method == "POST" and str(request.url) == auth.TOKEN_ENDPOINT
+        return httpx.Response(status, content=body, headers={"Location": "https://example.invalid"})
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        monkeypatch.setattr(auth.httpx, "stream", client.stream)
+        if error:
+            with pytest.raises(ValueError, match=error):
+                auth._oauth(auth.TOKEN_ENDPOINT, {"client_id": CLIENT})
+        else:
+            assert auth._oauth(auth.TOKEN_ENDPOINT, {"client_id": CLIENT}) == json.loads(body)
+
+
+def test_oauth_rejects_unrecognized_endpoint():
+    with pytest.raises(ValueError, match="Unexpected monitoring OAuth endpoint"):
+        auth._oauth("https://example.invalid", {})

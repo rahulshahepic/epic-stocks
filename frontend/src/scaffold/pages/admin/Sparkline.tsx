@@ -1,18 +1,18 @@
 import { LineChart, Line, ResponsiveContainer, Tooltip, YAxis, XAxis } from 'recharts'
-import type { SystemMetricPoint } from '../../../api.ts'
 
-export function Sparkline({ data, dataKey, color, formatter }: {
-  data: SystemMetricPoint[]
-  dataKey: keyof SystemMetricPoint
+export function Sparkline<T extends { timestamp: string }>({ data, dataKey, color, formatter, decorative = false }: {
+  data: T[]
+  dataKey: keyof T
   color: string
   formatter?: (v: number) => string
+  decorative?: boolean
 }) {
   if (data.length === 0) {
     return <div className="flex h-16 items-center justify-center text-xs text-cs-text-2">collecting…</div>
   }
   return (
     <ResponsiveContainer width="100%" height={64}>
-      <LineChart data={data}>
+      <LineChart data={data} accessibilityLayer={!decorative}>
         <XAxis dataKey="timestamp" hide />
         <YAxis domain={['auto', 'auto']} hide />
         <Tooltip

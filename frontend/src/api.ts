@@ -800,6 +800,7 @@ export const api = {
   adminTestNotify: (user_id: number, title: string, body: string) =>
     post<TestNotifyResult>('/api/admin/test-notify', { user_id, title, body }),
   adminMetrics: (hours = 72) => apiFetch<SystemMetricPoint[]>(`/api/admin/metrics?hours=${hours}`),
+  adminRailwayMetrics: (hours = 72) => apiFetch<RailwayMetrics>(`/api/admin/railway-metrics?hours=${hours}`),
   adminDbTables: () => apiFetch<DbTableInfo[]>('/api/admin/db-tables'),
   adminTipsReport: () => apiFetch<TipsReport>('/api/admin/tips-report'),
   adminOnboardingFunnel: (days = 30) => apiFetch<OnboardingFunnel>(`/api/admin/onboarding-funnel?days=${days}`),
@@ -980,6 +981,7 @@ export interface TrialFunnelReport {
 }
 
 export interface AdminStats {
+  hosting?: 'railway' | 'vps'
   total_users: number
   active_users_30d: number
   total_grants: number
@@ -1103,6 +1105,23 @@ export interface BackupStatus {
   } | null
   restore_inventory?: { observed_at_utc: string; destination_id: string; runs: string[]; truncated: boolean } | null
   restore_test: { tested_at_utc: string; run_id: string; source: 'admin_recorded' } | null
+}
+
+export type RailwayMetricKey = 'cpu_cores' | 'memory_bytes' | 'volume_bytes'
+export type RailwayMetricPoint = { timestamp: string } & Partial<Record<RailwayMetricKey, number | null>>
+export interface RailwayMetrics {
+  state: 'available' | 'stale' | 'unavailable'
+  reason?: 'not_configured' | 'authorization_required' | 'provider_error'
+  pairing?: { state: 'waiting' | 'connected' | 'required' | 'failed'; code?: string; expires_at_utc?: string } | null
+  collected_at_utc: string | null
+  window_hours: number
+  services: {
+    id: string
+    name: string
+    deployment_status?: string | null
+    points: RailwayMetricPoint[]
+    current: (Record<RailwayMetricKey, number | null> & { reporting_replicas: number | null }) | null
+  }[]
 }
 
 export interface SystemMetricPoint {

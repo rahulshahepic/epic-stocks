@@ -12,6 +12,7 @@ import { TestUsers } from './admin/TestUsers.tsx'
 import { AiConnections } from './admin/AiConnections.tsx'
 import { TrialFunnel } from './admin/TrialFunnel.tsx'
 import { SystemHealth } from './admin/SystemHealth.tsx'
+import { RailwaySystemHealth } from './admin/RailwaySystemHealth.tsx'
 import { DeploymentHealth } from './admin/DeploymentHealth.tsx'
 import { EdgeTraffic } from './admin/EdgeTraffic.tsx'
 import { Backups } from './admin/Backups.tsx'
@@ -56,7 +57,7 @@ export default function Admin() {
   const [selectedUser, setSelectedUser] = useState<AdminUser | null>(null)
 
   const [metricHours, setMetricHours] = useState(72)
-  const metricsRequest = useCallback(() => api.adminMetrics(metricHours), [metricHours])
+  const metricsRequest = useCallback(() => stats?.hosting === 'railway' ? Promise.resolve([]) : api.adminMetrics(metricHours), [metricHours, stats?.hosting])
   const metrics = useAdminRead(metricsRequest)
   const dbTables = useAdminRead(api.adminDbTables)
   const tips = useAdminRead(api.adminTipsReport)
@@ -164,7 +165,7 @@ export default function Admin() {
         {active?.hash === '#health' && <>
           <DeploymentHealth />
           <EmailSender />
-          <SystemHealth stats={stats} metrics={metrics.result.status === 'ready' ? metrics.result.data : []} metricStatus={metrics.result.status} onRetry={metrics.refresh} metricHours={metricHours} onWindowChange={setMetricHours} />
+          {stats?.hosting === 'railway' ? <RailwaySystemHealth stats={stats} hours={metricHours} onWindowChange={setMetricHours} /> : <SystemHealth stats={stats} metrics={metrics.result.status === 'ready' ? metrics.result.data : []} metricStatus={metrics.result.status} onRetry={metrics.refresh} metricHours={metricHours} onWindowChange={setMetricHours} />}
           <EdgeTraffic />
           {dbTables.result.status === 'ready'
             ? <DatabaseTables dbTables={dbTables.result.data} />

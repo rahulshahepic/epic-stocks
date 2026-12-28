@@ -802,6 +802,44 @@ test.describe('Screenshots', () => {
     await shoot(page, 'admin-health-light-mobile', { fullPage: true })
   })
 
+  test('admin railway health - light - mobile', async ({ page }) => {
+    await page.route('**/api/admin/stats', async route => {
+      const res = await route.fetch()
+      await route.fulfill({ response: res, json: { ...await res.json(), hosting: 'railway', db_size_bytes: 314572800 } })
+    })
+    await page.route('**/api/admin/railway-metrics?*', route => route.fulfill({ json: {
+      state: 'available', collected_at_utc: '2026-12-27T12:00:00Z', window_hours: 72,
+      services: [
+        { id: 'web', name: 'Web', deployment_status: 'SUCCESS', current: { cpu_cores: .04, memory_bytes: 157286400, volume_bytes: null, reporting_replicas: 2 },
+          points: [{ timestamp: '2026-12-27T11:00:00Z', cpu_cores: .02, memory_bytes: 136314880 }, { timestamp: '2026-12-27T11:45:00Z', cpu_cores: .04, memory_bytes: 157286400 }] },
+        { id: 'db', name: 'PostgreSQL', deployment_status: 'SUCCESS', current: { cpu_cores: .02, memory_bytes: 209715200, volume_bytes: 524288000, reporting_replicas: 1 },
+          points: [{ timestamp: '2026-12-27T11:00:00Z', cpu_cores: .03, memory_bytes: 188743680, volume_bytes: 514288000 }, { timestamp: '2026-12-27T11:45:00Z', cpu_cores: .02, memory_bytes: 209715200, volume_bytes: 524288000 }] },
+      ],
+    } }))
+    await authedPage(page, MOBILE, 'light')
+    await page.goto('/admin#health')
+    await expect(page.getByText('Reporting replicas: 2')).toBeVisible()
+    await page.waitForLoadState('networkidle')
+    const health = page.locator('section').filter({ has: page.getByRole('heading', { name: 'System Health', exact: true }) })
+    await health.screenshot({ path: `${OUT}/admin-railway-health-light-mobile.png`, style: ' .sticky.top-0, nav[aria-label="Mobile navigation"] { visibility: hidden !important; }' })
+  })
+
+  test('admin railway pairing - light - mobile', async ({ page }) => {
+    await page.route('**/api/admin/stats', async route => {
+      const res = await route.fetch()
+      await route.fulfill({ response: res, json: { ...await res.json(), hosting: 'railway', db_size_bytes: 314572800 } })
+    })
+    await page.route('**/api/admin/railway-metrics?*', route => route.fulfill({ json: {
+      state: 'unavailable', reason: 'authorization_required', collected_at_utc: null, window_hours: 72, services: [],
+      pairing: { state: 'waiting', code: 'DEMO-CODE', expires_at_utc: '2026-12-27T12:05:00Z' },
+    } }))
+    await authedPage(page, MOBILE, 'light')
+    await page.goto('/admin#health')
+    await expect(page.getByText('Connect Railway monitoring')).toBeVisible()
+    const health = page.locator('section').filter({ has: page.getByRole('heading', { name: 'System Health', exact: true }) })
+    await health.screenshot({ path: `${OUT}/admin-railway-pairing-light-mobile.png`, style: ' .sticky.top-0, nav[aria-label="Mobile navigation"] { visibility: hidden !important; }' })
+  })
+
   test('admin email sender - light - mobile', async ({ page }) => {
     await page.route('**/api/admin/email-sender', route => route.fulfill({ json: {
       environment: 'staging', provider: 'resend',

@@ -76,23 +76,28 @@ def test_http_and_mcp_agree_and_do_not_return_old_vps_samples(client, db_session
     from types import SimpleNamespace
     from scaffold.models import SystemMetric
     from app.mcp import admin_tools
+    from app.mcp.tools import REGISTRY
     from scaffold.routers import admin
     monkeypatch.setenv('ADMIN_EMAIL', 'admin@example.com')
     assert client.post('/api/auth/test-login', json={'email': 'admin@example.com'}).status_code == 200
     enroll(monkeypatch)
     monkeypatch.setattr(metrics, '_fetch', fake_fetch)
     monkeypatch.setattr(metrics, '_inventory', lambda *_: {SERVICE: {'name': 'Fictional web', 'deployment_status': 'SUCCESS'}})
-    metrics.collect(db_session, NOW)
+    metrics.collect(db_session, datetime.now(timezone.utc))
     monkeypatch.setattr(admin, 'is_railway_web', lambda: True)
     monkeypatch.setattr(admin_tools, 'is_railway_web', lambda: True)
     db_session.add(SystemMetric(timestamp=NOW, cpu_percent=98, ram_used_mb=99, ram_total_mb=100,
                                  db_size_bytes=100, error_log_count=0))
     db_session.commit()
-    response = client.get('/api/admin/railway-metrics?hours=24')
+    response = client.get('/api/admin/railway-metrics?hours=720')
     assert response.status_code == 200
     ui = response.json()
-    mcp = admin_tools._metrics(SimpleNamespace(db=db_session), {'hours': 24})
+    advertised = REGISTRY['admin_read_infrastructure'].operations['system_metrics']
+    assert advertised.input_schema['properties']['hours']['maximum'] == 720
+    mcp = admin_tools._metrics(SimpleNamespace(db=db_session), {'hours': 720})
+    assert ui['window_hours'] == mcp['window_hours'] == 720
     assert ui['services'] == mcp['services']
+    assert ui['services'][0]['points'][0]['cpu_cores'] == 0
     assert ui['source'] == mcp['source'] == 'railway_metrics'
     assert client.get('/api/admin/metrics').json() == []
     stats = client.get('/api/admin/stats').json()

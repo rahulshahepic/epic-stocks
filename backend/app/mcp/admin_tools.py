@@ -56,7 +56,7 @@ def _deployment(ctx: ToolContext, args: dict) -> dict:
 
 
 def _metrics(ctx: ToolContext, args: dict) -> dict:
-    hours = _integer(args, "hours", 24, 1, 168)
+    hours = _integer(args, "hours", 24, 1, railway_metrics.WINDOWS[-1])
     if is_railway_web():
         return railway_metrics.read(ctx.db, hours)
     cutoff = datetime.now(timezone.utc) - timedelta(hours=hours)
@@ -153,7 +153,7 @@ register(Tool(
 register(Tool(
     name="admin_system_metrics", title="Site system metrics",
     description="Read up to 96 recent CPU, RAM and storage samples per service on Railway, including recent replica reporting. On a VPS, read host and application samples. Timestamps are UTC; missing data is not zero.",
-    input_schema=object_schema({"hours": {"type": "integer", "minimum": 1, "maximum": 168, "default": 24}}),
+    input_schema=object_schema({"hours": {"type": "integer", "minimum": 1, "maximum": railway_metrics.WINDOWS[-1], "default": 24}}),
     scope=ADMIN_READ, handler=_metrics,
 ))
 register(Tool(

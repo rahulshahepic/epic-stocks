@@ -90,7 +90,7 @@ def _series(payload, start, end, *, limit=MAX_POINTS + 2):
                 or (replica is not None and (not isinstance(replica, str) or not re.fullmatch(r"[a-f0-9-]{36}", replica)))
                 or not isinstance(item["values"], list) or len(item["values"]) != len(timestamps)):
             raise ValueError("Invalid metric series")
-        yield service_id, name, replica, [(t, _number(v)) for t, v in zip(timestamps, item["values"]) if t >= start.timestamp()]
+        yield service_id, name, replica, [(t, _number(v)) for t, v in zip(timestamps, item["values"], strict=True) if t >= start.timestamp()]
 
 
 def _fetch(token, environment_id, query, start, end, step):

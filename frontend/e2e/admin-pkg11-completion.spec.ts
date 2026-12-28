@@ -248,46 +248,46 @@ for (const theme of ['light', 'dark'] as const) {
 
 for (const theme of ['light', 'dark'] as const) {
   for (const width of [375, 1280]) {
-  test.describe(`Railway metrics ${theme} / ${width}`, () => {
-    test.use({ colorScheme: theme, serviceWorkers: 'block' })
-    test('Railway service metrics, stale readings and accessibility', async ({ page }) => {
-      await loginAs(page, 'admin@e2e.test', 'Fictional Admin')
-      await page.setViewportSize({ width, height: 812 })
-      await page.route('**/api/admin/stats', async route => {
-        const res = await route.fetch()
-        await route.fulfill({ response: res, json: { ...await res.json(), hosting: 'railway', cpu_percent: 99 } })
+    test.describe(`Railway metrics ${theme} / ${width}`, () => {
+      test.use({ colorScheme: theme, serviceWorkers: 'block' })
+      test('Railway service metrics, stale readings and accessibility', async ({ page }) => {
+        await loginAs(page, 'admin@e2e.test', 'Fictional Admin')
+        await page.setViewportSize({ width, height: 812 })
+        await page.route('**/api/admin/stats', async route => {
+          const res = await route.fetch()
+          await route.fulfill({ response: res, json: { ...await res.json(), hosting: 'railway', cpu_percent: 99 } })
+        })
+        await page.route('**/api/admin/railway-metrics?*', route => route.fulfill({ json: {
+          state: route.request().url().includes('hours=168') ? 'stale' : route.request().url().includes('hours=720') ? 'unavailable' : 'available',
+          pairing: route.request().url().includes('hours=720') ? { state: 'waiting', code: 'TEST-CODE', expires_at_utc: '2026-12-27T12:05:00Z' } : null, collected_at_utc: '2026-12-27T12:00:00Z',
+          window_hours: 72, services: [{ id: 'web', name: 'Fictional web', deployment_status: 'SUCCESS', current: { cpu_cores: 0, memory_bytes: 104857600, volume_bytes: null, reporting_replicas: 2 },
+            points: [{ timestamp: '2026-12-27T11:45:00Z', cpu_cores: 0, memory_bytes: 104857600 }] }],
+        } }))
+        await page.goto('/admin#health')
+        const health = panel(page, 'System Health')
+        await expect(health.getByText('Fictional web')).toBeVisible()
+        await expect(health.locator('p').getByText('0.000', { exact: true })).toBeVisible()
+        await expect(health.getByText('Reporting replicas: 2')).toBeVisible()
+        await expect(health.getByText('Latest deployment: success')).toBeVisible()
+        await scan(page, health)
+        const details = health.getByText('CPU cores readings')
+        await details.focus()
+        await page.keyboard.press('Enter')
+        await expect(details.locator('..')).toHaveAttribute('open', '')
+        await scan(page, health)
+        await enter(health.getByRole('button', { name: '7d' }), page)
+        await expect(health.getByRole('alert')).toContainText('stale')
+        await expect(health.getByText('Reporting replicas: Not reported')).toBeVisible()
+        await scan(page, health)
+        await enter(health.getByRole('button', { name: '30d' }), page)
+        await expect(health.getByText('Connect Railway monitoring')).toBeVisible()
+        await expect(health.getByText('TEST-CODE')).toBeVisible()
+        const pairLink = health.getByRole('link', { name: /Open Railway pairing page/ })
+        await expect(pairLink).toHaveAttribute('href', 'https://railway.com/activate')
+        await pairLink.focus()
+        await expect(pairLink).toBeFocused()
+        await scan(page, health)
       })
-      await page.route('**/api/admin/railway-metrics?*', route => route.fulfill({ json: {
-        state: route.request().url().includes('hours=168') ? 'stale' : route.request().url().includes('hours=720') ? 'unavailable' : 'available',
-        pairing: route.request().url().includes('hours=720') ? { state: 'waiting', code: 'TEST-CODE', expires_at_utc: '2026-12-27T12:05:00Z' } : null, collected_at_utc: '2026-12-27T12:00:00Z',
-        window_hours: 72, services: [{ id: 'web', name: 'Fictional web', deployment_status: 'SUCCESS', current: { cpu_cores: 0, memory_bytes: 104857600, volume_bytes: null, reporting_replicas: 2 },
-          points: [{ timestamp: '2026-12-27T11:45:00Z', cpu_cores: 0, memory_bytes: 104857600 }] }],
-      } }))
-      await page.goto('/admin#health')
-      const health = panel(page, 'System Health')
-      await expect(health.getByText('Fictional web')).toBeVisible()
-      await expect(health.locator('p').getByText('0.000', { exact: true })).toBeVisible()
-      await expect(health.getByText('Reporting replicas: 2')).toBeVisible()
-      await expect(health.getByText('Latest deployment: success')).toBeVisible()
-      await scan(page, health)
-      const details = health.getByText('CPU cores readings')
-      await details.focus()
-      await page.keyboard.press('Enter')
-      await expect(details.locator('..')).toHaveAttribute('open', '')
-      await scan(page, health)
-      await enter(health.getByRole('button', { name: '7d' }), page)
-      await expect(health.getByRole('alert')).toContainText('stale')
-      await expect(health.getByText('Reporting replicas: Not reported')).toBeVisible()
-      await scan(page, health)
-      await enter(health.getByRole('button', { name: '30d' }), page)
-      await expect(health.getByText('Connect Railway monitoring')).toBeVisible()
-      await expect(health.getByText('TEST-CODE')).toBeVisible()
-      const pairLink = health.getByRole('link', { name: /Open Railway pairing page/ })
-      await expect(pairLink).toHaveAttribute('href', 'https://railway.com/activate')
-      await pairLink.focus()
-      await expect(pairLink).toBeFocused()
-      await scan(page, health)
     })
-  })
-}
+  }
 }

@@ -1,11 +1,13 @@
 """Periodic encrypted backups for the enrolled private Railway production database."""
 import os
+from datetime import datetime, timezone
 import re
 import subprocess
 from xml.etree.ElementTree import ParseError
 
 import backup_database as backup
 import railway_backup_archive as archive
+import railway_backup_status as status
 
 
 PROJECT = "073aed40-7c2d-4dd8-808e-54735da1ac26"
@@ -39,7 +41,15 @@ def run(env=os.environ, now=None):
     if env.get("RAILWAY_PRODUCTION_BACKUP_ENABLED") != "1":
         return None
     settings, config = inputs(env)
-    return archive.publish(env, settings, config, anchor_run, now=now, epoch=env["RECOVERY_LEDGER_EPOCH"])
+    started = now or datetime.now(timezone.utc)
+    try:
+        return archive.publish(env, settings, config, anchor_run, now=started, epoch=env["RECOVERY_LEDGER_EPOCH"],
+                               report=lambda fields: status.record(env, settings, fields))
+    except (backup.BackupError, ValueError, OSError, ParseError, subprocess.SubprocessError):
+        status.record(env, settings, {"last_attempt_utc": started.isoformat(), "last_result": "failed",
+                                      "last_run": started.strftime(backup.STAMP_FORMAT), "inventory": None,
+                                      "error": "The host backup job reported an error. Check its service journal."})
+        raise
 
 
 if __name__ == "__main__":

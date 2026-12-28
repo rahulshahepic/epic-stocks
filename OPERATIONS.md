@@ -303,6 +303,12 @@ The Railway web service must be linked to the repository and use the staging env
 
 The owner can dispatch Deploy on the current `staging` commit with `railway_candidate` to verify the pinned deployment and its provider health check. A candidate-only run leaves the shared staging deploy tag untouched. Candidate and dual-host deployments use the private provider probe, not a public origin URL. In active `railway` mode the workflow also verifies the exact serving commit through the canonical Cloudflare hostname. Record evidence in [#1136](https://github.com/rahulshahepic/epic-stocks/issues/1136). Never re-enable the old Hetzner writer because Railway has newer writes.
 
+### Routine production deploy after Railway cutover
+
+Normal Deploy runs for `main` retain the production environment approval gate. They now deploy only the exact approved main SHA to the enrolled Railway production web, deletion ledger, backup and scheduled-job services. The web's dedicated pre-deploy migration runs Alembic; canonical HTTPS must confirm that SHA and the HTTP security policy before auxiliary deployments begin. The old production VPS remains held and its timers stay disabled. Use a production-environment scoped project token in `RAILWAY_PRODUCTION_DEPLOY_TOKEN`; the existing `RAILWAY_PRODUCTION_TRANSFER_TOKEN` is a temporary fallback until a dedicated deployment token has been verified. Never remove that fallback before the dedicated token is installed and tested.
+
+The private Railway backup worker records non-secret backup status and a bounded list of retained, complete archive IDs in the existing database after an encrypted archive has been independently anchored. The same receipt is read by the Admin screen and Admin MCP; no R2 credentials are given to the app. Before the first report, status is explicitly unavailable; a stale last success becomes overdue. A failed publication of the report does not discard an encrypted archive. The old VPS backup configuration, backup-now and restore-test file controls are unavailable on Railway; do not use the stale VPS to issue them. Configuration remains with the enrolled worker and restores continue through the separately authorized recovery flow. 
+
 ### Railway production candidate (pre-cutover, #1136)
 
 For the one-time production move, follow the [Railway production cutover runbook](ops/railway-production-cutover.md).

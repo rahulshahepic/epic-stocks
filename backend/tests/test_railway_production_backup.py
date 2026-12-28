@@ -44,7 +44,9 @@ def publication(monkeypatch):
     events.attach_mock(connection.request, "anchor")
     http = Mock(return_value=connection)
     monkeypatch.setattr(worker.archive.http.client, "HTTPConnection", http)
-    monkeypatch.setattr(worker.backup, "prune", Mock())
+    monkeypatch.setattr(worker.backup, "prune", Mock(return_value=(0, NOW.isoformat())))
+    monkeypatch.setattr(worker.backup, "complete_runs", Mock(return_value=[STAMP]))
+    monkeypatch.setattr(worker.status, "record", Mock())
 
     def encrypted_dump(args, recipient, file, *, dump_env):
         assert recipient == ENV["BACKUP_AGE_RECIPIENT"]
@@ -89,6 +91,10 @@ def test_production_archive_is_anchored_before_publication(publication):
         "production", "railway", 18, EPOCH,
     )
     assert ENV["JWT_SECRET"].encode() not in upload.kwargs["body"]
+    receipt = worker.status.record.call_args.args[2]
+    assert receipt["last_success_ledger_anchored"] is True
+    assert receipt["last_success_run"] == STAMP
+    assert receipt["inventory"]["runs"] == [STAMP]
 
 
 def test_refused_anchor_does_not_publish_manifest_or_prune(publication):
@@ -100,6 +106,9 @@ def test_refused_anchor_does_not_publish_manifest_or_prune(publication):
         f"{PREFIX}/database.dump.age", f"{PREFIX}/secrets.tar.age",
     ]
     worker.backup.prune.assert_not_called()
+    receipt = worker.status.record.call_args.args[2]
+    assert receipt["last_result"] == "failed"
+    assert "last_success_ledger_anchored" not in receipt
 
 
 @pytest.mark.parametrize("overrides", [

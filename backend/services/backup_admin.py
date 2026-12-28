@@ -7,7 +7,8 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from services.backup_protocol import (EMPTY_SETTINGS, STAMP_RE, backup_state, destination_id, read_json,
+from services.railway_ledger import is_railway_web
+from services.backup_protocol import (EMPTY_SETTINGS, STAMP_RE, RAILWAY_STATUS_KEY, railway_snapshot, backup_state, destination_id, read_json,
                                       revision, run_timestamp, safe_status, timestamp, validate_settings)
 
 
@@ -16,6 +17,9 @@ def environment():
 
 
 def settings_dir():
+    # Railway workers have independent storage; local VPS handoff is never authoritative.
+    if is_railway_web():
+        return None
     value = os.getenv("BACKUP_SETTINGS_DIR")
     return Path(value) if value else None
 
@@ -45,6 +49,17 @@ def locked():
 
 def snapshot():
     now = datetime.now(timezone.utc)
+    if is_railway_web():
+        from database import SessionLocal
+        from scaffold.models import SystemSettings
+        from sqlalchemy.exc import SQLAlchemyError
+
+        try:
+            with SessionLocal() as db:
+                row = db.get(SystemSettings, RAILWAY_STATUS_KEY)
+                return railway_snapshot(row.value if row else None, environment(), now)
+        except SQLAlchemyError:
+            return None, None
     try:
         data = read_json(Path(os.getenv("DIAGNOSTICS_HOST_FILE", "/run/epic-stocks-diagnostics/host.json")), 262144)
         collected = timestamp(data.get("collected_at_utc"))

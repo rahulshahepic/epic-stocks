@@ -14,6 +14,7 @@ CONFIG_DIR = Path("/var/lib/epic-stocks-backup-config")
 SETTINGS_KEYS = {"enabled", "account_id", "bucket", "recipient", "retention_days"}
 STAMP_RE = re.compile(r"^[0-9]{8}T[0-9]{6}Z$")
 INVENTORY_LIMIT = 100
+RAILWAY_STATUS_KEY = "railway:backup:status:v1"
 EMPTY_SETTINGS = {"enabled": False, "account_id": "", "bucket": "", "recipient": "", "retention_days": 30}
 
 
@@ -194,3 +195,26 @@ def backup_state(value, now):
     if not last:
         return "unavailable"
     return "succeeded" if timedelta(minutes=-5) <= now - last <= timedelta(hours=26) else "overdue"
+
+
+def railway_snapshot(raw, environment, now):
+    """Validate the private worker's bounded report; never fall back to VPS data."""
+    if not isinstance(raw, str) or len(raw) > 16384:
+        return None, None
+    try:
+        value = json.loads(raw)
+        if not isinstance(value, dict) or value.get("source") != "railway":
+            return None, None
+        collected = timestamp(value.get("collected_at_utc"))
+        result = safe_status(value, environment)
+        if (not collected or collected - now > timedelta(minutes=5) or not result
+                or not result["settings"] or result["backup_destination_id"] != destination_id(result["settings"])
+                or result["settings_revision"] != revision(result["settings"])):
+            return None, None
+        for key in ("last_attempt_utc", "last_success_utc"):
+            when = timestamp(result.get(key))
+            if when and when - collected > timedelta(minutes=5):
+                return None, None
+        return result, collected.isoformat()
+    except (ValueError, TypeError, RecursionError, OverflowError):
+        return None, None

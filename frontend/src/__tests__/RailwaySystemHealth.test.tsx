@@ -24,6 +24,14 @@ describe('Railway System Health', () => {
     expect(screen.queryByText('Volume storage')).not.toBeInTheDocument()
     expect(screen.queryByText('CPU %')).not.toBeInTheDocument()
   })
+  it('shows a short-lived device pairing code and fixed verification page for the admin', async () => {
+    vi.spyOn(api, 'adminRailwayMetrics').mockResolvedValue({ ...live, state: 'unavailable', services: [],
+      reason: 'authorization_required', pairing: { state: 'waiting', code: 'TEST-CODE', expires_at_utc: '2026-12-27T12:05:00Z' } })
+    render(<RailwaySystemHealth stats={stats} hours={72} onWindowChange={vi.fn()} />)
+    expect(await screen.findByText('Connect Railway monitoring')).toBeInTheDocument()
+    expect(screen.getByText('TEST-CODE')).toBeVisible()
+    expect(screen.getByRole('link', { name: /Open Railway pairing page/ })).toHaveAttribute('href', 'https://railway.com/activate')
+  })
   it('does not use historical telemetry as current and lets an admin retry', async () => {
     const call = vi.spyOn(api, 'adminRailwayMetrics').mockResolvedValueOnce({ ...live, state: 'unavailable', services: [] }).mockResolvedValueOnce({ ...live, state: 'stale' })
     render(<RailwaySystemHealth stats={stats} hours={72} onWindowChange={vi.fn()} />)

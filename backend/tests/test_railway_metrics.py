@@ -14,8 +14,10 @@ REPLICA = '22222222-2222-2222-2222-222222222222'
 def enroll(monkeypatch, environment='staging', worker=True):
     project, env, service = metrics.ENVIRONMENTS[environment]
     for k, v in {'APP_ENV': environment, 'RAILWAY_PROJECT_ID': project, 'RAILWAY_ENVIRONMENT_ID': env,
-                 'RAILWAY_SERVICE_ID': service if worker else 'web', 'RAILWAY_METRICS_API_TOKEN': 'synthetic-token'}.items():
+                 'RAILWAY_SERVICE_ID': service if worker else 'web'}.items():
         monkeypatch.setenv(k, v)
+    from services import railway_metrics_auth
+    monkeypatch.setattr(railway_metrics_auth, 'access_token', lambda _: ('synthetic-token', None))
 
 
 def fake_fetch(token, env, query, start, end, step):
@@ -97,6 +99,7 @@ def test_http_and_mcp_agree_and_do_not_return_old_vps_samples(client, db_session
     mcp = admin_tools._metrics(SimpleNamespace(db=db_session), {'hours': 720})
     assert ui['window_hours'] == mcp['window_hours'] == 720
     assert ui['services'] == mcp['services']
+    assert 'pairing' in ui and 'pairing' not in mcp
     assert ui['services'][0]['points'][0]['cpu_cores'] == 0
     assert ui['source'] == mcp['source'] == 'railway_metrics'
     assert client.get('/api/admin/metrics').json() == []
@@ -128,7 +131,8 @@ def test_provider_inventory_is_environment_scoped(monkeypatch):
 
 def test_missing_credential_is_explicit(db_session, monkeypatch):
     enroll(monkeypatch)
-    monkeypatch.delenv('RAILWAY_METRICS_API_TOKEN')
+    from services import railway_metrics_auth
+    monkeypatch.setattr(railway_metrics_auth, 'access_token', lambda _: (None, 'not_configured'))
     monkeypatch.setattr(metrics, '_fetch', lambda *a: pytest.fail('no credential'))
     metrics.collect(db_session, NOW)
     result = metrics.read(db_session, 24, NOW)

@@ -1111,7 +1111,8 @@ export type RailwayMetricKey = 'cpu_cores' | 'memory_bytes' | 'volume_bytes'
 export type RailwayMetricPoint = { timestamp: string } & Partial<Record<RailwayMetricKey, number | null>>
 export interface RailwayMetrics {
   state: 'available' | 'stale' | 'unavailable'
-  reason?: 'not_configured' | 'provider_error'
+  reason?: 'not_configured' | 'authorization_required' | 'provider_error'
+  pairing?: { state: 'waiting' | 'connected' | 'required' | 'failed'; code?: string; expires_at_utc?: string } | null
   collected_at_utc: string | null
   window_hours: number
   services: {

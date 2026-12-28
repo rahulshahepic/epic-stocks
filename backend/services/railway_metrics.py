@@ -132,7 +132,7 @@ def is_worker():
 
 
 def record_status(db, reason, now=None):
-    if not is_worker() or reason not in {"not_configured", "provider_error", "available"}:
+    if not is_worker() or reason not in {"not_configured", "authorization_required", "provider_error", "available"}:
         return
     now = now or datetime.now(timezone.utc)
     value = json.dumps({"environment_id": os.getenv("RAILWAY_ENVIRONMENT_ID"), "reason": reason, "timestamp": now.isoformat()})
@@ -145,15 +145,16 @@ def record_status(db, reason, now=None):
 
 
 def collect(db, now=None):
-    """Only the enrolled private jobs worker may read Railway's API. No token is persisted."""
+    """Only the enrolled private jobs worker may read Railway's API."""
     now = now or datetime.now(timezone.utc)
     env = os.getenv("APP_ENV", "")
     enrollment = ENVIRONMENTS.get(env)
-    token = os.getenv("RAILWAY_METRICS_API_TOKEN", "")
     if not is_worker():
         return
+    from services.railway_metrics_auth import access_token
+    token, reason = access_token(db)
     if not token:
-        record_status(db, "not_configured", now)
+        record_status(db, reason, now)
         return
     inventory = _inventory(token, enrollment[1])
     # Fresh telemetry is collected independently of the selected history window.
@@ -211,7 +212,7 @@ def read(db, hours, now=None):
     if status and len(status.value) < 512:
         try:
             info = json.loads(status.value)
-            if info.get("environment_id") == enrollment[1] and info.get("reason") in {"not_configured", "provider_error"}:
+            if info.get("environment_id") == enrollment[1] and info.get("reason") in {"not_configured", "authorization_required", "provider_error"}:
                 result["reason"] = info["reason"]
         except (ValueError, AttributeError):
             pass

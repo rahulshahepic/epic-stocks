@@ -583,7 +583,8 @@ def admin_metrics(
 def admin_railway_metrics(hours: int = 72, admin: User = Depends(get_admin_user), db: Session = Depends(get_db)):
     if not is_railway_web():
         raise HTTPException(404, "Railway metrics do not apply to this deployment")
-    return railway_metrics.read(db, hours)
+    from services.railway_metrics_auth import pairing_view
+    return {**railway_metrics.read(db, hours), "pairing": pairing_view(db)}
 
 
 class DbTableInfo(BaseModel):

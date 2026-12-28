@@ -60,30 +60,23 @@ export async function deploy(env, fetcher = fetch, pause = wait) {
     throw new DeploymentError('Railway token does not belong to the production environment.');
   }
   await assertMain();
-  // Verify the active web, ledger and both schedules before changing any service.
-  // Normal releases are permitted only after the one-time migration is live.
+  // Verify the enrolled services and schedules before changing anything. The prior
+  // deploy can be failed or unhealthy, since this release may be its repair.
   const query = 'query ($id: String!, $environmentId: String!) { service(id: $id) { id name } '
-    + 'serviceInstance(serviceId: $id, environmentId: $environmentId) { cronSchedule source { repo branch } '
-    + 'healthcheckPath preDeployCommand latestDeployment { id status meta } } }';
+    + 'serviceInstance(serviceId: $id, environmentId: $environmentId) { cronSchedule source { repo } '
+    + 'healthcheckPath preDeployCommand } }';
   for (const [id, name, cron] of services) {
     const result = await graphql(query, { id, environmentId }, 'Production service identity check');
     const config = result.serviceInstance;
     if (result.service?.id !== id || result.service.name !== name ||
-        config?.source?.repo !== repository || config.source.branch !== 'main' ||
-        (config.cronSchedule || null) !== cron ||
-        !(['SUCCESS', ...(cron ? ['COMPLETED'] : [])].includes(config.latestDeployment?.status))) {
-      throw new DeploymentError('Production service identity, health or schedule does not match the active cutover.');
+        config?.source?.repo !== repository ||
+        (config.cronSchedule || null) !== cron) {
+      throw new DeploymentError('Production service identity or schedule does not match the active cutover.');
     }
     if (id === webServiceId) {
       if (config.healthcheckPath !== '/api/health' ||
           JSON.stringify(config.preDeployCommand) !== JSON.stringify(['python -m railway_production_migrate'])) {
         throw new DeploymentError('Production web requires private readiness and dedicated Alembic migrations.');
-      }
-      let meta = config.latestDeployment.meta;
-      try { if (typeof meta === 'string') meta = JSON.parse(meta); } catch { meta = null; }
-      const current = meta?.commitHash || '';
-      if (!shaPattern.test(current) || !(await health(current))) {
-        throw new DeploymentError('Canonical production has not confirmed the currently active Railway commit.');
       }
     }
   }

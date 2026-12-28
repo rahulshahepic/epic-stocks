@@ -81,11 +81,13 @@ class DeployWorkflowTests(unittest.TestCase):
         steps = workflow["jobs"]["deploy"]["steps"]
         vps = next(step for step in steps if step.get("name") == "Deploy to VPS")
         railway = next(step for step in steps if step.get("name") == "Deploy the tested staging commit to Railway")
+        production = next(step for step in steps if step.get("name") == "Deploy the approved production commit to Railway")
+        self.assertEqual(production["if"], "github.ref == 'refs/heads/main'")
         self.assertLess(steps.index(vps), steps.index(railway))
         self.assertEqual(
             vps["if"],
-            "github.ref != 'refs/heads/staging' || steps.staging-route.outputs.target == 'hetzner' "
-            "|| steps.staging-route.outputs.target == 'both'",
+            "github.ref == 'refs/heads/staging' && (steps.staging-route.outputs.target == 'hetzner' "
+            "|| steps.staging-route.outputs.target == 'both')",
         )
         self.assertEqual(railway["if"], "github.ref == 'refs/heads/staging' && steps.staging-route.outputs.target != 'hetzner'")
         self.assertEqual(
@@ -306,14 +308,17 @@ class DeployWorkflowTests(unittest.TestCase):
 
 
 class DeploymentRecordTests(unittest.TestCase):
-    def test_staging_serializes_and_distinct_production_heads_can_await_approval(self):
+    def test_deployments_serialize_by_environment_and_production_shares_the_cutover_queue(self):
         workflow = read_workflow("deploy.yml")
         self.assertNotIn("concurrency", workflow)
         deploy = workflow["jobs"]["deploy"]
         self.assertEqual(deploy["concurrency"], {
-            "group": "epic-deploy-${{ github.ref_name == 'main' && github.sha || 'staging' }}",
+            "group": ("${{ github.ref_name == 'main' && 'epic-production-railway-cutover' "
+                      "|| 'epic-deploy-staging' }}"),
             "queue": "max",
         })
+        cutover = workflow["jobs"]["railway-production-cutover"]
+        self.assertEqual(cutover["concurrency"], {"group": "epic-production-railway-cutover", "queue": "max"})
         script = next(step for step in deploy["steps"] if step.get("name") == "Deploy to VPS")["with"]["script"]
         self.assertLess(script.index("flock -w"), script.index("git fetch origin"))
         self.assertLess(script.index("git rev-parse FETCH_HEAD"), script.index("docker network create"))

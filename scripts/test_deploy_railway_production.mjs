@@ -31,19 +31,22 @@ function fixture(fault) {
       const commit = new URL(url).searchParams.get('railway_commit');
       health.push(commit);
       assert.equal(options.redirect, 'error');
-      return ok({ status: 'ok', commit: fault === 'wrong-origin' || (fault === 'old-web' && commit === sha) ? 'c'.repeat(40) : commit });
+      if (fault === 'unhealthy-old-web' && commit === old) return { ok: false };
+      return ok({ status: 'ok', commit: fault === 'old-web' ? old : commit });
     }
     assert.equal(url, 'https://backboard.railway.com/graphql/v2');
     const { query, variables } = JSON.parse(options.body);
     if (query.includes('projectToken')) return ok({ data: { projectToken: { projectId, environmentId: fault === 'scope' ? 'wrong' : environmentId } } });
     assert.equal(variables.environmentId, environmentId);
     if (query.includes('healthcheckPath')) {
+      assert.match(query, /source\s*\{\s*repo\s*\}/);
       const [serviceId, name, cronSchedule] = services.find(s => s[0] === variables.id);
       return ok({ data: { service: { id: serviceId, name }, serviceInstance: {
         cronSchedule: fault === 'schedule' && cronSchedule ? null : cronSchedule,
-        source: { repo: env.GITHUB_REPOSITORY, branch: 'main' },
+        source: { repo: fault === 'wrong-repo' ? 'owner/unrelated' : env.GITHUB_REPOSITORY },
         healthcheckPath: '/api/health', preDeployCommand: [fault === 'migration' ? 'wrong' : 'python -m railway_production_migrate'],
-        latestDeployment: { id, status: cronSchedule ? 'COMPLETED' : 'SUCCESS', meta: { commitHash: old } },
+        latestDeployment: { id, status: (fault === 'failed-web' && name === 'web') ||
+          (fault === 'failed-worker' && cronSchedule) ? 'FAILED' : 'SUCCESS', meta: { commitHash: old } },
       } } });
     }
     if (query.startsWith('mutation')) {
@@ -60,11 +63,11 @@ test('production releases migrate web first then deploy exact commit to each enr
   const f = fixture();
   assert.equal(await deploy(env, f.fetcher, pause), id);
   assert.deepEqual(f.writes, services.map(s => s[0]));
-  assert.deepEqual(f.health, [old, sha]);
+  assert.deepEqual(f.health, [sha]);
 });
 for (const [fault, reason] of [
   ['scope', /production environment/], ['stale', /Main advanced/], ['advanced', /Main advanced/],
-  ['schedule', /identity/], ['migration', /Alembic/], ['wrong-origin', /currently active/],
+  ['schedule', /identity/], ['migration', /Alembic/], ['wrong-repo', /identity/],
 ]) {
   test(fault + ' refuses every deployment mutation', async () => {
     const f = fixture(fault);
@@ -72,6 +75,30 @@ for (const [fault, reason] of [
     assert.deepEqual(f.writes, []);
   });
 }
+for (const fault of ['failed-web', 'failed-worker', 'unhealthy-old-web']) {
+  test('corrective release can proceed after ' + fault, async () => {
+    const f = fixture(fault);
+    assert.equal(await deploy(env, f.fetcher, pause), id);
+    assert.deepEqual(f.writes, services.map(s => s[0]));
+    assert.deepEqual(f.health, [sha]);
+  });
+}
+test('rerun succeeds after a partial release', async () => {
+  const failedWorker = services.at(-1)[0];
+  const first = fixture();
+  const fetcher = async (url, options) => {
+    const request = options.body ? JSON.parse(options.body) : null;
+    if (request?.query.startsWith('query') && request.variables.serviceId === failedWorker) {
+      return ok({ data: { serviceInstance: { latestDeployment: { id, status: 'FAILED' } } } });
+    }
+    return first.fetcher(url, options);
+  };
+  await assert.rejects(deploy(env, fetcher, pause), /did not complete/);
+  assert.deepEqual(first.writes, services.map(s => s[0]));
+  const retry = fixture('failed-worker');
+  assert.equal(await deploy(env, retry.fetcher, pause), id);
+  assert.deepEqual(retry.writes, services.map(s => s[0]));
+});
 for (const fault of ['old-web', 'failed']) {
   test(fault + ' does not release auxiliary services', async () => {
     const f = fixture(fault);

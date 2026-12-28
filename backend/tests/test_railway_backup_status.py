@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 import sys
 import unittest
@@ -54,6 +55,45 @@ class RailwayStatusTests(unittest.TestCase):
                     {"backup_destination_id": "b" * 64}, {"source": "vps"}]:
             raw = json.dumps({**base, "collected_at_utc": now.isoformat(), **bad})
             self.assertEqual(railway_snapshot(raw, "production", now), (None, None))
+
+
+@unittest.skipUnless(os.getenv("TEST_POSTGRES_URL"), "requires the CI PostgreSQL service")
+class RailwayStatusPostgresTests(unittest.TestCase):
+    def test_failed_report_keeps_only_the_newest_receipt_for_its_destination(self):
+        from contextlib import closing
+
+        import psycopg2
+
+        with closing(psycopg2.connect(os.environ["TEST_POSTGRES_URL"])) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute("CREATE TEMP TABLE system_settings (key text PRIMARY KEY, value text NOT NULL)")
+                # The worker uses psql interpolation. Bind the same payload through
+                # psycopg2 and keep writes inside this connection's temporary table.
+                statement = worker.UPSERT.replace("public.system_settings", "pg_temp.system_settings")
+                statement = statement.replace(":'payload'", "%s")
+
+                def publish(attempt, **fields):
+                    report = {"last_attempt_utc": f"2026-12-27T00:{attempt:02d}:00+00:00",
+                              "backup_destination_id": "old-destination", **fields}
+                    cursor.execute(statement, (json.dumps(report),))
+                    cursor.execute("SELECT value FROM pg_temp.system_settings")
+                    return json.loads(cursor.fetchone()[0])
+
+                success = publish(15, last_result="success", last_success_run="20261227T001500Z",
+                                  last_success_ledger_anchored=True, inventory={"complete_archives": ["20261227T001500Z"]})
+                self.assertTrue(success["last_success_ledger_anchored"])
+                failure = publish(16, last_result="failed", inventory=None)
+                self.assertEqual(failure["last_result"], "failed")
+                self.assertEqual(failure["last_success_run"], success["last_success_run"])
+                self.assertTrue(failure["last_success_ledger_anchored"])
+                self.assertIsNone(failure["inventory"])
+                self.assertEqual(publish(14, last_result="success"), failure)
+
+                moved = publish(17, last_result="failed", backup_destination_id="new-destination")
+                self.assertEqual(moved["backup_destination_id"], "new-destination")
+                self.assertEqual(moved["last_result"], "failed")
+                self.assertNotIn("last_success_run", moved)
+                self.assertNotIn("last_success_ledger_anchored", moved)
 
 
 if __name__ == "__main__":

@@ -813,3 +813,10 @@ same router without requiring JavaScript or sign-in.
 Terms screenshots: [light mobile](../screenshots/public-terms-light-mobile.png), [dark mobile](../screenshots/public-terms-dark-mobile.png).
 
 ![Public privacy policy on mobile](../screenshots/public-privacy-light-mobile.png)
+
+
+### Railway service metrics
+
+The existing private scheduled jobs worker collects the allowlisted Railway RailQL CPU, memory, volume and replica-reporting signals every 15 minutes. It stores bounded, environment-tagged snapshots for 24h, 72h, 7d and 30d in `system_settings`; no provider request runs in FastAPI or MCP. The web server and admin MCP read the same source. It never uses imported VPS samples on Railway. After 35 minutes without a good collection the UI marks available history stale. Missing credentials or provider failures do not block the scheduled jobs.
+
+`RAILWAY_METRICS_API_TOKEN` is optional and **scheduler-only**. The collector accepts it only on the enrolled environment and scheduled-worker service ID. RailQL requires an account/workspace credential with permission to query the environment; Railway project deployment tokens do not work. Do not use the owner's general account token, reuse the deploy key, put it into shared variables, or install it in the web service. A scoped monitoring identity and safe credential provisioning must be confirmed before enabling the live collector. Keep production credentials separate and production releases owner-gated. See [Railway API observability queries](https://docs.railway.com/integrations/api/query-observability-data). No service logs, tokens, or user data appear in the snapshots.

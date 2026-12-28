@@ -69,7 +69,7 @@ Site admins are designated via the `ADMIN_EMAIL` environment variable (semicolon
 
 - Total registered users and active users (last 30 days)
 - Aggregate counts: total grants, loans, prices across all users
-- **System Health** — CPU %, RAM %, and DB size with sparkline charts (24h / 72h / 7d / 30d windows). Sampled every 15 minutes; 30-day rolling retention.
+- **System Health** — Railway shows CPU cores, memory and attached-volume usage for each reporting service across 24h / 72h / 7d / 30d. Expand a history to read its individual samples. Latest deployment state is shown separately from replica reporting. Recent replica reporting is a telemetry signal, not a readiness check: scheduled jobs may be idle. The database size is measured separately. Stale readings are explicitly historical; missing readings are not zero. The retained VPS still uses its own CPU/RAM and database history, never mixed with Railway.
 - **Deployment** — the web and API build hashes, environment, last scheduled-job check, and each job's actual completion time and UTC job day. Due times for the current UTC day and completion times are shown in your local timezone. A successful run can have no eligible notifications to send. The card refreshes every minute and warns when the runner has not checked in for 35 minutes, a job fails, a due job has not completed, or the web and API builds differ. This is visible on a phone; no VPS access is needed to spot a stopped scheduler.
 - **Database Tables** — per-table size breakdown (PostgreSQL only). Useful for diagnosing storage growth.
 - **Smart Tips Report** — aggregate-only view: total users who accepted a tip, total estimated savings, per-type breakdown. No individual financial data.
@@ -93,6 +93,8 @@ A failed report or error-log read is marked unavailable, not an empty list. Retr
 - **Build version** — a 7-character commit SHA at the bottom of the Admin page confirms exactly which build is running
 
 ![System Health, deployment and database state on a phone](../screenshots/admin-health-light-mobile.png)
+
+![Railway service resource readings on a phone (fictional example)](../screenshots/admin-railway-health-light-mobile.png)
 
 The disposable guide environment has synthetic metric samples but no scheduler check-ins or configured edge service. On a running environment the same panel shows the deployed build, recent job check-ins, metric sparklines and per-table row counts. The selected metric window is announced to assistive technology; its history and the database catalog load independently. A source that fails is marked unavailable and can be retried without discarding the other source's successful result. An empty successful SQLite table read is distinct from an unavailable PostgreSQL catalog.
 

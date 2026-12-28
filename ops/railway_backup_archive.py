@@ -13,7 +13,7 @@ from pathlib import Path
 from xml.etree.ElementTree import ParseError
 
 import backup_database as backup
-from services.backup_protocol import destination_id, validate_settings
+from services.backup_protocol import INVENTORY_LIMIT, destination_id, validate_settings
 
 
 def storage(env, environment):
@@ -89,7 +89,7 @@ def put_new(store, key, body, length, digest=None):
     store.verify(key, length)
 
 
-def publish(env, settings, config, anchor, *, now=None, epoch=None):
+def publish(env, settings, config, anchor, *, now=None, epoch=None, report=None):
     environment = settings["environment"]
     started = now or datetime.now(timezone.utc)
     stamp = started.strftime(backup.STAMP_FORMAT)
@@ -114,6 +114,7 @@ def publish(env, settings, config, anchor, *, now=None, epoch=None):
             plain_size = backup.encrypted_dump(pg_dump, config["recipient"], dump, dump_env=connection_env)
         if not 0 < dump.stat().st_size <= 2 * 1024**3:
             raise backup.BackupError("Encrypted database backup exceeded the recoverable size limit")
+        dump_size = dump.stat().st_size
         dump_hash = backup.sha256_file(dump)
         fields = {
             "version": 1, "format": 1, "environment": environment, "source": "railway", "postgres_major": 18,
@@ -132,8 +133,29 @@ def publish(env, settings, config, anchor, *, now=None, epoch=None):
         # Mark the archive complete only after its encrypted objects and
         # separately locked manifest anchor have been acknowledged.
         put_new(store, f"{prefix}/manifest.json", manifest, len(manifest))
+    completed = datetime.now(timezone.utc)
+    deleted, oldest, warning = None, None, None
     try:
-        backup.prune(store, environment, started, config["retention_days"], source="railway")
+        deleted, oldest = backup.prune(store, environment, started, config["retention_days"], source="railway")
     except (backup.BackupError, ValueError, OSError, ParseError):
+        warning = "The host backup job reported an error. Check its service journal."
         print(f"Railway {environment} R2 retention cleanup needs attention.")
+    if report is not None:
+        inventory = None
+        try:
+            runs = backup.complete_runs(store, environment, source="railway")
+            if stamp in runs:
+                inventory = {"observed_at_utc": datetime.now(timezone.utc).isoformat(),
+                             "destination_id": destination_id(settings),
+                             "runs": runs[:INVENTORY_LIMIT], "truncated": len(runs) > INVENTORY_LIMIT}
+        except (backup.BackupError, ValueError, OSError, ParseError):
+            print(f"Railway {environment} R2 inventory unavailable.")
+        duration = max(0, (completed - started).total_seconds())
+        report({"last_attempt_utc": started.isoformat(), "last_result": "success",
+                "last_run": stamp, "last_success_run": stamp, "last_success_utc": completed.isoformat(),
+                "last_success_ledger_anchored": True, "duration_seconds": duration,
+                "last_success_duration_seconds": duration, "database_plaintext_bytes": plain_size,
+                "database_encrypted_bytes": dump_size, "secrets_encrypted_bytes": len(encrypted_keys),
+                "pruned_runs": deleted, "oldest_retained_utc": oldest, "prune_error": warning,
+                "inventory": inventory, "error": None})
     return stamp

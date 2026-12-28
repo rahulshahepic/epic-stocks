@@ -41,7 +41,9 @@ class RailwayBackupTests(unittest.TestCase):
         self.keys = self.enterContext(patch.object(worker.archive.subprocess, "run", side_effect=self.fixture_keys))
         self.anchor = self.enterContext(patch.object(worker, "anchor_run"))
         self.trace.attach_mock(self.anchor, "anchor")
-        self.prune = self.enterContext(patch.object(worker.backup, "prune"))
+        self.prune = self.enterContext(patch.object(worker.backup, "prune", return_value=(0, NOW.isoformat())))
+        self.enterContext(patch.object(worker.backup, "complete_runs", return_value=[STAMP]))
+        self.report = self.enterContext(patch.object(worker.status, "record"))
 
     def fixture_dump(self, command, recipient, path):
         self.assertIn("--dbname=epic_stocks_rehearsal_197_2", command)
@@ -77,6 +79,10 @@ class RailwayBackupTests(unittest.TestCase):
         self.assertEqual(doc["database_encrypted_sha256"], hashlib.sha256(b"encrypted fictional dump").hexdigest())
         self.assertNotIn(ENV["JWT_SECRET"].encode(), manifest)
         self.prune.assert_called_once_with(self.store, "staging", NOW, 30, source="railway")
+        receipt = self.report.call_args.args[2]
+        self.assertTrue(receipt["last_success_ledger_anchored"])
+        self.assertEqual(receipt["inventory"]["runs"], [STAMP])
+        self.assertEqual(receipt["last_result"], "success")
 
     def test_invalid_destination_disabled_service_and_duplicate_run_refuse_writes(self):
         for changes in ({"APP_ENV": "production"}, {"RAILWAY_SERVICE_ID": "other"}, {"PGHOST": "outside.invalid"},
@@ -97,6 +103,9 @@ class RailwayBackupTests(unittest.TestCase):
         files = [request.args[1] for request in self.store._request.call_args_list]
         self.assertEqual(files, [f"{PREFIX}/database.dump.age", f"{PREFIX}/secrets.tar.age"])
         self.prune.assert_not_called()
+        receipt = self.report.call_args.args[2]
+        self.assertEqual(receipt["last_result"], "failed")
+        self.assertNotIn("last_success_ledger_anchored", receipt)
 
     def test_simultaneous_worker_cannot_replace_archive_after_its_initial_listing(self):
         self.store._request.side_effect = worker.backup.BackupError("conditional upload refused")

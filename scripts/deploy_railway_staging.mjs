@@ -14,7 +14,7 @@ const canonicalHealth = 'https://staging.epic-stocks.com/api/health';
 const preDeployCommand = 'python -m railway_staging_migrate';
 const pending = new Set(['QUEUED', 'INITIALIZING', 'WAITING', 'BUILDING', 'DEPLOYING']);
 
-class DeploymentError extends Error {}
+export class DeploymentError extends Error {}
 
 export function target(env) {
   if (env.GITHUB_REPOSITORY !== repository || env.GITHUB_REF !== 'refs/heads/staging') {
@@ -37,7 +37,7 @@ export function target(env) {
   return configured;
 }
 
-async function json(fetcher, url, options, step) {
+export async function json(fetcher, url, options, step) {
   try {
     const res = await fetcher(url, { ...options, redirect: 'error', signal: AbortSignal.timeout(15000) });
     if (!res.ok) throw new Error();
@@ -132,8 +132,9 @@ async function syncActiveAuxiliaries(graphql, sha, pause) {
   await deployInstance(graphql, cronServiceId, sha, () => true, pause);
 }
 
-async function deployInstance(graphql, serviceId, sha, ready, pause) {
-  const instance = { serviceId, environmentId };
+export async function deployInstance(graphql, serviceId, sha, ready, pause,
+    target = { environmentId, webServiceId, label: 'Staging' }) {
+  const instance = { serviceId, environmentId: target.environmentId };
   const started = await graphql(
     'mutation ($serviceId: String!, $environmentId: String!, $commitSha: String!) { serviceInstanceDeployV2(serviceId: $serviceId, environmentId: $environmentId, commitSha: $commitSha) }',
     { ...instance, commitSha: sha }, 'Railway deploy request',
@@ -162,10 +163,10 @@ async function deployInstance(graphql, serviceId, sha, ready, pause) {
     const latest = result.serviceInstance?.latestDeployment;
     if (latest?.id === id) {
       observed = true;
-      if (latest.status === 'SUCCESS' || (serviceId !== webServiceId && latest.status === 'COMPLETED')) {
+      if (latest.status === 'SUCCESS' || (serviceId !== target.webServiceId && latest.status === 'COMPLETED')) {
         if (await ready()) return id;
         if (++readinessAttempts >= 5) {
-          throw new DeploymentError('Staging readiness did not confirm the tested commit.');
+          throw new DeploymentError(`${target.label} readiness did not confirm the tested commit.`);
         }
         await pause(10000);
         continue;

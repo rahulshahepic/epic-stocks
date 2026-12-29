@@ -25,6 +25,7 @@ function fixture(runs, jobs = {}, options = {}) {
     const path = u.pathname.slice(`/repos/${repo}`.length);
     calls.push([init.method, path]);
     if (path === '/git/ref/heads/main') {
+      if (options.mainStatus) return response(null, options.mainStatus);
       tipReads++;
       return response({ object: { sha: options.tip?.(tipReads) ?? sha } });
     }
@@ -37,7 +38,7 @@ function fixture(runs, jobs = {}, options = {}) {
     }
     const m = path.match(/^\/actions\/runs\/(\d+)(\/jobs|\/cancel)?$/);
     assert.ok(m, path);
-    const id = Number(m[1]), run = id === current.id ? current : runs.find(r => r.id === id);
+    const id = Number(m[1]), run = id === current.id ? options.own ?? current : runs.find(r => r.id === id);
     assert.ok(run, path);
     if (m[2] === '/jobs') {
       const n = (reads.get(id) ?? 0) + 1; reads.set(id, n);
@@ -47,9 +48,11 @@ function fixture(runs, jobs = {}, options = {}) {
     if (m[2] === '/cancel') {
       assert.equal(init.method, 'POST');
       cancels.push(id);
-      if (options.cancelStatus) {
+      const cancelStatus = options.cancelStatuses?.[id] ?? options.cancelStatus;
+      if (cancelStatus === 'network-error') throw new TypeError('request failed');
+      if (cancelStatus) {
         if (options.completeDuringCancel) run.status = 'completed';
-        return response(null, options.cancelStatus);
+        return response(null, cancelStatus);
       }
       run.status = 'completed';
       return response(null, 202);
@@ -98,10 +101,38 @@ test('rechecks main and deploy status immediately before each cancellation', asy
   assert.deepEqual(g.cancels, []);
 });
 
-test('cancellation failure blocks new release rather than crossing the approval gate', async () => {
-  const f = fixture([oldRun(101, 'waiting')], {101: [job('waiting')]}, {cancelStatus: 403});
-  await assert.rejects(supersede(env, f.fetcher), /cancel.*101.*403/i);
+for (const refusal of [403, 409, 500, 'network-error']) {
+  test(`a cancellation refusal (${refusal}) does not stop later candidates or block approval`, async t => {
+    const warns = t.mock.method(console, 'warn', () => {});
+    const f = fixture([oldRun(101, 'waiting'), oldRun(102, 'waiting')], {
+      101: [job('waiting')], 102: [job('waiting')],
+    }, {cancelStatuses: {101: refusal}});
+    assert.equal(await supersede(env, f.fetcher), true);
+    assert.deepEqual(f.cancels, [101, 102]);
+    assert.equal(warns.mock.callCount(), 1);
+    assert.match(warns.mock.calls[0].arguments[0], /superseded run 101/);
+    if (refusal === 409) {
+      assert.equal(f.calls.filter(([method, path]) => method === 'GET' && path === '/actions/runs/101/jobs').length, 2);
+    }
+  });
+}
+
+test('main advancing after the last cancellation prevents approval', async () => {
+  const f = fixture([oldRun(101, 'waiting')], {101: [job('waiting')]}, {tip: n => n >= 3 ? older : sha});
+  assert.equal(await supersede(env, f.fetcher), false);
   assert.deepEqual(f.cancels, [101]);
+});
+
+test('an unreadable main tip blocks cleanup and approval', async () => {
+  const f = fixture([oldRun(101, 'waiting')], {}, {mainStatus: 500});
+  await assert.rejects(supersede(env, f.fetcher), /queue read failed/);
+  assert.deepEqual(f.cancels, []);
+});
+
+test('a mismatch in the current workflow run blocks cleanup and approval', async () => {
+  const f = fixture([oldRun(101, 'waiting')], {}, {own: {...current, head_sha: older}});
+  await assert.rejects(supersede(env, f.fetcher), /wrong production release queue context/i);
+  assert.deepEqual(f.cancels, []);
 });
 
 test('a run finishing between the read and cancellation is not a new-release failure', async () => {

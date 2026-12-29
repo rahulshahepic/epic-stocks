@@ -73,12 +73,21 @@ export async function supersede(env, fetcher = fetch) {
     if (!await isCurrent()) return false;
     // If approval races the cancellation of an unstarted older job, its own
     // exact-main check refuses the superseded SHA before any Railway mutation.
-    const result = await call(`/actions/runs/${id}/cancel`, 'POST');
+    let result;
+    try {
+      result = await call(`/actions/runs/${id}/cancel`, 'POST');
+    } catch {
+      console.warn(`::warning::Could not confirm cancellation of superseded run ${id} (request failed).`);
+      continue;
+    }
     if (result.status === 409) {
       const now = await get(`/actions/runs/${id}`);
       if (!superseded(now) || !await deployNotStarted(id)) continue;
     }
-    if (result.status !== 202) throw new Error(`Could not cancel superseded run ${id} (HTTP ${result.status}).`);
+    if (result.status !== 202) {
+      console.warn(`::warning::Could not cancel superseded run ${id} (HTTP ${result.status}).`);
+      continue;
+    }
     console.log(`Cancelled superseded production release run ${id}.`);
   }
   return isCurrent();

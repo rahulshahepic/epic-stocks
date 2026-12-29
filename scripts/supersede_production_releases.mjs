@@ -1,16 +1,19 @@
 import { appendFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
+import { setTimeout as delay } from 'node:timers/promises';
 
 const repo = 'rahulshahepic/epic-stocks';
 const workflow = '.github/workflows/deploy.yml';
 const active = ['requested', 'queued', 'pending', 'waiting', 'in_progress'];
 const unstarted = new Set(['waiting', 'pending', 'queued', 'requested']);
 const shaPattern = /^[0-9a-f]{40}$/;
+const listRetryDelays = [1000, 2000];
+class IncompleteListing extends Error {}
 const validId = id => Number.isSafeInteger(id) && id > 0;
 
 // Called only by a tested main-push job, outside the production environment.
 // The actual deployment retains its approval gate and the shared cutover lock.
-export async function supersede(env, fetcher = fetch) {
+export async function supersede(env, fetcher = fetch, wait = delay) {
   const sha = env.GITHUB_SHA || '', runId = Number(env.GITHUB_RUN_ID);
   if (env.GITHUB_REPOSITORY !== repo || env.GITHUB_REF !== 'refs/heads/main' ||
       env.GITHUB_EVENT_NAME !== 'push' || env.GITHUB_WORKFLOW_REF !== `${repo}/${workflow}@refs/heads/main` ||
@@ -27,18 +30,30 @@ export async function supersede(env, fetcher = fetch) {
     if (!res.ok) throw new Error(`GitHub queue read failed (HTTP ${res.status}).`);
     return res.json();
   };
-  const list = async (path, field) => {
+  const listOnce = async (path, field) => {
     const found = [];
     for (let page = 1; page <= 10; page++) {
       const data = await get(`${path}${path.includes('?') ? '&' : '?'}per_page=100&page=${page}`);
-      if (!Array.isArray(data[field]) || !Number.isSafeInteger(data.total_count) || data.total_count > 1000) {
-        throw new Error(`GitHub queue listing incomplete (${path}, page ${page}).`);
+      if (!Array.isArray(data[field]) || !Number.isSafeInteger(data.total_count) ||
+          data.total_count < 0 || data.total_count > 1000) {
+        throw new IncompleteListing(`GitHub queue listing incomplete (${path}, page ${page}).`);
       }
       found.push(...data[field]);
-      if (found.length >= data.total_count) return found;
-      if (data[field].length < 100) throw new Error(`GitHub queue listing incomplete (${path}, page ${page}).`);
+      if (found.length === data.total_count) return found;
+      if (found.length > data.total_count || data[field].length < 100) throw new IncompleteListing(`GitHub queue listing incomplete (${path}, page ${page}).`);
     }
-    throw new Error(`GitHub queue listing exceeded the page limit (${path}).`);
+    throw new IncompleteListing(`GitHub queue listing exceeded the page limit (${path}).`);
+  };
+  const list = async (path, field) => {
+    for (const ms of listRetryDelays) {
+      try {
+        return await listOnce(path, field);
+      } catch (error) {
+        if (!(error instanceof IncompleteListing)) throw error;
+        await wait(ms);
+      }
+    }
+    return listOnce(path, field);
   };
   const isCurrent = async () => {
     const ref = await get('/git/ref/heads/main');

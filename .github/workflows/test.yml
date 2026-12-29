@@ -536,7 +536,7 @@ jobs:
         run: |
           cd frontend
           npx playwright test --reporter=dot,../scripts/browser-evidence.cjs --project=main e2e/screenshots.spec.ts \
-            --grep 'MCP Apps retirement card|settings page - (light|dark) - mobile' --workers=1
+            --grep 'MCP Apps retirement card|settings page - (light|dark) - mobile|privacy policy - (light|dark) - (mobile|desktop)' --workers=1
 
       - name: Upload MCP Apps retirement screenshots
         if: ${{ env.REUSE_STAGING_TESTS != 'true' && (success()) }}
@@ -548,6 +548,8 @@ jobs:
             screenshots/mcp-retirement-risk-details-*-mobile.png
             screenshots/settings-light-mobile.png
             screenshots/settings-dark-mobile.png
+            screenshots/privacy-*.png
+            screenshots/public-privacy-*.png
           if-no-files-found: error
           retention-days: 14
 

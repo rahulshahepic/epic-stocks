@@ -112,8 +112,9 @@ const PrivacyThirdParties = (
     <P>The site operator uses the following infrastructure:</P>
     <Ul>
       <li><strong>Identity providers (Google, Microsoft, etc.)</strong> — verify your identity. Your provider receives your credentials; we receive only your profile fields.</li>
-      <li><strong>Hetzner</strong> — VPS hosting. The app and database run on Hetzner hardware.</li>
-      <li><strong>Cloudflare</strong> — DDoS protection and DNS. When used as a TLS-terminating proxy, Cloudflare can process request contents as well as connection metadata.</li>
+      <li><strong>Railway</strong> — current hosting for the application, database, cache and background services. Railway may have technical access to its hosting environment.</li>
+      <li><strong>Hetzner</strong> — former VPS hosting. Retained, isolated pre-migration copies may still contain account data until authorized retirement; Hetzner no longer serves the live application.</li>
+      <li><strong>Cloudflare</strong> — DDoS protection, DNS, private origin tunnels and encrypted off-site backups and deletion-ledger storage in R2. When used as a TLS-terminating proxy, Cloudflare can process request contents as well as connection metadata.</li>
       <li><strong>Porkbun</strong> — domain registrar. No access to application data.</li>
       <li><strong>Resend</strong> — email notifications and invitation emails (if enabled). Notification content contains no financial data — only an event count and a login link. Invitation emails contain the inviter's display name and a one-time token — no financial data.</li>
       <li><strong>Push notifications</strong> — delivered via Web Push through your browser's push service. Content contains no financial data.</li>
@@ -195,7 +196,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       viewerHiddenRoutes: new Set(['/import', '/wizard']),
       epicModeHiddenRoutes: new Set(['/import']),
       settingsSections: <AppSettingsSections />,
-      privacyLastUpdated: '2026-12-15',
+      privacyLastUpdated: '2026-12-29',
       privacyDataCollected: PrivacyDataCollected,
       privacyThirdParties: PrivacyThirdParties,
       notifyTemplates: NOTIFY_TEMPLATES,

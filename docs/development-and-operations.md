@@ -22,7 +22,7 @@ the exact GitHub ruleset setup and verification steps.
 | Backend | Python 3.12, FastAPI, SQLAlchemy, PostgreSQL (Alembic migrations) |
 | Frontend | React 19, TypeScript, Vite, Tailwind CSS 4, Recharts |
 | Auth | OIDC PKCE (any provider) → BFF session cookie (HttpOnly, XSS-safe); OAuth 2.1 authorization server + MCP server for AI connectors |
-| Deploy | Docker Compose + Caddy (auto-HTTPS) + Cloudflare (DDoS protection) |
+| Hosted deployment | Railway (private web, PostgreSQL 18, Redis and workers) + Cloudflare private tunnels and R2; Docker Compose/Caddy for local development or independent VPS hosting |
 | Tests | pytest (backend), Vitest + RTL (frontend), Playwright (E2E) |
 
 ---
@@ -54,35 +54,35 @@ The backend creates `data/vesting.db` (SQLite) automatically on first run. The d
 
 | Variable | Required | Description |
 |----------|----------|-------------|
-| `JWT_SECRET` | Yes (local) | Random secret for signing JWT tokens. **Auto-generated on production deploy.** |
+| `JWT_SECRET` | Yes (local) | Random secret for signing JWT tokens. Provision in the appropriate runtime service; preserve existing keys on recovery. Legacy VPS deploys generate missing values. |
 | `OIDC_PROVIDERS` | Yes | JSON array of OIDC provider configs — see [OIDC Provider Configuration](#oidc-provider-configuration). |
 | `CHATGPT_UI_ORIGIN` | No | Unique HTTPS component origin for ChatGPT UI submission. Omit for development to use the host sandbox. |
-| `DATABASE_URL` | Yes (prod) | PostgreSQL DSN. Docker Compose sets this automatically from `POSTGRES_PASSWORD`. |
-| `RUN_MIGRATIONS_ON_STARTUP` | No | Defaults to `1` for local PostgreSQL development. The Hetzner deploy workflow sets it to `0` after running Alembic once in its isolated deploy step. Keep it `0` for any future autoscaled web deployment with a separate migration step. The Railway staging web service ignores this variable for migration execution; its dedicated `python -m railway_staging_migrate` pre-deploy command runs Alembic. SQLite tests still create their tables. |
+| `DATABASE_URL` | Yes (prod) | PostgreSQL DSN. Railway uses the private environment database reference; Docker Compose sets this automatically from `POSTGRES_PASSWORD`. |
+| `RUN_MIGRATIONS_ON_STARTUP` | No | Defaults to `1` for local PostgreSQL development. The Hetzner deploy workflow sets it to `0` after running Alembic once in its isolated deploy step. Keep it `0` on both active Railway web services; their dedicated `python -m railway_staging_migrate` and `python -m railway_production_migrate` pre-deploy commands run Alembic once. SQLite tests still create their tables. |
 | `RAILWAY_STAGING_ORIGIN_SHA256` | Railway staging web | SHA-256 hex digest of the randomly generated Cloudflare staging origin proof, not the header value. Set only on Railway staging web; fail closed when missing or invalid. See [origin setup](../OPERATIONS.md#railway-staging-http-and-origin-parity). |
 | `RAILWAY_STAGING_ORIGIN_PREVIOUS_SHA256` | No | Previous origin proof digest accepted only during a controlled staging rotation. Remove after the new proof is live. |
-| `RAILWAY_PRODUCTION_ORIGIN_SHA256` | Railway production web | Unset by default. Set the SHA-256 hex digest of the production Cloudflare origin proof on the enrolled web service. A missing or invalid digest blocks the pre-deploy command and refuses canonical requests. See [production candidate setup](../OPERATIONS.md#railway-production-candidate-pre-cutover-1136). |
+| `RAILWAY_PRODUCTION_ORIGIN_SHA256` | Railway production web | Unset by default. Set the SHA-256 hex digest of the production Cloudflare origin proof on the enrolled web service. A missing or invalid digest blocks the pre-deploy command and refuses canonical requests. See [production origin configuration](../OPERATIONS.md#railway-production-candidate-pre-cutover-1136). |
 | `RAILWAY_PRODUCTION_ORIGIN_PREVIOUS_SHA256` | No | Unset by default. Set the previous production origin digest on the web service during a controlled rotation, then remove it once the new proof is live. |
-| `RAILWAY_PRODUCTION_CANDIDATE_PAUSED` | To activate Railway production web | Unset by default, which keeps the candidate held. Set to `0` together with `RAILWAY_PRODUCTION_WRITES_ENABLED=1` only at the approved activation. |
-| `RAILWAY_PRODUCTION_WRITES_ENABLED` | To activate Railway production web | Unset by default, which keeps writes disabled. Activation requires this to be `1`, the candidate pause flag to be `0`, and the independent production ledger to be ready. |
+| `RAILWAY_PRODUCTION_CANDIDATE_PAUSED` | Active Railway production web | Unset by default, which keeps the candidate held. Set to `0` together with `RAILWAY_PRODUCTION_WRITES_ENABLED=1` only at the approved activation. |
+| `RAILWAY_PRODUCTION_WRITES_ENABLED` | Active Railway production web | Unset by default, which keeps writes disabled. Activation requires this to be `1`, the candidate pause flag to be `0`, and the independent production ledger to be ready. |
 | `RAILWAY_PRODUCTION_LEDGER_TOKEN` | Active Railway production web and production ledger service | Unset by default. Share this 43-character URL-safe secret between the production web and private ledger services for readiness and deletion appends. |
 | `RAILWAY_PRODUCTION_BACKUP_TOKEN` | Production ledger service and production backup worker when configured | Unset by default. Share this separate 43-character URL-safe secret between the private ledger service and the backup worker for backup manifest anchoring. Keep it out of the web service. |
 | `RAILWAY_PRODUCTION_BACKUP_ENABLED` | To run Railway production backup | Unset by default. Set to `1` only on the enrolled backup worker, after the database and authoritative recovery keys are verified. The worker also needs the production R2 credentials, the same ledger epoch as the private ledger, and its backup-only token. |
 | `RAILWAY_PRODUCTION_JOBS_ENABLED` | To run Railway production jobs | Unset by default. Set to `1` after the approved writer handoff, on the dedicated Railway scheduler only. That worker also requires the active web pause and write flags and the private production database URL. |
-| `BACKUP_SETTINGS_DIR` | No | Non-secret host handoff directory for Admin backup controls. VPS Compose sets `/run/epic-stocks-backup-config`, backed by `/var/lib/epic-stocks-backup-config` on the host. Omit on deployments without the host job; backup controls are then read-only/unavailable and the rest of Admin still works. No R2 credentials belong here. |
+| `BACKUP_SETTINGS_DIR` | No | Legacy VPS-only non-secret host handoff directory for Admin backup controls; omit on Railway, where worker receipts are stored in the database. VPS Compose sets `/run/epic-stocks-backup-config`, backed by `/var/lib/epic-stocks-backup-config` on the host. Omit on deployments without the host job; backup controls are then read-only/unavailable and the rest of Admin still works. No R2 credentials belong here. |
 | `DB_POOL_SIZE` / `DB_MAX_OVERFLOW` | No | PostgreSQL connections per app instance: defaults to 5 pooled and 5 extra at peak for local or request-based hosting. The Hetzner deploy writes 10 pooled and 20 extra (overridable with GitHub environment variables) to preserve its prior concurrency capacity. Keep the combined ceiling across web instances and jobs below the database's connection limit. |
 | `DIAGNOSTICS_GITHUB_REPOSITORY` | No | Public `owner/repo` for bounded Deploy run metadata. Set automatically to this repository by the VPS workflow. When unset on Railway, the app uses the connected repository from `RAILWAY_GIT_REPO_OWNER` and `RAILWAY_GIT_REPO_NAME`. No GitHub token. Staging queries `staging`, production queries `main`. |
-| `DIAGNOSTICS_CF_ZONE_ID` | No | Cloudflare zone ID for hostname-scoped WAF summaries. Set as a GitHub environment variable. |
-| `DIAGNOSTICS_CF_API_TOKEN` | No | Server-side Cloudflare Analytics read token restricted to the relevant zone. Set as a GitHub environment secret; absent/denied credentials report source unavailable. Never use an edit or global token. |
+| `DIAGNOSTICS_CF_ZONE_ID` | No | Cloudflare zone ID for hostname-scoped WAF summaries. Set in the enrolled Railway web service, or the GitHub environment variable for legacy VPS. |
+| `DIAGNOSTICS_CF_API_TOKEN` | No | Server-side Cloudflare Analytics read token restricted to the relevant zone. Set in the enrolled Railway web service, or its GitHub environment secret for legacy VPS; absent/denied credentials report source unavailable. Never use an edit or global token. |
 | `DIAGNOSTICS_HOST_FILE` | No | Optional local-test override of `/run/epic-stocks-diagnostics/host.json`; deployed app uses the read-only host snapshot mount. |
-| `SAMPLE_SYSTEM_METRICS` | No | Defaults to `1` for the Hetzner app's 15-minute CPU/RAM sampler. Set to `0` on request-billed, scale-to-zero hosts, whose process metrics are not comparable to VPS metrics. |
+| `SAMPLE_SYSTEM_METRICS` | No | Defaults to `1` for the Hetzner app's 15-minute CPU/RAM sampler. Set to `0` on Railway; use the scheduled Railway service metrics collector instead. |
 | `REDIS_URL` | No | Redis connection string for the L2 timeline cache (e.g. `redis://redis:6379/0`). When set, computed timelines are cached and pre-warmed after data writes; shared across replicas while Redis runs, with no Redis disk persistence. The `redis` service in `docker-compose.yml` provides this automatically. If the first connection fails, the cache and rate limiter each retry on the next use after 30 seconds. Each process allows one background retry per pool. The triggering request also uses fallback until a subsequent request can use the recovered connection. Other requests use the local cache and existing per-process or database rate limits during recovery. Fallback counts are separate from Redis counts. New writes resume cache warming after reconnection. Reads recompute missing timelines on demand. |
-| `POSTGRES_PASSWORD` | Yes (local) | PostgreSQL password. **Auto-generated on production deploy.** |
-| `KEY_ENCRYPTION_KEY` | Required by `docker-compose.yml` and when `APP_ENV=production` | Wraps the operational master key used for per-user AES-256-GCM encryption. Use a key generated with `openssl rand -hex 32` when setting up a new database. Keep the exact existing key for an existing database. Startup requires 64 hex characters and rejects obvious repeats. See the upgrade precautions in OPERATIONS.md before migrating. The hosted deploy uses the GitHub environment secret only to seed a new host, then treats `.secrets/key_encryption_key` as authoritative. |
+| `POSTGRES_PASSWORD` | Yes (local) | PostgreSQL password. Provision in the appropriate runtime service; preserve existing keys on recovery. Legacy VPS deploys generate missing values. |
+| `KEY_ENCRYPTION_KEY` | Required by `docker-compose.yml` and when `APP_ENV=production` | Wraps the operational master key used for per-user AES-256-GCM encryption. Use a key generated with `openssl rand -hex 32` when setting up a new database. Keep the exact existing key for an existing database. Startup requires 64 hex characters and rejects obvious repeats. See the upgrade precautions in OPERATIONS.md before migrating. Railway stores the existing KEK in scoped runtime configuration; the legacy VPS deploy uses the GitHub environment secret only to seed a fresh host, then treats `.secrets/key_encryption_key` as authoritative. |
 | `LEGACY_MASTER_KEY` | No | One-time migration aid. Set to the old `ENCRYPTION_MASTER_KEY` value on first deploy after upgrading to the two-level key hierarchy; unset after first successful boot. |
 | `ADMIN_EMAIL` | No | Semicolon-delimited email(s) granted admin access on login. |
-| `VAPID_PUBLIC_KEY` | No | Required for push notifications. **Auto-generated on production deploy.** |
-| `VAPID_PRIVATE_KEY` | No | Required for push notifications. **Auto-generated on production deploy.** |
+| `VAPID_PUBLIC_KEY` | No | Required for push notifications. Provision in the appropriate runtime service; preserve existing keys on recovery. Legacy VPS deploys generate missing values. |
+| `VAPID_PRIVATE_KEY` | No | Required for push notifications. Provision in the appropriate runtime service; preserve existing keys on recovery. Legacy VPS deploys generate missing values. |
 | `EMAIL_PROVIDER` | No | `resend` (default) or `smtp` |
 | `RESEND_API_KEY` | No | Enables email notifications via Resend |
 | `RESEND_FROM` | No | Bootstrap sender address for Resend. The setting saved in Site Admin takes precedence |
@@ -92,8 +92,8 @@ The backend creates `data/vesting.db` (SQLite) automatically on first run. The d
 | `SMTP_PASSWORD` | No | SMTP password |
 | `SMTP_FROM` | No | Sender address for SMTP emails |
 | `APP_URL` | No | Public app URL included as a link in email notifications |
-| `ACME_EMAIL` | No (prod) | Email for Let's Encrypt certificate expiry notifications. Set as a GitHub Actions variable. |
-| `TRUSTED_PROXY_IPS` | No (prod) | Cloudflare IP ranges passed to Caddy for real-IP forwarding. Set as a GitHub Actions variable. |
+| `ACME_EMAIL` | No (prod) | Legacy VPS: email for Let's Encrypt certificate expiry notifications. Set as a GitHub Actions variable. |
+| `TRUSTED_PROXY_IPS` | No (prod) | Legacy VPS: Cloudflare IP ranges passed to Caddy for real-IP forwarding. Set as a GitHub Actions variable. |
 | `CLIENT_IP_HEADER` | No | Header carrying exactly one address, put there by the proxy in front — `CF-Connecting-IP` behind Cloudflare. Set it and `TRUSTED_PROXY_HOPS` stops mattering, because there is no counting to get wrong. **Only safe when the origin cannot be reached except through that proxy** (firewall the origin to the proxy's ranges); otherwise anyone can forge it and mint a fresh rate-limit bucket per request. Check the result at `GET /api/admin/client-ip`. |
 | `TRUSTED_PROXY_HOPS` | No | How many trusted reverse proxies sit in front of the app, so anonymous rate limits can be keyed on the real caller instead of the proxy. `0` (default) ignores `X-Forwarded-For` entirely — correct for a directly-exposed app. `1` for Caddy alone, `2` when Cloudflare proxies to Caddy. docker-compose defaults it to `1`. |
 | `MUTATION_RATE_LIMIT` | No | Writes (POST/PUT/PATCH/DELETE on `/api/…`) one signed-in account may make per minute. Default `120` — far above any real session, and a ceiling on how fast one account can grow the database. Shared across replicas when `REDIS_URL` is set, per-process otherwise. |
@@ -166,15 +166,11 @@ The login page fetches available providers from the backend at `GET /api/auth/pr
 
 ### Production Deployment
 
-The deploy pipeline lives in `.github/workflows/deploy.yml`. Pushes to `staging` or
-`main`, and manual Deploy runs, must pass the shared Test workflow on the exact
-run commit before the VPS job can start. On `main`, the production environment
-then waits for the required approval.
+Hosted staging and production run on Railway with private Cloudflare Tunnels, separate PostgreSQL 18 and nonpersistent Redis, dedicated ledger/backup/scheduler services, and separately scoped runtime configuration. Normal releases use GitHub Actions `.github/workflows/deploy.yml`: staging deploys the exact tested commit with `STAGING_DEPLOY_TARGET=railway`; production publishes only the approved main commit. Disable Railway's automatic GitHub source deployments so the GitHub environment approval cannot be bypassed.
 
-The VPS Compose stack restarts the app and PostgreSQL after unexpected container exits
-unless the services were explicitly stopped. The backend CI and E2E database services
-use PostgreSQL 16, the same major version as the VPS stack. See `.env.example` for
-local Compose settings and direct app-run overrides.
+Use the dedicated staging/production project tokens `RAILWAY_STAGING_DEPLOY_TOKEN` and `RAILWAY_PRODUCTION_DEPLOY_TOKEN` (transfer tokens are temporary fallbacks). Store runtime settings in the enrolled services, not in the VPS checkout or a shared environment containing all secrets. Use the web pre-deploy Alembic command, private provider readiness probe and exact canonical health verification before rolling out the workers. The scheduler and nightly backup worker remain separate from web replicas. See [current operations](../OPERATIONS.md#active-hosted-architecture-since-december-27-2026), [production deploy procedure](../OPERATIONS.md#routine-production-deploy-after-railway-cutover) and [backup and recovery](../OPERATIONS.md#6-backups).
+
+Do not switch back to the frozen Hetzner databases. The following VPS instructions are retained solely for independent self-hosters and legacy recovery, not for hosted staging or production.
 
 #### First-time VPS setup
 
@@ -188,6 +184,8 @@ git clone <repo-url> .
 Set secrets as GitHub Actions variables — the deploy workflow writes `.env` automatically on every push to `main`. **Never create `.env` on the VPS manually.** Manual changes get overridden by the next deploy and leave the repo out of sync with reality. Every fix must go through code → PR → merge → deploy.
 
 #### GitHub Actions secrets and variables
+
+For the active Railway deployments, the necessary normal CD settings are the two scoped Railway deploy tokens above and staging's `STAGING_DEPLOY_TARGET=railway`. The table below describes primarily legacy VPS deployment/bootstrap variables. Railway runtime values belong to the matching Railway services, and backup/ledger credentials belong only to the dedicated workers.
 
 | Name | Type | Description |
 |------|------|-------------|
@@ -204,6 +202,7 @@ Set secrets as GitHub Actions variables — the deploy workflow writes `.env` au
 | `BACKUP_ACCESS_KEY_ID`, `BACKUP_SECRET_ACCESS_KEY` | Secret | R2 key scoped to that environment's backup bucket only |
 | `STAGING_DEPLOY_TARGET` | Variable | Staging only. Use `hetzner` (default), `both`, or `railway`. |
 | `RAILWAY_STAGING_DEPLOY_TOKEN` | Secret | Project token scoped to the Epic Stocks Railway staging environment. |
+| `RAILWAY_PRODUCTION_DEPLOY_TOKEN` | Secret | Project token scoped to the Epic Stocks Railway production environment. |
 | `VPS_HOST` | Variable | VPS hostname or IP |
 | `DOMAIN` | Variable | Your domain name |
 | `TRUSTED_PROXY_IPS` | Variable | Cloudflare IP ranges for real-IP forwarding |
@@ -214,7 +213,7 @@ JWT, VAPID, and Postgres credentials are generated on the server on first deploy
 
 #### What the deploy workflow does
 
-GitHub tests the exact staging commit before deployment. During the transition, `both` sends that commit to the Hetzner VPS and the Railway candidate. The Railway step waits for the requested deployment and verifies the serving commit and PostgreSQL readiness. The owner can test only the Railway candidate using the `railway_candidate` input without recording a deployment of shared staging. See [Railway staging deployment in OPERATIONS.md](../OPERATIONS.md#railway-staging-deploy-during-the-migration).
+GitHub tests the exact staging commit before deployment; production may reuse matching exact-tree staging evidence. The Railway step deploys the web, waits for the requested deployment and verifies the serving commit, PostgreSQL, schema and ledger readiness before deploying the workers. `both` and `railway_candidate` were migration modes, not normal hosted releases. See [Railway staging deployment in OPERATIONS.md](../OPERATIONS.md#railway-staging-deploy-during-the-migration).
 
 For the VPS target, the workflow:
 
@@ -226,14 +225,13 @@ For the VPS target, the workflow:
 
 #### Multi-app Caddy (shared infrastructure)
 
-The app uses a shared Caddy reverse proxy. Each deployed app writes a `caddy/app.caddy` snippet into the shared `caddy_config` Docker volume and reloads Caddy — all handled automatically by the deploy workflow. No manual SSH steps are needed.
+VPS/Compose self-hosting only: the app uses a shared Caddy reverse proxy. Each deployed app writes a `caddy/app.caddy` snippet into the shared `caddy_config` Docker volume and reloads Caddy — all handled automatically by the deploy workflow. No manual SSH steps are needed.
 
 #### Deploy safety
 
-- **Caddy config validation** — a CI job validates `caddy/app.caddy` before deploy, catching syntax errors before they reach production.
-- **Request body ceiling** — Caddy refuses any request body over 16 MB (`request_body max_size`), so an oversized upload dies at the edge rather than in the app. The app applies a tighter per-path ceiling of its own; both are needed, since only the app's survives a caller that reaches the container directly.
-- **Post-deploy health polling** — 60-second timeout with printed diagnostics on failure. No auto-rollback — Alembic runs migrations on startup, so reverting code after a schema migration requires manual review. See **[OPERATIONS.md](../OPERATIONS.md) §7** for the rollback runbook.
-- **Maintenance during deploy** — the deploy script touches a sentinel file before stopping the app container. Caddy serves a static "Down for Maintenance" page (auto-refreshes every 20s) until the sentinel is removed at the end of the script.
+- **Origin and HTTP policy** — Cloudflare private tunnels and the application origin verifier protect Railway; middleware enforces response headers, cache rules, the global 16,000,000-byte request ceiling and tighter per-path bounds. Caddy validation remains a required compatibility check for independent VPS hosting.
+- **Pre-deploy migrations and readiness** — use `python -m railway_staging_migrate` or `python -m railway_production_migrate` in the enrolled web service, not web startup; verify private readiness and exact canonical build. Review schema compatibility before rollback.
+- **Maintenance and rollback** — Railway's in-app pause gate returns 503/no-store. Use the normal reviewed release/recovery path and current database; never restart the held legacy source. See [incident response](../OPERATIONS.md#7-runbook).
 
 #### Branch strategy
 
@@ -407,7 +405,7 @@ epic-stocks/
 │   ├── main.py              # FastAPI app + router wiring + metrics sampler
 │   ├── database.py          # SQLAlchemy engine setup
 │   ├── schemas.py           # Shared Pydantic schemas
-│   ├── alembic/             # Alembic migrations (isolated deploy step on Hetzner)
+│   ├── alembic/             # Alembic migrations (Railway pre-deploy; VPS deploy for self-hosters)
 │   ├── scheduled_jobs.py    # Daily job entry point shared by host schedulers
 │   ├── scaffold/            # Reusable auth/infra layer (keep when forking)
 │   │   ├── auth.py          # JWT creation/verification + admin checks
@@ -535,7 +533,7 @@ epic-stocks/
 │   └── seed.py              # Sample data seeder
 ├── .env.example             # Environment variable template
 ├── .github/workflows/
-│   ├── deploy.yml           # Deploy to VPS on push to main
+│   ├── deploy.yml           # Deploy exact staging/main build to Railway
 │   ├── test.yml             # PR CI and reusable tests called by Deploy
 │   ├── security-audit.yml   # Weekly pip-audit (scheduled + workflow_dispatch)
 │   └── branch-check.yml     # Enforce PRs to main come from staging
@@ -755,10 +753,10 @@ Cross-origin requests are accepted only from the native shell origins (`capacito
 - **The frontend never assumes it is same-origin with the API.** Every request resolves through `apiUrl()` in `frontend/src/config.ts`, and `apiFetchRaw` in `api.ts` is the only place `fetch` is called. `API_BASE` is empty by default, so the PWA keeps issuing relative `/api` requests exactly as before — a PWA deploy neither sets nor needs an API origin, and baking one in would tie the built image to one domain. The `VITE_API_BASE` build arg it reads is an internal detail of a future native-shell build, whose WebView origin is not the server; its value is always `https://$DOMAIN`, so it should be derived from the `DOMAIN` already set at deploy time rather than configured separately.
 - **Anything a native shell would have to do differently lives behind `frontend/src/platform/`.** Four capabilities — how a session is authenticated and stored, key-value storage, handing the user a file, and push registration — are interfaces with a browser implementation. Feature code calls `platform.files.saveBlob(...)` rather than building an `<a download>`, and `platform.auth.openAuthorizationUrl(...)` rather than assigning `window.location`. These are the exact points where a WebView behaves differently from a browser (blob downloads are inert, `PushManager` does not exist, OAuth in an embedded WebView is refused by identity providers), so isolating them keeps one codebase serving both targets.
 
-- **Schema migrations use Alembic.** Migrations live in `backend/alembic/versions/`. The Hetzner deploy runs `alembic upgrade head` before starting the app; local PostgreSQL defaults to running it on startup. SQLite test environments use `create_all`. Create a new migration with `alembic revision --autogenerate -m "description"`.
+- **Schema migrations use Alembic.** Migrations live in `backend/alembic/versions/`. Railway's dedicated staging and production pre-deploy commands run Alembic before serving; local PostgreSQL defaults to running it on startup. Independent VPS deployments use an isolated migration step. SQLite test environments use `create_all`. Create a new migration with `alembic revision --autogenerate -m "description"`.
 - **Personal event delivery** uses the UTC job date for `last_notified_at`. If no channel accepts a reminder, the job queues only temporary failures and commits other recipients’ successes. The next timer run rechecks current preferences and pending events for those accounts. Permanent rejections leave delivery markers unset and do not trigger retries. Shared summaries stay best effort and run once across personal retries. See [notification recovery](../OPERATIONS.md#notification-recovery).
 
-- **Daily jobs run outside the web process.** `python -m scheduled_jobs` checks whether UTC maintenance (03:00), notifications (07:00), and the admin digest (07:00) are due. A newly installed timer catches up later on the current UTC day, even when the due hour passed before deployment. It stores a runner start/finish heartbeat and the last result of each check, plus the last successful UTC date and timestamp separately for each job in `system_settings`. Admin → Deployment shows the build and these records, warning after 35 minutes without a completed check. Failed jobs retry on the next invocation, and PostgreSQL advisory locks avoid overlap. The scheduler holds one digest lock across all recipient commits. If a provider rejects one address or times out, the digest still attempts the remaining admins. Each success gets a hashed-address completion marker. The job reports failure until every pending recipient succeeds, and subsequent runs that UTC day skip recorded successes. Hetzner invokes the command every 15 minutes via a systemd timer installed before the app is taken down for deployment. A future Cloud Run deployment can invoke the same command as a scheduled job. Cache prewarming after writes is best effort: a stopped web instance cannot make reads stale because the cache key includes the current inputs.
+- **Daily jobs run outside the web process.** `python -m scheduled_jobs` checks whether UTC maintenance (03:00), notifications (07:00), and the admin digest (07:00) are due. A newly installed timer catches up later on the current UTC day, even when the due hour passed before deployment. It stores a runner start/finish heartbeat and the last result of each check, plus the last successful UTC date and timestamp separately for each job in `system_settings`. Admin → Deployment shows the build and these records, warning after 35 minutes without a completed check. Failed jobs retry on the next invocation, and PostgreSQL advisory locks avoid overlap. The scheduler holds one digest lock across all recipient commits. If a provider rejects one address or times out, the digest still attempts the remaining admins. Each success gets a hashed-address completion marker. The job reports failure until every pending recipient succeeds, and subsequent runs that UTC day skip recorded successes. Railway staging and production invoke the command every 15 minutes from dedicated cron services; production uses the enrolled `railway_production_jobs` wrapper. The legacy VPS systemd timer stays disabled on the held origins. Cache prewarming after writes is best effort: a stopped web instance cannot make reads stale because the cache key includes the current inputs.
 
 **MCP Apps UI code (ChatGPT and Claude):** `backend/app/mcp/ui_tools.py` and `retirement_ui.py` register scoped, versioned MCP Apps resources; `portfolio.html`, `retirement.html` and `retirement_compare.html` are the self-contained components. `retirement_tools.py` exposes the Monte Carlo runner and named-field edits. `plugins/epic-stocks/` holds the portable package source and `scripts/build-chatgpt-plugin.py` builds it for a deployment. Component host tests and synthetic screenshots live in `frontend/e2e/plugin-ui.spec.ts` and `plugin-host.ts`.
 
@@ -774,9 +772,9 @@ An estimated price change as the next dashboard event, viewed the day before it 
 |--------|---------|
 | ![Estimated next price change, mobile](../screenshots/dashboard-estimated-price-light-mobile.png) | ![Estimated next price change, desktop](../screenshots/dashboard-estimated-price-light-desktop.png) |
 
-Diagnostic implementation: `backend/services/diagnostics.py` defines safe event envelopes and bounded host/scheduler reads; `backend/services/diagnostic_sources.py` reads fixed GitHub/Cloudflare endpoints; `ops/collect_diagnostics.py` and `ops/systemd/epic-stocks-diagnostics.*` collect host metadata outside the app. The deploy workflow installs the collector under `/usr/local/lib/epic-stocks/` and mounts its output directory read-only. Diagnostics installation failures warn without blocking the app release, and first collection is asynchronous. `vars.APP_ENV` overrides the branch default (`main` → production; other refs, including manual feature-branch dispatches → staging); the collector reads that same resolved environment. Container images carry `org.opencontainers.image.revision` for correlation.
+Legacy VPS diagnostic implementation (Railway uses the worker telemetry below): `backend/services/diagnostics.py` defines safe event envelopes and bounded host/scheduler reads; `backend/services/diagnostic_sources.py` reads fixed GitHub/Cloudflare endpoints; `ops/collect_diagnostics.py` and `ops/systemd/epic-stocks-diagnostics.*` collect host metadata outside the app. The deploy workflow installs the collector under `/usr/local/lib/epic-stocks/` and mounts its output directory read-only. Diagnostics installation failures warn without blocking the app release, and first collection is asynchronous. `vars.APP_ENV` overrides the branch default (`main` → production; other refs, including manual feature-branch dispatches → staging); the collector reads that same resolved environment. Container images carry `org.opencontainers.image.revision` for correlation.
 
-Off-site backups: `ops/backup_database.py` streams `pg_dump` through `age` to Cloudflare R2 nightly, with the KEK included only inside the age-encrypted `.secrets/` archive; older archives lack this key. `ops/install_backup.sh` installs the timer, settings watcher, `age` and stdlib-only `services/backup_protocol.py`. `services/backup_admin.py` and `scaffold/routers/backups.py` implement the Admin status/settings API; `Backups.tsx` renders the controls. The app can write only the non-secret handoff directory, while the collector snapshot is mounted read-only and R2 credentials remain host-only. Saving settings or requesting a run triggers a fixed systemd service via a path unit, without exposing Docker, systemd, credentials or arbitrary commands to the web container. Admin settings survive redeploys and override deployment defaults. The same script lists and fetches runs for a restore. Fetch publishes a verified pair of encrypted files and their manifest together into a new or empty directory (default `./restore`). Use a fresh destination to retain an earlier restore. See [OPERATIONS.md §6](../OPERATIONS.md#6-backups); tests in `test_backup.py`, `test_backup_admin.py`, `Backups.test.tsx` and `admin-backups.spec.ts`.
+Current Railway off-site backups run at 02:20 UTC in dedicated private workers, with encrypted PostgreSQL 18 archives, separate locked manifest anchors and bounded database status/inventory receipts. No R2 credentials are shared with the web or scheduler. See [current backup and recovery](../OPERATIONS.md#6-backups). Legacy VPS backup implementation: `ops/backup_database.py` streams `pg_dump` through `age` to Cloudflare R2 nightly, with the KEK included only inside the age-encrypted `.secrets/` archive; older archives lack this key. `ops/install_backup.sh` installs the timer, settings watcher, `age` and stdlib-only `services/backup_protocol.py`. `services/backup_admin.py` and `scaffold/routers/backups.py` implement the Admin status/settings API; `Backups.tsx` renders the controls. The app can write only the non-secret handoff directory, while the collector snapshot is mounted read-only and R2 credentials remain host-only. Saving settings or requesting a run triggers a fixed systemd service via a path unit, without exposing Docker, systemd, credentials or arbitrary commands to the web container. Admin settings survive redeploys and override deployment defaults. The same script lists and fetches runs for a restore. Fetch publishes a verified pair of encrypted files and their manifest together into a new or empty directory (default `./restore`). Use a fresh destination to retain an earlier restore. See [OPERATIONS.md §6](../OPERATIONS.md#6-backups); tests in `test_backup.py`, `test_backup_admin.py`, `Backups.test.tsx` and `admin-backups.spec.ts`.
 
 The planning presentation uses `frontend/src/app/pages/BeforeRetirement.tsx`
 (yearly working-life funding schedule) and `PurchaseResults.tsx` (purchase odds,

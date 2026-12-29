@@ -1,6 +1,6 @@
 # Admin and MCP backup recovery acceptance
 
-This checklist tracks the implementation in [#820](https://github.com/rahulshahepic/epic-stocks/issues/820). The existing [scratch restore procedure](../OPERATIONS.md#test-restore-in-a-codespace-phone-friendly) remains available during implementation.
+This checklist tracks the original VPS implementation in [#820](https://github.com/rahulshahepic/epic-stocks/issues/820). Staging and production now serve from Railway. The legacy host-based card, `Recover backup` handoff and host restoration procedure below are not a demonstrated Railway-origin recovery path. Follow [Railway backup and recovery operations](../OPERATIONS.md#6-backups); an isolated Railway-origin recovery and provider-independent cutover remain acceptance items in [#1136](https://github.com/rahulshahepic/epic-stocks/issues/1136). Do not reopen the stale VPS database.
 
 ## Test boundary and evidence
 

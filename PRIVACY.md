@@ -1,6 +1,6 @@
 # Privacy Policy
 
-**Last updated:** 2026-12-15
+**Last updated:** 2026-12-29
 
 Epic Stocks is open-source software that you or your organization self-host. This policy explains what data the application collects, how it's stored, and who can access it.
 
@@ -153,8 +153,9 @@ You can invite others by email to view your financial data in read-only form. **
 The site operator uses the following third-party infrastructure. Your data may pass through or be processed by these services:
 
 - **Your OIDC identity provider** (e.g. Google, Azure Entra ID) — to verify your identity during sign-in. Your provider receives your credentials; the application only receives your profile fields (email, name, profile picture, subject ID).
-- **Hetzner** — the VPS hosting provider. The application and database run on Hetzner hardware. Hetzner has physical and administrative access to the server environment.
-- **Cloudflare** — used for DDoS protection and DNS. HTTPS traffic passes through Cloudflare's network, which means a deployment using Cloudflare as a TLS-terminating proxy allows it to process request contents as well as connection metadata. The exact handling depends on the operator's configuration.
+- **Railway** — the current hosting provider for the application, database, cache and background services. Railway may have technical access to its hosting environment.
+- **Hetzner** — the former VPS hosting provider; retained, isolated pre-migration copies may still contain account data until authorized retirement. Hetzner no longer serves the live application.
+- **Cloudflare** — used for DDoS protection, DNS, private origin tunnels and encrypted off-site backups and deletion-ledger storage in R2. HTTPS traffic passes through Cloudflare's network, which means a deployment using Cloudflare as a TLS-terminating proxy allows it to process request contents as well as connection metadata. The exact handling depends on the operator's configuration.
 - **Porkbun** — domain registrar. Porkbun manages the domain name; they have no access to your application data.
 - **Resend** — used to deliver email notifications and invitation emails (if configured). Resend receives the recipient address and email content. Email notifications contain **no financial data** — only a summary count of events (e.g., "you have 2 events today") and a link to log in. Invitation emails contain only the inviter's display name, a one-time code, and a link — no financial data. No share counts, prices, or loan amounts are included in any email.
 - **Push notifications** (if enabled) — delivered via the Web Push protocol through your browser vendor's push service (e.g., Google FCM for Chrome). Notification content contains no financial data — only an event count summary.
@@ -178,9 +179,9 @@ You can export your financial records at any time using the Excel export feature
 If you run an instance of this application for others, you should:
 
 1. **Secure the database** — restrict access to your PostgreSQL instance (or SQLite file in development). Use strong credentials and network-level isolation.
-2. **Use HTTPS** — the included Caddy configuration handles this automatically
+2. **Use HTTPS** — the hosted service uses Cloudflare and private Railway origin tunnels; the included Caddy configuration is available for VPS self-hosting
 3. **Keep the JWT_SECRET secret** — if compromised, attackers can forge authentication tokens
-4. **Set `KEY_ENCRYPTION_KEY`** — enables per-user AES-256-GCM column-level encryption of financial data at rest. Auto-generated on production deploy.
+4. **Set `KEY_ENCRYPTION_KEY`** — enables per-user AES-256-GCM column-level encryption of financial data at rest. Provision securely for a new installation; preserve the existing key with its database.
 5. **Communicate your own policies** — let your users know who has server access and how you handle backups
 
 ## Understanding the Risks
@@ -189,7 +190,7 @@ Before entering your financial data, you should understand what protects you, wh
 
 ### What protects you
 
-**TLS (HTTPS) protects data in transit.** When you interact with this application over HTTPS, your data is encrypted between your browser and the server. An attacker monitoring your network cannot read your share counts, loan amounts, or prices as they travel over the wire. The included Caddy configuration provisions TLS certificates automatically. This is a well-understood, broadly trusted protection — but it only covers the network path. Once your data arrives at the server, TLS has done its job.
+**TLS (HTTPS) protects data in transit.** When you interact with this application over HTTPS, your data is encrypted between your browser and the server. An attacker monitoring your network cannot read your share counts, loan amounts, or prices as they travel over the wire. For the hosted service, HTTPS terminates at Cloudflare, which connects to the private Railway origin through an encrypted tunnel. VPS self-hosters may use the included Caddy TLS configuration. This is a well-understood, broadly trusted protection — but it only covers the network path. Once your data arrives at the server, TLS has done its job.
 
 **Open source protects through transparency.** The full source code for this application is published on GitHub at [github.com/rahulshahepic/epic-stocks](https://github.com/rahulshahepic/epic-stocks). You can read exactly what data is collected, how it's stored, how queries are scoped to your user ID, and how encryption works. You can build the application from source yourself to verify that the binary matches the code. Open source does not prevent bad behavior, but it makes bad behavior discoverable. Anyone — you, a security researcher, a journalist — can audit the code at any time.
 

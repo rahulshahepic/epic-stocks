@@ -453,8 +453,10 @@ It starts only without a persistent volume and disables RDB and AOF. The app
 credential can inspect effective settings, but cannot enable persistence,
 force a snapshot, or promote the cache into replication. Keep volume
 detachment and the replacement start command in the same reviewed operation.
-Verify the new deployment is healthy, neither environment has a cache mount,
-and the app's next deploy passes the live Redis check before Alembic. The
+For production, apply the separately approved Redis change and verify health,
+RDB and AOF are off, and no cache volume is mounted before approving the
+production web deploy. Verify the pre-Alembic Redis check on the next web
+deploy in each environment. The
 timeline cache independently skips writes when Redis cannot prove persistence
 is disabled. Preserve detached legacy storage until its ownership and
 retirement are confirmed. See [#1197](https://github.com/rahulshahepic/epic-stocks/issues/1197).

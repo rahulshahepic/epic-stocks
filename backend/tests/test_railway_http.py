@@ -225,3 +225,13 @@ def test_outer_wrapper_failure_has_security_policy():
     assert response.status_code == 500
     assert response.headers["content-security-policy"] == NORMAL_CSP.decode()
     assert response.headers["cache-control"] == "no-store"
+
+def test_redis_persistence_failure_blocks_staging_migration(monkeypatch):
+    upgrade = Mock()
+    check = Mock(side_effect=RuntimeError("Railway Redis must verify RDB and AOF"))
+    monkeypatch.setattr("railway_staging_migrate.require_nonpersistent_redis", check)
+    env = {**RAILWAY, "REDIS_URL": "redis://fictional-cache"}
+    with pytest.raises(RuntimeError, match="must verify RDB and AOF"):
+        migrate(env, upgrade)
+    check.assert_called_once_with("redis://fictional-cache")
+    upgrade.assert_not_called()

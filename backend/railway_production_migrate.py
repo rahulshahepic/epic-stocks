@@ -7,6 +7,7 @@ from alembic.config import Config
 
 from scaffold import railway_production as production
 from scaffold.railway_http import DIGEST
+from scaffold.redis_persistence import require_nonpersistent_redis
 from services import railway_ledger
 
 
@@ -21,6 +22,7 @@ def migrate(environ=None, upgrade=None, ledger_ready=None):
         return
     if not (ledger_ready or railway_ledger.ready_for_epoch)(env.get("RECOVERY_LEDGER_EPOCH")):
         raise RuntimeError("Railway production requires the independent deletion ledger")
+    require_nonpersistent_redis(env.get("REDIS_URL"))
     (upgrade or command.upgrade)(Config(str(Path(__file__).resolve().parent / "alembic.ini")), "head")
 
 

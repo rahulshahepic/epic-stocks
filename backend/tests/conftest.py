@@ -99,7 +99,8 @@ def client(db_session):
         try:
             yield db_session
         finally:
-            pass
+            # Match get_db() closing its session at the end of each request.
+            db_session.rollback()
 
     _fastapi_app.dependency_overrides[get_db] = _override
     with TestClient(app) as c:

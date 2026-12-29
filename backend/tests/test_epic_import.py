@@ -1590,24 +1590,32 @@ def test_reimport_matches_existing_sales_one_for_one(client, monkeypatch):
     from app.routers import sales
     from scaffold import epic_mode
 
+    register_user(client)
+    payload = analyze(client)['draft']
+    sale = {'date': '2024-03-01', 'shares': 500, 'price_per_share': 12.5, 'notes': 'original note'}
+    plan = client.post('/api/epic-import/changes', json={'draft': {**payload, 'sales': [sale, sale]}})
+    assert plan.status_code == 200, plan.text
+    changes = plan.json()['changes']
+    preview = client.post('/api/changes/preview', json={'changes': changes})
+    assert preview.status_code == 200, preview.text
+
     create_sale = sales.create_sale
     sale_writes = 0
 
     def create_sale_after_flag_expiry(body, user, db):
         nonlocal sale_writes
         sale_writes += 1
-        # The preview also calls create_sale twice. Expire the flag after
-        # the first apply insert, while that transaction is still open.
-        if sale_writes == 4:
+        if sale_writes == 2:
+            # Expire the flag while the first apply insert is uncommitted.
             monkeypatch.setattr(epic_mode, "_cache", None)
         return create_sale(body, user=user, db=db)
 
     monkeypatch.setattr(epic_mode, "_CACHE_TTL", 3600)
     monkeypatch.setattr(sales, "create_sale", create_sale_after_flag_expiry)
-    register_user(client)
-    payload = analyze(client)['draft']
-    sale = {'date': '2024-03-01', 'shares': 500, 'price_per_share': 12.5, 'notes': 'original note'}
-    assert submit(client, {**payload, 'sales': [sale, sale]}).status_code == 200
+    applied = client.post('/api/changes/apply',
+                          json={'changes': changes, 'confirm': preview.json()['confirm']})
+    assert applied.status_code == 200, applied.text
+    assert sale_writes == 2
     manual = lambda: [s for s in client.get('/api/sales').json() if s['loan_id'] is None]
     assert len(manual()) == 2
     again = {**payload, 'sales': [{**sale, 'notes': 'different import note'}] * 2}

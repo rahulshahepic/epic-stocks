@@ -2,9 +2,10 @@ import sys
 import os
 import pytest
 from contextlib import contextmanager
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from sqlalchemy import create_engine, event as sa_event
 from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import StaticPool
 from starlette.testclient import TestClient
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
@@ -18,10 +19,12 @@ os.environ["APP_ENV"] = "test"
 import database
 from database import Base, get_db
 
+# App requests and settings lookups can open separate sessions while a
+# transaction is active. Give them separate connections to the same test DB.
+_TEST_DB_DIR = TemporaryDirectory(prefix="epic-stocks-tests-")
 TEST_ENGINE = create_engine(
-    "sqlite://",
+    f"sqlite:///{Path(_TEST_DB_DIR.name) / 'tests.sqlite3'}",
     connect_args={"check_same_thread": False},
-    poolclass=StaticPool,
 )
 
 
@@ -53,6 +56,13 @@ def pytest_sessionfinish(session, exitstatus):
     if skipped:
         reporter.write_sep("=", f"CI requires every backend test to run ({len(skipped)} skipped)")
         session.exitstatus = pytest.ExitCode.TESTS_FAILED
+
+
+@pytest.fixture(scope="session", autouse=True)
+def close_test_database():
+    yield
+    TEST_ENGINE.dispose()
+    _TEST_DB_DIR.cleanup()
 
 
 @pytest.fixture(autouse=True)
@@ -89,7 +99,8 @@ def client(db_session):
         try:
             yield db_session
         finally:
-            pass
+            # Match get_db() closing its session at the end of each request.
+            db_session.rollback()
 
     _fastapi_app.dependency_overrides[get_db] = _override
     with TestClient(app) as c:

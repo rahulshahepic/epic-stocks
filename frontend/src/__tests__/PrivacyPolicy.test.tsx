@@ -13,6 +13,15 @@ function renderPolicy() {
 }
 
 describe('Privacy policy', () => {
+  it('discloses current Railway hosting, retained legacy copies, and R2 storage', () => {
+    renderPolicy()
+    expect(screen.getByText('Railway', { exact: true }).closest('li')).toHaveTextContent(/current hosting for the application, database, cache and background services/i)
+    expect(screen.getByText('Hetzner', { exact: true }).closest('li')).toHaveTextContent(/former VPS hosting.*no longer serves the live application/i)
+    expect(screen.getByText('Cloudflare', { exact: true }).closest('li')).toHaveTextContent(/encrypted off-site backups and deletion-ledger storage in R2/i)
+    expect(screen.getByText(/Last updated: 2026-12-29/)).toBeInTheDocument()
+    expect(screen.getByText(/current hosted Redis configuration can write cached results to persistent storage/i)).toHaveTextContent(/beyond the live cache's expiry or account deletion/i)
+  })
+
   it('discloses the anonymous daily counts the preview keeps', () => {
     renderPolicy()
     expect(screen.getByText(/Linking import steps is off until you opt in/i)).toBeInTheDocument()

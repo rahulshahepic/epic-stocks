@@ -107,7 +107,7 @@ Set `EMAIL_PROVIDER=smtp` to switch.
 
 ## Multi-app Caddy hosting
 
-All deployments use a shared Caddy reverse proxy by default — there is no single-app mode. `docker-compose.yml` always joins the shared `proxy` Docker network. `infra/docker-compose.infra.yml` manages the shared Caddy instance.
+Independent VPS/Compose deployments use a shared Caddy reverse proxy by default — there is no single-app Compose mode. The Epic Stocks reference staging and production services run on Railway with Cloudflare private tunnels and application HTTP middleware instead; see [OPERATIONS.md](OPERATIONS.md). `docker-compose.yml` always joins the shared `proxy` Docker network. `infra/docker-compose.infra.yml` manages the shared Caddy instance.
 
 The deploy script handles everything automatically on every push to `main`:
 - Creates the `proxy` Docker network if it doesn't exist

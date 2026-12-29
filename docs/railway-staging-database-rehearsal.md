@@ -1,5 +1,7 @@
 # Railway staging database rehearsal
 
+> Historical migration/rehearsal runbook: staging now serves from Railway. The old Hetzner source is held; do not reactivate it or run the cutover steps again. For normal deployments and current backup operations see [OPERATIONS.md](../OPERATIONS.md).
+
 This GitHub Actions workflow makes an isolated copy of the Hetzner staging database in Railway. The staging app and PostgreSQL service keep their current configuration during the rehearsal.
 
 ## Configure staging

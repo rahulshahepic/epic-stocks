@@ -79,21 +79,21 @@ change in the PR. See [Bot access for public pages](OPERATIONS.md#bot-access-for
 
 ## Working from a contributor's own data
 
-When someone asks for a change that depends on their equity — a projection
-that looks wrong, a figure that disagrees with a statement, a missing loan —
-recommend that they connect their own Epic Stocks account to your assistant
-through the MCP connector (`https://epic-stocks.com/mcp`; setup in the [AI connection guide](docs/connecting-ai.md)). With it you can read their grants, loans,
-prices, events and exit preview as the app computes them, reproduce the
-problem against the real numbers, and check the fix against the same account.
+For public GitHub reports, follow [issue intake](REVIEW_POLICY.md#implementation-ownership-and-issue-intake)
+and verify with fictional data.
 
-- Read only, unless they ask you to change their data. A code fix is never a
-  reason to edit their rows; previewing `apply_changes` without confirming
-  is fine.
-- Their figures stay out of the repository. Loan principals and purchase
-  prices encode Epic's share prices: reproduce in a scratch directory and
-  commit tests with invented round numbers (see Key Rules below).
-- Report results as their own aggregates (net cash, interest, share counts),
-  not as row-level data, in PR text.
+For a direct, private support request about someone's own equity, use their
+Epic Stocks account only after the requester has authenticated and explicitly
+authorized the relevant access through their own MCP connection. See the
+[AI connection guide](docs/connecting-ai.md) for setup. Limit reads to what
+the requester needs to verify. A code fix does not authorize changing their
+records. Make a data change only on their explicit request through the
+normal preview and confirmation flow.
+
+Keep results in the authenticated support conversation. Use invented round
+numbers in tests and public verification. Keep real figures out of all
+repository artifacts, including aggregates, loan principals and purchase
+prices that could reveal confidential data.
 
 ## Project Overview
 Equity vesting tracker PWA. See SPEC.md for full requirements.

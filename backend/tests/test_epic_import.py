@@ -1586,7 +1586,24 @@ def test_a_price_older_than_the_files_is_ignored(client):
     assert len(body["draft"]["prices"]) == 3
 
 
-def test_reimport_matches_existing_sales_one_for_one(client):
+def test_reimport_matches_existing_sales_one_for_one(client, monkeypatch):
+    from app.routers import sales
+    from scaffold import epic_mode
+
+    create_sale = sales.create_sale
+    sale_writes = 0
+
+    def create_sale_after_flag_expiry(body, user, db):
+        nonlocal sale_writes
+        sale_writes += 1
+        # The preview also calls create_sale twice. Expire the flag after
+        # the first apply insert, while that transaction is still open.
+        if sale_writes == 4:
+            monkeypatch.setattr(epic_mode, "_cache", None)
+        return create_sale(body, user=user, db=db)
+
+    monkeypatch.setattr(epic_mode, "_CACHE_TTL", 3600)
+    monkeypatch.setattr(sales, "create_sale", create_sale_after_flag_expiry)
     register_user(client)
     payload = analyze(client)['draft']
     sale = {'date': '2024-03-01', 'shares': 500, 'price_per_share': 12.5, 'notes': 'original note'}

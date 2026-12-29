@@ -1351,6 +1351,8 @@ test.describe('Screenshots', () => {
       await page.goto(`${BASE}/privacy`)
       await expect(page.getByText(/With server encryption configured/)).toBeVisible()
       await expect(page.getByText(/newest seven complete backups/)).toBeVisible()
+      await expect(page.getByText('Railway', { exact: true })).toBeVisible()
+      await expect(page.getByText(/former VPS hosting/i)).toBeVisible()
       await shoot(page, `privacy-${theme}-${size}`, {fullPage: true})
     })
   }
@@ -2204,6 +2206,8 @@ test.describe('Public privacy screenshots', () => {
       await page.setViewportSize(viewport)
       await page.goto(`${BASE}/privacy-policy`)
       await expect(page.getByRole('heading', { name: 'Privacy Policy', exact: true })).toBeVisible()
+      await expect(page.getByText('Railway', { exact: true })).toBeVisible()
+      await expect(page.getByText(/former VPS hosting provider/i)).toBeVisible()
       expect((await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()).violations).toEqual([])
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
       await page.screenshot({ path: `${OUT}/public-privacy-${theme}-${size}.png` })

@@ -44,7 +44,7 @@ Detailed instructions and workflow screenshots live in the area where they are u
 
 ## Contributing and review
 
-Read [AGENTS.md](AGENTS.md) and [REVIEW_POLICY.md](REVIEW_POLICY.md) from trusted staging. Develop against `staging`, use independent review and required CI, and promote staging to main through a reviewed PR. Only Rahul approves production deployment.
+Read [AGENTS.md](AGENTS.md) and [REVIEW_POLICY.md](REVIEW_POLICY.md) from trusted staging. Develop against `staging`, use independent review and required CI, and promote staging to main through a reviewed PR. Only Rahul approves production deployment. The hosted staging and production environments run on Railway behind Cloudflare private origin tunnels; VPS/Compose instructions are for legacy recovery or independent self-hosting. See [current operations](OPERATIONS.md).
 
 [Local setup](docs/development-and-operations.md#quick-start-local-development) · [Running tests](docs/development-and-operations.md#running-tests) · [Screenshot generation](docs/development-and-operations.md#regenerating-screenshots) · [Operations](OPERATIONS.md) · [Specification](SPEC.md) · [Fork guide](FORK_GUIDE.md)
 

@@ -113,18 +113,24 @@ function authorizeUrl(clientId: string, scope: string, admin = false, redirect =
  */
 async function submitConsent(page: Page, button: 'Connect' | 'Cancel', state: string,
   viaKeyboard = false) {
-  const delivered = nextCallback(state)
+  const consentUrl = new URL(page.url())
   const control = page.getByRole('button', { name: button, exact: true })
-  if (viaKeyboard) {
-    await control.focus()
-    await page.keyboard.press('Enter')
-  } else {
-    await control.click()
-  }
-  const params = await delivered
-  // The receiver sees the request as the navigation starts; the commit
-  // (and with it page.url()) can land a beat later, so wait for it.
-  await page.waitForURL(url => url.href.startsWith(callbackOrigin), { timeout: 10_000 })
+  const [decision] = await Promise.all([
+    page.waitForResponse(response => {
+      const url = new URL(response.url())
+      return response.request().method() === 'POST'
+        && url.origin === consentUrl.origin && url.pathname === consentUrl.pathname
+    }),
+    viaKeyboard ? control.press('Enter') : control.click(),
+  ])
+  expect(decision.status(), 'consent form redirects after submission').toBe(302)
+
+  // Start the callback wait after the consent response. The receiver buffers
+  // requests that get here first, so a fast redirect still counts.
+  const [params] = await Promise.all([
+    nextCallback(state),
+    page.waitForURL(url => url.origin === callbackOrigin && url.pathname === '/callback'),
+  ])
   expect(params.get('state')).toBe(state)
   return params
 }

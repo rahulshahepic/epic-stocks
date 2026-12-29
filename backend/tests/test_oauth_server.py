@@ -6,6 +6,7 @@ against /api/*. Everything else in this file guards the flow that issues them.
 """
 import base64
 import hashlib
+import hmac
 import json
 import os
 import sys
@@ -353,6 +354,83 @@ def test_consent_post_requires_the_csrf_token(client):
     }, follow_redirects=False)
     assert resp.status_code == 400
     assert "location" not in resp.headers
+
+
+def test_open_consent_survives_refresh_of_the_same_session(client, monkeypatch):
+    from scaffold import auth
+
+    register_user(client)
+    reg = register_client(client)
+    _, challenge = pkce_pair()
+    page = authorize(client, reg["client_id"], challenge)
+    assert page.status_code == 200
+
+    # Force the real refresh route to mint a different cookie even when the
+    # request and the original sign-in happen in the same second.
+    previous_cookie = client.cookies.get("session")
+    monkeypatch.setattr(auth, "JWT_EXPIRE_HOURS", 12)
+    assert client.post("/api/auth/refresh").status_code == 200
+    assert client.cookies.get("session") != previous_cookie
+
+    assert code_from(consent(client, page.text))
+
+
+def test_open_consent_cannot_be_submitted_after_a_new_sign_in(client):
+    register_user(client)
+    reg = register_client(client)
+    _, challenge = pkce_pair()
+    page = authorize(client, reg["client_id"], challenge)
+    assert page.status_code == 200
+
+    register_user(client)
+    assert consent(client, page.text).status_code == 400
+
+
+@pytest.mark.parametrize("new_sign_in", [False, True])
+def test_consent_form_rendered_before_rollout_still_requires_its_cookie(client, new_sign_in):
+    from scaffold.auth import JWT_SECRET
+
+    register_user(client)
+    reg = register_client(client)
+    _, challenge = pkce_pair()
+    page = authorize(client, reg["client_id"], challenge)
+    assert page.status_code == 200
+    request_token = page.text.split('name="request" value="')[1].split('"')[0]
+    session_token = client.cookies["session"]
+    # Use the format emitted by the previous deployment independently of the
+    # current implementation so removing the fallback trips this test.
+    message = f"oauth-consent\0{session_token}\0{request_token}".encode()
+    legacy_csrf = hmac.new(JWT_SECRET.encode(), message, hashlib.sha256).hexdigest()
+
+    if new_sign_in:
+        register_user(client)
+    resp = client.post("/oauth/authorize", data={
+        "request": request_token, "csrf": legacy_csrf, "decision": "allow",
+    }, follow_redirects=False)
+    if new_sign_in:
+        assert resp.status_code == 400
+        assert "location" not in resp.headers
+    else:
+        assert code_from(resp)
+
+
+def test_oauth_consent_honors_session_invalidation(client, monkeypatch):
+    from scaffold import auth
+
+    register_user(client)
+    reg = register_client(client)
+    _, challenge = pkce_pair()
+    page = authorize(client, reg["client_id"], challenge)
+    assert page.status_code == 200
+
+    # Isolate the OAuth routes' handling of the shared session validator.
+    # test_auth_logout_invalidation supplies the real logout coverage.
+    monkeypatch.setattr(auth, "session_lineage_invalidated", lambda db, user_id, sid: True)
+    assert consent(client, page.text).status_code == 401
+
+    pending = authorize(client, reg["client_id"], challenge)
+    assert pending.status_code == 302
+    assert urlparse(pending.headers["location"]).path == "/login"
 
 
 def test_state_is_returned_unchanged(client):

@@ -14,6 +14,8 @@ along. So the limits here are flood guards only, and the real bounds are the
 row quota on grants, the exact redirect matching, and the nightly prune in
 scaffold/oauth/cleanup.py.
 """
+import hashlib
+import hmac
 import logging
 from datetime import datetime, timedelta, timezone
 from urllib.parse import quote, urlencode, urlparse
@@ -26,8 +28,8 @@ from sqlalchemy.orm import Session
 
 from database import get_db
 from scaffold.auth import (
-    JWT_SECRET, clear_session_cookies, decode_jwt, get_admin_emails, get_current_user, sign_jwt, token_type,
-    TOKEN_TYPE_SESSION, _token_from_request,
+    JWT_SECRET, _token_from_request, clear_session_cookies, decode_jwt, get_admin_emails,
+    get_current_user, get_session_user, sign_jwt, token_type,
 )
 from scaffold.client_ip import client_ip
 from scaffold.models import User
@@ -205,18 +207,13 @@ def register(body: RegisterRequest, request: Request, db: Session = Depends(get_
 
 def _optional_user(request: Request, db: Session) -> User | None:
     """The signed-in user, or None. The authorize page needs to ask, not demand."""
-    token = _token_from_request(request)
-    if not token:
-        return None
     try:
-        payload = decode_jwt(token)
-        if token_type(payload) != TOKEN_TYPE_SESSION or "review_pair" in payload:
-            return None
-        user = db.get(User, int(payload["sub"]))
-    except (ValueError, KeyError):
+        user = get_session_user(request, db)
+    except HTTPException as exc:
+        if exc.status_code != 401:
+            raise
         return None
-    from scaffold.reviewers import allowed_identity
-    if not allowed_identity(db, user) or int(payload.get("sv", 0)) != int(user.session_version):
+    if request.state.session_review_pair:
         return None
     return user
 
@@ -238,15 +235,26 @@ def _error_page(title: str, message: str, status_code: int = 400):
     return HTMLResponse(consent_page.render_error(title, message), status_code=status_code)
 
 
-def _csrf_for(session_token: str, request_token: str) -> str:
-    import hashlib
-    import hmac
-
+def _csrf_digest(purpose: str, session_binding: str, request_token: str) -> str:
     return hmac.new(
         JWT_SECRET.encode(),
-        b"oauth-consent\x00" + session_token.encode() + b"\x00" + request_token.encode(),
+        f"{purpose}\x00{session_binding}\x00{request_token}".encode(),
         hashlib.sha256,
     ).hexdigest()
+
+
+def _legacy_consent_csrf(request: Request, request_token: str) -> str:
+    return _csrf_digest("oauth-consent", _token_from_request(request) or "", request_token)
+
+
+def _consent_csrf(request: Request, user: User, request_token: str) -> str:
+    lineage = request.state.session_lineage
+    if lineage is None:
+        return _legacy_consent_csrf(request, request_token)
+    # Sliding refresh reissues the cookie but preserves this authenticated
+    # sign-in. A new sign-in gives the same account a different lineage.
+    binding = f"{user.id}:{user.session_version}:{lineage}"
+    return _csrf_digest("oauth-consent-lineage", binding, request_token)
 
 
 @router.get("/consent.css")
@@ -360,7 +368,6 @@ def authorize(request: Request, db: Session = Depends(get_db)):
     if scope_defs.is_admin_scope(granted) and not _is_site_admin(user):
         return _redirect_error(redirect_uri, state, "access_denied", "Site admin access required")
 
-    session_token = _token_from_request(request) or ""
     return HTMLResponse(consent_page.render_consent(
         client_name=client.client_name,
         redirect_origin=urlparse(redirect_uri).netloc,
@@ -369,7 +376,7 @@ def authorize(request: Request, db: Session = Depends(get_db)):
         admin=_admin(request),
         action=f"/{'admin-oauth' if _admin(request) else 'oauth'}/authorize",
         request_token=request_token,
-        csrf=_csrf_for(session_token, request_token),
+        csrf=_consent_csrf(request, user, request_token),
     ))
 
 
@@ -409,7 +416,6 @@ def authorize_resume(request: Request, db: Session = Depends(get_db)):
     if client is None or not redirect_uri_registered(client, pending.get("ru", "")):
         return _error_page("Unknown application", "This application is no longer registered.")
 
-    session_token = _token_from_request(request) or ""
     request_token = request.query_params.get("request") or ""
     return HTMLResponse(consent_page.render_consent(
         client_name=client.client_name,
@@ -419,7 +425,7 @@ def authorize_resume(request: Request, db: Session = Depends(get_db)):
         admin=_admin(request),
         action=f"/{'admin-oauth' if _admin(request) else 'oauth'}/authorize",
         request_token=request_token,
-        csrf=_csrf_for(session_token, request_token),
+        csrf=_consent_csrf(request, user, request_token),
     ))
 
 
@@ -450,9 +456,13 @@ def authorize_decide(request: Request, decision: str = Form(...),
     if user is None:
         return _error_page("Not signed in", "Sign in and try connecting again.", 401)
 
-    session_token = _token_from_request(request) or ""
-    import hmac as _hmac
-    if not _hmac.compare_digest(csrf, _csrf_for(session_token, request_token)):
+    submitted_csrf = csrf.encode()
+    valid_csrf = hmac.compare_digest(submitted_csrf, _consent_csrf(request, user, request_token).encode())
+    # Accept forms already rendered before the deployment if their original
+    # cookie is still present. Refreshed cookies use the lineage binding.
+    if not valid_csrf and not hmac.compare_digest(
+        submitted_csrf, _legacy_consent_csrf(request, request_token).encode(),
+    ):
         # The session cookie is SameSite=Lax, so a cross-site POST does not
         # carry it at all. This is the second lock on the same door: without it,
         # anyone who can register a client could try to have a signed-in user

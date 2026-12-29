@@ -14,7 +14,7 @@ const job = status => ({ name: 'deploy', status, steps: status === 'in_progress'
 const response = (data, status = 200) => new Response(data == null ? null : JSON.stringify(data), { status });
 
 function fixture(runs, jobs = {}, options = {}) {
-  const cancels = [], calls = [], reads = new Map();
+  const cancels = [], calls = [], reads = new Map(), listingReads = new Map();
   let tipReads = 0;
   const fetcher = async (url, init) => {
     const u = new URL(url);
@@ -29,12 +29,18 @@ function fixture(runs, jobs = {}, options = {}) {
       tipReads++;
       return response({ object: { sha: options.tip?.(tipReads) ?? sha } });
     }
-    if (path === '/actions/workflows/deploy.yml/runs') {
+    if (path === '/actions/runs') {
       assert.equal(u.searchParams.get('branch'), 'main');
       assert.equal(u.searchParams.get('event'), 'push');
       const data = runs.filter(r => r.status === u.searchParams.get('status'));
       const start = (Number(u.searchParams.get('page')) - 1) * 100;
-      return response({ total_count: data.length, workflow_runs: data.slice(start, start + 100) });
+      const status = u.searchParams.get('status');
+      const page = Number(u.searchParams.get('page'));
+      const key = `${status}:${page}`;
+      const count = (listingReads.get(key) ?? 0) + 1;
+      listingReads.set(key, count);
+      const total = options.runCount?.(status, page, count, data.length) ?? data.length;
+      return response({ total_count: total, workflow_runs: data.slice(start, start + 100) });
     }
     const m = path.match(/^\/actions\/runs\/(\d+)(\/jobs|\/cancel)?$/);
     assert.ok(m, path);
@@ -43,7 +49,7 @@ function fixture(runs, jobs = {}, options = {}) {
     if (m[2] === '/jobs') {
       const n = (reads.get(id) ?? 0) + 1; reads.set(id, n);
       const data = options.jobs?.(id, n) ?? jobs[id] ?? [];
-      return response({ total_count: options.jobsCount ?? data.length, jobs: data });
+      return response({ total_count: options.jobCount?.(id, n, data.length) ?? options.jobsCount ?? data.length, jobs: data });
     }
     if (m[2] === '/cancel') {
       assert.equal(init.method, 'POST');
@@ -59,7 +65,7 @@ function fixture(runs, jobs = {}, options = {}) {
     }
     return response(run);
   };
-  return { fetcher, cancels, calls };
+  return { fetcher, cancels, calls, reads, listingReads };
 }
 
 test('older waiting approval and pending releases are cancelled, latest stays eligible', async () => {
@@ -77,6 +83,58 @@ test('preserves active or completed deploys, dispatches, other workflows, stagin
     oldRun(110, 'waiting'),
   ], {101: [job('in_progress')], 102: [job('completed')], 110: [{...job('waiting'), steps: [{status: 'completed'}]}]});
   assert.equal(await supersede(env, f.fetcher), true);
+  assert.deepEqual(f.cancels, []);
+});
+
+test('repository-wide listing selects only runs from the current deploy workflow', async () => {
+  const f = fixture([
+    oldRun(101, 'waiting', {path: '.github/workflows/other.yml'}),
+    oldRun(102, 'waiting', {workflow_id: 4}),
+    oldRun(103, 'waiting'),
+  ], {103: [job('waiting')]});
+  assert.equal(await supersede(env, f.fetcher), true);
+  assert.deepEqual(f.cancels, [103]);
+  assert.equal(f.calls.some(([, path]) => path === '/actions/runs/101' || path === '/actions/runs/102'), false);
+});
+
+test('an inconsistent later page restarts the run list and discards partial rows', async () => {
+  const runs = Array.from({length: 101}, (_, i) => oldRun(1000 + i, 'waiting',
+    i === 100 ? {} : {head_sha: sha}));
+  const f = fixture(runs, {1100: [job('waiting')]}, {
+    runCount: (status, page, count, total) =>
+      status === 'waiting' && page === 2 && count === 1 ? total + 9 : total,
+  });
+  const waits = [];
+  assert.equal(await supersede(env, f.fetcher, async ms => waits.push(ms)), true);
+  assert.deepEqual(waits, [1000]);
+  assert.equal(f.listingReads.get('waiting:1'), 2);
+  assert.equal(f.listingReads.get('waiting:2'), 2);
+  assert.deepEqual(f.cancels, [1100]);
+});
+
+test('a transiently inconsistent job count is retried before cancellation', async () => {
+  const f = fixture([oldRun(101, 'waiting')], {101: [job('waiting')]}, {
+    jobCount: (_id, count, total) => count === 1 ? total + 9 : total,
+  });
+  const waits = [];
+  assert.equal(await supersede(env, f.fetcher, async ms => {
+    assert.deepEqual(f.cancels, []);
+    waits.push(ms);
+  }), true);
+  assert.deepEqual(waits, [1000]);
+  assert.equal(f.reads.get(101), 2);
+  assert.deepEqual(f.cancels, [101]);
+});
+
+test('a persistently incomplete run listing blocks approval after bounded retries', async () => {
+  const f = fixture([oldRun(101, 'queued')], {101: [job('queued')]}, {
+    runCount: (status, _page, _count, total) => status === 'waiting' ? total + 1 : total,
+  });
+  const waits = [];
+  await assert.rejects(supersede(env, f.fetcher, async ms => waits.push(ms)),
+    /listing incomplete .*status=waiting, page 1/);
+  assert.deepEqual(waits, [1000, 2000]);
+  assert.equal(f.listingReads.get('waiting:1'), 3);
   assert.deepEqual(f.cancels, []);
 });
 
@@ -145,7 +203,8 @@ test('a run finishing between the read and cancellation is not a new-release fai
 
 test('an incomplete job listing must not be interpreted as an unstarted deployment', async () => {
   const f = fixture([oldRun(101, 'waiting')], {}, {jobsCount: 1});
-  await assert.rejects(supersede(env, f.fetcher), /listing incomplete/);
+  await assert.rejects(supersede(env, f.fetcher, async () => {}), /listing incomplete/);
+  assert.equal(f.reads.get(101), 3);
   assert.deepEqual(f.cancels, []);
 });
 

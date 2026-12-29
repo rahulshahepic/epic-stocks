@@ -1,5 +1,7 @@
 # Production Railway cutover
 
+> Historical migration runbook: production cut over on December 27, 2026. The Railway database is now authoritative. Do not repeat this procedure, reopen the retained Hetzner writer, or use its old database as a routine rollback. See [current operations](../OPERATIONS.md).
+
 Refs #1171 and #1136. Each phase runs through the owner-approved production
 environment in the Deploy workflow on main. Deploy the reviewed main commit
 normally to Hetzner before using the cutover phases.

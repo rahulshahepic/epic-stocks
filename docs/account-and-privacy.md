@@ -102,7 +102,7 @@ This application stores sensitive financial data. Read **[PRIVACY.md](../PRIVACY
 - **Open source** — users can audit the code, self-host, or fork.
 - **Data portability** — users can export their financial records to Excel at any time; account preferences are not a complete part of this export.
 
-If you run an instance for others: use HTTPS, set `KEY_ENCRYPTION_KEY`, and keep your secrets safe. See **[OPERATIONS.md](../OPERATIONS.md)** for the full security and ops checklist, including Cloudflare setup, SSH hardening, and VPS firewall rules.
+If you run an instance for others: use HTTPS, set `KEY_ENCRYPTION_KEY`, and keep your secrets safe. See **[OPERATIONS.md](../OPERATIONS.md)** for the full security and ops checklist, including the active Railway/Cloudflare security configuration and separate legacy VPS self-hosting guidance.
 
 #### Renaming and the affiliation disclaimer
 

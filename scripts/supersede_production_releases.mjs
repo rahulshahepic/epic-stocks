@@ -32,13 +32,13 @@ export async function supersede(env, fetcher = fetch) {
     for (let page = 1; page <= 10; page++) {
       const data = await get(`${path}${path.includes('?') ? '&' : '?'}per_page=100&page=${page}`);
       if (!Array.isArray(data[field]) || !Number.isSafeInteger(data.total_count) || data.total_count > 1000) {
-        throw new Error('GitHub queue listing incomplete.');
+        throw new Error(`GitHub queue listing incomplete (${path}, page ${page}).`);
       }
       found.push(...data[field]);
       if (found.length >= data.total_count) return found;
-      if (data[field].length < 100) throw new Error('GitHub queue listing incomplete.');
+      if (data[field].length < 100) throw new Error(`GitHub queue listing incomplete (${path}, page ${page}).`);
     }
-    throw new Error('GitHub queue listing incomplete.');
+    throw new Error(`GitHub queue listing exceeded the page limit (${path}).`);
   };
   const isCurrent = async () => {
     const ref = await get('/git/ref/heads/main');
@@ -56,7 +56,7 @@ export async function supersede(env, fetcher = fetch) {
     run.id !== runId && run.run_number < own.run_number && run.head_sha !== sha && active.includes(run.status);
   const ids = new Set();
   for (const status of active) {
-    const runs = await list(`/actions/workflows/deploy.yml/runs?branch=main&event=push&status=${status}`, 'workflow_runs');
+    const runs = await list(`/actions/runs?branch=main&event=push&status=${status}`, 'workflow_runs');
     for (const run of runs) if (superseded(run)) ids.add(run.id);
   }
   const deployNotStarted = async id => {

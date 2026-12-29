@@ -29,12 +29,13 @@ function fixture(runs, jobs = {}, options = {}) {
       tipReads++;
       return response({ object: { sha: options.tip?.(tipReads) ?? sha } });
     }
-    if (path === '/actions/workflows/deploy.yml/runs') {
+    if (path === '/actions/runs') {
       assert.equal(u.searchParams.get('branch'), 'main');
       assert.equal(u.searchParams.get('event'), 'push');
       const data = runs.filter(r => r.status === u.searchParams.get('status'));
       const start = (Number(u.searchParams.get('page')) - 1) * 100;
-      return response({ total_count: data.length, workflow_runs: data.slice(start, start + 100) });
+      const total = u.searchParams.get('status') === options.incompleteStatus ? data.length + 1 : data.length;
+      return response({ total_count: total, workflow_runs: data.slice(start, start + 100) });
     }
     const m = path.match(/^\/actions\/runs\/(\d+)(\/jobs|\/cancel)?$/);
     assert.ok(m, path);
@@ -77,6 +78,23 @@ test('preserves active or completed deploys, dispatches, other workflows, stagin
     oldRun(110, 'waiting'),
   ], {101: [job('in_progress')], 102: [job('completed')], 110: [{...job('waiting'), steps: [{status: 'completed'}]}]});
   assert.equal(await supersede(env, f.fetcher), true);
+  assert.deepEqual(f.cancels, []);
+});
+
+test('repository-wide listing selects only runs from the current deploy workflow', async () => {
+  const f = fixture([
+    oldRun(101, 'waiting', {path: '.github/workflows/other.yml'}),
+    oldRun(102, 'waiting', {workflow_id: 4}),
+    oldRun(103, 'waiting'),
+  ], {103: [job('waiting')]});
+  assert.equal(await supersede(env, f.fetcher), true);
+  assert.deepEqual(f.cancels, [103]);
+  assert.equal(f.calls.some(([, path]) => path === '/actions/runs/101' || path === '/actions/runs/102'), false);
+});
+
+test('an incomplete run listing blocks approval before cancellation and identifies its filter', async () => {
+  const f = fixture([oldRun(101, 'queued')], {101: [job('queued')]}, {incompleteStatus: 'waiting'});
+  await assert.rejects(supersede(env, f.fetcher), /listing incomplete .*status=waiting, page 1/);
   assert.deepEqual(f.cancels, []);
 });
 

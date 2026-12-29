@@ -89,10 +89,36 @@ jobs:
             -e DOMAIN=localhost \
             caddy:2 caddy validate --config /etc/caddy/Caddyfile
 
-  deploy:
+  production-release-queue:
+    name: Supersede unstarted production releases
     needs: [caddy-validate, staging-evidence, test-deploy-commit]
     if: >-
+      ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+          needs.caddy-validate.result == 'success' &&
+          (needs.test-deploy-commit.result == 'success' ||
+           (needs.test-deploy-commit.result == 'skipped' && needs.staging-evidence.result == 'success' &&
+            needs.staging-evidence.outputs.reuse == 'true')) }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: write
+    outputs:
+      current: ${{ steps.queue.outputs.current }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+      - id: queue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/supersede_production_releases.mjs
+
+  deploy:
+    needs: [caddy-validate, staging-evidence, test-deploy-commit, production-release-queue]
+    if: >-
       ${{ !cancelled() && !inputs.prepare_production_railway && needs.caddy-validate.result == 'success' &&
+          (github.event_name != 'push' || github.ref != 'refs/heads/main' ||
+           (needs.production-release-queue.result == 'success' && needs.production-release-queue.outputs.current == 'true')) &&
           (!inputs.production_railway_cutover_phase || inputs.production_railway_cutover_phase == 'none') &&
           (github.event_name != 'workflow_dispatch' || !inputs.railway_candidate ||
            (github.ref == 'refs/heads/staging' && github.actor == 'rahulshahepic' &&
@@ -106,7 +132,8 @@ jobs:
            (needs.test-deploy-commit.result == 'skipped' &&
             needs.staging-evidence.result == 'success' &&
             needs.staging-evidence.outputs.reuse == 'true')) }}
-    # Serialize normal production releases with the protected cutover operations.
+    # Serialize active production releases with protected cutover operations.
+    # The pre-approval job cancels only superseded normal pushes not yet deployed.
     concurrency:
       group: ${{ github.ref_name == 'main' && 'epic-production-railway-cutover' || 'epic-deploy-staging' }}
       queue: max

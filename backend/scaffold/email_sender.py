@@ -151,7 +151,9 @@ def send_email(to_email: str, subject: str, body_text: str, body_html: str | Non
     return provider.send(to_email, subject, body_text, body_html, headers=headers)
 
 
-def build_event_email(events: list[dict], recipient_email: str = "") -> tuple[str, str, str, dict[str, str]]:
+def build_event_email(
+    events: list[dict], recipient_email: str = "", *, advance_notice: bool = False
+) -> tuple[str, str, str, dict[str, str]]:
     """Build subject, text body, HTML body, and headers for event notification."""
     from collections import Counter
     from services.price_state import notification_details
@@ -160,7 +162,8 @@ def build_event_email(events: list[dict], recipient_email: str = "") -> tuple[st
     counts = Counter(e["event_type"] for e in events)
     total = sum(counts.values())
     parts = [f"{count} {etype}" for etype, count in sorted(counts.items())]
-    subject = f"Epic Stocks: {total} event{'s' if total != 1 else ''} today"
+    when = "" if advance_notice else " today"
+    subject = f"Epic Stocks: {total} event{'s' if total != 1 else ''}{when}"
     if set(counts) == {"Share Price Update"}:
         subject = "Epic Stocks: update your share price"
     if set(counts) == {"Annual Stock Summary"}:
@@ -178,14 +181,14 @@ def build_event_email(events: list[dict], recipient_email: str = "") -> tuple[st
     unsub_text = _unsubscribe_footer_text(recipient_email, "notify") if recipient_email else ""
     unsub_html = _unsubscribe_footer_html(recipient_email, "notify") if recipient_email else ""
     hdrs = list_unsubscribe_headers(recipient_email, "notify") if recipient_email else {}
-    text = f"You have {total} event{'s' if total != 1 else ''} today: {', '.join(parts)}\n\n{'Log in at ' + url if url else 'Log in to view details.'}\n\n{APP_DISCLAIMER}{unsub_text}"
+    text = f"You have {total} event{'s' if total != 1 else ''}{when}: {', '.join(parts)}\n\n{'Log in at ' + url if url else 'Log in to view details.'}\n\n{APP_DISCLAIMER}{unsub_text}"
     if details:
         text += "\n\n" + "\n".join(details)
     details_html = "".join(f"<p>{_html.escape(detail)}</p>" for detail in details)
     html = f"""<div style="font-family: sans-serif; max-width: 480px;">
   <h2 style="color: #4472C4;">Epic Stocks</h2>
   {details_html}
-  <p>You have <strong>{total}</strong> event{'s' if total != 1 else ''} today:</p>
+  <p>You have <strong>{total}</strong> event{'s' if total != 1 else ''}{when}:</p>
   <ul>{''.join(f'<li>{count} {etype}</li>' for etype, count in sorted(counts.items()))}</ul>
   <p>{link_text.strip()}</p>
   <p style="font-size:12px;color:#888;">{APP_DISCLAIMER}</p>

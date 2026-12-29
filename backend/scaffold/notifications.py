@@ -105,7 +105,9 @@ def get_todays_events_for_user(user: User, db: Session, today: date | None = Non
     return todays
 
 
-def build_notification_payload(events: list[dict], target_date: date | None = None) -> dict | None:
+def build_notification_payload(
+    events: list[dict], target_date: date | None = None, *, advance_notice: bool = False
+) -> dict | None:
     if not events:
         return None
     counts = Counter(e["event_type"] for e in events)
@@ -122,7 +124,8 @@ def build_notification_payload(events: list[dict], target_date: date | None = No
         return payload
     total = sum(counts.values())
     parts = [f"{count} {etype}" for etype, count in sorted(counts.items())]
-    body = f"You have {total} event{'s' if total != 1 else ''} today: {', '.join(parts)}"
+    when = "" if advance_notice else " today"
+    body = f"You have {total} event{'s' if total != 1 else ''}{when}: {', '.join(parts)}"
     if details:
         body += ". " + " ".join(details)
     payload = {"title": "Upcoming Events", "body": body}
@@ -303,7 +306,9 @@ def send_daily_notifications(today: date | None = None, *, extra_events=None) ->
             channels = pending[str(user.id)] if pending is not None else None
             failed = []
             if user.id in push_user_ids:
-                payload = build_notification_payload(events, target_date=target_date)
+                payload = build_notification_payload(
+                    events, target_date=target_date, advance_notice=advance_days > 0
+                )
                 if payload:
                     subs = db.query(PushSubscription).filter(PushSubscription.user_id == user.id).all()
                     for sub in subs:
@@ -320,7 +325,9 @@ def send_daily_notifications(today: date | None = None, *, extra_events=None) ->
             if user.id in email_user_ids and (channels is None or "email" in channels):
                 from scaffold.email_sender import build_event_email, send_email, email_configured
                 if email_configured():
-                    subject, text, html, hdrs = build_event_email(events, recipient_email=user.email)
+                    subject, text, html, hdrs = build_event_email(
+                        events, recipient_email=user.email, advance_notice=advance_days > 0
+                    )
                     try:
                         sent = bool(send_email(user.email, subject, text, html, headers=hdrs))
                     except Exception as exc:
@@ -405,7 +412,8 @@ def send_daily_notifications(today: date | None = None, *, extra_events=None) ->
                 total = sum(counts.values())
                 parts = [f"{count} {etype}" for etype, count in sorted(counts.items())]
                 owner_str = ', '.join(owners)
-                body = f"{owner_str}: {total} event{'s' if total != 1 else ''} today — {', '.join(parts)}"
+                when = "" if all_prefs.get(viewer_id, 0) > 0 else " today"
+                body = f"{owner_str}: {total} event{'s' if total != 1 else ''}{when} — {', '.join(parts)}"
                 details = notification_details(shared_evts)
                 if details:
                     body += ". " + " ".join(details)
@@ -425,7 +433,7 @@ def send_daily_notifications(today: date | None = None, *, extra_events=None) ->
                     from scaffold.email_sender import send_email, email_configured
                     try:
                         if email_configured():
-                            send_email(viewer.email, f"Epic Stocks: {owner_str} has events today", body)
+                            send_email(viewer.email, f"Epic Stocks: {owner_str} has events{when}", body)
                     except Exception:
                         logger.warning("Shared summary email delivery failed")
         except Exception:

@@ -139,6 +139,60 @@ def test_one_successful_channel_is_enough(client, db_session, monkeypatch, push_
         check_delivery(db_session, "both@example.com", delivered)
 
 
+@pytest.mark.parametrize("viewer_advance_days, when", [
+    (0, " today"),
+    (1, ""),
+    (7, ""),
+    (30, ""),
+])
+def test_shared_summary_wording_uses_viewer_preference(
+    client, db_session, monkeypatch, viewer_advance_days, when,
+):
+    from scaffold.models import Invitation, Sale
+
+    register_user(client, "owner@example.com", name="Test Owner")
+    assert client.put("/api/notifications/email?enabled=true", json={}).is_success
+    assert client.put("/api/notifications/advance-days?advance_days=3", json={}).is_success
+    owner = db_session.query(User).filter_by(email="owner@example.com").one()
+
+    register_user(client, "viewer@example.com")
+    assert client.put("/api/notifications/email?enabled=true", json={}).is_success
+    assert client.put(
+        f"/api/notifications/advance-days?advance_days={viewer_advance_days}", json={},
+    ).is_success
+    key, auth = _real_subscriber_keys()
+    assert client.post("/api/push/subscribe", json={
+        "endpoint": "https://push.example.com/send/viewer",
+        "keys": {"p256dh": key, "auth": auth},
+    }).status_code == 201
+    viewer = db_session.query(User).filter_by(email="viewer@example.com").one()
+    db_session.add(Invitation(
+        inviter_id=owner.id, invitee_id=viewer.id, invitee_email=viewer.email,
+        status="accepted", notify_enabled=1, token="test-token",
+        short_code="test-code", expires_at=NOW + timedelta(days=10),
+    ))
+    with user_key(owner):
+        db_session.add(Sale(
+            user_id=owner.id, date=NOW.date() + timedelta(days=viewer_advance_days),
+            shares=1, price_per_share=100,
+        ))
+        db_session.commit()
+
+    push = MagicMock(return_value=notifications.PushResult.SENT)
+    email = MagicMock(return_value=True)
+    monkeypatch.setattr(notifications, "send_push", push)
+    monkeypatch.setattr("scaffold.email_sender.email_configured", lambda: True)
+    monkeypatch.setattr("scaffold.email_sender.send_email", email)
+
+    assert jobs.run_due(NOW)["notifications"] == "completed"
+    push.assert_called_once()
+    _, payload = push.call_args.args
+    assert payload["title"] == "Shared Data Events"
+    body = f"Test Owner: 1 event{when} — 1 Sale"
+    assert payload["body"] == body
+    email.assert_called_once_with(viewer.email, f"Epic Stocks: Test Owner has events{when}", body)
+
+
 def test_shared_summary_is_not_replayed_on_personal_retry(client, db_session, monkeypatch):
     from scaffold.models import Invitation, Sale
 

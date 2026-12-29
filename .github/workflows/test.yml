@@ -117,6 +117,7 @@ jobs:
         run: |
           python3 scripts/test_staging_deploy_evidence.py
           node --test scripts/test_deploy_railway_staging.mjs scripts/test_deploy_railway_production.mjs
+          node --test scripts/test_supersede_production_releases.mjs
       - name: Run tests and collect backend coverage
         if: ${{ env.REUSE_STAGING_TESTS != 'true' }}
         run: |

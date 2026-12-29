@@ -49,10 +49,33 @@ class DeployWorkflowTests(unittest.TestCase):
                          "${{ !inputs.prepare_production_railway && "
                          "(!inputs.railway_cutover_phase || inputs.railway_cutover_phase == 'none') "
                          "&& (!inputs.production_railway_cutover_phase || inputs.production_railway_cutover_phase == 'none') }}")
-        self.assertEqual(set(jobs["deploy"]["needs"]), {"caddy-validate", "staging-evidence", "test-deploy-commit"})
+        queue = jobs["production-release-queue"]
+        self.assertEqual(set(queue["needs"]), {"caddy-validate", "staging-evidence", "test-deploy-commit"})
+        self.assertEqual(
+            " ".join(queue["if"].split()),
+            "${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && "
+            "needs.caddy-validate.result == 'success' && "
+            "(needs.test-deploy-commit.result == 'success' || "
+            "(needs.test-deploy-commit.result == 'skipped' && needs.staging-evidence.result == 'success' && "
+            "needs.staging-evidence.outputs.reuse == 'true')) }}",
+        )
+        self.assertEqual(queue["permissions"], {"contents": "read", "actions": "write"})
+        self.assertNotIn("environment", queue)
+        self.assertNotIn("concurrency", queue)
+        self.assertEqual(queue["outputs"], {"current": "${{ steps.queue.outputs.current }}"})
+        self.assertEqual(queue["steps"][-1]["env"], {"GH_TOKEN": "${{ github.token }}"})
+        self.assertEqual(queue["steps"][-1]["run"], "node scripts/supersede_production_releases.mjs")
+        for key, job in jobs.items():
+            if key != "production-release-queue":
+                self.assertNotEqual(job.get("permissions", {}).get("actions"), "write")
+        self.assertEqual(set(jobs["deploy"]["needs"]), {
+            "caddy-validate", "staging-evidence", "test-deploy-commit", "production-release-queue",
+        })
         self.assertEqual(
             " ".join(jobs["deploy"]["if"].split()),
             "${{ !cancelled() && !inputs.prepare_production_railway && needs.caddy-validate.result == 'success' && "
+            "(github.event_name != 'push' || github.ref != 'refs/heads/main' || "
+            "(needs.production-release-queue.result == 'success' && needs.production-release-queue.outputs.current == 'true')) && "
             "(!inputs.production_railway_cutover_phase || inputs.production_railway_cutover_phase == 'none') && "
             "(github.event_name != 'workflow_dispatch' || !inputs.railway_candidate || "
             "(github.ref == 'refs/heads/staging' && github.actor == 'rahulshahepic' && "

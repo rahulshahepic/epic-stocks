@@ -17,6 +17,7 @@ from datetime import datetime
 from typing import Optional
 
 from scaffold.redis_connection import RedisConnection
+from scaffold.redis_persistence import persistence_disabled
 from services.vesting import core_grant
 
 logger = logging.getLogger(__name__)
@@ -92,7 +93,20 @@ def put(user_id: int, data_hash: str, timeline: list) -> None:
             return str(v)
         key = _key(user_id, data_hash)
         payload = json.dumps(timeline, default=_json_default).encode()
-        client.setex(key, _TTL, _checksum(key, payload) + b"\n" + payload)
+        value = _checksum(key, payload) + b"\n" + payload
+        if os.getenv("RAILWAY_ENVIRONMENT_ID"):
+            # WATCH pins the policy check and write to the same connection.
+            # If Redis restarts or this key changes, redis-py aborts the
+            # transaction rather than replaying a write after reconnecting.
+            with client.pipeline() as transaction:
+                transaction.watch(key)
+                if not persistence_disabled(transaction):
+                    return
+                transaction.multi()
+                transaction.setex(key, _TTL, value)
+                transaction.execute()
+        else:
+            client.setex(key, _TTL, value)
     except Exception:
         logger.debug("Redis put failed for user %s", user_id, exc_info=True)
 

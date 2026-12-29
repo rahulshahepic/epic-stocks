@@ -446,6 +446,22 @@ Follow the [Railway staging database rehearsal](docs/railway-staging-database-re
 
 ### Redis cache persistence verification
 
+Railway Redis serves as a disposable cache. Use the exact
+[Railway Redis start command](ops/railway-redis-start-command.txt) on each enrolled
+Redis service, with its existing private endpoint and service-scoped password.
+It starts only without a persistent volume and disables RDB and AOF. The app
+credential can inspect effective settings, but cannot enable persistence,
+force a snapshot, or promote the cache into replication. Keep volume
+detachment and the replacement start command in the same reviewed operation.
+Verify the new deployment is healthy, neither environment has a cache mount,
+and the app's next deploy passes the live Redis check before Alembic. The
+timeline cache independently skips writes when Redis cannot prove persistence
+is disabled. Preserve detached legacy storage until its ownership and
+retirement are confirmed. See [#1197](https://github.com/rahulshahepic/epic-stocks/issues/1197).
+
+The Docker volume procedures below apply to independent or legacy VPS deployments.
+
+
 Redis is a cache only: it holds decrypted timelines. Compose disables RDB and
 AOF persistence and overrides the image's anonymous `/data` volume with tmpfs.
 The normal Deploy workflow records the previous Compose Redis service's

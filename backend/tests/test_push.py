@@ -1,6 +1,6 @@
 import sys
 import os
-from datetime import date
+from datetime import date, timedelta
 from unittest.mock import patch
 import pytest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
@@ -490,6 +490,38 @@ def _user_with_events_and_subscription(client, db_session):
         db_session.add(Price(user_id=user.id, effective_date=date(2020, 1, 1), price=5.0))
         db_session.commit()
     return user
+
+
+@pytest.mark.parametrize("advance_days, when", [(0, " today"), (1, ""), (7, ""), (30, "")])
+def test_daily_job_reminder_wording_matches_advance_preference(client, db_session, advance_days, when):
+    from scaffold.notifications import send_daily_notifications, PushResult
+
+    from scaffold.models import Price
+
+    user = _user_with_events_and_subscription(client, db_session)
+    with user_key(user):
+        db_session.add(Price(user_id=user.id, effective_date=date(2026, 1, 1), price=5.0, is_estimate=False))
+        db_session.commit()
+    assert client.put("/api/notifications/email?enabled=true", json={}).status_code == 200
+    assert client.put(f"/api/notifications/advance-days?advance_days={advance_days}", json={}).status_code == 200
+
+    target_date = date(2026, 3, 20)
+    with (
+        patch("scaffold.notifications.send_push", return_value=PushResult.SENT) as push,
+        patch("scaffold.email_sender.email_configured", return_value=True),
+        patch("scaffold.email_sender.send_email", return_value=True) as email,
+    ):
+        assert send_daily_notifications(today=target_date - timedelta(days=advance_days))
+
+    push.assert_called_once()
+    payload = push.call_args.args[1]
+    assert payload["body"] == f"You have 1 event{when}: 1 Vesting"
+    assert payload["data"]["url"] == "/events?date=2026-03-20&types=Vesting"
+    email.assert_called_once()
+    _, subject, text, html = email.call_args.args
+    assert subject == f"Epic Stocks: 1 event{when}"
+    assert text.startswith(f"You have 1 event{when}: 1 Vesting")
+    assert f"You have <strong>1</strong> event{when}:" in html
 
 
 def test_daily_job_keeps_subscriptions_when_a_send_fails(client, db_session):

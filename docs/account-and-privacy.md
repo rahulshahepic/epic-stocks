@@ -18,7 +18,7 @@ Go to **Settings → Notifications** to configure.
 - **Email** — enable the toggle to receive notification emails. All notification emails include an unsubscribe link in the footer, and the `List-Unsubscribe` header that puts an Unsubscribe button in Gmail and Outlook next to the sender.
 - **System-wide notices** — included by default when email notifications are on. Under **Settings → Notifications**, uncheck **System-wide notices** to keep other notification emails. The link in each notice offers both choices.
 
-**Advance timing** — choose when to be notified: day-of (default), 3 days before, or 1 week before. This applies to both push and email. The annual stock summary uses your enabled channels. If you disable every channel, the app saves your annual summary choice and pauses delivery until you turn one back on.
+**Advance timing** — choose when to be notified: day-of (default), 3 days before, or 1 week before. This applies to both push and email. Advance reminders omit “today” and the push link opens the event date. The annual stock summary uses your enabled channels. If you disable every channel, the app saves your annual summary choice and pauses delivery until you turn one back on.
 
 **Which events trigger a notification:**
 

@@ -355,6 +355,36 @@ def test_consent_post_requires_the_csrf_token(client):
     assert "location" not in resp.headers
 
 
+def test_open_consent_survives_refresh_of_the_same_session(client, monkeypatch):
+    from scaffold import auth
+
+    register_user(client)
+    reg = register_client(client)
+    _, challenge = pkce_pair()
+    page = authorize(client, reg["client_id"], challenge)
+    assert page.status_code == 200
+
+    # Force the real refresh route to mint a different cookie even when the
+    # request and the original sign-in happen in the same second.
+    previous_cookie = client.cookies.get("session")
+    monkeypatch.setattr(auth, "JWT_EXPIRE_HOURS", 12)
+    assert client.post("/api/auth/refresh").status_code == 200
+    assert client.cookies.get("session") != previous_cookie
+
+    assert code_from(consent(client, page.text))
+
+
+def test_open_consent_cannot_be_submitted_after_a_new_sign_in(client):
+    register_user(client)
+    reg = register_client(client)
+    _, challenge = pkce_pair()
+    page = authorize(client, reg["client_id"], challenge)
+    assert page.status_code == 200
+
+    register_user(client)
+    assert consent(client, page.text).status_code == 400
+
+
 def test_state_is_returned_unchanged(client):
     register_user(client)
     reg = register_client(client)

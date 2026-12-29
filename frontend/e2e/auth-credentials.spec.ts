@@ -48,13 +48,10 @@ async function provisionTestUser(adminPage: Page) {
 async function managePost(adminPage: Page, kind: 'reviewers' | 'test-users', id: number,
   data: { action: string; confirm?: string }): Promise<PostOutcome> {
   const response = await adminPage.request.post(`${API_BASE}/api/admin/${kind}/${id}/manage`, { data })
-  let body: unknown = null
-  try { body = await response.json() } catch { /* non-JSON body */ }
   return {
     status: response.status(),
-    ok: response.ok(),
     retryAfter: response.headers()['retry-after'] ?? null,
-    body,
+    body: await response.text(),
   }
 }
 
@@ -64,13 +61,13 @@ async function revoke(adminPage: Page, kind: 'reviewers' | 'test-users', id: num
   // go through the busy-retry helper rather than asserting first-try.
   const { outcome: preview } = await postRetryingBusy(
     () => managePost(adminPage, kind, id, { action: 'revoke' }))
-  expect(preview.ok, `revoke preview → ${preview.status}`).toBeTruthy()
-  const { confirm } = preview.body as { confirm: string }
+  expect(preview.status, 'revoke preview').toBe(200)
+  const { confirm } = JSON.parse(preview.body) as { confirm: string }
   expect(confirm).toBeTruthy()
   const { outcome: applied } = await postRetryingBusy(
     () => managePost(adminPage, kind, id, { action: 'revoke', confirm }))
-  expect(applied.ok, `revoke apply → ${applied.status}`).toBeTruthy()
-  expect((applied.body as { applied: boolean }).applied).toBe(true)
+  expect(applied.status, 'revoke apply').toBe(200)
+  expect((JSON.parse(applied.body) as { applied: boolean }).applied).toBe(true)
 }
 
 /** Submit one of the server-rendered credential forms in a real page and
@@ -235,6 +232,10 @@ test('a genuinely time-expired session is rejected by the server and lands on a 
     const hint = cookies.find(c => c.name === 'auth_hint')
     expect(session).toBeTruthy()
     expect(hint).toBeTruthy()
+    const planningUrl = page.url()
+    // Stop the existing app from consuming the replacement cookie before
+    // the test can observe the browser presenting it on the next load.
+    await page.goto('about:blank')
     await context.addCookies([
       {
         name: 'session', value: mintSession(secret!, me.id, -3600),
@@ -255,14 +256,14 @@ test('a genuinely time-expired session is rejected by the server and lands on a 
     expect(jar.find(c => c.name === 'auth_hint')?.value).toBe('1')
     // Planning starts several authenticated API requests. Any of their
     // 401s can trigger sign-in and cancel the other in-flight requests.
-    const appOrigin = new URL(page.url()).origin
+    const appOrigin = new URL(planningUrl).origin
     await Promise.all([
       page.waitForResponse(response => {
         const url = new URL(response.url())
         return response.status() === 401 && url.origin === appOrigin && url.pathname.startsWith('/api/')
       }, { timeout: 15_000 }),
-      // The sign-in redirect can abort the reload itself.
-      page.reload().catch(() => {}),
+      // The sign-in redirect can abort the navigation itself.
+      page.goto(planningUrl).catch(() => {}),
     ])
     await expect(page).toHaveURL(/\/login\?next=%2Fplanning/, { timeout: 15_000 })
     await expect(page.getByText('Connect an AI assistant')).toBeVisible({ timeout: 15_000 })

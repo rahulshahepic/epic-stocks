@@ -10,14 +10,14 @@ Both production (`epic-stocks.com`) and staging (`staging.epic-stocks.com`) serv
 |---|---|
 | Public traffic | Cloudflare DNS, WAF and HTTPS → authenticated private Cloudflare Tunnel → Railway web service; no public Railway origin needed |
 | Application | Railway web; application middleware enforces origin proof, security/cache headers and request bounds |
-| Data | Private PostgreSQL 18 and nonpersistent Redis cache |
+| Data | Private PostgreSQL 18 and private Redis cache (nonpersistent-cache configuration parity tracked in #1197) |
 | Database migrations | Dedicated Railway web pre-deploy command, never concurrent replica startup |
 | Scheduled jobs | Dedicated Railway cron every 15 minutes, one scheduler owner per environment |
 | Backup and erasure ledger | Private Railway workers; separate scoped Cloudflare R2 backup and locked deletion-ledger storage |
 | Deployment | GitHub Actions exact-commit deploy; independent review, staging tests, Rahul-only production approval |
 | Monitoring | Railway deployment/logs/metrics, Admin Deployment heartbeat, Backups receipt, canonical health |
 
-Hetzner remains an **isolated legacy migration/recovery source**, not a live writer or normal deploy target. Do not restart its web app or timers, switch DNS back, or treat its database as current. VPS, Caddy, systemd and SSH instructions below are retained for legacy recovery or independent VPS self-hosting only; do not apply them to the Railway services. The second production web replica and same-region PostgreSQL failover are tracked in [#1136](https://github.com/rahulshahepic/epic-stocks/issues/1136); confirm live topology rather than assuming HA is complete. Final legacy retirement and provider-independent restore acceptance are also tracked there.
+Hetzner remains an **isolated legacy migration/recovery source**, not a live writer or normal deploy target. Do not restart its web app or timers, switch DNS back, or treat its database as current. VPS, Caddy, systemd and SSH instructions below are retained for legacy recovery or independent VPS self-hosting only; do not apply them to the Railway services. Production now has two configured web replicas in the same region; isolation/failover acceptance and same-region PostgreSQL HA are tracked in [#1136](https://github.com/rahulshahepic/epic-stocks/issues/1136); confirm live topology rather than assuming HA is complete. Final legacy retirement and provider-independent restore acceptance are also tracked there.
 
 ## Operator quick links
 
@@ -466,7 +466,7 @@ The [Railway staging database rehearsal](docs/railway-staging-database-rehearsal
 
 ### Redis cache persistence verification
 
-Redis is a cache only: it holds decrypted timelines. On Railway keep persistence disabled and do not attach a persistent cache volume. The following Docker volume inspection and cleanup steps are for retained VPS/self-hosted Compose installations only. Compose disables RDB and
+Redis is a cache only: it holds decrypted timelines. On Railway the required end state is RDB/AOF persistence disabled and no persistent cache volume. The provider configuration parity check found this is not yet satisfied; remediation and isolated verification are tracked in [#1197](https://github.com/rahulshahepic/epic-stocks/issues/1197). Do not claim memory-only behavior until verified, and never inspect cached financial contents or delete an unidentified volume. The following Docker volume inspection and cleanup steps are for retained VPS/self-hosted Compose installations only. Compose disables RDB and
 AOF persistence and overrides the image's anonymous `/data` volume with tmpfs.
 The normal Deploy workflow records the previous Compose Redis service's
 anonymous local data volume before shutdown, then verifies the replacement's

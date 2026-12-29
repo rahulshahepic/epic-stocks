@@ -17,6 +17,8 @@ def test_public_privacy_is_readable_without_login_or_javascript(client):
         assert 'Hetzner no longer serves the live application' in policy
         assert 'encrypted off-site backups and deletion-ledger storage in R2' in policy
         assert '2026-12-29' in policy
+        assert 'current hosted Redis configuration can write cached results to persistent storage' in policy
+        assert 'expiry or account deletion' in policy
     assert client.head('/privacy-policy').status_code == 200
     assert client.get('/.well-known/oauth-protected-resource/mcp').json()['resource_policy_uri'].endswith('/privacy-policy')
 

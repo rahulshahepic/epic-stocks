@@ -1,0 +1,1 @@
+/bin/sh -ec 'test -z "${RAILWAY_VOLUME_MOUNT_PATH:-}"; test -n "$REDIS_PASSWORD"; exec docker-entrypoint.sh redis-server --save "" --appendonly no --dir /tmp --user default reset on ">$REDIS_PASSWORD" "~*" "&*" "+@all" "-@admin" "+config|get" "+info" "-save" "-bgsave" "-bgrewriteaof" "-shutdown" "-replicaof" "-slaveof" "-sync" "-psync"'

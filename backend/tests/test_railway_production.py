@@ -341,3 +341,13 @@ def test_real_app_account_deletion_waits_for_production_ledger_acknowledgement(c
     assert entry["subject_hash"] == subject_hash
     assert set(entry) == {"subject_hash", "account_created_at", "deleted_at"}
     vps_socket.assert_not_called()
+
+def test_redis_persistence_failure_blocks_production_migration(monkeypatch):
+    upgrade = Mock()
+    check = Mock(side_effect=RuntimeError("Railway Redis must verify RDB and AOF"))
+    monkeypatch.setattr("railway_production_migrate.require_nonpersistent_redis", check)
+    env = {**{**PROD, **ACTIVE, "RECOVERY_LEDGER_EPOCH": "f" * 32}, "REDIS_URL": "redis://fictional-cache"}
+    with pytest.raises(RuntimeError, match="must verify RDB and AOF"):
+        migrate(env, upgrade, Mock(return_value=True))
+    check.assert_called_once_with("redis://fictional-cache")
+    upgrade.assert_not_called()

@@ -468,7 +468,24 @@ The [Railway staging database rehearsal](docs/railway-staging-database-rehearsal
 
 ### Redis cache persistence verification
 
-Redis is a cache only: it holds decrypted timelines. On Railway the required end state is RDB/AOF persistence disabled and no persistent cache volume. The provider configuration parity check found this is not yet satisfied; remediation and isolated verification are tracked in [#1197](https://github.com/rahulshahepic/epic-stocks/issues/1197). Do not claim memory-only behavior until verified, and never inspect cached financial contents or delete an unidentified volume. The following Docker volume inspection and cleanup steps are for retained VPS/self-hosted Compose installations only. Compose disables RDB and
+Redis is a cache only: it holds decrypted timelines. On Railway the required end state is RDB/AOF persistence disabled and no persistent cache volume. The provider configuration parity check found this was not yet satisfied; remediation and isolated verification are tracked in [#1197](https://github.com/rahulshahepic/epic-stocks/issues/1197). Do not claim memory-only behavior until verified, and never inspect cached financial contents or delete an unidentified volume.
+
+Railway Redis serves as a disposable cache. Use the exact
+[Railway Redis start command](ops/railway-redis-start-command.txt) on each enrolled
+Redis service, with its existing private endpoint and service-scoped password.
+It starts only without a persistent volume and disables RDB and AOF. The app
+credential can inspect effective settings, but cannot enable persistence,
+force a snapshot, or promote the cache into replication. Keep volume
+detachment and the replacement start command in the same reviewed operation.
+For production, apply the separately approved Redis change and verify health,
+RDB and AOF are off, and no cache volume is mounted before approving the
+production web deploy. Verify the pre-Alembic Redis check on the next web
+deploy in each environment. The
+timeline cache independently skips writes when Redis cannot prove persistence
+is disabled. Preserve detached legacy storage until its ownership and
+retirement are confirmed.
+
+The following Docker volume inspection and cleanup steps are for retained VPS/self-hosted Compose installations only. Compose disables RDB and
 AOF persistence and overrides the image's anonymous `/data` volume with tmpfs.
 The normal Deploy workflow records the previous Compose Redis service's
 anonymous local data volume before shutdown, then verifies the replacement's

@@ -21,7 +21,9 @@ test('public GET distinguishes healthy, db failure, old liveness, and malformed 
     '/large': [200, ' '.repeat(1_024) + '{"status":"ok","check":"database"}'],
     '/redirect': [302, ''],
   }
+  const userAgents = []
   const server = createServer((req, res) => {
+    userAgents.push(req.headers['user-agent'])
     const [status, body] = responses[req.url]
     res.writeHead(status, { Location: '/healthy', 'Content-Type': 'application/json' })
     res.end(body)
@@ -32,6 +34,7 @@ test('public GET distinguishes healthy, db failure, old liveness, and malformed 
   for (const path of Object.keys(responses)) {
     assert.equal(await probe(base + path), path === '/healthy', path)
   }
+  assert.deepEqual(userAgents, Object.keys(responses).map(() => 'EpicStocksReadinessMonitor/1.0'))
   assert.equal(await probe(base, async () => { throw new Error('timeout') }), false)
 })
 
@@ -89,6 +92,7 @@ test('scheduled entry point and durable object send only to the configured ficti
     RESEND_API_KEY: 'test-key',
   }
   const testFetch = t.mock.method(globalThis, 'fetch', async (url, init) => {
+    assert.equal(new Headers(init.headers).get('user-agent'), 'EpicStocksReadinessMonitor/1.0')
     if (url === target) {
       return healthy ? Response.json({ status: 'ok', check: 'database' }) : new Response(null, { status: 503 })
     }

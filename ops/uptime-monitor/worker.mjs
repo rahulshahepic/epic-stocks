@@ -1,6 +1,7 @@
 const CHECK_INTERVAL_MS = 2 * 60_000
 const NOTIFICATION_TTL_MS = 23 * 60 * 60_000
 const MAX_PROBE_BYTES = 1_024
+const USER_AGENT = 'EpicStocksReadinessMonitor/1.0'
 const HOSTS = {
   staging: 'https://staging.epic-stocks.com',
   production: 'https://epic-stocks.com',
@@ -11,7 +12,7 @@ export async function probe(url, request = fetch) {
     const response = await request(url, {
       redirect: 'error',
       signal: AbortSignal.timeout(8_000),
-      headers: { 'Cache-Control': 'no-cache' },
+      headers: { 'Cache-Control': 'no-cache', 'User-Agent': USER_AGENT },
     })
     if (response.status !== 200 || !response.body) {
       await response.body?.cancel()
@@ -63,6 +64,7 @@ async function sendNotice(env, notice) {
       Authorization: `Bearer ${env.RESEND_API_KEY}`,
       'Content-Type': 'application/json',
       'Idempotency-Key': notice.key,
+      'User-Agent': USER_AGENT,
     },
     body: JSON.stringify({
       from: env.ALERT_FROM,

@@ -109,6 +109,9 @@ def test_provider_probe_is_one_internal_host_and_route_only(secured):
     host = {"Host": HEALTHCHECK_HOST.decode()}
     assert client.get(READINESS_PATH, headers=host).json() == {"probe": True}
     assert client.get(READINESS_PATH + "?arbitrary=1", headers=host).status_code == 403
+    database_check = READINESS_PATH + "?check=database"
+    assert client.get(database_check, headers=host).status_code == 403
+    assert client.get(database_check, headers={"Host": CANONICAL_HOST.decode()}).status_code == 403
     assert client.get("/api/check", headers=host).status_code == 403
     assert client.post(READINESS_PATH, headers=host).status_code == 403
     assert client.get(READINESS_PATH, headers={"Host": CANONICAL_HOST.decode()}).status_code == 403

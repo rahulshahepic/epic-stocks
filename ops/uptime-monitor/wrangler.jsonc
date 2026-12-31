@@ -1,0 +1,36 @@
+{
+  "name": "epic-stocks-uptime-monitor",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-12-30",
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": {
+    "enabled": true,
+    "traces": { "enabled": true, "head_sampling_rate": 0.01 }
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["ReadinessMonitor"] }
+  ],
+  "env": {
+    "staging": {
+      "name": "epic-stocks-uptime-monitor-staging",
+      "workers_dev": false,
+      "preview_urls": false,
+      "triggers": { "crons": ["*/2 * * * *"] },
+      "vars": { "MONITOR_ENV": "staging" },
+      "durable_objects": {
+        "bindings": [{ "name": "READINESS_MONITOR", "class_name": "ReadinessMonitor" }]
+      }
+    },
+    "production": {
+      "name": "epic-stocks-uptime-monitor-production",
+      "workers_dev": false,
+      "preview_urls": false,
+      "triggers": { "crons": ["*/2 * * * *"] },
+      "vars": { "MONITOR_ENV": "production" },
+      "durable_objects": {
+        "bindings": [{ "name": "READINESS_MONITOR", "class_name": "ReadinessMonitor" }]
+      }
+    }
+  }
+}

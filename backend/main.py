@@ -900,7 +900,7 @@ def railway_provider_readiness(request: Request):
 
 @_fastapi_app.get(READINESS_PATH)
 @_fastapi_app.head(READINESS_PATH)
-def health_endpoint(request: Request, railway_commit: str | None = None):
+def health_endpoint(request: Request, railway_commit: str | None = None, check: str | None = None):
     if is_railway_web() and provider_probe(request.scope):
         return railway_provider_readiness(request)
     from scaffold.railway_readiness import production_cutover_probe
@@ -924,6 +924,16 @@ def health_endpoint(request: Request, railway_commit: str | None = None):
         phase = "held" if railway_production.candidate_paused() else "live"
         return JSONResponse({"status": "ok", "commit": railway_commit, "production_move": move,
                              "phase": phase}, headers=headers)
+    if check == "database" and railway_commit is None:
+        # Monitors follow the web service across deploys. An explicit commit
+        # still goes through the release-specific readiness path.
+        commit = os.getenv("RAILWAY_GIT_COMMIT_SHA", "") if is_railway_web() else ""
+        response = health(commit)
+        return JSONResponse(
+            {"status": "ok" if response.status_code == 200 else "unready"},
+            status_code=response.status_code,
+            headers={"Cache-Control": "no-store"},
+        )
     return health(railway_commit)
 
 

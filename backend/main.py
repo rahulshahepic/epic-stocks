@@ -903,6 +903,9 @@ def railway_provider_readiness(request: Request):
 def health_endpoint(request: Request, railway_commit: str | None = None, check: str | None = None):
     if is_railway_web() and provider_probe(request.scope):
         return railway_provider_readiness(request)
+    if check is not None and (check != "database" or len(request.query_params.getlist("check")) != 1):
+        return JSONResponse({"detail": "Expected one check=database parameter"}, status_code=400,
+                            headers={"Cache-Control": "no-store"})
     from scaffold.railway_readiness import production_cutover_probe
 
     move = production_cutover_probe(request.scope)
@@ -930,7 +933,7 @@ def health_endpoint(request: Request, railway_commit: str | None = None, check: 
         commit = os.getenv("RAILWAY_GIT_COMMIT_SHA", "") if is_railway_web() else ""
         response = health(commit)
         return JSONResponse(
-            {"status": "ok" if response.status_code == 200 else "unready"},
+            {"status": "ok" if response.status_code == 200 else "unready", "check": "database"},
             status_code=response.status_code,
             headers={"Cache-Control": "no-store"},
         )

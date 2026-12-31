@@ -55,8 +55,9 @@ def test_railway_health_reports_exact_commit_and_database_readiness(client, monk
         connect.assert_not_called()
 
 
-
-@pytest.mark.parametrize("scenario", ["ready", "database-down", "unenrolled", "missing-build", "explicit-build"])
+@pytest.mark.parametrize(
+    "scenario", ["ready", "database-down", "unenrolled", "missing-build", "explicit-match", "explicit-mismatch"]
+)
 def test_external_database_check_keeps_liveness_and_exact_build_verification(client, monkeypatch, scenario):
     monkeypatch.setenv("APP_ENV", "staging")
     if scenario == "missing-build":
@@ -74,27 +75,49 @@ def test_external_database_check_keeps_liveness_and_exact_build_verification(cli
     )
 
     params = {"check": "database"}
-    if scenario == "explicit-build":
-        params["railway_commit"] = "b" * 40
+    if scenario in ("explicit-match", "explicit-mismatch"):
+        params["railway_commit"] = ("a" if scenario == "explicit-match" else "b") * 40
     assert client.get("/api/health").json() == {"status": "ok"}
     connect.assert_not_called()
 
     response = client.get("/api/health", params=params)
 
     assert response.headers["cache-control"] == "no-store"
-    if scenario == "ready":
+    if scenario == "explicit-match":
         assert response.status_code == 200
-        assert response.json() == {"status": "ok"}
+        assert response.json() == {"status": "ok", "commit": "a" * 40}
+        connect.assert_called_once_with()
+    elif scenario == "ready":
+        assert response.status_code == 200
+        assert response.json() == {"status": "ok", "check": "database"}
         assert str(connection.execute.call_args.args[0]) == "SELECT 1"
         monkeypatch.setenv("RAILWAY_GIT_COMMIT_SHA", "c" * 40)
         after_deploy = client.get("/api/health", params=params)
         assert after_deploy.status_code == 200
-        assert after_deploy.json() == {"status": "ok"}
+        assert after_deploy.json() == {"status": "ok", "check": "database"}
         assert connect.call_count == 2
     else:
         assert response.status_code == 503
-        assert response.json() == {"status": "unready"}
+        expected = {"status": "unready"}
+        if scenario != "explicit-mismatch":
+            expected["check"] = "database"
+        assert response.json() == expected
         if scenario == "database-down":
             connect.assert_called_once_with()
         else:
             connect.assert_not_called()
+
+
+
+@pytest.mark.parametrize("query", ["check=databse", "check=", "check=databse&check=database"])
+def test_health_rejects_invalid_check_without_probing_database(client, monkeypatch, query):
+    from main import health
+
+    readiness = MagicMock(wraps=health)
+    monkeypatch.setattr("main.health", readiness)
+
+    response = client.get(f"/api/health?{query}")
+
+    assert response.status_code == 400
+    assert response.headers["cache-control"] == "no-store"
+    readiness.assert_not_called()

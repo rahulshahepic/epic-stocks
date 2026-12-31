@@ -746,6 +746,18 @@ CI catches most failures (Caddyfile validation + health polling), but external m
 
 `/api/health` supports unauthenticated GET and HEAD: GET returns `200` with `{"status":"ok"}`; HEAD returns `200` with the same headers and no body. Use GET for a body/keyword check, or HEAD for a status-only check. This is an app liveness check, not a database or maintenance-readiness check. Behind Cloudflare, exempt GET/HEAD on this exact path from browser challenges so monitors reach the app; keep security checks on other routes. Verify through the public hostname with `curl -I https://<your-domain>/api/health`.
 
+For database readiness on the active Railway service, send GET requests to
+`/api/health?check=database` on the canonical hostname. It returns HTTP 200
+with `{"status":"ok","check":"database"}` when the database and enrolled
+recovery ledger are ready, or HTTP 503 with
+`{"status":"unready","check":"database"}` when readiness fails. Configure the
+monitor to require both HTTP 200 and the `"check":"database"` body marker.
+Treat a missing marker as a failed check, even if a rollback serves a
+successful liveness response. Invalid or repeated `check` parameters return
+HTTP 400. The monitor URL stays the same across deploys and retains the
+ordinary origin checks. Deployment workflows continue to use the exact-commit
+readiness query.
+
 ### Option A: UptimeRobot (free tier)
 
 1. Create an account at [uptimerobot.com](https://uptimerobot.com)

@@ -397,7 +397,7 @@ test.describe('Signed-in trial carryover', () => {
 
       // Reprice the still-open preview through its own control: the
       // draft is re-derived with an appended current-year price.
-      await page.locator('#trial-current-price').fill('20')
+      await page.getByLabel('Current share price').fill('20')
       await page.getByRole('button', { name: 'Use this price' }).click()
       await expect(page.getByText(/Added .* as this year’s announced price/)).toBeVisible({ timeout: 20_000 })
 
@@ -411,8 +411,9 @@ test.describe('Signed-in trial carryover', () => {
       expect(await page.evaluate(() => sessionStorage.getItem('trial_carryover_account'))).toBe(idA)
       expect(await page.evaluate(() => sessionStorage.getItem('trial_carryover_attempted'))).toBe('1')
       expect(await page.evaluate(() => sessionStorage.getItem('trial_carryover_failed'))).toBe('1')
-      const stashed = await page.evaluate(() => sessionStorage.getItem('trial_draft'))
-      expect(stashed).toContain('2026-01-01')
+      const currentPrice = { effective_date: `${new Date().getFullYear()}-01-01`, price: 20 }
+      const stashed = await page.evaluate(() => JSON.parse(sessionStorage.getItem('trial_draft')!))
+      expect(stashed.prices).toContainEqual(currentPrice)
 
       // B signs in on this device: nothing is offered, nothing is
       // submitted, and A's copy is untouched.
@@ -431,7 +432,9 @@ test.describe('Signed-in trial carryover', () => {
       await page.getByRole('button', { name: 'Retry saving my preview' }).click()
       await expect.poll(() => grantCount(page), { timeout: 20_000 }).toBe(8)
       const prices = await page.request.get(`${API_BASE}/api/prices`)
-      expect((await prices.json() as unknown[]).length).toBe(4)
+      const saved = await prices.json()
+      expect(saved).toHaveLength(4)
+      expect(saved).toContainEqual(expect.objectContaining(currentPrice))
       expect(await page.evaluate(() => sessionStorage.getItem('trial_draft'))).toBeNull()
     } finally {
       await context.close()

@@ -1,6 +1,6 @@
 # Privacy Policy
 
-**Last updated:** 2026-12-29
+**Last updated:** 2027-01-01
 
 Epic Stocks is open-source software that you or your organization self-host. This policy explains what data the application collects, how it's stored, and who can access it.
 
@@ -62,7 +62,7 @@ When an unexpected server error produces an HTTP 500 response, the app attempts 
 
 ### Computed Data and Caches
 
-The application computes an event timeline (vesting events, income, capital gains) from your grants, loans and prices. Events are not database records. Computed timelines are cached per account in server memory and, when configured, in password-protected Redis memory for up to 24 hours. The intended configuration is memory-only, but the current hosted Redis configuration can write cached results to persistent storage. A persisted snapshot can retain results beyond the live cache's expiry or account deletion until the snapshot or its storage is replaced or retired. We are correcting the hosting configuration. The Redis cache contains financial results and does not use the database column-encryption layer. In-process entries can remain until replaced or the process restarts; Redis entries can remain until their expiry after a reset or deletion. Account authentication and data-hash checks prevent these cached results from serving as access to a deleted account. Operators must secure both database and cache infrastructure.
+The application computes an event timeline (vesting events, income, capital gains) from your grants, loans and prices. Events are not database records. Computed timelines are cached per account in server memory and, when configured, in password-protected Redis memory for up to 24 hours. The hosted Railway Redis cache is memory-only. The former Railway Redis cache volumes were removed after verifying they had no volume backups. For self-hosted deployments, the operator controls Redis persistence and retention. The Redis cache contains financial results and does not use the database column-encryption layer. In-process entries can remain until replaced or the process restarts; Redis entries can remain until their expiry after a reset or deletion. Account authentication and data-hash checks prevent these cached results from serving as access to a deleted account. Operators must secure both database and cache infrastructure.
 
 ### Product Usage Counts
 

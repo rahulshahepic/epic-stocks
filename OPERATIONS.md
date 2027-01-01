@@ -10,7 +10,7 @@ Both production (`epic-stocks.com`) and staging (`staging.epic-stocks.com`) serv
 |---|---|
 | Public traffic | Cloudflare DNS, WAF and HTTPS → authenticated private Cloudflare Tunnel → Railway web service; no public Railway origin needed |
 | Application | Railway web; application middleware enforces origin proof, security/cache headers and request bounds |
-| Data | Private PostgreSQL 18 and private Redis cache (nonpersistent-cache configuration parity tracked in #1197) |
+| Data | Private PostgreSQL 18 and private, memory-only Redis cache |
 | Database migrations | Dedicated Railway web pre-deploy command, never concurrent replica startup |
 | Scheduled jobs | Dedicated Railway cron every 15 minutes, one scheduler owner per environment |
 | Backup and erasure ledger | Private Railway workers; separate scoped Cloudflare R2 backup and locked deletion-ledger storage |
@@ -468,7 +468,14 @@ The [Railway staging database rehearsal](docs/railway-staging-database-rehearsal
 
 ### Redis cache persistence verification
 
-Redis is a cache only: it holds decrypted timelines. On Railway the required end state is RDB/AOF persistence disabled and no persistent cache volume. The provider configuration parity check found this was not yet satisfied; remediation and isolated verification are tracked in [#1197](https://github.com/rahulshahepic/epic-stocks/issues/1197). Do not claim memory-only behavior until verified, and never inspect cached financial contents or delete an unidentified volume.
+Redis caches computed timelines. Railway staging and production disable RDB and
+AOF persistence and have no cache volume mounted. On January 1, 2027, the
+operator verified that the two detached former Redis volumes had no Railway
+volume backups, removed them, and confirmed their absence in Railway. See
+[#1197](https://github.com/rahulshahepic/epic-stocks/issues/1197) for the rollout
+and verification. Verify future changes using runtime settings and volume
+metadata. Never inspect cached financial contents or delete an unidentified
+volume.
 
 Railway Redis serves as a disposable cache. Use the exact
 [Railway Redis start command](ops/railway-redis-start-command.txt) on each enrolled

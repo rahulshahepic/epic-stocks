@@ -1547,12 +1547,21 @@ def test_an_import_does_not_wipe_grants_the_files_never_mention(client):
 # announcements a position valued from them alone reads low, so the importer
 # reports staleness and accepts today's price rather than imputing one.
 
-def test_analyze_flags_a_stale_price(client):
+@pytest.mark.parametrize(('month', 'day', 'stale'), [(2, 28, False), (3, 1, True)])
+def test_analyze_flags_a_stale_price(client, monkeypatch, month, day, stale):
+    from app.routers import epic_import
+
+    class ImportDate(date):
+        @classmethod
+        def today(cls):
+            return date(2027, month, day)
+
+    monkeypatch.setattr(epic_import, 'date', ImportDate)
     register_user(client)
     body = analyze(client)
     latest = max(p["effective_date"] for p in body["draft"]["prices"])
-    assert latest[:4] < date.today().strftime("%Y")
-    assert body["price_is_stale"] is True
+    assert latest < "2027-01-01"
+    assert body["price_is_stale"] is stale
 
 
 def test_a_supplied_current_price_reaches_the_changes(client):

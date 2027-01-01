@@ -14,6 +14,7 @@ services:
   e2e-app:
     image: epic-stocks-e2e-app:ci
     build: .
+    command: ["uvicorn", "tests.e2e_app:app", "--host", "0.0.0.0", "--port", "8000"]
     ports:
       - "127.0.0.1:${E2E_BACKEND_PORT:-8000}:8000"
     depends_on:

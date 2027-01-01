@@ -7,6 +7,8 @@ import sys
 from datetime import date
 from unittest.mock import patch
 
+import pytest
+
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from tests.test_epic_import import csv_bytes, make_pdf, statement_lines, upload_files
@@ -270,11 +272,20 @@ def test_funnel_is_admin_only(client):
 # the newest one can be a year or more old, and valuing a position at it
 # understates the whole thing silently.
 
-def test_stale_price_is_flagged_so_the_ui_can_ask(client):
+@pytest.mark.parametrize(('month', 'day', 'stale'), [(2, 28, False), (3, 1, True)])
+def test_stale_price_is_flagged_so_the_ui_can_ask(client, monkeypatch, month, day, stale):
+    from app.routers import trial
+
+    class TrialDate(date):
+        @classmethod
+        def today(cls):
+            return date(2027, month, day)
+
+    monkeypatch.setattr(trial, '_date', TrialDate)
     body = client.post("/api/trial/analyze", files=upload_files()).json()
     latest = max(p["effective_date"] for p in body["prices"])
-    assert latest[:4] < date.today().strftime("%Y")
-    assert body["price_is_stale"] is True
+    assert latest < "2027-01-01"
+    assert body["price_is_stale"] is stale
 
 
 def test_a_supplied_price_is_used_everywhere_not_just_labelled(client):

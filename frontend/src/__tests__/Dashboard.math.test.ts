@@ -17,13 +17,17 @@ describe('price helpers', () => {
   })
 
   it('calls the newest real price stale only when it predates this year', () => {
-    const thisYear = new Date().getFullYear()
-    expect(findStalePrice([price(`${thisYear - 2}-03-01`, 10)])?.price).toBe(10)
-    expect(findStalePrice([price(`${thisYear}-03-01`, 10)])).toBeNull()
-    // An estimate is the user's own projection, not knowledge of this year's price.
-    expect(findStalePrice([price(`${thisYear - 2}-03-01`, 10), price(`${thisYear}-03-01`, 12, true)])?.price)
-      .toBe(10)
-    expect(findStalePrice([])).toBeNull()
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(new Date(2027, 3, 15, 12))
+      expect(findStalePrice([price('2025-03-01', 10)])?.price).toBe(10)
+      expect(findStalePrice([price('2027-03-01', 10)])).toBeNull()
+      // An estimate is the user's own projection, not knowledge of this year's price.
+      expect(findStalePrice([price('2025-03-01', 10), price('2027-03-01', 12, true)])?.price).toBe(10)
+      expect(findStalePrice([])).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
 

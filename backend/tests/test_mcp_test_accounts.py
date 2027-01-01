@@ -79,22 +79,28 @@ def test_reset_tokens_isolation_and_stale_import(staging, db_session):
     before = actual_snapshot(db_session)
     status = staging.call('setup_test_account', scenario='established')
     original = staging.call('list_grants')['grants']
-    changes = [{'kind': 'price', 'action': 'create', 'values': {'effective_date': '2026-11-23', 'price': 500}}]
+    prices = staging.call('list_prices', include_projections=True)
+    current_price = next(row for row in prices['prices'] + prices['projected_prices']
+                         if row['effective_date'] == prices['current_price_date'])
+    changed_price = current_price['price'] + 100
+    changes = [{'kind': 'price', 'action': 'update', 'id': current_price['id'],
+                'version': current_price['version'], 'values': {'price': changed_price}}]
     preview = staging.call('apply_changes', changes=changes)
     staging.call('apply_changes', changes=changes, confirm=preview['confirm'])
-    assert staging.call('list_prices')['current_price'] == 500
-    preview = staging.call('apply_changes', changes=[{'kind': 'price', 'action': 'create', 'values': {'effective_date': '2026-11-22', 'price': 400}}])
+    assert staging.call('list_prices')['current_price'] == changed_price
+    pending = [{'kind': 'price', 'action': 'create', 'values': {'effective_date': '2026-11-22', 'price': 400}}]
+    preview = staging.call('apply_changes', changes=pending)
     reset = staging.call('reset_test_account')
     assert reset['reset'] is False
     assert 'invalid' in staging.error('reset_test_account', confirm='wrong')
     assert 'invalid' in staging.error('reset_test_account', confirm='not-a-token-\u2603')
-    assert staging.call('list_prices')['current_price'] == 500
+    assert staging.call('list_prices')['current_price'] == changed_price
     restored = staging.call('reset_test_account', confirm=reset['confirm'])
     assert restored['generation'] != status['generation']
-    assert staging.call('list_prices')['current_price'] != 500
+    assert staging.call('list_prices')['current_price'] == current_price['price']
     assert len(staging.call('list_grants')['grants']) == len(original)
     assert 'stale' in staging.error('reset_test_account', confirm=reset['confirm'])
-    assert 'preview' in staging.error('apply_changes', changes=[{'kind': 'price', 'action': 'create', 'values': {'effective_date': '2026-11-22', 'price': 400}}], confirm=preview['confirm'])
+    assert 'preview' in staging.error('apply_changes', changes=pending, confirm=preview['confirm'])
     assert actual_snapshot(db_session) == before
 
 

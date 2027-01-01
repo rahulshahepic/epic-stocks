@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, waitFor, fireEvent, act } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
@@ -59,17 +59,17 @@ const MOCK_PRICES = [
   { id: 2, effective_date: '2021-03-01', price: 2.50 },
 ]
 
-const CURRENT_YEAR = new Date().toISOString().slice(0, 4)
+const STALE_PRICE_TEST_YEAR = 2027
 const MOCK_PRICES_CURRENT = [
   { id: 1, effective_date: '2020-12-31', price: 1.99 },
-  { id: 2, effective_date: `${CURRENT_YEAR}-03-01`, price: 2.50 },
+  { id: 2, effective_date: `${STALE_PRICE_TEST_YEAR}-03-01`, price: 2.50 },
 ]
 
 // An estimate is a projection the user made themselves, not knowledge of this
 // year's announced price.
 const MOCK_PRICES_ESTIMATE_ONLY = [
   { id: 1, effective_date: '2020-12-31', price: 1.99 },
-  { id: 2, effective_date: `${CURRENT_YEAR}-03-01`, price: 2.50, is_estimate: true },
+  { id: 2, effective_date: `${STALE_PRICE_TEST_YEAR}-03-01`, price: 2.50, is_estimate: true },
 ]
 
 const MOCK_PRICES_WITH_FUTURE_SAME = [
@@ -459,6 +459,13 @@ describe('Dashboard', () => {
 })
 
 describe('Dashboard stale-price banner', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(STALE_PRICE_TEST_YEAR, 3, 15, 12))
+  })
+
+  afterEach(() => { vi.useRealTimers() })
+
   it('warns when the newest price predates this year', async () => {
     mockApi()   // newest real price is from 2021
     renderDashboard()

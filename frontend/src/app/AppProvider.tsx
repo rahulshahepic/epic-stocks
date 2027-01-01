@@ -50,7 +50,10 @@ const PrivacyDataCollected = (
         The event timeline (vesting events, income, capital gains) is computed from your
         grants, loans, and prices. Events are not database records. Computed timelines may
         be cached per account in server memory and in password-protected Redis for up to
-        24 hours. The intended configuration is memory-only, but the current hosted Redis configuration can write cached results to persistent storage. A persisted snapshot can retain results beyond the live cache's expiry or account deletion until the snapshot or its storage is replaced or retired. We are correcting the hosting configuration. Redis financial results do not use database column encryption. In-process
+        24 hours. The hosted Railway Redis cache is memory-only. The former Railway Redis cache
+        volumes were removed after verifying they had no volume backups. For self-hosted
+        deployments, the operator controls Redis persistence and retention. Redis financial
+        results do not use database column encryption. In-process
         cache entries may remain until replaced or the process restarts; Redis entries
         can remain until expiry after reset/deletion. Authentication and data-hash checks
         prevent these caches from granting access to a deleted account.
@@ -196,7 +199,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       viewerHiddenRoutes: new Set(['/import', '/wizard']),
       epicModeHiddenRoutes: new Set(['/import']),
       settingsSections: <AppSettingsSections />,
-      privacyLastUpdated: '2026-12-29',
+      privacyLastUpdated: '2027-01-01',
       privacyDataCollected: PrivacyDataCollected,
       privacyThirdParties: PrivacyThirdParties,
       notifyTemplates: NOTIFY_TEMPLATES,

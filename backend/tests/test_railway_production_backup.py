@@ -97,6 +97,36 @@ def test_production_archive_is_anchored_before_publication(publication):
     assert receipt["inventory"]["runs"] == [STAMP]
 
 
+def test_heartbeat_requires_anchor_and_published_manifest(publication, monkeypatch):
+    from services import operational_heartbeat
+
+    _, store, connection, _, events = publication
+    signal = Mock()
+    events.attach_mock(signal, "heartbeat")
+    monkeypatch.setattr(operational_heartbeat, "publish_success", signal)
+    connection.getresponse.return_value.status = 503
+    with pytest.raises(worker.backup.BackupError):
+        worker.run(ENV, NOW)
+    signal.assert_not_called()
+
+    connection.getresponse.return_value.status = 200
+    def failed_publish(method, key, **_):
+        if key.endswith("/manifest.json"):
+            raise OSError("Fictional manifest write failed")
+        return None, None, Mock()
+    store._request.side_effect = failed_publish
+    with pytest.raises(OSError):
+        worker.run(ENV, NOW)
+    signal.assert_not_called()
+
+    store._request.side_effect = None
+    assert worker.run(ENV, NOW) == STAMP
+    assert events.mock_calls[-2][0] == "store.verify"
+    assert events.mock_calls[-2].args[0].endswith("/manifest.json")
+    assert events.mock_calls[-1][0] == "heartbeat"
+    assert signal.call_args.args[:2] == (ENV, "backup")
+
+
 def test_refused_anchor_does_not_publish_manifest_or_prune(publication):
     _, store, connection, _, _ = publication
     connection.getresponse.return_value.status = 503

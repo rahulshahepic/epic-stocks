@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict'
+import { createHmac } from 'node:crypto'
 import { createServer } from 'node:http'
 import { test } from 'node:test'
 import worker, { probe, ReadinessMonitor, runCheck } from './worker.mjs'
 
 function memoryStorage() {
-  let value
+  const values = new Map()
   return {
-    get: async () => structuredClone(value),
-    put: async (_key, next) => { value = structuredClone(next) },
+    get: async (key = 'readiness') => structuredClone(values.get(key)),
+    put: async (key, next) => { values.set(key, structuredClone(next)) },
   }
 }
 
@@ -36,6 +37,83 @@ test('public GET distinguishes healthy, db failure, old liveness, and malformed 
   }
   assert.deepEqual(userAgents, Object.keys(responses).map(() => 'EpicStocksReadinessMonitor/1.0'))
   assert.equal(await probe(base, async () => { throw new Error('timeout') }), false)
+})
+
+test('external monitor independently alerts and recovers on fresh scheduler and backup receipts', async t => {
+  const keys = { scheduler: 'ab'.repeat(32), backup: 'cd'.repeat(32) }
+  const env = {
+    MONITOR_ENV: 'staging',
+    ALERT_FROM: 'monitor@example.test',
+    ALERT_TO: 'fictional@example.test',
+    RESEND_API_KEY: 'fake-mail-key',
+    HEARTBEAT_SCHEDULER_KEY: keys.scheduler,
+    HEARTBEAT_BACKUP_KEY: keys.backup,
+  }
+  const start = Math.floor(Date.parse('2027-01-02T02:20:00Z') / 120_000)
+  let slot = start
+  t.mock.method(Date, 'now', () => slot * 120_000)
+  const objects = new Map()
+  env.READINESS_MONITOR = {
+    getByName(name) {
+      if (!objects.has(name)) objects.set(name, new ReadinessMonitor({ storage: memoryStorage() }, env))
+      return { fetch: (url, init) => objects.get(name).fetch(new Request(url, init)) }
+    },
+  }
+  const mails = []
+  const fetch = t.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (url === 'https://staging.epic-stocks.com/api/health?check=database') {
+      return Response.json({ status: 'ok', check: 'database' })
+    }
+    assert.equal(url, 'https://api.resend.com/emails')
+    mails.push({ ...JSON.parse(init.body), key: init.headers['Idempotency-Key'] })
+    return new Response(null, { status: 204 })
+  })
+  function receive(signal, at = slot * 120, { environment = 'staging', key = keys[signal] } = {}) {
+    const signature = createHmac('sha256', Buffer.from(key, 'hex'))
+      .update(`epic-stocks/v1/${environment}/${signal}/${at}`).digest('hex')
+    const request = new Request(`https://staging-status-signals.epic-stocks.com/v1/heartbeat/${signal}`, {
+      method: 'POST',
+      headers: { 'X-Epic-Heartbeat-Timestamp': at, 'X-Epic-Heartbeat-Signature': signature },
+    })
+    return worker.fetch(request, env)
+  }
+  const tick = () => worker.scheduled({ scheduledTime: slot * 120_000 }, env)
+  assert.equal((await receive('scheduler', slot * 120, { environment: 'production' })).status, 401)
+  assert.equal((await receive('backup', slot * 120, { key: keys.scheduler })).status, 401)
+  assert.equal((await receive('scheduler', slot * 120 - 301)).status, 401)
+  assert.equal((await receive('scheduler', slot * 120 + 121)).status, 401)
+  assert.equal((await worker.fetch(new Request('https://staging-status-signals.epic-stocks.com/'), env)).status, 404)
+  assert.equal((await receive('backup')).status, 204)
+  await tick() // Start the grace period even if the scheduler never reports.
+  slot += 18
+  await tick()
+  slot++
+  await Promise.all([tick(), tick()])
+  assert.deepEqual(mails.map(mail => mail.subject), ['[staging] Epic Stocks scheduled jobs: Unavailable'])
+  assert.equal((await receive('scheduler')).status, 204)
+  slot++
+  assert.equal((await receive('scheduler', slot * 120 - 240)).status, 204)
+  assert.equal(await objects.get('scheduler').storage.get('lastSuccess'), (slot - 1) * 120)
+  await tick()
+  slot++
+  await tick()
+  assert.equal(mails.at(-1).subject, '[staging] Epic Stocks scheduled jobs: Recovered')
+  slot = start + 780
+  await receive('scheduler')
+  await tick()
+  slot++
+  await tick()
+  assert.equal(mails.at(-1).subject, '[staging] Epic Stocks anchored off-site backup: Unavailable')
+  assert.equal((await receive('backup')).status, 204)
+  slot++
+  await tick()
+  slot++
+  await tick()
+  assert.equal(mails.at(-1).subject, '[staging] Epic Stocks anchored off-site backup: Recovered')
+  assert.equal(mails.length, 4)
+  assert.equal(new Set(mails.map(mail => mail.key)).size, 4)
+  assert.ok(mails.every(mail => mail.to[0] === env.ALERT_TO))
+  assert.ok(fetch.mock.calls.some(call => String(call.arguments[0]).includes('check=database')))
 })
 
 test('requires consecutive samples and produces one outage and one recovery', async () => {

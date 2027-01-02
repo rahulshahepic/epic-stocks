@@ -13,6 +13,7 @@ from pathlib import Path
 from xml.etree.ElementTree import ParseError
 
 import backup_database as backup
+from services import operational_heartbeat
 from services.backup_protocol import INVENTORY_LIMIT, destination_id, validate_settings
 
 
@@ -134,6 +135,7 @@ def publish(env, settings, config, anchor, *, now=None, epoch=None, report=None)
         # separately locked manifest anchor have been acknowledged.
         put_new(store, f"{prefix}/manifest.json", manifest, len(manifest))
     completed = datetime.now(timezone.utc)
+    operational_heartbeat.publish_success(env, "backup", completed)
     deleted, oldest, warning = None, None, None
     try:
         deleted, oldest = backup.prune(store, environment, started, config["retention_days"], source="railway")

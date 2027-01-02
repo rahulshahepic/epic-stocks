@@ -310,7 +310,11 @@ describe('Dashboard', () => {
     expect(screen.queryByText('Value Today')).not.toBeInTheDocument()
   })
 
-  it('hero card reflects shares liquidated by an auto-generated loan payoff sale at a future date', async () => {
+  it('hero card reflects shares liquidated by an auto-generated loan payoff sale at a future date', async ({ onTestFinished }) => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-31T12:00:00Z'))
+    onTestFinished(() => { vi.useRealTimers() })
+
     // MOCK_SALES_WITH_LOAN_PAYOFF liquidates Grant 1's 2000 shares on 2027-01-01 to pay off
     // MOCK_LOANS[0]. That sale carries loan_id but no lot_overrides (matching how the backend's
     // auto-generated payoff sales are shaped), so grant attribution must come from the loan.

@@ -514,7 +514,11 @@ describe('server dashboard snapshots', () => {
     expect(globalThis.fetch).not.toHaveBeenCalledWith(expect.stringContaining('/api/sales/holdings'), expect.anything())
   })
 
-  it('hides previous totals while the chosen date loads and ignores late responses', async () => {
+  it('hides previous totals while the chosen date loads and ignores late responses', async ({ onTestFinished }) => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 11, 31, 12))
+    onTestFinished(() => { vi.useRealTimers() })
+
     mockApi()
     const original = vi.mocked(globalThis.fetch).getMockImplementation()!
     const pending = new Map<string, (value: Response) => void>()
@@ -543,7 +547,11 @@ describe('server dashboard snapshots', () => {
     expect(input).toHaveValue('2028-02-01')
   })
 
-  it('shows a retry instead of old totals after a dated request fails', async () => {
+  it('shows a retry instead of old totals after a dated request fails', async ({ onTestFinished }) => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 11, 31, 12))
+    onTestFinished(() => { vi.useRealTimers() })
+
     mockApi()
     const original = vi.mocked(globalThis.fetch).getMockImplementation()!
     let fail = true

@@ -1,9 +1,14 @@
 """Tests for flexible loan payoff lot selection methods."""
 import sys
 import os
+from datetime import date
+
+import pytest
+
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 
+from app.routers import events, loans
 from tests.conftest import register_user
 
 
@@ -29,6 +34,18 @@ LOAN_DATA = {
     "amount": 10000.0, "interest_rate": 0.03,
     "due_date": "2027-01-01",
 }
+
+
+@pytest.fixture
+def before_payoff_due_dates(monkeypatch):
+    """Keep the fixed 2027 fixture loans eligible for automatic payoff sales."""
+    class BeforePayoffs(date):
+        @classmethod
+        def today(cls):
+            return cls(2026, 12, 31)
+
+    monkeypatch.setattr(loans, "date", BeforePayoffs)
+    monkeypatch.setattr(events, "date", BeforePayoffs)
 
 
 def _set_flexible_payoff(db_session, active: bool):
@@ -139,7 +156,7 @@ def test_update_loan_payoff_method(client, db_session):
 # Coverage check + payoff dispatch
 # ============================================================
 
-def test_payoff_uses_same_tranche_when_flexible_disabled(client, db_session):
+def test_payoff_uses_same_tranche_when_flexible_disabled(client, db_session, before_payoff_due_dates):
     """Without flexible_payoff_enabled, payoff sale always uses same-tranche shares."""
     register_user(client)
     _setup_data(client)
@@ -161,7 +178,7 @@ def test_payoff_uses_same_tranche_when_flexible_disabled(client, db_session):
     assert not any(lot["grant_year"] == 2020 for lot in tax["lots"])
 
 
-def test_events_tax_matches_sale_tax_for_same_tranche_payoff(client, db_session):
+def test_events_tax_matches_sale_tax_for_same_tranche_payoff(client, db_session, before_payoff_due_dates):
     """/api/events must report the same estimated_tax for a payoff sale as
     /api/sales/{id}/tax — the timeline's own duplicate computation used to key
     the same-tranche restriction off lot_selection_method (the ordinary-sale
@@ -242,7 +259,7 @@ def test_changing_loan_payoff_method_refreshes_existing_payoff_sales(client, db_
     assert sales_after[0]["shares"] != shares_before
 
 
-def test_payoff_uses_flexible_method_when_enabled_and_eligible(client, db_session):
+def test_payoff_uses_flexible_method_when_enabled_and_eligible(client, db_session, before_payoff_due_dates):
     """With flexible enabled and sufficient coverage, payoff uses user's method."""
     register_user(client)
     _setup_data(client)
@@ -260,7 +277,7 @@ def test_payoff_uses_flexible_method_when_enabled_and_eligible(client, db_sessio
     assert sales[0]["loan_id"] is not None
 
 
-def test_payoff_falls_back_to_same_tranche_when_insufficient_coverage(client, db_session):
+def test_payoff_falls_back_to_same_tranche_when_insufficient_coverage(client, db_session, before_payoff_due_dates):
     """If coverage is insufficient, same-tranche is used even if flexible is enabled."""
     register_user(client)
     # Only create a small grant to make coverage insufficient
@@ -456,7 +473,7 @@ def test_a_change_set_creates_payoff_sales_for_interest_loans(client, db_session
     assert {loans[s["loan_id"]] for s in sales} == {"Purchase", "Interest"}
 
 
-def test_payoff_sizing_covers_loan_after_actual_tax(client, db_session):
+def test_payoff_sizing_covers_loan_after_actual_tax(client, db_session, before_payoff_due_dates):
     """Payoff sale's actual tax-adjusted net proceeds must cover cash_due.
 
     Regression: when multiple prior sales had consumed lots in lot_selection_method

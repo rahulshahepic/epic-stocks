@@ -16,7 +16,7 @@ If rollout needs to stop, remove the affected Worker’s cron trigger first. Lea
 
 ## Scheduler and off-site backup freshness
 
-The Railway scheduler sends a signed timestamp after a successful runner completion. The backup worker sends a separate timestamp after the independent ledger acknowledges the anchor and the completed manifest is published. A send failure leaves the job or backup outcome intact. The Cloudflare cron evaluates the last accepted timestamp independently of both producers and the Epic Stocks web app.
+The Railway scheduler sends a signed timestamp after a successful runner completion. The backup worker sends a separate timestamp after the independent ledger acknowledges the anchor and the completed manifest is published. The producer retries transient delivery failures twice with the same receipt. A send failure leaves the job or backup outcome intact. The Cloudflare cron evaluates the last accepted timestamp independently of both producers and the Epic Stocks web app.
 
 - Scheduler successes run every 15 minutes. Two consecutive checks beyond 35 minutes without a success trigger an alert.
 - Anchored backups are due daily at 02:20 UTC. Two consecutive checks beyond 26 hours without an anchored success trigger an alert. A fresh receipt and two healthy checks trigger a recovery email for that signal.
@@ -24,6 +24,6 @@ The Railway scheduler sends a signed timestamp after a successful runner complet
 
 After review, enroll staging first. Use the existing staging monitor Worker and map only its reserved `staging-status-signals.epic-stocks.com` hostname to that Worker. Verify hostname ownership and that it has no existing service before binding it. Keep the Worker’s development and preview URLs disabled. Set separate random 32-byte hex secrets `HEARTBEAT_SCHEDULER_KEY` and `HEARTBEAT_BACKUP_KEY` on the Worker and the respective enrolled Railway producers only. A secret enables its corresponding check. The producer uses HTTPS and sends a single authenticated timestamp to the matching `POST /v1/heartbeat/{signal}` endpoint. Other routes return 404. Use distinct secrets and the separate `status-signals.epic-stocks.com` host after owner-approved production activation.
 
-Run a hosted drill with fictional producers and the staging test inbox. Verify each stale signal sends one alert, repeats keep the email count stable, and a fresh receipt sends one recovery. Verify unauthenticated and cross-environment requests receive no acceptance. For rollback, remove the affected signal secret from the monitor to suspend its check, then remove its producer secret. Keep the database readiness monitor scheduled.
+Run a hosted drill with fictional producers and the staging test inbox. Verify each stale signal sends one alert, repeats keep the email count stable, and a fresh receipt sends one recovery. Verify unauthenticated and cross-environment requests receive no acceptance. For rollback, remove the affected signal secret from the monitor to suspend its check, then remove its producer secret. Keep the database readiness monitor scheduled. Re-enabling preserves the last receipt and may alert on it immediately if stale. Expect the next successful run to clear the alert.
 
 PITR archive freshness and storage capacity remain under [issue #1203](https://github.com/rahulshahepic/epic-stocks/issues/1203).

@@ -11,6 +11,8 @@ def test_publisher_sends_only_signed_timestamp_to_enrolled_host(monkeypatch, cap
     connection = Mock()
     connect = Mock(return_value=connection)
     monkeypatch.setattr(operational_heartbeat.http.client, "HTTPSConnection", connect)
+    sleep = Mock()
+    monkeypatch.setattr(operational_heartbeat.time, "sleep", sleep)
     connection.getresponse.return_value.status = 204
     key = "ab" * 32
     now = datetime(2027, 1, 2, 2, 20, tzinfo=timezone.utc)
@@ -28,9 +30,26 @@ def test_publisher_sends_only_signed_timestamp_to_enrolled_host(monkeypatch, cap
     operational_heartbeat.publish_success(env, "scheduler", now)
     assert "Operational heartbeat delivery failed for scheduler" in caplog.text
     assert key not in caplog.text and "fictional-private" not in caplog.text
-    assert connection.close.call_count == 2
+    assert connection.close.call_count == 4
     operational_heartbeat.publish_success({"APP_ENV": "staging"}, "scheduler", now)
-    assert connect.call_count == 2
+    assert connect.call_count == 4
+    assert [call.args[0] for call in sleep.call_args_list] == [0.25, 1]
+    assert all(call == connection.request.call_args for call in connection.request.call_args_list)
+
+
+def test_publisher_retries_transient_errors_but_finishes_on_rejection(monkeypatch):
+    connection = Mock()
+    connection.getresponse.side_effect = [Mock(status=503), Mock(status=429), Mock(status=204), Mock(status=401)]
+    monkeypatch.setattr(operational_heartbeat.http.client, "HTTPSConnection", Mock(return_value=connection))
+    sleep = Mock()
+    monkeypatch.setattr(operational_heartbeat.time, "sleep", sleep)
+    env = {"APP_ENV": "production", "HEARTBEAT_BACKUP_KEY": "cd" * 32}
+
+    operational_heartbeat.publish_success(env, "backup")
+    assert connection.request.call_count == 3
+    operational_heartbeat.publish_success(env, "backup")
+    assert connection.request.call_count == 4
+    assert sleep.call_count == 2
 
 
 def test_scheduler_reports_only_enrolled_successful_runner(monkeypatch):

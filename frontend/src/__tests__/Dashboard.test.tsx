@@ -310,7 +310,11 @@ describe('Dashboard', () => {
     expect(screen.queryByText('Value Today')).not.toBeInTheDocument()
   })
 
-  it('hero card reflects shares liquidated by an auto-generated loan payoff sale at a future date', async () => {
+  it('hero card reflects shares liquidated by an auto-generated loan payoff sale at a future date', async ({ onTestFinished }) => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-31T12:00:00Z'))
+    onTestFinished(() => { vi.useRealTimers() })
+
     // MOCK_SALES_WITH_LOAN_PAYOFF liquidates Grant 1's 2000 shares on 2027-01-01 to pay off
     // MOCK_LOANS[0]. That sale carries loan_id but no lot_overrides (matching how the backend's
     // auto-generated payoff sales are shaped), so grant attribution must come from the loan.
@@ -510,7 +514,11 @@ describe('server dashboard snapshots', () => {
     expect(globalThis.fetch).not.toHaveBeenCalledWith(expect.stringContaining('/api/sales/holdings'), expect.anything())
   })
 
-  it('hides previous totals while the chosen date loads and ignores late responses', async () => {
+  it('hides previous totals while the chosen date loads and ignores late responses', async ({ onTestFinished }) => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 11, 31, 12))
+    onTestFinished(() => { vi.useRealTimers() })
+
     mockApi()
     const original = vi.mocked(globalThis.fetch).getMockImplementation()!
     const pending = new Map<string, (value: Response) => void>()
@@ -539,7 +547,11 @@ describe('server dashboard snapshots', () => {
     expect(input).toHaveValue('2028-02-01')
   })
 
-  it('shows a retry instead of old totals after a dated request fails', async () => {
+  it('shows a retry instead of old totals after a dated request fails', async ({ onTestFinished }) => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 11, 31, 12))
+    onTestFinished(() => { vi.useRealTimers() })
+
     mockApi()
     const original = vi.mocked(globalThis.fetch).getMockImplementation()!
     let fail = true

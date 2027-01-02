@@ -765,7 +765,7 @@ HTTP 400. The monitor URL stays the same across deploys and retains the
 ordinary origin checks. Deployment workflows continue to use the exact-commit
 readiness query.
 
-For the hosted deployment, see the [independent database-readiness monitor](ops/uptime-monitor/README.md) for Cloudflare scheduling, alert delivery, and rollout steps. The alternatives below describe generic liveness monitoring.
+For the hosted deployment, see the [independent Cloudflare monitor](ops/uptime-monitor/README.md) for database readiness, optional scheduler and anchored backup freshness alerts, and rollout steps. The alternatives below describe generic liveness monitoring.
 
 ### Option A: UptimeRobot (free tier)
 

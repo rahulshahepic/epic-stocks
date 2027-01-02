@@ -7,7 +7,7 @@ RUN apt-get update \
 WORKDIR /app
 COPY ops/backup_database.py ops/railway_production_backup.py ops/railway_backup_archive.py ops/railway_backup_status.py ops/staging_backup_migration.py \
      ops/railway_staging_rehearsal.py ./
-COPY backend/services/backup_protocol.py ./services/
+COPY backend/services/backup_protocol.py backend/services/operational_heartbeat.py ./services/
 
 USER postgres
 ENTRYPOINT []

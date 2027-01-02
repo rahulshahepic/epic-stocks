@@ -7,6 +7,7 @@ after a crash may repeat an external send, as with the previous web scheduler.
 """
 import logging
 import json
+import os
 from contextlib import nullcontext
 from datetime import date, datetime, time, timezone
 
@@ -219,12 +220,16 @@ def main() -> int:
     logging.basicConfig(level=logging.INFO)
     statuses = run_due()
     logger.info("Scheduled job status: %s", statuses)
-    return int("failed" in statuses.values())
+    if "failed" in statuses.values():
+        return 1
+    from services import operational_heartbeat, railway_metrics
+
+    if railway_metrics.is_worker():
+        operational_heartbeat.publish_success(os.environ, "scheduler")
+    return 0
 
 
 if __name__ == "__main__":
-    import os
-
     from scaffold.railway_production import PROJECT_ID
 
     if os.getenv("RAILWAY_PROJECT_ID") == PROJECT_ID:
